@@ -39,8 +39,6 @@ members of the 11 to 17 November first boards.
 
 from __future__ import annotations
 
-# Which of the member's profiles count: accepted ones, through migration
-# 0098's index, or any source state, through the (tag, time) index.
 _ACCEPTED_VERSIONS = (
     "version.player_id = member.player_id"
     " AND version.source_contract_state = 'accepted'"
@@ -48,24 +46,19 @@ _ACCEPTED_VERSIONS = (
 _ANY_VERSIONS = """version.normalized_tag = (
             SELECT owner.normalized_tag FROM players AS owner
             WHERE owner.id = member.player_id)"""
-# The responses the accepted lookup walks first, and the most accepted
-# profiles it looks up one by one past them.
 NEAR = 4
 FEW = 100
 
-# The member's profile responses up to the Reset.
 _RESPONSES = """collector_observations AS response
         WHERE response.player_id = member.player_id
           AND response.endpoint = 'profile'
           AND response.response_completed_at <= %(boundary)s"""
-# The member's ``NEAR`` newest of them.
 _NEAR_RESPONSES = f"""(
             SELECT response.id, response.response_completed_at
             FROM {_RESPONSES}
             ORDER BY response.response_completed_at DESC, response.id DESC
             LIMIT {NEAR}) AS response
         WHERE true"""
-# The newest of ``{responses}`` that saved a sighting of a counted profile.
 _WALK = """
         SELECT response.response_completed_at AS observed_at
         FROM {responses}
@@ -82,9 +75,6 @@ _WALK = """
 _ANY_SEEN = f"""
     LEFT JOIN LATERAL ({_WALK.format(responses=_RESPONSES, versions="{versions}")}
     ) AS seen ON true"""
-# ``by_profile``: whether a member none of whose newest responses saved an
-# accepted sighting has few enough accepted profiles to look each one up;
-# null when one did.
 _ACCEPTED_SEEN = f"""
     LEFT JOIN LATERAL ({_WALK.format(responses=_NEAR_RESPONSES, versions="{versions}")}
     ) AS near ON true
@@ -115,9 +105,6 @@ _ACCEPTED_SEEN = f"""
             AS observed_at
     ) AS seen"""
 
-# Columns: player, profile, observation, sighting time, profile JSON, tag,
-# name, trophies, eligibility, current Season. Takes %(players)s and
-# %(boundary)s.
 _NEWEST_PROFILES_SQL = """
     SELECT member.player_id, profile.id,
            COALESCE(effect.observation_id, profile.observation_id),
@@ -157,7 +144,6 @@ _NEWEST_PROFILES_SQL = """
     LEFT JOIN player_profile_effects AS effect ON effect.id = newest.effect_id
     """
 
-# The newest accepted profile, and the newest of any source state.
 ACCEPTED_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{seen}", _ACCEPTED_SEEN).replace(
     "{versions}", _ACCEPTED_VERSIONS)
 ANY_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{seen}", _ANY_SEEN).replace(
