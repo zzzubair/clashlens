@@ -37,7 +37,7 @@ function point(minutes: number, radius: number): [number, number] {
   return [Math.sin(angle) * radius, -Math.cos(angle) * radius];
 }
 
-export interface ClockMark {
+interface ClockMark {
   kind: "attack" | "defense";
   /** Where the mark sits, in minutes after the Reset: its battles' middle time. */
   minutes: number;
@@ -169,7 +169,7 @@ function battleWords(battle: ClockBattle, kind: ClockMark["kind"]): string {
  * on Uma07: 3 stars, 100%, +40 trophies", or a group's span then each
  * battle on its own line.
  */
-export function markReadout(mark: ClockMark, format: Intl.DateTimeFormat): string {
+function markReadout(mark: ClockMark, format: Intl.DateTimeFormat): string {
   const [first] = mark.battles;
   if (mark.battles.length === 1 && first)
     return `${markLabel(mark, format)} ${battleWords(first, mark.kind)}`;

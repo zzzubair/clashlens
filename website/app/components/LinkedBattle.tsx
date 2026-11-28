@@ -3,7 +3,6 @@ import { useLocation, useRevalidator } from "react-router";
 
 import type { RankedDaySummary } from "../lib/contracts";
 
-// Two minutes of checks, one every five seconds.
 const CHECKS = 24;
 const CHECK_EVERY_MS = 5_000;
 
@@ -121,7 +120,7 @@ export function LinkedBattle({
  * Check again. `linkedBattleArrival` decides it from those alone; the checks
  * left live in `LinkedBattle`, and a reload starts the two minutes again.
  */
-export type LinkedBattleArrival =
+type LinkedBattleArrival =
   | { kind: "none" }
   | { kind: "shown"; in: "day" | "log" }
   | { kind: "waiting" }

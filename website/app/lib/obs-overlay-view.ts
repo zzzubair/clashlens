@@ -195,7 +195,7 @@ function demoBattle(kind: OverlayBattle["kind"], i: number): OverlayBattle {
  * brings new battles shows one notice for all of them, replacing any notice
  * still showing (`BattleRead`, `Notice`).
  */
-export type OverlaySource = "none" | "player" | "demo";
+type OverlaySource = "none" | "player" | "demo";
 
 export function overlaySource(cfg: { demo: boolean; tag: string }): OverlaySource {
   return cfg.demo ? "demo" : cfg.tag ? "player" : "none";

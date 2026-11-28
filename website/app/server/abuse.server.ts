@@ -32,7 +32,7 @@ const LIMITS: Record<RateLimitedRequest, number> = {
  * request, and when 10,000 visitors are tracked, opening a window forgets
  * the longest-tracked visitor's window for that kind.
  */
-export type RateWindowState = "none" | "counting" | "exhausted";
+type RateWindowState = "none" | "counting" | "exhausted";
 
 interface RateWindow {
   count: number;

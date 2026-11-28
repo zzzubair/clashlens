@@ -33,7 +33,7 @@ export const handle: BackHandle = {
 
 const INVITE_PREFIX = "/crews/join/";
 
-export interface VerifyPlayerLoaderData {
+interface VerifyPlayerLoaderData {
   idempotencyKey: string;
   /** The page to go on to once the player is linked, such as a crew invite. */
   returnPath: string | null;
@@ -43,7 +43,7 @@ export interface VerifyPlayerLoaderData {
   toDashboard: boolean;
 }
 
-export interface VerifyPlayerActionData {
+interface VerifyPlayerActionData {
   /** Fresh idempotency key for the next submission attempt. */
   idempotencyKey: string;
   status: VerificationStatus | null;

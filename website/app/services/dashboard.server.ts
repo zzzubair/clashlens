@@ -52,7 +52,7 @@ import { requestJson } from "./python-transport.server";
 import { type PythonClient } from "./python.server";
 
 /** One player's dashboard numbers for today, from GET /v1/players/{tag}/today. */
-export interface PlayerToday {
+interface PlayerToday {
   calendar: import("../lib/contracts").Calendar;
   /** Today's Legend day of the Season; null from a data service before it was sent. */
   dayNumber: number | null;
@@ -224,7 +224,7 @@ const BOARD_PAGE = 10;
 /** Player pages read once per load, however many cards use them. */
 type PageReader = (tag: string) => Promise<PlayerPage | null>;
 
-export function seasonData(page: PlayerPage): SeasonData {
+function seasonData(page: PlayerPage): SeasonData {
   if (page.dashboardSeason === null)
     throw new PythonApiError(502, { error: "malformed" });
   return page.dashboardSeason;

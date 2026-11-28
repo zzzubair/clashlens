@@ -32,7 +32,7 @@ const INTENTS = {
 } as const;
 const PARAMS = { attack: "alerts", summary: "summary", dark: "dark" } as const;
 
-export interface DiscordAlertsLoaderData {
+interface DiscordAlertsLoaderData {
   connected: boolean;
   /** Discord was just connected from this page's Connect button. */
   justConnected: boolean;

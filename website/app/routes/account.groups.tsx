@@ -41,7 +41,7 @@ type GroupAction = (typeof ACTIONS)[number];
 
 /** One row of a card's preview: a player with their result today and on each
  *  of the last 7 finished Legend days, and whether they are the Clasher's own. */
-export interface PreviewPlayer extends GroupPlayer {
+interface PreviewPlayer extends GroupPlayer {
   you: boolean;
   today: number | null;
   /** The 7 days' total, for screen readers; the bars show it to the eye. */
@@ -74,7 +74,7 @@ export interface GroupsLoaderData {
   error: WebsiteErrorResponse | null;
 }
 
-export interface GroupsActionData {
+interface GroupsActionData {
   action: GroupAction;
   /** The group the fresh group keys belong to (all but create). */
   groupId: string | null;

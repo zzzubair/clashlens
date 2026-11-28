@@ -33,7 +33,7 @@ import { signedNumber as signed } from "../lib/number-format";
  * A failed read shows as could not be read; choosing again retries. The card
  * owns it, and drops it when the page goes.
  */
-export type ArmyDaysRead =
+type ArmyDaysRead =
   | { phase: "ready"; ask: number; days: ArmyDays; armies: PlayerArmies | null }
   | { phase: "loading"; ask: number; days: ArmyDays; shown: PlayerArmies | null };
 
@@ -45,7 +45,6 @@ export function armyDaysStart(initial: PlayerArmies): ArmyDaysRead {
   return { phase: "ready", ask: 0, days: initial.days, armies: initial };
 }
 
-/** The only place an Armies card's days move; see `ArmyDaysRead`. */
 export function armyDaysStep(state: ArmyDaysRead, event: ArmyDaysEvent): ArmyDaysRead {
   if (event.type === "answered") {
     return event.ask === state.ask
@@ -87,7 +86,7 @@ export interface ArmiesResponse {
   armies: PlayerArmies | null;
 }
 
-export function armiesPath(tag: string, lens: ArmyLens, days: ArmyDays): string {
+function armiesPath(tag: string, lens: ArmyLens, days: ArmyDays): string {
   return `/resources/players/${encodeURIComponent(tag)}/armies?lens=${lens}&days=${days}`;
 }
 

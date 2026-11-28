@@ -24,8 +24,8 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
   "users",
 ]);
 
-export const MAX_NAME_LENGTH = 80;
-export const MAX_VERIFICATION_TOKEN_LENGTH = 512;
+const MAX_NAME_LENGTH = 80;
+const MAX_VERIFICATION_TOKEN_LENGTH = 512;
 
 /** Python's token rule: 1-512 printable ASCII characters, no whitespace. */
 export function isVerificationToken(value: unknown): value is string {

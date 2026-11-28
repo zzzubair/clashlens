@@ -5,7 +5,7 @@ import { VIEW_AS_PARAM } from "../lib/dashboard";
 import type { OwnerFollow } from "../server/view-as.server";
 
 /** The owner's own dashboard, even while a player is pinned. */
-export const OWN_DASHBOARD = "/?mine=1";
+const OWN_DASHBOARD = "/?mine=1";
 
 /** The site owner's own choices, read for the owner only. */
 export interface OwnerChoices {

@@ -4,8 +4,7 @@ import type { DashboardActionData, DashboardLoaderData } from "../lib/dashboard-
 
 type Layout = NonNullable<DashboardSettings["layout"]>;
 
-/** The sheet open over Customise, if any. */
-export type DashboardSheet =
+type DashboardSheet =
   { kind: "none" } | { kind: "adding" } | { kind: "settings"; card: CardId };
 
 /**
@@ -70,7 +69,6 @@ function editing(
   };
 }
 
-/** The only place Customise moves; see `DashboardEdit`. */
 export function dashboardEditStep(
   state: DashboardEdit,
   event: DashboardEditEvent,
@@ -145,7 +143,7 @@ export function dashboardEditStep(
  * component owns it. A card that could not load stays so until its Try again
  * marks it `outdated`, its settings change or the page reads again.
  */
-export interface CardRefresh {
+interface CardRefresh {
   refreshed: CardReads;
   stale: CardId[];
   requested: CardId[];
@@ -165,7 +163,6 @@ export const CARDS_FROM_LOAD: CardRefresh = {
   merged: undefined,
 };
 
-/** The only place card data moves after the first read; see `CardRefresh`. */
 export function cardRefreshStep(
   state: CardRefresh,
   event: CardRefreshEvent,

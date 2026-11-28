@@ -29,7 +29,6 @@ export const handle: BackHandle = {
   },
 };
 
-/** GET /crews/:crewId/settings — Edit crew: name, places, links, owner. */
 export async function loader({ request, params }: Route.LoaderArgs) {
   const { loadCrew } = await import("../services/crews.server");
   const loaded = await loadCrew(request, params.crewId, false);

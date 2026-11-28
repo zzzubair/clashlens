@@ -14,7 +14,7 @@ import { moveFocusWithArrows } from "./ArrowKeys";
 import { TrophyMark } from "./LeaderboardShared";
 
 const SEARCH_DEBOUNCE_MS = 180;
-export const SEARCH_TIMEOUT_MS = 10_000;
+const SEARCH_TIMEOUT_MS = 10_000;
 
 /**
  * Asks for suggestions for `query`. A failed or slower than
@@ -171,7 +171,7 @@ export function usePlayerSuggestions(initialQuery = "") {
  * for other text never shows. A failed search shows as unavailable until the
  * text changes. `usePlayerSuggestions` owns the typed and requested text.
  */
-export type SuggestionsState = "closed" | "searching" | "shown";
+type SuggestionsState = "closed" | "searching" | "shown";
 
 export function suggestionsView(
   query: string,

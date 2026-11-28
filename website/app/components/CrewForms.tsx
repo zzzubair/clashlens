@@ -127,7 +127,7 @@ function InviteBody({ invite }: { invite: InviteLink }) {
  * A sheet over the page. It is a modal dialog once the page's JavaScript
  * runs; before that it shows in place, so it works without JavaScript.
  */
-export function Sheet({
+function Sheet({
   label,
   onClose,
   children,

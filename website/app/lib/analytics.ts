@@ -32,17 +32,17 @@ export interface AnalyticsSettings {
   token: string;
 }
 
-export type EventProperties = Record<string, string | boolean>;
+type EventProperties = Record<string, string | boolean>;
 
-export interface AnalyticsEvent {
+interface AnalyticsEvent {
   event: string;
   properties: EventProperties;
 }
 
 /** "accepted" or "declined": the visitor's analytics choice in this browser. */
-export const ANALYTICS_CHOICE_KEY = "clashlens-analytics";
+const ANALYTICS_CHOICE_KEY = "clashlens-analytics";
 
-export type AnalyticsChoice = "accepted" | "declined" | null;
+type AnalyticsChoice = "accepted" | "declined" | null;
 
 // Every event the browser sends, with the labels it may carry. Each event
 // also carries its page's route label.
@@ -195,7 +195,7 @@ export function searchInput(value: string): string {
   return normalizePlayerTag(value) ? "tag" : "name";
 }
 
-export function countBucket(count: number): string {
+function countBucket(count: number): string {
   return count === 0 ? "zero" : count === 1 ? "one" : "many";
 }
 
@@ -471,7 +471,7 @@ export function analyticsWithdrawals(): number {
  * browser refuses to save it; a choice saved in another tab reaches this one
  * at once. A Decline anywhere withdraws counting here too.
  */
-export type ConsentStage = "undecided" | "accepted" | "declined" | "reopened";
+type ConsentStage = "undecided" | "accepted" | "declined" | "reopened";
 
 export function consentStage(): ConsentStage {
   if (reopened) return "reopened";

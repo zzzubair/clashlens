@@ -7,7 +7,7 @@ import type {
 import { isRefreshStatusPayload, isWebsiteErrorResponse } from "./validation";
 
 /** How long one Refresh may take before the page stops checking. */
-export const REFRESH_LIMIT_MS = 60_000;
+const REFRESH_LIMIT_MS = 60_000;
 
 export const REFRESH_TIMED_OUT: WebsiteErrorResponse = {
   error: {
@@ -102,7 +102,6 @@ function stop(
   };
 }
 
-/** The only place a player Refresh moves; see `PlayerRefresh`. */
 export function playerRefreshStep(
   state: PlayerRefresh,
   event: PlayerRefreshEvent,

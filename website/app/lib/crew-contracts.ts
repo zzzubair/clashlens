@@ -37,7 +37,7 @@ export interface CrewList {
 }
 
 /** Whether a placed account shows on boards this Season. */
-export type CrewPlayerStatus = "tracking" | "not_in_legend" | "no_battles_this_season";
+type CrewPlayerStatus = "tracking" | "not_in_legend" | "no_battles_this_season";
 const PLAYER_STATUSES: readonly CrewPlayerStatus[] = [
   "tracking",
   "not_in_legend",
@@ -62,7 +62,7 @@ export interface CrewMember {
 }
 
 /** A live invite link; owners and admins see every one, members their own. */
-export interface CrewInviteLink {
+interface CrewInviteLink {
   inviteId: string;
   madeBy: string;
   expiresAt: string;
@@ -196,7 +196,7 @@ export const BOARDS = {
   streaks: { slug: "streaks", title: "Highest streaks" },
 } as const;
 export type BoardKey = keyof typeof BOARDS;
-export const BOARD_KEYS = Object.keys(BOARDS) as BoardKey[];
+const BOARD_KEYS = Object.keys(BOARDS) as BoardKey[];
 /** Live and Top players are always "now"; the period switch changes the rest. */
 export const NOW_BOARDS: readonly BoardKey[] = ["live", "top"];
 
@@ -245,7 +245,7 @@ export type BoardRow = {
   | { kind: "streak"; best: number; going: boolean; attacks: number }
 );
 
-export interface MissingAccount {
+interface MissingAccount {
   tag: string;
   name: string | null;
   reason: string;

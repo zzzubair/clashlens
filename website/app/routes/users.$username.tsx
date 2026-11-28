@@ -34,7 +34,7 @@ import "../user-profile.css";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export interface UserLoaderData {
+interface UserLoaderData {
   user: PublicUser | null;
   notFound: boolean;
   error: WebsiteErrorResponse | null;
@@ -47,7 +47,7 @@ export interface UserLoaderData {
 }
 
 /** What a linked player's card draws from their player page. */
-export interface LinkedDay {
+interface LinkedDay {
   /** The place on the last Reset's Daily board. */
   resetRank: number | null;
   /** The Season heat map, as the player page's Season summary draws it. */
@@ -55,7 +55,7 @@ export interface LinkedDay {
 }
 
 /** The status line on each of the owner's tools; null when it could not be read. */
-export interface OwnerTools {
+interface OwnerTools {
   alerts: string | null;
   overlay: string | null;
 }

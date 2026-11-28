@@ -496,7 +496,7 @@ function LegendDay({
 }
 
 /** What today's slots need of a Legend day. */
-export interface TodayBattles {
+interface TodayBattles {
   presentation: RankedDaySummary["presentation"];
   dayNumber: number | null;
   battlesComplete?: boolean;

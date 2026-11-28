@@ -13,7 +13,7 @@ import { usePendingForm } from "../lib/pending-form";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export interface SetupLoaderData {
+interface SetupLoaderData {
   idempotencyKey: string;
   /** Validated page to open once the account exists. */
   returnPath: string;
@@ -21,7 +21,7 @@ export interface SetupLoaderData {
   crewName: string | null;
 }
 
-export interface SetupActionData {
+interface SetupActionData {
   /** Fresh idempotency key for the next submission attempt. */
   idempotencyKey: string;
   fieldErrors: { username?: string; displayName?: string };

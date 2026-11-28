@@ -35,7 +35,7 @@ export function meta() {
   return [{ title: "Create a crew · Clash Lens" }];
 }
 
-export interface NewCrewLoaderData {
+interface NewCrewLoaderData {
   capacity: import("../lib/crew-contracts").CrewList | null;
   crewCount: number;
   accounts: LinkedAccount[];
@@ -43,7 +43,7 @@ export interface NewCrewLoaderData {
   error: WebsiteErrorResponse | null;
 }
 
-export interface NewCrewActionData {
+interface NewCrewActionData {
   idempotencyKey: string;
   values: { name: string; size: string; tags: string[] };
   fieldErrors: { name?: string; size?: string; accounts?: string };

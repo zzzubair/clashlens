@@ -44,7 +44,7 @@ export function PastSeasons({
   );
 }
 
-export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
+function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
   return (
     <section className="data-section past-seasons" aria-labelledby="past-seasons-title">
       {/* Closed by default so a long history doesn't crowd the page. */}
@@ -99,7 +99,7 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
   );
 }
 
-export function pastSeasonLabel(finish: PastSeasonFinish): string {
+function pastSeasonLabel(finish: PastSeasonFinish): string {
   if (finish.seasonStart !== null && finish.seasonEnd !== null) {
     return seasonRange(new Date(finish.seasonStart), new Date(finish.seasonEnd));
   }

@@ -31,7 +31,6 @@ export const handle: BackHandle = {
   },
 };
 
-/** GET /crews/:crewId/members — who is in the crew, and their accounts. */
 export async function loader({ request, params }: Route.LoaderArgs) {
   const { loadCrew } = await import("../services/crews.server");
   const loaded = await loadCrew(request, params.crewId, true);

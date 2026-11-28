@@ -4,7 +4,7 @@ import { blogMeta, formatBlogDate, type BlogPostSummary } from "../lib/blog";
 import type { Route } from "./+types/blog";
 import "../blog.css";
 
-export interface BlogIndexLoaderData {
+interface BlogIndexLoaderData {
   posts: BlogPostSummary[];
   origin: string;
 }

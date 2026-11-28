@@ -22,7 +22,7 @@ interface ClientConfig {
 // A successful validation is kept for this server process.
 let cachedConfig: ClientConfig | undefined;
 
-export interface PythonRequestOptions {
+interface PythonRequestOptions {
   method: "GET" | "POST" | "PATCH" | "DELETE";
   body?: Buffer;
   expectedKind?: string | string[];

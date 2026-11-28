@@ -7,7 +7,7 @@ import { addGroupPlayer, checkPlayerTag } from "./group-players.server";
 
 export const INVALID_TAG =
   "Enter one valid player tag, like #2PY0LQ. Tags use only 0, 2, 8, 9 and the letters P Y L Q G R J C U V.";
-export const groupFull = (max: number) =>
+const groupFull = (max: number) =>
   `This watchlist already has ${max} players, the most a comparison shows. Remove a player to add another.`;
 
 /** The message under the tag field for a refused add or remove, if it has one. */
@@ -49,7 +49,7 @@ export function lookupRefusal(
   return null;
 }
 
-export type AddToGroupResult =
+type AddToGroupResult =
   { status: 200; player: GroupPlayer } | { status: number; tagError: string };
 
 /**

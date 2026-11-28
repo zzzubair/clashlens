@@ -1,8 +1,8 @@
 import type { ArmyUnitNames } from "./army";
 
-export type FreshnessState = "fresh" | "stale" | "unknown";
-export type ConfidenceState = "high" | "partial" | "uncertain";
-export type CoverageState = "complete" | "partial" | "missing" | "unknown";
+type FreshnessState = "fresh" | "stale" | "unknown";
+type ConfidenceState = "high" | "partial" | "uncertain";
+type CoverageState = "complete" | "partial" | "missing" | "unknown";
 
 export type WebsiteErrorCode =
   | "invalid_input"
@@ -24,7 +24,7 @@ export type WebsiteErrorResponse = {
   };
 };
 
-export interface DataProvenance {
+interface DataProvenance {
   source: string;
   observedAt: string | null;
   freshness: FreshnessState;
@@ -130,7 +130,7 @@ export interface TrackedLeaderboard {
   >;
 }
 
-export interface KnownPlayerResult {
+interface KnownPlayerResult {
   tag: string;
   name: string;
   clan: string;
@@ -495,7 +495,7 @@ export interface HistoricalSeasonSummary {
   seasonWeeks?: SeasonWeek[];
 }
 
-export interface OfficialSeasonHistory {
+interface OfficialSeasonHistory {
   observedAt: string;
   eodTrophies: number | null;
   finalPlacement: number | null;
@@ -576,7 +576,7 @@ export interface BattleStatisticsFact {
   attack: BattleSide;
   defense: BattleSide;
 }
-export interface BattleSide {
+interface BattleSide {
   count: number;
   stars: number[];
   trophies: number;

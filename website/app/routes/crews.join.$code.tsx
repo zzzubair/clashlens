@@ -40,7 +40,7 @@ export interface JoinLoaderData {
   error: WebsiteErrorResponse | null;
 }
 
-export interface JoinActionData {
+interface JoinActionData {
   idempotencyKey: string;
   tags: string[];
   error: string | WebsiteErrorResponse | null;

@@ -10,7 +10,7 @@ export type ArmyLens = "offense" | "defense";
 export type ArmyDays = number | "season";
 
 /** Armies on offense's switch; Armies on defense takes any 1–28 days instead. */
-export const ARMY_DAY_CHOICES = [3, 7, "season"] as const;
+const ARMY_DAY_CHOICES = [3, 7, "season"] as const;
 export const ARMY_DEFAULT_DAYS = 7;
 export const ARMY_MAX_DAYS = 28;
 

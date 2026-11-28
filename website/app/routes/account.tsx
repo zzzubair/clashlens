@@ -8,7 +8,7 @@ import type { Route } from "./+types/account";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export interface AccountLoaderData {
+interface AccountLoaderData {
   summary: AccountSummary | null;
   error: WebsiteErrorResponse | null;
 }

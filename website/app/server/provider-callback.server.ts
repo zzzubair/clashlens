@@ -44,11 +44,11 @@ import {
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export interface CallbackLoaderData {
+interface CallbackLoaderData {
   error: { code: string; message: string } | null;
 }
 
-export type CallbackErrorCode =
+type CallbackErrorCode =
   | "unavailable"
   | "invalid_callback"
   | "login_required"
@@ -56,7 +56,7 @@ export type CallbackErrorCode =
   | "final_provider"
   | "provider_not_linked";
 
-export interface CallbackErrorView {
+interface CallbackErrorView {
   kind: "error";
   status: number;
   code: CallbackErrorCode;
@@ -70,7 +70,7 @@ interface SuccessRedirect {
   setCookies: string[];
 }
 
-export type CallbackOutcome = CallbackErrorView | SuccessRedirect;
+type CallbackOutcome = CallbackErrorView | SuccessRedirect;
 
 /**
  * One provider sign-in transaction, from the authorize route to its callback.
