@@ -15,6 +15,7 @@ them and read the Live board the API serves. See docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -33,11 +34,8 @@ def _live(story: Story, now) -> dict[str, int]:
     search for players at 5,000 who have not played yet."""
     with psycopg.connect(story.connection_info) as connection:
         live_board.save_live_unplayed(connection, now)
-    api = ApiDatabase(as_api_role(story.connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(story.connection_info))) as api:
         board = api_leaderboard.get_live_leaderboard(api, limit=100, now=now)
-    finally:
-        api.close()
     assert board is not None
     return {entry["tag"]: entry["trophies"] for entry in board["entries"]}
 

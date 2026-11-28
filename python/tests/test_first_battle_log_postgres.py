@@ -9,6 +9,7 @@ back past Day 1's start, and every row carries its own time.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -187,8 +188,7 @@ def test_opponent_found_on_day_2_gets_day_1_and_the_backfill_finds_the_rest(
                 " WHERE deduplication_key LIKE 'reconcile:first-log:%'"
             )
 
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             preview = first_battle_log.backfill(
                 database, str(NEW_SEASON), queue=False, max_jobs=100
             )
@@ -198,8 +198,6 @@ def test_opponent_found_on_day_2_gets_day_1_and_the_backfill_finds_the_rest(
             again = first_battle_log.backfill(
                 database, str(NEW_SEASON), queue=True, max_jobs=100
             )
-        finally:
-            database.close()
         # The batch yields to any higher-priority work its thread can claim.
         priorities = _queued_priorities(connection_info, "reconcile:first-log:")
         _process(connection_info, archive_server, [])
@@ -244,11 +242,8 @@ def test_opponent_whose_battle_log_is_processed_before_their_profile_gets_day_1(
         # The first battle log finishes before the profile that proves Day 1's
         # end, and the backfill runs between them.
         _process(connection_info, archive_server, [log_job])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             first_battle_log.backfill(database, str(NEW_SEASON), queue=True, max_jobs=100)
-        finally:
-            database.close()
         _process(connection_info, archive_server, [profile_job])
         opponent = _day_1(connection_info, "#2YY")
 
@@ -452,13 +447,10 @@ def test_day_flagged_by_logs_sharing_only_other_battles_is_recalculated_once(
                 " WHERE normalized_tag = %s)"
                 " RETURNING id, (input_json ->> 'player_id')::bigint", (TAG,),
             ).fetchone()
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             failed = domain_repair.season_repair(
                 database, str(NEW_SEASON), "receipt", max_jobs=100
             )
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE python_processing_jobs SET status = 'pending',"
@@ -562,14 +554,11 @@ def test_day_after_a_reading_before_the_loss_takes_the_loss_off_once(
                             profile=_new_season_profile(end_2), log=log_2)
         _process(connection_info, archive_server, jobs)
         for day_start in (DAY_1, DAY_2):
-            database = Database(connection_info)
-            try:
+            with closing(Database(connection_info)) as database:
                 jobs = [reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start, now=day_3,
                     request_key="after-reading",
                 )]
-            finally:
-                database.close()
             _process(connection_info, archive_server, jobs)
         day_1 = _day_1(connection_info)
         day_2 = _day(connection_info, DAY_2)
@@ -604,14 +593,11 @@ def test_day_with_no_defense_and_no_end_reading_starts_nothing(
                             profile=json.dumps(season_zero).encode(), log=log_2)
         _process(connection_info, archive_server, jobs)
         # No later Reset saves Day 3, so calculate it once it has ended.
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             jobs = [reconciliation_db.enqueue_reconciliation(
                 database, player_tag=TAG, day_start=day_3,
                 now=day_3 + timedelta(days=1), request_key="day-3",
             )]
-        finally:
-            database.close()
         _process(connection_info, archive_server, jobs)
         day_2 = _day(connection_info, DAY_2)
         day_3_row = _day(connection_info, day_3)

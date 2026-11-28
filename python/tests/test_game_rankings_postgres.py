@@ -8,7 +8,7 @@ import gzip
 import json
 import threading
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -246,8 +246,7 @@ def _database(info: str) -> CollectorDatabase:
 def _day(info: str, origin: str, tmp_path, times: list[timedelta],
          reset: datetime = RESET) -> list[Counter[str]]:
     """Run the collector's pulls at each time after the Reset; each is sent SENT_AFTER later."""
-    database = _database(info)
-    try:
+    with closing(_database(info)) as database:
         collector = _collector(origin, database, tmp_path)
         # A saved 200-player list is larger than that collector's 4 KB answers.
         collector.client.max_body_bytes = 1 << 20
@@ -269,20 +268,15 @@ def _day(info: str, origin: str, tmp_path, times: list[timedelta],
             return counts
 
         return asyncio.run(pulls())
-    finally:
-        database.close()
 
 
 def _printed_score(info: str, capsys, after: timedelta = timedelta(hours=2, minutes=1)) -> dict:
     """Score and prune at ``after`` the Reset, then what the operator's game-ranking-score command prints."""
-    database = _database(info)
-    try:
+    with closing(_database(info)) as database:
         now = RESET + after
         for day in game_rankings._days_to_score(database, now):
             game_rankings.score_day(database, day)
         game_rankings._prune(database, now)
-    finally:
-        database.close()
     options = conninfo_to_dict(info)["options"] + " -c role=clashlens_collector"
     capsys.readouterr()
     game_rankings.run_command(make_conninfo(info, options=options), days=10000)
@@ -849,12 +843,9 @@ def test_a_saved_list_longer_than_any_kept_answer_is_refused(
                 """,
                 (RESET, RESET, RESET, "0" * 64, len(_EMPTY_LIST), saved),
             )
-        database = CollectorDatabase(info)
-        try:
+        with closing(CollectorDatabase(info)) as database:
             with pytest.raises(ValueError, match="not one whole kept answer"):
                 game_rankings.previous_lists(database, RESET + timedelta(days=1))
-        finally:
-            database.close()
 
 
 FRANCE_PATH = "/v1/locations/32000087/rankings/players"

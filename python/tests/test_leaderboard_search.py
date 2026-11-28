@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from contextlib import closing
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -27,15 +28,12 @@ def board_database(database_url: str):
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             alphabet = "0289PYLQGRJCUV"
             for index in range(105):
                 tag = "#P" + alphabet[index // 14] + alphabet[index % 14]
                 seed_profile(database, tag, 6000)
             yield database
-        finally:
-            database.close()
 
 
 def test_shared_copy_reaches_visitors_failures_only_once_too_old(capsys):
@@ -365,14 +363,11 @@ def test_equal_trophies_follow_season_attack_destruction(board_database, monkeyp
     before = api_leaderboard.get_live_leaderboard(database, limit=200, now=NOW)
     monkeypatch.setattr(analytics, "_next_live_tally_at", float("-inf"))
     analytics.refresh_live_attack_tallies(database, now=NOW)
-    reader = ApiDatabase(as_api_role(database.pool.conninfo))
-    try:
+    with closing(ApiDatabase(as_api_role(database.pool.conninfo))) as reader:
         board = api_leaderboard.get_live_leaderboard(reader, limit=200, now=NOW)
         found = api_leaderboard.search_live_leaderboard(reader, "#P2P", now=NOW)
         with reader.pool.connection() as connection:
             positions = api_leaderboard.live_positions(connection, ["#P28"], now=NOW)
-    finally:
-        reader.close()
 
     tags = [entry["tag"] for entry in board["entries"]]
     assert tags[:4] == ["#P22", "#P28", "#P29", "#P2P"]
@@ -386,11 +381,8 @@ def test_equal_trophies_follow_season_attack_destruction(board_database, monkeyp
     assert found["results"][0]["rank"] == 4
     assert positions == {"#P28": 2}
     # Positions taken from the shared board follow the same tie order.
-    reader = ApiDatabase(as_api_role(database.pool.conninfo))
-    try:
+    with closing(ApiDatabase(as_api_role(database.pool.conninfo))) as reader:
         shared = api_leaderboard.LiveBoardCache().current(reader, NOW)
-    finally:
-        reader.close()
     assert shared.positions(["#P22", "#P28", "#P29", "#P2P", "#PQQ"]) == {
         "#P22": 1, "#P28": 2, "#P29": 3, "#P2P": 4
     }
@@ -544,8 +536,7 @@ def test_players_waiting_for_their_season_reset_stay_off_the_live_board(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             read_at = season_start + timedelta(minutes=10)
             for tag, trophies in (
                 ("#PP0", 6400), ("#PP2", 5000), ("#PP8", 5040), ("#PP9", 4900)
@@ -642,8 +633,6 @@ def test_players_waiting_for_their_season_reset_stay_off_the_live_board(
             now = season_start - timedelta(days=7) + timedelta(minutes=20)
             assert ranks()[1] == ["#PP0", "#PP8", "#PP2", "#PP9"]
             assert not waiting("#PP0")
-        finally:
-            database.close()
 
 
 def test_first_day_trophies_from_before_the_reset_wait_for_the_season_reset(
@@ -671,8 +660,7 @@ def test_first_day_trophies_from_before_the_reset_wait_for_the_season_reset(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             for tag, (season, trophies, _frozen, _day) in players.items():
                 seed_profile(
                     database, tag, trophies, observed_at=season_start + timedelta(minutes=10)
@@ -804,5 +792,3 @@ def test_first_day_trophies_from_before_the_reset_wait_for_the_season_reset(
             assert {r["tag"] for r in held} == set(players)
             assert all(r["season_reset_pending"] for r in held)
             assert all(r["trophies"] is None for r in held)
-        finally:
-            database.close()

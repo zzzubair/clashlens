@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -57,8 +58,7 @@ def _public_days(connection_info: str, tag: str) -> dict[datetime, dict[str, obj
 
 def _decide_below(connection_info: str, tags: tuple[str, ...], now: datetime) -> None:
     """Decide each player's week of 5 October below Legend I."""
-    database = Database(connection_info)
-    try:
+    with closing(Database(connection_info)) as database:
         with database.pool.connection() as connection, connection.transaction():
             for tag in tags:
                 league_days.save_season(
@@ -66,8 +66,6 @@ def _decide_below(connection_info: str, tags: tuple[str, ...], now: datetime) ->
                     {SEASON: Below(Claim(SEASON - timedelta(days=7), None,
                                          ProofKind.PREVIOUS_WEEK, League.BELOW))},
                     now, queue_days=False)
-    finally:
-        database.close()
 
 
 def _player_id(connection: psycopg.Connection, tag: str) -> int:

@@ -21,6 +21,7 @@ See docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta
 
 import psycopg
@@ -63,8 +64,7 @@ def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
     row agrees with the player's page at ``now``."""
     with psycopg.connect(story.connection_info) as connection:
         live_board.save_live_unplayed(connection, now)
-    api = ApiDatabase(as_api_role(story.connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(story.connection_info))) as api:
         board = api_leaderboard.get_live_leaderboard(
             api, limit=100, now=now, focus_tag=focus_tag)
         with api.pool.connection() as page_connection:
@@ -73,8 +73,6 @@ def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
                     page_connection, entry["tag"], now=now, freshness_seconds=600)
                 for entry in board["entries"]
             } if board is not None else {}
-    finally:
-        api.close()
     assert board is not None
     served = {
         entry["tag"]: (entry["position"], entry["trophies"], entry["reset_position"],
@@ -373,16 +371,13 @@ def test_today_starts_from_the_days_settled_start_as_on_the_dashboard(
         settled_at = start + 25 * MINUTE
         settled = _live(story, settled_at)
         # A crew of both shows the same day so far.
-        site = Site(connection_info)
-        try:
+        with closing(Site(connection_info)) as site:
             site.account("owner")
             site.link("owner", LOSER)
             site.link("owner", STEADY)
             crew = api_crew_boards.get_crew_boards(
                 site.api, site.ids["owner"], site.make("owner", [LOSER, STEADY]),
                 period="today", now=settled_at)
-        finally:
-            site.close()
         story.reads(start + 5 * HOUR + 55 * MINUTE, {LOSER: 5020, STEADY: 5580}, season)
         story.run_worker()
         midday = _live(story, start + 6 * HOUR)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -352,8 +353,7 @@ def test_corrected_unknown_history_survives_retirement_retry_and_later_naming(
 
 def test_all_players_keep_28_daily_trophy_entries_and_totals(database_url):
     with domain_database(database_url) as ci:
-        api = ApiDatabase(ci)
-        try:
+        with closing(ApiDatabase(ci)) as api:
             with psycopg.connect(ci) as connection:
                 _ensure_canonical_anchor(connection, SEASON_ID, SEASON_START)
                 for tag in ("#2PP", "#8PP", "#9PP"):
@@ -374,8 +374,6 @@ def test_all_players_keep_28_daily_trophy_entries_and_totals(database_url):
                         break
                 assert result["status"] == "retired"
             assert {tag: api_players.get_player_season_summary(api, tag, SEASON_ID) for tag in before} == before
-        finally:
-            api.close()
 
 
 def test_a_224_attack_season_counts_known_and_unknown_units(database_url):
@@ -390,8 +388,7 @@ def test_a_224_attack_season_counts_known_and_unknown_units(database_url):
         for lens in ("offense", "defense"):
             materialize_army_season(connection, MEASURE_SEASON, lens)
         connection.commit()
-        api = ApiDatabase(ci)
-        try:
+        with closing(ApiDatabase(ci)) as api:
             result = api_analytics.get_army_season_summary(api, MEASURE_SEASON, "offense", "troops", "usage-rate")
             assert result["total_attacks"] == 224
             assert sum(row["usage_count"] for row in result["rows"] if row["unit_id"] == "troop:58") == 196
@@ -399,8 +396,6 @@ def test_a_224_attack_season_counts_known_and_unknown_units(database_url):
                 "troop:900": 28, "troop:901": 28,
             }
             assert all(row["usage_denominator"] == 224 for row in result["rows"])
-        finally:
-            api.close()
 
 
 def test_thousands_of_battles_fit_stored_and_signed_response_bounds(
@@ -484,8 +479,7 @@ def test_thousands_of_battles_fit_stored_and_signed_response_bounds(
 
 def test_api_rename_changes_only_the_displayed_name(database_url, monkeypatch):
     with domain_database(database_url) as ci:
-        api = ApiDatabase(ci)
-        try:
+        with closing(ApiDatabase(ci)) as api:
             with psycopg.connect(ci) as connection:
                 _seed(connection, offense=[{"stars": 3, "home_troops": [["troop:58", 5]]}])
                 materialize_army_season(connection, MEASURE_SEASON, "offense")
@@ -494,14 +488,11 @@ def test_api_rename_changes_only_the_displayed_name(database_url, monkeypatch):
             after = api_analytics.get_army_season_summary(api, MEASURE_SEASON, "offense", "troops", "usage-rate")
             before["rows"][0]["label"] = "Renamed troop"
             assert after == before
-        finally:
-            api.close()
 
 
 def test_legacy_usage_shape_is_unavailable(database_url):
     with domain_database(database_url) as ci:
-        api = ApiDatabase(ci)
-        try:
+        with closing(ApiDatabase(ci)) as api:
             with psycopg.connect(ci) as connection:
                 _seed(connection, offense=[{"stars": 3, "army_state": "partial", "home_troops": [["troop:58", 1]],
                     "unresolved": [{"numeric_id": 900, "quantity": 1, "section": "u", "origin": "home"}]}])
@@ -512,14 +503,11 @@ def test_legacy_usage_shape_is_unavailable(database_url):
                 )
             result = api_analytics.get_army_season_summary(api, MEASURE_SEASON, "offense", "troops", "usage-rate")
             assert result is None
-        finally:
-            api.close()
 
 
 def test_quantity_usage_keeps_whole_season_denominator_after_retirement(database_url):
     with domain_database(database_url) as ci:
-        api = ApiDatabase(ci)
-        try:
+        with closing(ApiDatabase(ci)) as api:
             with psycopg.connect(ci) as connection:
                 _seed(connection, offense=[
                     {
@@ -541,5 +529,3 @@ def test_quantity_usage_keeps_whole_season_denominator_after_retirement(database
             assert row["quantity"] == 1
             assert (row["one_star_count"], row["two_star_count"],
                     row["three_star_count"]) == (0, 0, 5)
-        finally:
-            api.close()

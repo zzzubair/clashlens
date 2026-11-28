@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -101,8 +102,7 @@ def test_member_list_and_add_wait_for_current_season(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             seed_profile(
                 database,
                 "#2PP",
@@ -191,8 +191,6 @@ def test_member_list_and_add_wait_for_current_season(
                 )
             member = api_groups.list_groups(database, owner, now=now)[0]["players"][0]
             assert (member["trophies"], member["season_reset_pending"]) == (5000, False)
-        finally:
-            database.close()
 
 
 def create_group(
@@ -224,8 +222,7 @@ def test_group_comparison_counts_samples_and_keeps_missing_days_empty(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             seed_profile(database, "#2PP", 5300)
             seed_profile(database, "#8PY", 5200)
             seed_profile(database, "#9PY", 5100)
@@ -403,8 +400,6 @@ def test_group_comparison_counts_samples_and_keeps_missing_days_empty(
             large = create_group(database, account_id, tags, name="Clan")
             with pytest.raises(api_groups.GroupTooLarge):
                 compare(database, account_id, large.payload["group_id"])
-        finally:
-            database.close()
 
 
 def test_profiles_from_before_a_season_reset_show_no_current_trophies(
@@ -413,8 +408,7 @@ def test_profiles_from_before_a_season_reset_show_no_current_trophies(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             # Both profiles name the Season that ends at the August 10 Reset.
             seed_profile(database, "#2PP", 6400)
             seed_profile(database, "#8PY", 5100)
@@ -454,8 +448,6 @@ def test_profiles_from_before_a_season_reset_show_no_current_trophies(
             groups, found = read(now)
             assert groups == [("#2PP", None, True), ("#8PY", 5100, False)]
             assert found == [("#8PY", 5100, False), ("#2PP", None, True)]
-        finally:
-            database.close()
 
 
 def test_a_totals_only_player_read_keeps_every_number_and_lists_no_battles(
@@ -467,8 +459,7 @@ def test_a_totals_only_player_read_keeps_every_number_and_lists_no_battles(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             seed_profile(database, "#2PP", 5300)
             seed_day(
                 database,
@@ -495,8 +486,6 @@ def test_a_totals_only_player_read_keeps_every_number_and_lists_no_battles(
                     )
                     for extra in ({}, {"battles": False})
                 )
-        finally:
-            database.close()
 
     days = full["screen_ready"]["days"]
     assert full["screen_ready"]["army_units"]

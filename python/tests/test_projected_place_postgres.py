@@ -8,6 +8,7 @@ separate process imagines the rest of today from them. See docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -50,8 +51,7 @@ def _cards(connection_info: str, *tags: str) -> dict[str, dict]:
     """Each player's Legend day card read at 20:00 today as the dashboard's
     follow-up reads it: a new board read in the background, waited for with
     its projection, worked out in the separate process production uses."""
-    api = ApiDatabase(as_api_role(connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(connection_info))) as api:
         board = api_dashboard.DashboardBoard()
         return {
             tag: api_dashboard.get_player_today(
@@ -59,8 +59,6 @@ def _cards(connection_info: str, *tags: str) -> dict[str, dict]:
             )
             for tag in tags
         }
-    finally:
-        api.close()
 
 
 def _save_examples(connection_info: str, archive_server, monkeypatch) -> None:

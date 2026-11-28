@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -173,8 +174,7 @@ def test_a_replacement_saves_one_ordering_label_everywhere(
     for module in (boundary, boundary_members):
         monkeypatch.setattr(module, "SNAPSHOT_ORDERING_RULE_VERSION", OLDER)
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 assert sorted(BY_TAG, key=deterministic_tag_hash) == BY_TAG
                 players = {
@@ -388,5 +388,3 @@ def test_a_replacement_saves_one_ordering_label_everywhere(
                     SNAPSHOT_ORDERING_RULE_VERSION if reordered else OLDER
                 ] * 6
                 assert _order(connection, 2) == (BY_LATEST_CHANGE if reordered else BY_TAG)
-        finally:
-            database.close()

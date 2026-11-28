@@ -9,6 +9,7 @@ board, so these tests check the records. See docs/testing.md.
 from __future__ import annotations
 
 import time
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -350,17 +351,11 @@ def test_a_player_whose_decision_fails_is_set_aside_and_counted_as_failed_work(
                         " VALUES (%s, %s, 'profile')", (player_id, W2))
 
         def decide() -> tuple[dict[str, bool], int]:
-            database = Database(as_role["clashlens_python_worker"])
-            try:
+            with closing(Database(as_role["clashlens_python_worker"])) as database:
                 while league_decider.decide_due(database):
                     pass
-            finally:
-                database.close()
-            collector = CollectorDatabase(as_role["clashlens_collector"])
-            try:
+            with closing(CollectorDatabase(as_role["clashlens_collector"])) as collector:
                 failed = collector.health_metrics()["failed_processing"]
-            finally:
-                collector.close()
             with psycopg.connect(connection_info) as connection:
                 return dict(connection.execute(
                     "SELECT player.normalized_tag, mark.failed_at IS NOT NULL"
@@ -383,11 +378,8 @@ def test_a_player_whose_decision_fails_is_set_aside_and_counted_as_failed_work(
                 "INSERT INTO league_week_dirty (player_id, week_start, source, marked_at)"
                 " VALUES (%s, %s, 'profile', clock_timestamp() - interval '31 minutes')",
                 (fine, W2))
-        collector = CollectorDatabase(as_role["clashlens_collector"])
-        try:
+        with closing(CollectorDatabase(as_role["clashlens_collector"])) as collector:
             stalled = collector.health_metrics()["failed_processing"]
-        finally:
-            collector.close()
 
     assert set_aside == ({broken_tag: True}, 1)
     assert tried_again == ({}, 0)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
@@ -81,8 +81,7 @@ def _seed_processing_and_transport_failures(
         player_id = connection.execute(
             "SELECT id FROM players WHERE normalized_tag = '#2PP'"
         ).fetchone()[0]
-    database = CollectorDatabase(connection_info)
-    try:
+    with closing(CollectorDatabase(connection_info)) as database:
         response_hash = "b" * 64
         result = database.record_response(
             ResponseHandoff(
@@ -119,8 +118,6 @@ def _seed_processing_and_transport_failures(
                 key_label="regular-b",
             )
         )
-    finally:
-        database.close()
     with psycopg.connect(connection_info) as connection:
         connection.execute(
             """

@@ -8,6 +8,7 @@ ranked_day_version_id. Historical reads use the summary alone.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
@@ -95,8 +96,7 @@ def _movement(connection, player_id):
 
 def test_eod_change_uses_previous_day_and_day_one_5000(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection, "#2PP")
                 _days(connection, player_id, {1: (5000, 5050), 2: (5050, 4950), 3: (4950, 5000)})
@@ -138,16 +138,13 @@ def test_eod_change_uses_previous_day_and_day_one_5000(database_url: str) -> Non
                 (season["official_season_id"], season["source"])
                 for season in api_players.list_player_seasons(database, "#2PP")
             ] == [(SEASON, "tracked_summary")]
-        finally:
-            database.close()
 
 
 def test_saved_summary_hides_eod_and_net_for_days_missing_battles(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection, "#2PP")
                 _days(
@@ -229,16 +226,13 @@ def test_saved_summary_hides_eod_and_net_for_days_missing_battles(
                 season["end_trophies"]
                 for season in api_players.list_player_seasons(database, "#2PP")
             ] == [5320]
-        finally:
-            database.close()
 
 
 def test_missing_previous_eod_and_late_start_stay_unknown(database_url: str) -> None:
     """Partial history: tracking began on day 25, day 26 is missing and
     day 27's EOD is unknown, while the final trophies are known."""
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 _days(connection, player_id, {25: (5300, 5310), 28: (5330, 5340)})
@@ -253,14 +247,11 @@ def test_missing_previous_eod_and_late_start_stay_unknown(database_url: str) -> 
             assert summary["start_trophies"] is None
             assert summary["end_trophies"] == 5340
             assert summary["missing_days"] == [*range(1, 25), 26]
-        finally:
-            database.close()
 
 
 def test_day28_and_boundary_adjustment_keep_battle_net_separate(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 # Day 27 ended on 4,980 and the weekly raise started day 28
@@ -272,14 +263,11 @@ def test_day28_and_boundary_adjustment_keep_battle_net_separate(database_url: st
                 _days(connection, player_id, {27: (4970, 4990)}, version=2)
                 connection.commit()
                 assert _movement(connection, player_id)[28] == (20, "provisional", "provisional", 10)
-        finally:
-            database.close()
 
 
 def test_complete_season_totals_boundaries_and_stars(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
 
@@ -322,14 +310,11 @@ def test_complete_season_totals_boundaries_and_stars(database_url: str) -> None:
             assert first["attack_gain"] == 30
             assert first["defense_loss"] == 20
             assert all("battle" not in key for key in first)
-        finally:
-            database.close()
 
 
 def test_partial_season_marks_missing_and_null_boundaries(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 for day in (2, 3):
@@ -359,8 +344,6 @@ def test_partial_season_marks_missing_and_null_boundaries(database_url: str) -> 
                 assert public["day_count"] == 28
             assert summary["end_trophies"] is None
             assert "missing_days" in summary["unresolved_flags"]
-        finally:
-            database.close()
 
 
 
@@ -382,8 +365,7 @@ def test_complete_requires_clean_days_flags_and_boundaries(database_url: str) ->
     ]
     for poison, expected_flag in cases:
         with domain_database(database_url) as connection_info:
-            database = ApiDatabase(connection_info)
-            try:
+            with closing(ApiDatabase(connection_info)) as database:
                 with database.pool.connection() as connection:
                     player_id = _player(connection)
 
@@ -445,16 +427,13 @@ def test_complete_requires_clean_days_flags_and_boundaries(database_url: str) ->
                     # The day-1 timestamp is known; only the trophy boundary
                     # is unknown, and that alone forces partial.
                     assert summary["season_start"] is not None, poison
-            finally:
-                database.close()
 
 
 def test_repeated_and_opposite_events_count_once_per_lens_identity(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 start = DAY0
@@ -486,14 +465,11 @@ def test_repeated_and_opposite_events_count_once_per_lens_identity(
             assert summary["defense_star_0"] == 1
             assert summary["defense_star_2"] == 1
             assert summary["defense_star_unknown"] == 1
-        finally:
-            database.close()
 
 
 def test_single_long_reason_sets_overflow_marker(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 start = DAY0
@@ -517,16 +493,13 @@ def test_single_long_reason_sets_overflow_marker(database_url: str) -> None:
             assert "truncated_reasons" in day_flags
             assert all(len(flag) <= 64 for flag in day_flags)
             assert "truncated_reasons" in summary["unresolved_flags"]
-        finally:
-            database.close()
 
 
 def test_giant_partial_reasons_are_bounded_with_overflow_marker(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 start = DAY0
@@ -574,16 +547,13 @@ def test_giant_partial_reasons_are_bounded_with_overflow_marker(
             assert "partial_days" in summary["unresolved_flags"]
             assert all(len(flag) <= 64 for flag in summary["unresolved_flags"])
             assert len(summary["unresolved_flags"]) <= 27
-        finally:
-            database.close()
 
 
 def test_retry_is_noop_correction_replaces_and_failure_preserves(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 _full_season(connection, player_id)
@@ -645,8 +615,6 @@ def test_retry_is_noop_correction_replaces_and_failure_preserves(
                     == after["content_digest"]
                 )
             assert first["status"] == "published"
-        finally:
-            database.close()
 
 
 def _final_rank_case(database_url, archive_server, build_boards):
@@ -724,8 +692,7 @@ def test_summary_written_before_final_board_shows_rank_once_published(
             endpoint="profile", body=b"{}", observed_at=SEASON_END,
             normalized_tag="#2PP",
         )
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 early = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -763,8 +730,6 @@ def test_summary_written_before_final_board_shows_rank_once_published(
                 )
             assert rank("#2PP") == 3
             assert rank("#9Q2") == 5
-        finally:
-            database.close()
 
 
 def test_season_days_show_rank_on_each_reset_board(database_url: str, archive_server) -> None:
@@ -774,8 +739,7 @@ def test_season_days_show_rank_on_each_reset_board(database_url: str, archive_se
             endpoint="profile", body=b"{}", observed_at=SEASON_END,
             normalized_tag="#2PP",
         )
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -792,14 +756,11 @@ def test_season_days_show_rank_on_each_reset_board(database_url: str, archive_se
             ]
             ranks = {entry["season_day_number"]: entry["reset_rank"] for entry in entries}
             assert ranks == {day: None for day in range(1, 29)} | {1: 7, 28: 2}
-        finally:
-            database.close()
 
 
 def test_historical_read_is_detail_independent(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection, "#2PP")
                 _full_season(connection, player_id)
@@ -832,14 +793,11 @@ def test_historical_read_is_detail_independent(database_url: str) -> None:
                 s["official_season_id"] for s in api_players.list_player_seasons(database, "#2PP")
             ] == [SEASON]
             assert api_players.list_player_seasons(database, "#9Q2") == []
-        finally:
-            database.close()
 
 
 def test_backfill_materializes_completed_seasons_only(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 old_id = _player(connection, "#2PP")
                 _full_season(connection, old_id)
@@ -882,14 +840,11 @@ def test_backfill_materializes_completed_seasons_only(database_url: str) -> None
             assert live_report["materialized"] == 0
             with database.pool.connection() as connection:
                 assert _summary(connection, old_id)["days_observed"] == 28
-        finally:
-            database.close()
 
 
 def test_backfill_cursor_pages_beyond_first_max_players(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_ids = []
                 for tag in ("#2PP", "#8PY", "#9Q2"):
@@ -929,8 +884,6 @@ def test_backfill_cursor_pages_beyond_first_max_players(database_url: str) -> No
             with database.pool.connection() as connection:
                 for player_id in player_ids:
                     assert _summary(connection, player_id)["days_observed"] == 28
-        finally:
-            database.close()
 
 
 def _anchor(connection_info, archive_server, *, current, previous, current_start):
@@ -998,8 +951,7 @@ def test_backfill_refuses_active_canonical_season_with_only_past_days(
             previous="prior-season",
             current_start=season_start,
         )
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 version_id = _ranked(
@@ -1030,8 +982,6 @@ def test_backfill_refuses_active_canonical_season_with_only_past_days(
             assert report["season_completed"] is False
             assert report["reason"] == "season_not_completed"
             assert report["materialized"] == 0
-        finally:
-            database.close()
 
 
 def test_backfill_allows_canonical_previous_season_missing_day_28(
@@ -1046,8 +996,7 @@ def test_backfill_allows_canonical_previous_season_missing_day_28(
             previous=SEASON,
             current_start=SEASON_END,
         )
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 for day in (2, 3):
@@ -1066,8 +1015,6 @@ def test_backfill_allows_canonical_previous_season_missing_day_28(
             assert report["materialized"] == 1
             with database.pool.connection() as connection:
                 assert _summary(connection, player_id)["days_observed"] == 2
-        finally:
-            database.close()
 
 
 def _publication_result(*, state="Complete", attack_gain=0, net=0):
@@ -1110,8 +1057,7 @@ def _publish(
 
 def test_day28_publication_establishes_summary(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 start = DAY0 + timedelta(days=27)
@@ -1125,16 +1071,13 @@ def test_day28_publication_establishes_summary(database_url: str) -> None:
             assert summary["coverage_state"] == "partial"
             assert summary["end_trophies"] == 6280
             assert summary["missing_days"] == list(range(1, 28))
-        finally:
-            database.close()
 
 
 def test_late_correction_publication_updates_existing_summary(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 _full_season(connection, player_id)
@@ -1180,16 +1123,13 @@ def test_late_correction_publication_updates_existing_summary(
                 after = _summary(connection, player_id)
             assert after["attack_gain"] == 840 - 30 + 99
             assert after["content_digest"] != before["content_digest"]
-        finally:
-            database.close()
 
 
 def test_live_and_active_day_publications_do_not_summarize(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 live_start = DAY0 + timedelta(days=27)
@@ -1224,14 +1164,11 @@ def test_live_and_active_day_publications_do_not_summarize(
                     (player_id,),
                 ).fetchone()[0]
             assert count == 0
-        finally:
-            database.close()
 
 
 def test_summary_row_size_is_small_and_labeled(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
 
@@ -1256,5 +1193,3 @@ def test_summary_row_size_is_small_and_labeled(database_url: str) -> None:
                 ).fetchone()[0]
             # Fixture row-size measurement only, not capacity acceptance.
             assert size < 32768
-        finally:
-            database.close()

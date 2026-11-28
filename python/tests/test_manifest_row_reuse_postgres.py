@@ -5,6 +5,7 @@ the full manifest would have stored."""
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from typing import Any
 
 import psycopg
@@ -123,8 +124,7 @@ def test_corrections_store_only_changed_rows_and_rebuild_the_full_manifest(
 ) -> None:
     with domain_database(database_url) as connection_info:
         first_id = seed_population(connection_info, PLAYERS)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 first = _freeze(database, connection, first_id, 1)
                 second_id = _correction(connection, first_id, 2)
@@ -173,8 +173,6 @@ def test_corrections_store_only_changed_rows_and_rebuild_the_full_manifest(
                     assert "season_inputs" not in rule_versions
                     assert changes["decode_ids"]["removed"]
                     assert changes["decode_ids"]["added"]
-        finally:
-            database.close()
 
 
 def test_a_changed_membership_freezes_a_full_manifest(
@@ -182,8 +180,7 @@ def test_a_changed_membership_freezes_a_full_manifest(
 ) -> None:
     with domain_database(database_url) as connection_info:
         first_id = seed_population(connection_info, PLAYERS)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 _freeze(database, connection, first_id, 1)
                 # Player 1 leaves the board, as one whose week the record
@@ -197,15 +194,12 @@ def test_a_changed_membership_freezes_a_full_manifest(
                 _, base_id, own, rows, rule_versions = second[kind]
                 assert base_id is None and len(own) == len(rows)
                 assert "season_input_changes" not in rule_versions
-        finally:
-            database.close()
 
 
 def test_most_rows_changing_still_builds_on_the_full_manifest(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         first_id = seed_population(connection_info, PLAYERS)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 first = _freeze(database, connection, first_id, 1)
                 second_id = _correction(connection, first_id, 2)
@@ -221,15 +215,12 @@ def test_most_rows_changing_still_builds_on_the_full_manifest(database_url: str)
                 }
                 assert base_id == full_id and 2 * len(changed) > len(rows)
                 assert own == dict.fromkeys(changed)
-        finally:
-            database.close()
 
 
 def test_reuse_reaches_only_a_full_manifest_of_the_same_reset(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         first_id = seed_population(connection_info, PLAYERS)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 _freeze(database, connection, first_id, 1)
                 second_id = _correction(connection, first_id, 2)
@@ -270,8 +261,6 @@ def test_reuse_reaches_only_a_full_manifest_of_the_same_reset(database_url: str)
                             """,
                             (manifest_id, player_id, manifest_id),
                         )
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize(

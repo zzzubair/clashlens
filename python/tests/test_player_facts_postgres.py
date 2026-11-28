@@ -1,6 +1,7 @@
 """W6 E2–E4: saved game responses, real worker, frozen board, API role reads."""
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import timedelta
 
 from crews_postgres_support import Site
@@ -27,8 +28,7 @@ from clashlens.api import create_app
 
 
 def served_public_days(story, tag, now):
-    site = Site(story.connection_info)
-    try:
+    with closing(Site(story.connection_info)) as site:
         site.account("owner")
         site.link("owner", tag)
         app = create_app(site.api, keys={("typescript-website", "current"): TS_CURRENT},
@@ -45,8 +45,6 @@ def served_public_days(story, tag, now):
             size = lambda value: len(json.dumps(value, separators=(",", ":")).encode())
             print(f"public heatmap_day_kinds bytes ({len(player['days'])} saved days): +{size(player) - size(before)}")
         return result
-    finally:
-        site.close()
 
 
 def test_goal_and_windows_from_fourteen_real_worker_boards(database_url, archive_server, monkeypatch):

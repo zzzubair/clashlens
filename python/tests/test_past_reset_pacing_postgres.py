@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from domain_test_support import domain_database
@@ -188,8 +189,7 @@ def test_past_reset_corrections_within_six_hours_start_one_generation_later(
 ) -> None:
     clock = Clock(monkeypatch, NOON)
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 _created(connection, PAST, NOON - timedelta(hours=10))
@@ -224,8 +224,6 @@ def test_past_reset_corrections_within_six_hours_start_one_generation_later(
                 assert _latest(connection, PAST)[1:] == (3, latest_version)
                 boundary_publication.reevaluate_boundary_publications(database)
                 assert _latest(connection, PAST)[1] == 3
-        finally:
-            database.close()
 
 
 def test_past_reset_correction_waits_out_the_quiet_window(
@@ -233,8 +231,7 @@ def test_past_reset_correction_waits_out_the_quiet_window(
 ) -> None:
     clock = Clock(monkeypatch, NOON)
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 _created(connection, PAST, NOON - timedelta(hours=10))
@@ -260,8 +257,6 @@ def test_past_reset_correction_waits_out_the_quiet_window(
                     (PAST,),
                 ).fetchone()[0]
                 assert sorted(affected) == ["army", "snapshot"]
-        finally:
-            database.close()
 
 
 def _queue_boards(database, repair: bool) -> dict[str, str]:
@@ -280,8 +275,7 @@ def test_season_repair_correction_skips_the_six_hours_and_only_it(
     it, starts it at once. A correction after that rebuild waits 6 hours."""
     clock = Clock(monkeypatch, NOON + timedelta(hours=1))
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 _created(connection, PAST, NOON)
@@ -306,8 +300,6 @@ def test_season_repair_correction_skips_the_six_hours_and_only_it(
                 clock.now = NOON + timedelta(hours=7)
                 boundary_publication.reevaluate_boundary_publications(database)
                 assert _latest(connection, PAST)[1:] == (3, latest_version)
-        finally:
-            database.close()
 
 
 def test_season_repair_correction_still_keeps_the_quiet_window(
@@ -318,8 +310,7 @@ def test_season_repair_correction_still_keeps_the_quiet_window(
     correction does in the window, to 06:20."""
     clock = Clock(monkeypatch, datetime(2026, 8, 11, 5, 30, tzinfo=UTC))
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 _published_resets(database, connection)
                 _created(connection, PAST, datetime(2026, 8, 11, 3, tzinfo=UTC))
@@ -340,8 +331,6 @@ def test_season_repair_correction_still_keeps_the_quiet_window(
                 clock.now = datetime(2026, 8, 11, 7, tzinfo=UTC)
                 boundary_publication.reevaluate_boundary_publications(database)
                 assert _latest(connection, PAST)[1] == 2
-        finally:
-            database.close()
 
 
 def _board_built(connection, boundary_at: datetime) -> None:
@@ -376,8 +365,7 @@ def test_past_reset_correction_joins_the_one_already_waiting(
 ) -> None:
     clock = Clock(monkeypatch, NOON)
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 published_id = _latest(connection, PAST)[0]
@@ -405,8 +393,6 @@ def test_past_reset_correction_joins_the_one_already_waiting(
                     (PAST,),
                 ).fetchone()[0]
                 assert waiting == 0
-        finally:
-            database.close()
 
 
 def test_past_reset_build_ready_in_the_quiet_window_starts_after_it(
@@ -414,8 +400,7 @@ def test_past_reset_build_ready_in_the_quiet_window_starts_after_it(
 ) -> None:
     clock = Clock(monkeypatch, datetime(2026, 8, 11, 4, 29, tzinfo=UTC))
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 _created(connection, PAST, NOON - timedelta(hours=10))
@@ -444,8 +429,6 @@ def test_past_reset_build_ready_in_the_quiet_window_starts_after_it(
                     "build_army_analytics",
                     "build_snapshot",
                 ]
-        finally:
-            database.close()
 
 
 def test_past_reset_build_queued_before_the_quiet_window_starts_after_it(
@@ -453,8 +436,7 @@ def test_past_reset_build_queued_before_the_quiet_window_starts_after_it(
 ) -> None:
     clock = Clock(monkeypatch, datetime(2026, 8, 11, 4, 29, tzinfo=UTC))
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 for boundary_at in (PAST, LIVE):
@@ -517,8 +499,6 @@ def test_past_reset_build_queued_before_the_quiet_window_starts_after_it(
                 (past, 2, "build_army_analytics"),
                 (past, 2, "build_snapshot"),
             ]
-        finally:
-            database.close()
 
 
 def test_a_past_resets_failed_build_runs_again_after_the_quiet_window(
@@ -528,8 +508,7 @@ def test_a_past_resets_failed_build_runs_again_after_the_quiet_window(
     # It crashed: the worker died holding it on each of its tries.
     clock = Clock(monkeypatch, datetime(2026, 8, 11, 4, 29, tzinfo=UTC))
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 _created(connection, PAST, NOON - timedelta(hours=10))
@@ -549,8 +528,6 @@ def test_a_past_resets_failed_build_runs_again_after_the_quiet_window(
                 assert _build_jobs(connection, PAST, 2) == ["build_snapshot", "build_snapshot"]
                 # The crash stays in the alert check's failed-work count.
                 assert health_metrics(connection)["failed_processing"] == 1
-        finally:
-            database.close()
 
 
 def test_newest_reset_corrections_within_an_hour_start_together_after_it(
@@ -559,8 +536,7 @@ def test_newest_reset_corrections_within_an_hour_start_together_after_it(
     # Owner decision, 12 Oct 2026: the newest board rebuilds at most hourly.
     clock = Clock(monkeypatch, datetime(2026, 8, 5, 5, 30, tzinfo=UTC))
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _published_resets(database, connection)
                 _created(connection, LIVE, datetime(2026, 8, 5, 5, 20, tzinfo=UTC))
@@ -574,8 +550,6 @@ def test_newest_reset_corrections_within_an_hour_start_together_after_it(
                 clock.now = datetime(2026, 8, 5, 6, 20, tzinfo=UTC)
                 boundary_publication.reevaluate_boundary_publications(database)
                 assert _latest(connection, LIVE)[1:] == (2, latest_version)
-        finally:
-            database.close()
 
 
 def test_maintenance_releases_each_reset_before_taking_the_next(
@@ -583,8 +557,7 @@ def test_maintenance_releases_each_reset_before_taking_the_next(
 ) -> None:
     Clock(monkeypatch, NOON)
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 _published_resets(database, connection)
                 _created(connection, PAST, NOON - timedelta(hours=10))
@@ -617,5 +590,3 @@ def test_maintenance_releases_each_reset_before_taking_the_next(
             assert boundary_publication.reevaluate_boundary_publications(database) == 2
             # The past Reset's lock was released before the newest was taken.
             assert held_before_live == [0]
-        finally:
-            database.close()
