@@ -20,6 +20,13 @@ from clashlens.domain import TROPHY_ALLOCATION_RULE_VERSION
 FIXTURE = Path(__file__).parents[1] / "testdata" / "legend_i_battle_log_v1.json"
 
 
+def _parse(payload, parser_version=SOURCE_PARSER_VERSION):
+    return parse_battle_log(
+        json.dumps(payload).encode(), expected_tag="#2PP",
+        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC), parser_version=parser_version,
+    )
+
+
 def test_battle_log_parser_retains_legend_evidence_and_ignores_other_battle_types() -> (
     None
 ):
@@ -144,12 +151,7 @@ def test_legacy_parser_replays_nested_opponent_shape() -> None:
         ]
     }
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=LEGACY_SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload, LEGACY_SOURCE_PARSER_VERSION)
 
     row = parsed.rows[0]
     assert row.outcome == "valid_legend"
@@ -174,12 +176,7 @@ def test_live_parser_does_not_reinterpret_legacy_rows() -> None:
         ]
     }
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=LIVE_SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload, LIVE_SOURCE_PARSER_VERSION)
 
     assert parsed.rows[0].outcome == "malformed_legend_row"
     assert parsed.rows[0].failure_category == "unsupported_perspective"
@@ -193,12 +190,7 @@ def test_live_parser_requires_boolean_attack_direction(direction: object) -> Non
     else:
         payload["items"][0]["attack"] = direction
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     assert parsed.rows[0].outcome == "malformed_legend_row"
     assert parsed.rows[0].failure_category == "unsupported_perspective"
@@ -222,12 +214,7 @@ def test_live_parser_keeps_opponent_validation_and_identity_conflicts(
     else:
         payload["items"][0][field] = value
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     assert parsed.rows[0].outcome == "malformed_legend_row"
     assert parsed.rows[0].failure_category == category
@@ -241,12 +228,7 @@ def test_live_parser_accepts_compact_battle_timestamps(timestamp: object) -> Non
     payload = json.loads(FIXTURE.read_bytes())
     payload["items"][0]["battleTimestamp"] = timestamp
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     battle = parsed.rows[0].battle
     assert battle is not None
@@ -271,64 +253,29 @@ def test_live_parser_marks_unusable_battle_times_as_gaps(fields: dict) -> None:
     if payload["items"][0]["battleTimestamp"] is None:
         del payload["items"][0]["battleTimestamp"]
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     assert parsed.rows[0].outcome == "malformed_legend_row"
     assert parsed.rows[0].failure_category == "invalid_battle_timestamp"
 
 
-def test_live_parser_prefers_battle_timestamp() -> None:
+@pytest.mark.parametrize(
+    ("changes", "minute"),
+    [
+        pytest.param({"battleTimestamp": "2026-08-04T12:30:00Z"}, 30, id="timestamp-first"),
+        pytest.param({"battleTime": 1785846600}, 30, id="legacy-fallback"),
+        pytest.param({"opponentTownHallLevel": "not-a-timestamp"}, 0, id="ignore-town-hall"),
+    ],
+)
+def test_live_parser_reads_the_battle_timestamp(changes, minute) -> None:
     payload = json.loads(FIXTURE.read_bytes())
-    payload["items"][0]["battleTimestamp"] = "2026-08-04T12:30:00Z"
-
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
-
-    battle = parsed.rows[0].battle
+    row = payload["items"][0]
+    if "battleTime" in changes:
+        del row["battleTimestamp"]
+    row.update(changes)
+    battle = _parse(payload).rows[0].battle
     assert battle is not None
-    assert battle.battle_timestamp == datetime(2026, 8, 4, 12, 30, tzinfo=UTC)
-
-
-def test_live_parser_falls_back_to_legacy_battle_time() -> None:
-    payload = json.loads(FIXTURE.read_bytes())
-    del payload["items"][0]["battleTimestamp"]
-    payload["items"][0]["battleTime"] = 1785846600
-
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
-
-    battle = parsed.rows[0].battle
-    assert battle is not None
-    assert battle.battle_timestamp == datetime(2026, 8, 4, 12, 30, tzinfo=UTC)
-
-
-def test_live_parser_does_not_read_opponent_town_hall_level() -> None:
-    payload = json.loads(FIXTURE.read_bytes())
-    payload["items"][0]["opponentTownHallLevel"] = "not-a-timestamp"
-
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
-
-    battle = parsed.rows[0].battle
-    assert battle is not None
-    assert battle.battle_timestamp == datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
+    assert battle.battle_timestamp == datetime(2026, 8, 4, 12, minute, tzinfo=UTC)
 
 
 def test_legacy_parser_keeps_its_original_compact_timestamp_contract() -> None:
@@ -346,12 +293,7 @@ def test_legacy_parser_keeps_its_original_compact_timestamp_contract() -> None:
         ]
     }
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=LEGACY_SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload, LEGACY_SOURCE_PARSER_VERSION)
 
     assert parsed.rows[0].outcome == "malformed_legend_row"
     assert parsed.rows[0].failure_category == "invalid_battle_timestamp"
@@ -361,12 +303,7 @@ def test_ranked_battle_type_is_ignored_as_non_legend() -> None:
     payload = json.loads(FIXTURE.read_bytes())
     payload["items"][0]["battleType"] = "ranked"
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     assert parsed.rows[0].outcome == "ignored_non_legend"
     assert parsed.rows[0].battle is None
@@ -382,12 +319,7 @@ def test_invalid_legend_row_is_visible_as_a_coverage_gap_without_losing_valid_ro
     invalid["destructionPercentage"] = 99
     payload["items"].append(invalid)
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     assert parsed.has_row_gap is True
     assert parsed.rows[2].outcome == "malformed_legend_row"
@@ -432,12 +364,7 @@ def test_only_the_exact_no_opponent_row_leaves_its_log_complete(
         {key: value for key, value in row.items() if value is not KeyError}
     )
 
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload)
 
     assert parsed.has_row_gap is gap
     assert parsed.rows[2].outcome == "malformed_legend_row"
@@ -446,12 +373,7 @@ def test_only_the_exact_no_opponent_row_leaves_its_log_complete(
 
 
 def test_legacy_rows_without_an_opponent_stay_gaps() -> None:
-    parsed = parse_battle_log(
-        json.dumps({"items": [NO_OPPONENT_ROW | {"attackOrDefense": "defense"}]}).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=LEGACY_SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse({"items": [NO_OPPONENT_ROW | {"attackOrDefense": "defense"}]}, LEGACY_SOURCE_PARSER_VERSION)
 
     assert parsed.has_row_gap is True
 
@@ -531,12 +453,7 @@ def test_a_live_row_without_a_timestamp_is_malformed_not_a_battle_in_1970(
     row = payload["items"][0]
     del row["battleTimestamp"]
     row["battleTime"] = length
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=LIVE_SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload, LIVE_SOURCE_PARSER_VERSION)
 
     assert parsed.rows[0].battle is None
     assert parsed.rows[0].outcome == "malformed_legend_row"
@@ -551,12 +468,7 @@ def test_a_row_whose_type_is_not_recognised_is_a_gap_not_an_ignored_mode() -> No
     shouting = {**legend, "battleType": "LEGEND"}
     untyped = {**legend, "battleType": None}
     payload["items"] = [legend, shouting, untyped, other]
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=LIVE_SOURCE_PARSER_VERSION,
-    )
+    parsed = _parse(payload, LIVE_SOURCE_PARSER_VERSION)
 
     assert [row.outcome for row in parsed.rows] == [
         "valid_legend", "malformed_legend_row", "malformed_legend_row",
