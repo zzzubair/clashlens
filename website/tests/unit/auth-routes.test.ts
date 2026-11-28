@@ -1,3 +1,5 @@
+import { unwrap } from "../fixtures/static-route";
+import { loginConfig } from "../fixtures/login-config";
 vi.mock("../../app/services/players.server", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../app/services/players.server")>();
@@ -56,48 +58,25 @@ vi.mock("../../app/server/login-session.server", () => ({
   revokeLogin: mocks.revokeLogin,
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
-vi.mock("../../app/server/google-oidc.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/server/google-oidc.server")>();
-  return { ...actual, createGoogleOidcService: mocks.createGoogleOidcService };
-});
+vi.mock(import("../../app/server/google-oidc.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createGoogleOidcService: mocks.createGoogleOidcService,
+}));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return { ...actual, createPythonClient: mocks.createPythonClient };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
-const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 const ORIGIN = "https://clashlens.example";
 const CALLBACK_ORIGIN = "https://accounts.google.com/o/oauth2/v2/auth";
 const IDEMPOTENCY_KEY = "00000000-0000-4000-8000-000000000001";
-
-interface DataWithResponseInit<T> {
-  type: "DataWithResponseInit";
-  data: T;
-  init: { status?: number; headers?: Record<string, string> };
-}
-
-function dataOf<T>(result: unknown): {
-  data: T;
-  status: number;
-  headers: Record<string, string>;
-} {
-  expect(result).toMatchObject({ type: "DataWithResponseInit" });
-  const wrapped = result as DataWithResponseInit<T>;
-  return {
-    data: wrapped.data,
-    status: wrapped.init.status ?? 200,
-    headers: wrapped.init.headers ?? {},
-  };
-}
 
 beforeEach(() => {
   mocks.loggedOut.clear();
@@ -112,18 +91,7 @@ function isResponse(value: unknown): value is Response {
   return value instanceof Response;
 }
 
-function testConfig(): WebsiteConfig {
-  return loadWebsiteConfig({
-    NODE_ENV: "test",
-    CLASHLENS_LOGIN_ENABLED: "true",
-    CLASHLENS_PUBLIC_ORIGIN: ORIGIN,
-    CLASHLENS_GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
-    CLASHLENS_GOOGLE_CLIENT_SECRET: "test-client-secret",
-    CLASHLENS_DISCORD_CLIENT_ID: "1234567890123456789",
-    CLASHLENS_DISCORD_CLIENT_SECRET: "discord-test-secret",
-    CLASHLENS_LOGIN_SECRET_B64: TEST_SECRET,
-  });
-}
+const testConfig = () => loginConfig(ORIGIN);
 
 function makeService(): {
   service: {
@@ -195,7 +163,7 @@ describe("refresh behind the public HTTPS address", () => {
           address: "127.0.0.1",
         }),
       } as never);
-      expect(dataOf(result)).toMatchObject({ status: 202, data: work });
+      expect(unwrap(result)).toMatchObject({ status: 202, data: work });
     },
   );
 
@@ -212,7 +180,7 @@ describe("refresh behind the public HTTPS address", () => {
       }),
       params: { tag: "#2PP" },
     } as never);
-    expect(dataOf(result)).toMatchObject({ status: 403 });
+    expect(unwrap(result)).toMatchObject({ status: 403 });
     expect(mocks.createPythonClient).not.toHaveBeenCalled();
   });
 });
@@ -563,6 +531,14 @@ describe("auth.google start loader", () => {
     mocks.createGoogleOidcService.mockResolvedValue(service.service);
   });
 
+  function readTransaction(cookie: string) {
+    return parseOAuthTransactionCookieValue(
+      cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")),
+      testConfig().loginSecret,
+      Math.floor(Date.now() / 1000),
+    );
+  }
+
   it("sets only the OAuth transaction cookie and redirects to the provider's sign-in address", async () => {
     const response = await googleStartLoader({
       request: new Request(`${ORIGIN}/auth/google?returnPath=%2Faccount%2Fprofile`),
@@ -578,16 +554,7 @@ describe("auth.google start loader", () => {
     expect(setCookies[0]).toContain("Secure");
     expect(setCookies[0]).not.toContain(LOGIN_COOKIE_NAME);
 
-    const cookieValue = setCookies[0].slice(
-      setCookies[0].indexOf("=") + 1,
-      setCookies[0].indexOf(";"),
-    );
-    const config = testConfig();
-    const transaction = parseOAuthTransactionCookieValue(
-      cookieValue,
-      config.loginSecret,
-      Math.floor(Date.now() / 1000),
-    );
+    const transaction = readTransaction(setCookies[0]);
     expect(transaction).not.toBeNull();
     expect(transaction?.returnPath).toBe("/account/profile");
     // The address is built for the transaction in the cookie; its exact
@@ -604,11 +571,7 @@ describe("auth.google start loader", () => {
         request: new Request(`${ORIGIN}/auth/google?returnPath=%2Fcrews${query}`),
       } as never)) as Response;
       const cookie = response.headers.getSetCookie()[0];
-      return parseOAuthTransactionCookieValue(
-        cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")),
-        testConfig().loginSecret,
-        Math.floor(Date.now() / 1000),
-      )?.intent;
+      return readTransaction(cookie)?.intent;
     };
     expect(await intentOf("&signup=1")).toBe("signup");
     expect(await intentOf("&signup=yes")).toBe("login");
@@ -620,15 +583,7 @@ describe("auth.google start loader", () => {
       request: new Request(`${ORIGIN}/auth/google?intent=unlink`),
     } as never);
     const setCookie = (response as Response).headers.getSetCookie()[0];
-    const cookieValue = setCookie.slice(
-      setCookie.indexOf("=") + 1,
-      setCookie.indexOf(";"),
-    );
-    const transaction = parseOAuthTransactionCookieValue(
-      cookieValue,
-      testConfig().loginSecret,
-      Math.floor(Date.now() / 1000),
-    );
+    const transaction = readTransaction(setCookie);
     expect(transaction?.intent).toBe("login");
     expect(transaction?.sessionBinding).toBeUndefined();
     expect(
@@ -650,11 +605,7 @@ describe("auth.google start loader", () => {
         ),
       } as never);
       const cookie = (response as Response).headers.getSetCookie()[0]!;
-      const transaction = parseOAuthTransactionCookieValue(
-        cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")),
-        testConfig().loginSecret,
-        Math.floor(Date.now() / 1000),
-      );
+      const transaction = readTransaction(cookie);
       expect(transaction?.returnPath).toBe("/leaderboards/tracked?day=12");
     },
   );
@@ -675,15 +626,7 @@ describe("auth.google start loader", () => {
           request: new Request(`${ORIGIN}/auth/${provider}${query}`),
         } as never);
         const setCookies = (response as Response).headers.getSetCookie();
-        const cookieValue = setCookies[0].slice(
-          setCookies[0].indexOf("=") + 1,
-          setCookies[0].indexOf(";"),
-        );
-        const transaction = parseOAuthTransactionCookieValue(
-          cookieValue,
-          testConfig().loginSecret,
-          Math.floor(Date.now() / 1000),
-        );
+        const transaction = readTransaction(setCookies[0]);
         expect(transaction?.returnPath).toBe("/account");
       }
     },
@@ -775,7 +718,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(400);
@@ -815,7 +758,7 @@ describe("auth.google.callback loader", () => {
         },
       ),
     } as never);
-    const { data, status } = dataOf<{ error: { code: string } | null }>(result);
+    const { data, status } = unwrap<{ error: { code: string } | null }>(result);
     expect(status).toBe(400);
     expect(data.error?.code).toBe("login_required");
     expect(service.validateCallback).not.toHaveBeenCalled();
@@ -848,7 +791,7 @@ describe("auth.google.callback loader", () => {
         },
       ),
     } as never);
-    const { data, status } = dataOf<{ error: { code: string } | null }>(result);
+    const { data, status } = unwrap<{ error: { code: string } | null }>(result);
     expect(status).toBe(400);
     expect(data.error?.code).toBe("login_required");
     expect(service.validateCallback).not.toHaveBeenCalled();
@@ -865,7 +808,7 @@ describe("auth.google.callback loader", () => {
     const result = await callbackLoader({
       request: unlinkGoogleRequest(login),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);
@@ -938,7 +881,7 @@ describe("auth.google.callback loader", () => {
     const result = await callbackLoader({
       request: unlinkGoogleRequest(login),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);
@@ -958,7 +901,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(400);
@@ -1103,7 +1046,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);
@@ -1156,7 +1099,7 @@ describe("auth.google.callback loader", () => {
         headers: testCase.cookie === undefined ? {} : { cookie: testCase.cookie },
       });
       const result = await callbackLoader({ request } as never);
-      const { data, status, headers } = dataOf<{
+      const { data, status, headers } = unwrap<{
         error: { code: string } | null;
       }>(result);
       expect(status, testCase.label).toBe(400);
@@ -1185,7 +1128,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { status, headers } = dataOf(result);
+    const { status, headers } = unwrap(result);
     expect(status).toBe(503);
     expect(headers["Set-Cookie"]).toContain(`${OAUTH_COOKIE_NAME}=; Max-Age=0`);
   });
@@ -1197,7 +1140,7 @@ describe("auth.google.callback loader", () => {
     const result = await callbackLoader({
       request: new Request(`${ORIGIN}/auth/google/callback?code=x&state=y`),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);

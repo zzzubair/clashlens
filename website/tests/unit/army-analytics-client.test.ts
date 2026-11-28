@@ -1,29 +1,9 @@
+import { usePythonApi } from "../fixtures/python-api";
 import { CALENDAR, SEASON_BOUNDS } from "../fixtures/player-route-data";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+import { describe, expect, it } from "vitest";
+const fetchMock = usePythonApi();
 
 describe("army analytics response boundary", () => {
-  const savedEnvironment = {
-    NODE_ENV: process.env.NODE_ENV,
-    CLASHLENS_PYTHON_API_URL: process.env.CLASHLENS_PYTHON_API_URL,
-    CLASHLENS_PYTHON_HMAC_SECRET_B64: process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64,
-    CLASHLENS_PYTHON_HMAC_SECRET_FILE: process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE,
-  };
-
-  beforeEach(() => {
-    vi.resetModules();
-    process.env.CLASHLENS_PYTHON_API_URL = "http://python-fixture.test/";
-    delete process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE;
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    for (const [name, value] of Object.entries(savedEnvironment)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
-
   function armyAnalyticsPayload() {
     return {
       kind: "army-analytics",
@@ -90,21 +70,16 @@ describe("army analytics response boundary", () => {
   }
 
   it("translates a current season with no completed days into the empty-state error", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            error: "no_completed_legend_days",
-            calendar: CALENDAR,
-            previous_season_id: "1783916800",
-          }),
-          { status: 404, headers: { "content-type": "application/json" } },
-        ),
+    fetchMock.mockResolvedValue(
+      Response.json(
+        {
+          error: "no_completed_legend_days",
+          calendar: CALENDAR,
+          previous_season_id: "1783916800",
+        },
+        { status: 404 },
       ),
     );
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     const mod = await import("../../app/services/army-analytics.server");
     const error = await (
       await import("../../app/services/army-analytics.server")
@@ -116,15 +91,7 @@ describe("army analytics response boundary", () => {
   });
 
   it("maps the army analytics payload and preserves URL-backed state", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(armyAnalyticsPayload()), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock.mockResolvedValue(Response.json(armyAnalyticsPayload()));
     const query = new URLSearchParams({
       season: "1783918800",
       lens: "defense",
@@ -218,20 +185,11 @@ describe("army analytics response boundary", () => {
         },
       ],
     });
-    const fetchMock = vi.fn(() =>
+    fetchMock.mockImplementation(() =>
       Promise.resolve(
-        new Response(
-          JSON.stringify(payload(fetchMock.mock.calls.length > 1 ? "26" : 26.3)),
-          {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          },
-        ),
+        Response.json(payload(fetchMock.mock.calls.length > 1 ? "26" : 26.3)),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     const query = new URLSearchParams({ season: "current", category: "army-types" });
     const mapped = await (
       await import("../../app/services/army-analytics.server")
@@ -293,15 +251,7 @@ describe("army analytics response boundary", () => {
         sort: "usage-rate",
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock.mockResolvedValue(Response.json(payload));
     const query = new URLSearchParams({
       lens: "defense",
       category: "troops",
@@ -331,8 +281,7 @@ describe("army analytics response boundary", () => {
   });
 
   it("reads the finished seasons that have army data and rejects a malformed list", async () => {
-    const fetchMock = vi
-      .fn()
+    fetchMock
       .mockResolvedValueOnce(
         Response.json({
           seasons: ["1785714000", "legacy-unresolved", "1783296000"],
@@ -340,9 +289,6 @@ describe("army analytics response boundary", () => {
         }),
       )
       .mockResolvedValueOnce(Response.json({ seasons: [1785714000] }));
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/army-analytics.server")).getArmySeasons(),
     ).resolves.toEqual([
@@ -364,15 +310,7 @@ describe("army analytics response boundary", () => {
   it("rejects an army analytics payload with malformed evidence coverage", async () => {
     const payload = armyAnalyticsPayload();
     delete (payload as Record<string, unknown>).cohort_evidence;
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock.mockResolvedValue(Response.json(payload));
     await expect(
       (await import("../../app/services/army-analytics.server")).getArmyAnalytics(
         new URLSearchParams({ season: "x" }),
@@ -420,17 +358,7 @@ describe("army analytics response boundary", () => {
   ])("rejects army analytics with %s", async (_name, mutate) => {
     const payload = armyAnalyticsPayload();
     mutate(payload);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(payload), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      ),
-    );
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock.mockResolvedValue(Response.json(payload));
     await expect(
       (await import("../../app/services/army-analytics.server")).getArmyAnalytics(
         new URLSearchParams("season=x"),

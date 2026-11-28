@@ -1,3 +1,4 @@
+import { renderPlayerRoute } from "../fixtures/player-route";
 import { playerPage } from "../fixtures/player-route-data";
 import {
   logFacts,
@@ -19,13 +20,7 @@ vi.mock("../../app/services/players.server", async (importOriginal) => {
       mocks.createPythonClient().getPlayerSeason(...args),
   };
 });
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -38,11 +33,10 @@ vi.mock("../../app/services/player-lookup.server", () => ({
   startPlayerLookup: vi.fn(),
 }));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return { ...actual, createPythonClient: mocks.createPythonClient };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
 import type {
   HistoricalSeasonDayEntry,
@@ -51,7 +45,7 @@ import type {
   RankedDaySummary,
 } from "../../app/lib/contracts";
 import { selectPlayerHistory } from "../../app/lib/player-lookup-text";
-import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
+import { loader as playerLoader } from "../../app/routes/player";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const TAG = "#2PP";
@@ -148,15 +142,20 @@ async function loadAndRender(
   const search = params.size === 0 ? "" : `?${params}`;
   const request = new Request(`https://clashlens.example/players/%232PP${search}`);
   const data = await playerLoader({ request, params: { tag: TAG } } as never);
-  const handler = createStaticHandler([
-    { path: "/players/:tag", Component: PlayerRoute, loader: () => data },
-  ]);
-  const context = await handler.query(request);
-  if (context instanceof Response) throw new Error("unexpected route response");
-  const router = createStaticRouter(handler.dataRoutes, context);
-  return renderToString(createElement(StaticRouterProvider, { router, context }))
+  return (await renderPlayerRoute(data, search))
     .replace(/<script[\s\S]*?<\/script>/g, "")
     .replace(/<!-- -->/g, "");
+}
+
+function renderSavedSeason(overrides: Partial<HistoricalSeasonSummary> = {}) {
+  return loadAndRender(
+    {
+      getPlayer: vi.fn().mockResolvedValue(PLAYER),
+      getPlayerSeasons: vi.fn().mockResolvedValue([]),
+      getPlayerSeason: vi.fn().mockResolvedValue({ ...SUMMARY, ...overrides }),
+    },
+    SEASON,
+  );
 }
 
 const missing = () => Promise.reject(new PythonApiError(404, { error: "missing" }));
@@ -355,24 +354,16 @@ describe("past-Season view", () => {
   ] as const)(
     "shows %s official placement %s as the final rank",
     async (source, finalPlacement, expected) => {
-      const html = await loadAndRender(
-        {
-          getPlayer: vi.fn().mockResolvedValue(PLAYER),
-          getPlayerSeasons: vi.fn().mockResolvedValue([]),
-          getPlayerSeason: vi.fn().mockResolvedValue({
-            ...SUMMARY,
-            source,
-            // Clash Lens's own board rank is never the final rank.
-            finalRank: 183,
-            officialHistory: {
-              observedAt: "2026-10-05T05:08:00Z",
-              eodTrophies: 5812,
-              finalPlacement,
-            },
-          }),
+      const html = await renderSavedSeason({
+        source,
+        // The official placement decides the final rank, even when our board disagrees.
+        finalRank: 183,
+        officialHistory: {
+          observedAt: "2026-10-05T05:08:00Z",
+          eodTrophies: 5812,
+          finalPlacement,
         },
-        SEASON,
-      );
+      });
       expect(html).toMatch(new RegExp(`<dt>Final rank</dt><dd[^>]*>${expected}</dd>`));
       expect(html).not.toContain(">183<");
       expect(html).toContain("<dt>Final trophies</dt><dd>5,812</dd>");
@@ -385,19 +376,11 @@ describe("past-Season view", () => {
   );
 
   it("says a partial Season with every day saved isn't all confirmed, not 0 missing", async () => {
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue({
-          ...SUMMARY,
-          daysObserved: 28,
-          daysMissing: [],
-          unresolvedFlags: [],
-        }),
-      },
-      SEASON,
-    );
+    const html = await renderSavedSeason({
+      daysObserved: 28,
+      daysMissing: [],
+      unresolvedFlags: [],
+    });
     expect(html).toContain(
       '<p class="season-summary-meta" aria-live="polite">All 28 days saved, not all confirmed</p>',
     );
@@ -405,14 +388,7 @@ describe("past-Season view", () => {
   });
 
   it("says a partial total is missing 23 of 28 days in one short line", async () => {
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
-      },
-      SEASON,
-    );
+    const html = await renderSavedSeason();
     expect(html).toContain(
       '<p class="season-summary-meta" aria-live="polite">23 of 28 days missing</p>',
     );
@@ -444,36 +420,28 @@ describe("past-Season view", () => {
       league,
       entry: league === "legend_i" ? ("stayed" as const) : null,
     });
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue({
-          ...SUMMARY,
-          daysObserved: 14,
-          daysMissing: Array.from({ length: 14 }, (_, index) => index + 15),
-          endTrophies: null,
-          dailyEntries: entries,
-          seasonShape: {
-            seasonStart: start,
-            today: 29,
-            kinds: [...Array(14).fill("legend"), ...Array(14).fill("outside")],
-            runs: [{ first: 1, last: 14, signedUp: 1, promoted: false, dropped: true }],
-            partial: true,
-            outsideNow: false,
-            legendDays: { expected: 14, saved: 14 },
-            lastLegendDay: entries[13],
-          },
-          seasonWeeks: [
-            week(0, "legend_i"),
-            week(1, "legend_i"),
-            week(2, "below_legend_i"),
-            week(3, "below_legend_i"),
-          ],
-        }),
+    const html = await renderSavedSeason({
+      daysObserved: 14,
+      daysMissing: Array.from({ length: 14 }, (_, index) => index + 15),
+      endTrophies: null,
+      dailyEntries: entries,
+      seasonShape: {
+        seasonStart: start,
+        today: 29,
+        kinds: [...Array(14).fill("legend"), ...Array(14).fill("outside")],
+        runs: [{ first: 1, last: 14, signedUp: 1, promoted: false, dropped: true }],
+        partial: true,
+        outsideNow: false,
+        legendDays: { expected: 14, saved: 14 },
+        lastLegendDay: entries[13],
       },
-      SEASON,
-    );
+      seasonWeeks: [
+        week(0, "legend_i"),
+        week(1, "legend_i"),
+        week(2, "below_legend_i"),
+        week(3, "below_legend_i"),
+      ],
+    });
     // Days outside Legend I are not missing, and a player who left has no
     // final placement: the page says when they left and what they left on.
     expect(html).toContain(
@@ -494,33 +462,25 @@ describe("past-Season view", () => {
       attackGain: 0,
       defenseLoss: 0,
     };
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue({
-          ...SUMMARY,
-          daysObserved: 6,
-          summaryStatistics: {
-            attack: { perDay: 1600 / 3, perBattle: 40 },
-            defense: { perDay: 1300 / 3, perBattle: 32.5 },
-          },
-          dailyEntries: [
-            { ...quiet, dayNumber: 23, flags: ["not_enrolled"] },
-            DAY,
-            { ...DAY, dayNumber: 25, flags: ["player_not_eligible"] },
-            { ...DAY, dayNumber: 26 },
-            {
-              ...quiet,
-              dayNumber: 27,
-              flags: ["missing_start_baseline", "player_not_eligible"],
-            },
-            { ...quiet, dayNumber: 28 },
-          ],
-        }),
+    const html = await renderSavedSeason({
+      daysObserved: 6,
+      summaryStatistics: {
+        attack: { perDay: 1600 / 3, perBattle: 40 },
+        defense: { perDay: 1300 / 3, perBattle: 32.5 },
       },
-      SEASON,
-    );
+      dailyEntries: [
+        { ...quiet, dayNumber: 23, flags: ["not_enrolled"] },
+        DAY,
+        { ...DAY, dayNumber: 25, flags: ["player_not_eligible"] },
+        { ...DAY, dayNumber: 26 },
+        {
+          ...quiet,
+          dayNumber: 27,
+          flags: ["missing_start_baseline", "player_not_eligible"],
+        },
+        { ...quiet, dayNumber: 28 },
+      ],
+    });
     // 1,600 attack trophies and 1,300 defense trophies over the 3 played
     // days; the 3 quiet days, before sign-up or not, are left out.
     expect(html).toMatch(/Offense per day<\/dt><dd>\+533</);
@@ -529,21 +489,13 @@ describe("past-Season view", () => {
   });
 
   it("shows each day's Reset rank, or Unknown when the board lacks the player", async () => {
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue({
-          ...SUMMARY,
-          dailyEntries: [
-            { ...DAY, dayNumber: 25, resetRank: 2 },
-            { ...DAY, resetRank: 1042 },
-            { ...DAY, dayNumber: 23 },
-          ],
-        }),
-      },
-      SEASON,
-    );
+    const html = await renderSavedSeason({
+      dailyEntries: [
+        { ...DAY, dayNumber: 25, resetRank: 2 },
+        { ...DAY, resetRank: 1042 },
+        { ...DAY, dayNumber: 23 },
+      ],
+    });
     expect(html).toContain("<span>Reset rank</span>");
     // Each day's row says its Reset rank on a rank plate, or Unknown.
     expect(html).toContain(
@@ -557,23 +509,15 @@ describe("past-Season view", () => {
   });
 
   it("keeps a saved day Verified when its Reset reading matched exactly", async () => {
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue({
-          ...SUMMARY,
-          dailyEntries: [
-            {
-              ...DAY,
-              confidence: "exact",
-              presentation: { ...VERIFIED, battle_net: 10 },
-            },
-          ],
-        }),
-      },
-      SEASON,
-    );
+    const html = await renderSavedSeason({
+      dailyEntries: [
+        {
+          ...DAY,
+          confidence: "exact",
+          presentation: { ...VERIFIED, battle_net: 10 },
+        },
+      ],
+    });
     expect(html).toContain('title="Verified"');
     expect(html).toContain(
       "<strong>Verified.</strong> A reading from the game confirmed",
@@ -582,18 +526,10 @@ describe("past-Season view", () => {
   });
 
   it("shows an unknown total as Unknown", async () => {
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn().mockResolvedValue({
-          ...SUMMARY,
-          netTrophyChange: null,
-          dailyEntries: [{ ...DAY, netChange: null }],
-        }),
-      },
-      SEASON,
-    );
+    const html = await renderSavedSeason({
+      netTrophyChange: null,
+      dailyEntries: [{ ...DAY, netChange: null }],
+    });
     expect(html).toMatch(/Trophy change<\/small><strong class="score-neutral">Unknown</);
   });
 

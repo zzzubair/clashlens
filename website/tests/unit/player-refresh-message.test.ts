@@ -1,15 +1,9 @@
+import { renderPlayerRoute, playerRouteData } from "../fixtures/player-route";
 import { playerPage } from "../fixtures/player-route-data";
 import { describe, expect, it } from "vitest";
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
 
 import type { RefreshState, WebsiteErrorResponse } from "../../app/lib/contracts";
-import PlayerRoute, { type loader as playerLoader } from "../../app/routes/player";
+import { type loader as playerLoader } from "../../app/routes/player";
 
 const TAG = "#2PP";
 const OBSERVED_AT = "2026-08-06T12:00:00Z";
@@ -19,10 +13,8 @@ async function refreshMessage(
   state: RefreshState,
   refreshError: WebsiteErrorResponse | null = null,
 ) {
-  const data: Awaited<ReturnType<typeof playerLoader>> = {
-    requestedTag: TAG,
+  const data: Awaited<ReturnType<typeof playerLoader>> = playerRouteData({
     player: PLAYER,
-    error: null,
     refreshStatus: {
       kind: "refresh-status",
       workId: "work_1",
@@ -34,23 +26,8 @@ async function refreshMessage(
       player: null,
     },
     refreshError,
-    noJsIdempotencyKey: "test-idempotency-key",
-    lookup: { tag: TAG, state: "tracking" },
-    lookupError: null,
-    seasons: [],
-    selectedSeason: null,
-    historical: null,
-    historicalError: null,
-  };
-  const handler = createStaticHandler([
-    { path: "/players/:tag", Component: PlayerRoute, loader: () => data },
-  ]);
-  const context = await handler.query(
-    new Request("https://clashlens.example/players/%232PP"),
-  );
-  if (context instanceof Response) throw new Error("unexpected route response");
-  const router = createStaticRouter(handler.dataRoutes, context);
-  const html = renderToString(createElement(StaticRouterProvider, { router, context }));
+  });
+  const html = await renderPlayerRoute(data, "");
   return html.split('aria-label="Player refresh"')[1].split("</section>")[0];
 }
 

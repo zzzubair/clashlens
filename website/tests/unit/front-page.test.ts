@@ -1,4 +1,4 @@
-import { renderStaticRoute } from "../fixtures/static-route";
+import { renderStaticRoute, renderRouteMarkup } from "../fixtures/static-route";
 vi.mock("../../app/services/players.server", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../app/services/players.server")>();
@@ -12,10 +12,8 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
   createStaticHandler,
-  createStaticRouter,
   MemoryRouter,
   RouterContextProvider,
-  StaticRouterProvider,
   useLoaderData,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -658,14 +656,7 @@ it("asks the game again when the not-found box sends back the same tag", async (
     },
   ]);
   const context = await handler.query(new Request("https://clashlens.example/"));
-  if (context instanceof Response) throw new Error("unexpected response");
-  const box = renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  );
+  const box = renderRouteMarkup(handler, context);
   expect(box).toContain('action="/search" method="get"');
   expect(box).toContain('name="q" value="#LQQP"');
   expect(box).toContain('<input type="hidden" name="recheck" value="#LQQP"/>');
@@ -712,14 +703,7 @@ it("ends with three more things the site does, each one link with its art and a 
       },
     ]);
     const context = await handler.query(new Request("https://clashlens.example/"));
-    if (context instanceof Response) throw new Error("unexpected response");
-    return renderToString(
-      createElement(StaticRouterProvider, {
-        router: createStaticRouter(handler.dataRoutes, context),
-        context,
-        hydrate: false,
-      }),
-    );
+    return renderRouteMarkup(handler, context);
   };
   const links = (html: string) =>
     [

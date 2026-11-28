@@ -1,3 +1,5 @@
+import { renderRouteMarkup, unwrap } from "../fixtures/static-route";
+import { loginConfig } from "../fixtures/login-config";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import { CALENDAR } from "../fixtures/player-route-data";
 vi.mock("../../app/services/public-user.server", async (importOriginal) => {
@@ -9,14 +11,8 @@ vi.mock("../../app/services/public-user.server", async (importOriginal) => {
       mocks.createPythonClient().getPublicUser(...args),
   };
 });
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  RouterContextProvider,
-  StaticRouterProvider,
-} from "react-router";
+
+import { createStaticHandler, RouterContextProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loader as accountLoader } from "../../app/routes/account";
 import GroupsRoute, {
@@ -43,10 +39,10 @@ const mocks = vi.hoisted(() => ({
   createPythonClient: vi.fn(),
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
 vi.mock("../../app/server/auth-guard.server", () => ({
   requireLogin: mocks.requireLogin,
@@ -56,17 +52,15 @@ vi.mock("../../app/server/login-session.server", () => ({
   isLoginRevoked: async () => false,
 }));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return { ...actual, createPythonClient: mocks.createPythonClient };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
-import { loadWebsiteConfig, type WebsiteConfig } from "../../app/server/config.server";
+import { type WebsiteConfig } from "../../app/server/config.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 import { type PythonClient } from "../../app/services/python.server";
 
-const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const ORIGIN = "https://clashlens.example";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 const IDEMPOTENCY_KEY = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
@@ -86,26 +80,6 @@ const SUMMARY = {
   nextDefaultPlayer: null,
 };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-interface DataWithResponseInit<T> {
-  type: "DataWithResponseInit";
-  data: T;
-  init: { status?: number; headers?: Record<string, string> };
-}
-
-function dataOf<T>(result: unknown): {
-  data: T;
-  status: number;
-  headers: Record<string, string>;
-} {
-  expect(result).toMatchObject({ type: "DataWithResponseInit" });
-  const wrapped = result as DataWithResponseInit<T>;
-  return {
-    data: wrapped.data,
-    status: wrapped.init.status ?? 200,
-    headers: wrapped.init.headers ?? {},
-  };
-}
 
 function expectRedirectTo(location: string) {
   return (thrown: unknown): boolean => {
@@ -177,16 +151,7 @@ describe("account routes", () => {
   let client: PythonClient;
 
   beforeEach(() => {
-    config = loadWebsiteConfig({
-      NODE_ENV: "test",
-      CLASHLENS_LOGIN_ENABLED: "true",
-      CLASHLENS_PUBLIC_ORIGIN: ORIGIN,
-      CLASHLENS_GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
-      CLASHLENS_GOOGLE_CLIENT_SECRET: "test-client-secret",
-      CLASHLENS_DISCORD_CLIENT_ID: "1234567890123456789",
-      CLASHLENS_DISCORD_CLIENT_SECRET: "discord-test-secret",
-      CLASHLENS_LOGIN_SECRET_B64: TEST_SECRET,
-    });
+    config = loginConfig(ORIGIN);
     mocks.getWebsiteConfig.mockReturnValue(config);
     mocks.requireLogin.mockResolvedValue(IDENTITY);
     client = fakeClient();
@@ -201,13 +166,10 @@ describe("account routes", () => {
     ) {
       const handler = createStaticHandler([{ path, Component, loader: loader as never }]);
       const context = await handler.query(new Request(`${ORIGIN}${path}`));
-      if (context instanceof Response) throw new Error("unexpected route response");
-      return renderToString(
-        createElement(StaticRouterProvider, {
-          router: createStaticRouter(handler.dataRoutes, context),
-          context,
-        }),
-      ).replace(/<script[\s\S]*?<\/script>/g, "");
+      return renderRouteMarkup(handler, context, true).replace(
+        /<script[\s\S]*?<\/script>/g,
+        "",
+      );
     }
 
     it.each([
@@ -279,13 +241,10 @@ describe("account routes", () => {
         const context = await handler.query(
           formRequest(path, { ...fields, idempotencyKey: IDEMPOTENCY_KEY }),
         );
-        if (context instanceof Response) throw new Error("unexpected route response");
-        const html = renderToString(
-          createElement(StaticRouterProvider, {
-            router: createStaticRouter(handler.dataRoutes, context),
-            context,
-          }),
-        ).replace(/<script[\s\S]*?<\/script>/g, "");
+        const html = renderRouteMarkup(handler, context, true).replace(
+          /<script[\s\S]*?<\/script>/g,
+          "",
+        );
         expect(html).toContain(savedContent);
         expect(html).toContain('role="alert"');
         expect(html).not.toContain("could not be loaded");
@@ -294,6 +253,23 @@ describe("account routes", () => {
   });
 
   describe("account.setup", () => {
+    const submitSetup = (
+      fields: Record<string, string> = {},
+      headers?: Record<string, string>,
+    ) =>
+      setupAction({
+        request: formRequest(
+          "/account/setup",
+          {
+            idempotencyKey: IDEMPOTENCY_KEY,
+            username: "nova88",
+            displayName: "Nova",
+            ...fields,
+          },
+          headers,
+        ),
+      } as never);
+
     it("exposes only a fresh idempotency key from the loader", async () => {
       const result = await setupLoader({
         request: new Request(`${ORIGIN}/account/setup`),
@@ -326,15 +302,7 @@ describe("account routes", () => {
         expect(await returnPathOf(unsafe)).toBe("/account");
       }
 
-      const submit = (returnPath: string) =>
-        setupAction({
-          request: formRequest("/account/setup", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            username: "nova88",
-            displayName: "Nova",
-            returnPath,
-          }),
-        } as never);
+      const submit = (returnPath: string) => submitSetup({ returnPath });
       // A new account links a player first, then goes on.
       await expect(submit("/account/watchlists")).rejects.toSatisfy(
         expectRedirectTo("/account/verify-player?return=%2Faccount%2Fwatchlists"),
@@ -366,13 +334,7 @@ describe("account routes", () => {
 
     it("creates the account with normalized names and the canonical key, then redirects", async () => {
       await expect(
-        setupAction({
-          request: formRequest("/account/setup", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            username: " Nova88 ",
-            displayName: " Nova ",
-          }),
-        } as never),
+        submitSetup({ username: " Nova88 ", displayName: " Nova " }),
       ).rejects.toSatisfy(expectRedirectTo("/account/verify-player"));
       expect(client.createAccount).toHaveBeenCalledWith(
         { username: "nova88", displayName: "Nova" },
@@ -382,14 +344,8 @@ describe("account routes", () => {
 
     it("rejects strict bad names before calling Python and returns a fresh key", async () => {
       for (const username of ["FuckYou", "admin", "8nova"]) {
-        const result = await setupAction({
-          request: formRequest("/account/setup", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            username,
-            displayName: "Nova",
-          }),
-        } as never);
-        const { data, status, headers } = dataOf<{
+        const result = await submitSetup({ username });
+        const { data, status, headers } = unwrap<{
           idempotencyKey: string;
           fieldErrors: Record<string, string>;
         }>(result);
@@ -407,29 +363,15 @@ describe("account routes", () => {
       client.createAccount = vi.fn(async () => {
         throw new PythonApiError(409, { error: "account_exists" });
       });
-      await expect(
-        setupAction({
-          request: formRequest("/account/setup", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            username: "nova88",
-            displayName: "Nova",
-          }),
-        } as never),
-      ).rejects.toSatisfy(expectRedirectTo("/account"));
+      await expect(submitSetup()).rejects.toSatisfy(expectRedirectTo("/account"));
     });
 
     it("maps username_unavailable to a 409 field error", async () => {
       client.createAccount = vi.fn(async () => {
         throw new PythonApiError(409, { error: "username_unavailable" });
       });
-      const result = await setupAction({
-        request: formRequest("/account/setup", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          username: "nova88",
-          displayName: "Nova",
-        }),
-      } as never);
-      const { data, status } = dataOf<{
+      const result = await submitSetup();
+      const { data, status } = unwrap<{
         fieldErrors: Record<string, string>;
         idempotencyKey: string;
       }>(result);
@@ -442,26 +384,14 @@ describe("account routes", () => {
       client.createAccount = vi.fn(async () => {
         throw new PythonApiError(422, { error: "invalid_request" });
       });
-      const validation = await setupAction({
-        request: formRequest("/account/setup", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          username: "nova88",
-          displayName: "Nova",
-        }),
-      } as never);
-      expect(dataOf(validation).status).toBe(422);
+      const validation = await submitSetup();
+      expect(unwrap(validation).status).toBe(422);
 
       client.createAccount = vi.fn(async () => {
         throw new PythonApiError(503, { error: "unavailable" });
       });
-      const unavailable = await setupAction({
-        request: formRequest("/account/setup", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          username: "nova88",
-          displayName: "Nova",
-        }),
-      } as never);
-      const { data, status, headers } = dataOf<{
+      const unavailable = await submitSetup();
+      const { data, status, headers } = unwrap<{
         generalError: { error: { code: string } };
       }>(unavailable);
       expect(status).toBe(422);
@@ -475,18 +405,8 @@ describe("account routes", () => {
         { Origin: "https://evil.example" },
       ];
       for (const headers of hostileHeaders) {
-        const result = await setupAction({
-          request: formRequest(
-            "/account/setup",
-            {
-              idempotencyKey: IDEMPOTENCY_KEY,
-              username: "nova88",
-              displayName: "Nova",
-            },
-            headers,
-          ),
-        } as never);
-        const { data, status } = dataOf<{
+        const result = await submitSetup({}, headers);
+        const { data, status } = unwrap<{
           generalError: { error: { code: string } };
         }>(result);
         expect(status).toBe(403);
@@ -520,7 +440,7 @@ describe("account routes", () => {
         }),
       ]) {
         const result = await setupAction({ request } as never);
-        const { data, status, headers } = dataOf<{
+        const { data, status, headers } = unwrap<{
           generalError: { error: { code: string } };
         }>(result);
         expect(status).toBe(400);
@@ -537,6 +457,18 @@ describe("account routes", () => {
   });
 
   describe("account.groups", () => {
+    const submitGroup = (
+      fields: Record<string, string>,
+      headers?: Record<string, string>,
+    ) =>
+      groupsAction({
+        request: formRequest(
+          "/account/watchlists",
+          { idempotencyKey: IDEMPOTENCY_KEY, ...fields },
+          headers,
+        ),
+      } as never);
+
     it("loads watchlists with fresh per-group update and delete keys", async () => {
       client.listGroups = vi.fn(async () => ({
         season: "1791176400",
@@ -583,28 +515,19 @@ describe("account routes", () => {
 
     it("creates a watchlist with a redirect and renames one in place", async () => {
       await expect(
-        groupsAction({
-          request: formRequest("/account/watchlists", {
-            action: "create",
-            name: " Clanmates ",
-            idempotencyKey: IDEMPOTENCY_KEY,
-          }),
-        } as never),
+        submitGroup({ action: "create", name: " Clanmates " }),
       ).rejects.toSatisfy(expectRedirectTo(`/account/watchlists#group-${GROUP_ID}`));
       expect(client.createGroup).toHaveBeenCalledWith(
         { name: "Clanmates" },
         IDEMPOTENCY_KEY,
       );
 
-      const renamed = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "update",
-          groupId: GROUP_ID,
-          name: "Clanmates",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      expect(dataOf<{ notice: string }>(renamed).data.notice).toBe("Saved the new name.");
+      const renamed = await submitGroup({
+        action: "update",
+        groupId: GROUP_ID,
+        name: "Clanmates",
+      });
+      expect(unwrap<{ notice: string }>(renamed).data.notice).toBe("Saved the new name.");
       expect(client.updateGroup).toHaveBeenCalledWith(
         GROUP_ID,
         { name: "Clanmates" },
@@ -632,13 +555,7 @@ describe("account routes", () => {
         },
       ]);
       const context = await handler.query(new Request(`${ORIGIN}/account/watchlists`));
-      if (context instanceof Response) throw new Error("unexpected route response");
-      const html = renderToString(
-        createElement(StaticRouterProvider, {
-          router: createStaticRouter(handler.dataRoutes, context),
-          context,
-        }),
-      );
+      const html = renderRouteMarkup(handler, context, true);
       expect(html).toMatch(
         /<button type="submit" class="button button-primary" disabled="">Create watchlist/,
       );
@@ -647,14 +564,8 @@ describe("account routes", () => {
       client.createGroup = vi.fn(async () => {
         throw new PythonApiError(422, { error: "group_limit_reached" });
       });
-      const refused = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "create",
-          name: "Eleventh",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      const { status, data } = dataOf<{ fieldErrors: { name?: string } }>(refused);
+      const refused = await submitGroup({ action: "create", name: "Eleventh" });
+      const { status, data } = unwrap<{ fieldErrors: { name?: string } }>(refused);
       expect(status).toBe(422);
       expect(data.fieldErrors.name).toContain("the most an account can have");
     });
@@ -671,27 +582,15 @@ describe("account routes", () => {
         },
       ]);
       const context = await handler.query(new Request(`${ORIGIN}/account/watchlists`));
-      if (context instanceof Response) throw new Error("unexpected route response");
-      const html = renderToString(
-        createElement(StaticRouterProvider, {
-          router: createStaticRouter(handler.dataRoutes, context),
-          context,
-        }),
-      );
+      const html = renderRouteMarkup(handler, context, true);
       expect(html).toMatch(
         /<button type="submit" class="button button-primary">Create watchlist/,
       );
     });
 
     it("requires a confirmation before deleting a watchlist", async () => {
-      const unconfirmed = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "delete",
-          groupId: GROUP_ID,
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      const { data, status, headers } = dataOf<{
+      const unconfirmed = await submitGroup({ action: "delete", groupId: GROUP_ID });
+      const { data, status, headers } = unwrap<{
         fieldErrors: Record<string, string>;
       }>(unconfirmed);
       expect(status).toBe(400);
@@ -699,14 +598,11 @@ describe("account routes", () => {
       assertNoStoreHeaders(headers);
       expect(client.deleteGroup).not.toHaveBeenCalled();
 
-      const deleted = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "delete",
-          groupId: GROUP_ID,
-          confirm: "on",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never).catch((thrown: unknown) => thrown);
+      const deleted = await submitGroup({
+        action: "delete",
+        groupId: GROUP_ID,
+        confirm: "on",
+      }).catch((thrown: unknown) => thrown);
       expect(expectRedirectTo("/account/watchlists")(deleted)).toBe(true);
       // Replacing the history entry keeps Back from returning to the deleted group.
       expect((deleted as Response).headers.get("X-Remix-Replace")).toBe("true");
@@ -714,36 +610,27 @@ describe("account routes", () => {
     });
 
     it("rejects invalid names, tags, and watchlist IDs before calling Python", async () => {
-      const badName = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "create",
-          name: "bad\u0000name",
-          tags: "abc123",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      expect(dataOf(badName).status).toBe(400);
+      const badName = await submitGroup({
+        action: "create",
+        name: "bad\u0000name",
+        tags: "abc123",
+      });
+      expect(unwrap(badName).status).toBe(400);
 
-      const badTags = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "add-player",
-          groupId: GROUP_ID,
-          tag: "not a tag",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      expect(dataOf(badTags).status).toBe(400);
+      const badTags = await submitGroup({
+        action: "add-player",
+        groupId: GROUP_ID,
+        tag: "not a tag",
+      });
+      expect(unwrap(badTags).status).toBe(400);
 
-      const badGroupId = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "update",
-          groupId: "not-a-uuid",
-          name: "Clanmates",
-          tags: "abc123",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      expect(dataOf(badGroupId).status).toBe(400);
+      const badGroupId = await submitGroup({
+        action: "update",
+        groupId: "not-a-uuid",
+        name: "Clanmates",
+        tags: "abc123",
+      });
+      expect(unwrap(badGroupId).status).toBe(400);
       expect(client.createGroup).not.toHaveBeenCalled();
       expect(client.updateGroup).not.toHaveBeenCalled();
       expect(client.deleteGroup).not.toHaveBeenCalled();
@@ -751,19 +638,11 @@ describe("account routes", () => {
     });
 
     it("rejects cross-origin requests before any mutation", async () => {
-      const result = await groupsAction({
-        request: formRequest(
-          "/account/watchlists",
-          {
-            action: "create",
-            name: "Clanmates",
-            tags: "abc123",
-            idempotencyKey: IDEMPOTENCY_KEY,
-          },
-          { Origin: "https://evil.example" },
-        ),
-      } as never);
-      const { data, status } = dataOf<{
+      const result = await submitGroup(
+        { action: "create", name: "Clanmates", tags: "abc123" },
+        { Origin: "https://evil.example" },
+      );
+      const { data, status } = unwrap<{
         generalError: { error: { code: string } };
       }>(result);
       expect(status).toBe(403);
@@ -775,15 +654,12 @@ describe("account routes", () => {
       client.createGroup = vi.fn(async () => {
         throw new PythonApiError(409, { error: "group_name_conflict" });
       });
-      const conflict = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "create",
-          name: "Clanmates",
-          tags: TAG,
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      const conflictResult = dataOf<{ fieldErrors: Record<string, string> }>(conflict);
+      const conflict = await submitGroup({
+        action: "create",
+        name: "Clanmates",
+        tags: TAG,
+      });
+      const conflictResult = unwrap<{ fieldErrors: Record<string, string> }>(conflict);
       expect(conflictResult.status).toBe(409);
       expect(conflictResult.data.fieldErrors.name).toBe(
         "A watchlist with this name already exists.",
@@ -792,28 +668,22 @@ describe("account routes", () => {
       client.createGroup = vi.fn(async () => {
         throw new PythonApiError(422, { error: "invalid_request" });
       });
-      const validation = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "create",
-          name: "Clanmates",
-          tags: TAG,
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      expect(dataOf(validation).status).toBe(422);
+      const validation = await submitGroup({
+        action: "create",
+        name: "Clanmates",
+        tags: TAG,
+      });
+      expect(unwrap(validation).status).toBe(422);
 
       client.deleteGroup = vi.fn(async () => {
         throw new PythonApiError(404, { error: "group_not_found" });
       });
-      const missing = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "delete",
-          groupId: GROUP_ID,
-          confirm: "on",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      const missingResult = dataOf<{
+      const missing = await submitGroup({
+        action: "delete",
+        groupId: GROUP_ID,
+        confirm: "on",
+      });
+      const missingResult = unwrap<{
         generalError: { error: { message: string } };
       }>(missing);
       expect(missingResult.status).toBe(422);
@@ -828,15 +698,12 @@ describe("account routes", () => {
         client.createGroup = vi.fn(async () => {
           throw new PythonApiError(status, { error: code });
         });
-        const unconfirmed = await groupsAction({
-          request: formRequest("/account/watchlists", {
-            action: "create",
-            name: "Clanmates",
-            tags: TAG,
-            idempotencyKey: IDEMPOTENCY_KEY,
-          }),
-        } as never);
-        const result = dataOf<{
+        const unconfirmed = await submitGroup({
+          action: "create",
+          name: "Clanmates",
+          tags: TAG,
+        });
+        const result = unwrap<{
           generalError: { error: { code: string; message: string } };
         }>(unconfirmed);
         expect(result.status).toBe(422);
@@ -854,14 +721,7 @@ describe("account routes", () => {
         throw new PythonApiError(403, { error: "account_not_found" });
       });
       await expect(
-        groupsAction({
-          request: formRequest("/account/watchlists", {
-            action: "create",
-            name: "Clanmates",
-            tags: "p0lq2y8",
-            idempotencyKey: IDEMPOTENCY_KEY,
-          }),
-        } as never),
+        submitGroup({ action: "create", name: "Clanmates", tags: "p0lq2y8" }),
       ).rejects.toSatisfy(expectRedirectTo("/account/setup"));
     });
 
@@ -872,6 +732,24 @@ describe("account routes", () => {
   });
 
   describe("account.verify-player", () => {
+    const submitToken = (
+      fields: Record<string, string> = {},
+      headers?: Record<string, string>,
+    ) =>
+      verifyPlayerAction({
+        context: visitor(),
+        request: formRequest(
+          "/account/verify-player",
+          {
+            idempotencyKey: IDEMPOTENCY_KEY,
+            tag: TAG,
+            token: "SECRET-TOKEN-123",
+            ...fields,
+          },
+          headers,
+        ),
+      } as never);
+
     beforeEach(() => clearPublicRefreshLimits());
 
     const visitor = (address: string | undefined = "203.0.113.9") => {
@@ -908,14 +786,7 @@ describe("account routes", () => {
       "returns to the account overview with the linked tag after %s without exposing the token",
       async (status) => {
         client.verifyPlayerToken = vi.fn(async () => ({ status, tag: TAG }));
-        const result = await verifyPlayerAction({
-          context: visitor(),
-          request: formRequest("/account/verify-player", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            tag: TAG.toLowerCase(),
-            token: "SECRET-TOKEN-123",
-          }),
-        } as never);
+        const result = await submitToken({ tag: TAG.toLowerCase() });
         expect(result).toBeInstanceOf(Response);
         const response = result as Response;
         expect(response.status).toBe(303);
@@ -940,15 +811,8 @@ describe("account routes", () => {
       "keeps the form available after %s without exposing the token",
       async (status) => {
         client.verifyPlayerToken = vi.fn(async () => ({ status, tag: TAG }));
-        const result = await verifyPlayerAction({
-          context: visitor(),
-          request: formRequest("/account/verify-player", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            tag: TAG,
-            token: "SECRET-TOKEN-123",
-          }),
-        } as never);
-        const response = dataOf<{
+        const result = await submitToken();
+        const response = unwrap<{
           status: string;
           idempotencyKey: string;
           values: { tag: string };
@@ -968,15 +832,8 @@ describe("account routes", () => {
         tag: TAG,
         verificationRequestId: "req-2026-0001",
       }));
-      const result = await verifyPlayerAction({
-        context: visitor(),
-        request: formRequest("/account/verify-player", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          tag: TAG,
-          token: "SECRET-TOKEN-456",
-        }),
-      } as never);
-      const { data } = dataOf<{
+      const result = await submitToken({ token: "SECRET-TOKEN-456" });
+      const { data } = unwrap<{
         status: string;
         verificationRequestId: string | null;
         values: Record<string, string>;
@@ -989,50 +846,25 @@ describe("account routes", () => {
     });
 
     it("rejects invalid tags and tokens before calling Python", async () => {
-      const badTag = await verifyPlayerAction({
-        context: visitor(),
-        request: formRequest("/account/verify-player", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          tag: "not a tag",
-          token: "TOKEN123",
-        }),
-      } as never);
-      expect(dataOf(badTag).status).toBe(400);
+      const badTag = await submitToken({ tag: "not a tag", token: "TOKEN123" });
+      expect(unwrap(badTag).status).toBe(400);
 
-      const badToken = await verifyPlayerAction({
-        context: visitor(),
-        request: formRequest("/account/verify-player", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          tag: TAG,
-          token: "has space",
-        }),
-      } as never);
-      const tokenResult = dataOf<{ fieldErrors: Record<string, string> }>(badToken);
+      const badToken = await submitToken({ token: "has space" });
+      const tokenResult = unwrap<{ fieldErrors: Record<string, string> }>(badToken);
       expect(tokenResult.status).toBe(400);
       expect(tokenResult.data.fieldErrors.token).toBeTruthy();
 
-      const longToken = await verifyPlayerAction({
-        context: visitor(),
-        request: formRequest("/account/verify-player", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          tag: TAG,
-          token: "T".repeat(513),
-        }),
-      } as never);
-      expect(dataOf(longToken).status).toBe(400);
+      const longToken = await submitToken({ token: "T".repeat(513) });
+      expect(unwrap(longToken).status).toBe(400);
       expect(client.verifyPlayerToken).not.toHaveBeenCalled();
     });
 
     it("rejects cross-origin requests before calling Python", async () => {
-      const result = await verifyPlayerAction({
-        context: visitor(),
-        request: formRequest(
-          "/account/verify-player",
-          { idempotencyKey: IDEMPOTENCY_KEY, tag: TAG, token: "TOKEN123" },
-          { Origin: "https://evil.example" },
-        ),
-      } as never);
-      const { data, status, headers } = dataOf<{
+      const result = await submitToken(
+        { token: "TOKEN123" },
+        { Origin: "https://evil.example" },
+      );
+      const { data, status, headers } = unwrap<{
         generalError: { error: { code: string } };
       }>(result);
       expect(status).toBe(403);
@@ -1045,29 +877,15 @@ describe("account routes", () => {
       client.verifyPlayerToken = vi.fn(async () => {
         throw new PythonApiError(403, { error: "account_not_found" });
       });
-      await expect(
-        verifyPlayerAction({
-          context: visitor(),
-          request: formRequest("/account/verify-player", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            tag: TAG,
-            token: "SECRET-TOKEN-789",
-          }),
-        } as never),
-      ).rejects.toSatisfy(expectRedirectTo("/account/setup"));
+      await expect(submitToken({ token: "SECRET-TOKEN-789" })).rejects.toSatisfy(
+        expectRedirectTo("/account/setup"),
+      );
 
       client.verifyPlayerToken = vi.fn(async () => {
         throw new PythonApiError(503, { error: "unavailable" });
       });
-      const result = await verifyPlayerAction({
-        context: visitor(),
-        request: formRequest("/account/verify-player", {
-          idempotencyKey: IDEMPOTENCY_KEY,
-          tag: TAG,
-          token: "SECRET-TOKEN-789",
-        }),
-      } as never);
-      const { data, status, headers } = dataOf<{
+      const result = await submitToken({ token: "SECRET-TOKEN-789" });
+      const { data, status, headers } = unwrap<{
         generalError: { error: { code: string } };
       }>(result);
       expect(status).toBe(422);
@@ -1092,9 +910,9 @@ describe("account routes", () => {
           }),
         } as never);
       for (let index = 0; index < 6; index += 1) {
-        expect(dataOf(await attempt()).status).toBe(200);
+        expect(unwrap(await attempt()).status).toBe(200);
       }
-      const refused = dataOf<{ generalError: { error: { code: string } } }>(
+      const refused = unwrap<{ generalError: { error: { code: string } } }>(
         await attempt(),
       );
       expect(refused.status).toBe(429);
@@ -1103,13 +921,13 @@ describe("account routes", () => {
       expect(JSON.stringify(refused.data)).not.toContain("SECRET-TOKEN-123");
       expect(client.verifyPlayerToken).toHaveBeenCalledTimes(6);
 
-      expect(dataOf(await attempt("203.0.113.10")).status).toBe(200);
+      expect(unwrap(await attempt("203.0.113.10")).status).toBe(200);
       // Refreshes and lookups from an address do not use up its linking.
       for (let index = 0; index < 6; index += 1) allowPublicRefresh("203.0.113.11");
       expect(allowPublicRefresh("203.0.113.11")).toBe(false);
-      expect(dataOf(await attempt("203.0.113.11")).status).toBe(200);
+      expect(unwrap(await attempt("203.0.113.11")).status).toBe(200);
       // No known address goes nowhere.
-      expect(dataOf(await attempt("")).status).toBe(503);
+      expect(unwrap(await attempt("")).status).toBe(503);
       expect(client.verifyPlayerToken).toHaveBeenCalledTimes(8);
     });
 
@@ -1117,7 +935,7 @@ describe("account routes", () => {
       client.verifyPlayerToken = vi.fn(async () => {
         throw new PythonApiError(429, { error: "rate_limited", retry_after_seconds: 42 });
       });
-      const refused = dataOf<{
+      const refused = unwrap<{
         generalError: { error: { code: string; retryAfterSeconds?: number } };
       }>(
         await verifyPlayerAction({

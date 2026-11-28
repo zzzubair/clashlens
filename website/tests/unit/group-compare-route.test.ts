@@ -1,3 +1,4 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import { CALENDAR } from "../fixtures/player-route-data";
 vi.mock("../../app/services/python-transport.server", () => ({
@@ -5,11 +6,7 @@ vi.mock("../../app/services/python-transport.server", () => ({
 }));
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+import { createStaticHandler } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GainLines } from "../../app/components/GainLines";
 import { mapGroupComparison, type GroupComparison } from "../../app/lib/group-comparison";
@@ -220,13 +217,7 @@ describe("group comparison", () => {
     const context = await handler.query(
       new Request(`${ORIGIN}/account/watchlists/${GROUP_ID}`),
     );
-    if (context instanceof Response) throw new Error("unexpected response");
-    const html = renderToString(
-      createElement(StaticRouterProvider, {
-        router: createStaticRouter(handler.dataRoutes, context),
-        context,
-      }),
-    );
+    const html = renderRouteMarkup(handler, context, true);
     // Each day bar says what it means to screen readers; the bars take keyboard
     // focus (pointing or the arrow keys then show one day's date and result), and
     // their column names them as Rankings does; the shared scale is spelt out
@@ -302,13 +293,7 @@ describe("group comparison", () => {
     const context = await handler.query(
       new Request(`${ORIGIN}/account/watchlists/${GROUP_ID}?days=3&sort=net`),
     );
-    if (context instanceof Response) throw new Error("unexpected response");
-    const html = renderToString(
-      createElement(StaticRouterProvider, {
-        router: createStaticRouter(handler.dataRoutes, context),
-        context,
-      }),
-    ).replaceAll("&amp;", "&");
+    const html = renderRouteMarkup(handler, context, true).replaceAll("&amp;", "&");
     expect(html).toContain("Comparison unavailable");
     expect(html).toContain(
       `<a href="/account/watchlists/${GROUP_ID}?days=3&sort=net">Try again</a>`,
@@ -610,13 +595,7 @@ async function renderComparison(comparison: GroupComparison, sort = "trophies") 
   const context = await handler.query(
     new Request(`${ORIGIN}/account/watchlists/${GROUP_ID}`),
   );
-  if (context instanceof Response) throw new Error("unexpected response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-    }),
-  ).replaceAll("<!-- -->", "");
+  return renderRouteMarkup(handler, context, true).replaceAll("<!-- -->", "");
 }
 
 describe("Watchlist Trend on touch screens", () => {

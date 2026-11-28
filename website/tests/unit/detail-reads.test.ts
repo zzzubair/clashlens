@@ -8,7 +8,6 @@ import {
   armyDaysStep,
   type ArmyDaysEvent,
 } from "../../app/components/ArmyCards";
-import { basesDayRead } from "../../app/components/OpponentsCard";
 import { variantExamplesRead } from "../../app/components/VariantExamples";
 
 const armies = (days: number | "season") => ({ days }) as unknown as PlayerArmies;
@@ -63,21 +62,6 @@ describe("Armies card days", () => {
       initial: PAGE,
     });
     expect(retry).toMatchObject({ phase: "loading", shown: null });
-  });
-});
-
-describe("Bases you attacked days", () => {
-  it("names each day's read", () => {
-    const read = new Map<number, object | null>([
-      [4, { rows: [] }],
-      [5, null],
-    ]);
-    const asking = new Set([6]);
-    expect(basesDayRead(null, read, asking)).toBe("today");
-    expect(basesDayRead(4, read, asking)).toBe("read");
-    expect(basesDayRead(5, read, asking)).toBe("failed");
-    expect(basesDayRead(6, read, asking)).toBe("asking");
-    expect(basesDayRead(7, read, asking)).toBe("unread");
   });
 });
 

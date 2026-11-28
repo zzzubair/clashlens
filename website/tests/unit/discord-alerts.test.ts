@@ -1,16 +1,11 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 vi.mock("../../app/services/python-transport.server", () => ({
   requestJson: mocks.requestJson,
 }));
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import {
-  createMemoryRouter,
-  createStaticHandler,
-  RouterProvider,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+import { createMemoryRouter, createStaticHandler, RouterProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -27,23 +22,19 @@ vi.mock("../../app/server/provider-start.server", () => ({
   startProviderAuthorization: mocks.startProviderAuthorization,
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
 vi.mock("../../app/server/auth-guard.server", () => ({
   requireLogin: mocks.requireLogin,
 }));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return {
-    ...actual,
-    createPythonClient: mocks.createPythonClient,
-  };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
 import { mapAttackAlerts } from "../../app/lib/discord";
 import AlertsRoute, {
@@ -89,13 +80,7 @@ async function renderPage(search = ""): Promise<string> {
     { path, Component: AlertsRoute, loader: alertsLoader as never },
   ]);
   const context = await handler.query(new Request(`${ORIGIN}${path}${search}`));
-  if (context instanceof Response) throw new Error("unexpected route response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-    }),
-  )
+  return renderRouteMarkup(handler, context, true)
     .replace(/<script[\s\S]*?<\/script>/g, "")
     .replace(/<!-- -->/g, "");
 }

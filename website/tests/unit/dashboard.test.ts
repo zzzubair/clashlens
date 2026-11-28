@@ -1,14 +1,13 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { renderStaticRoute, unwrap } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 import { CALENDAR } from "../fixtures/player-route-data";
 import { resetCountdown } from "../../app/lib/clock-format";
 import { createElement } from "react";
-import { renderToString } from "react-dom/server";
+
 import {
-  StaticRouterProvider,
   createMemoryRouter,
   createStaticHandler,
-  createStaticRouter,
   data as dataWithStatus,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,28 +53,24 @@ const mocks = vi.hoisted(() => ({
   requestJson: vi.fn(),
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
 vi.mock("../../app/server/auth-guard.server", () => ({
   requireLogin: mocks.requireLogin,
 }));
 
-vi.mock("../../app/server/actions.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
-  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
-});
+vi.mock(import("../../app/server/actions.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readLoginIdentity: mocks.readLoginIdentity,
+}));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return {
-    ...actual,
-    createPythonClient: mocks.createPythonClient,
-  };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
 import { OpponentsCard } from "../../app/components/OpponentsCard";
 import type { CardId, DashboardSettings, OpponentRow } from "../../app/lib/dashboard";
@@ -152,14 +147,7 @@ const DEFAULT_SAVE = JSON.stringify({ v: 3, layout: "default" });
 async function renderInRouter(element: ReturnType<typeof createElement>) {
   const handler = createStaticHandler([{ path: "/", Component: () => element }]);
   const context = await handler.query(new Request(`${ORIGIN}/`));
-  if (context instanceof Response) throw new Error("unexpected response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  );
+  return renderRouteMarkup(handler, context);
 }
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
@@ -1111,14 +1099,7 @@ describe("dashboard switch", () => {
       },
     ]);
     const context = await handler.query(new Request(`${ORIGIN}/`));
-    if (context instanceof Response) throw new Error("unexpected response");
-    const html = renderToString(
-      createElement(StaticRouterProvider, {
-        router: createStaticRouter(handler.dataRoutes, context),
-        context,
-        hydrate: false,
-      }),
-    );
+    const html = renderRouteMarkup(handler, context);
     return html.split('class="primary-nav"')[1]!.split("</nav>")[0];
   }
 

@@ -31,11 +31,10 @@ vi.mock("../../app/services/player-lookup.server", () => ({
   startPlayerLookup: vi.fn(),
 }));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return { ...actual, createPythonClient: mocks.createPythonClient };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
 vi.mock("../../app/services/past-seasons.server", () => ({
   getPastSeasons: mocks.getPastSeasons,

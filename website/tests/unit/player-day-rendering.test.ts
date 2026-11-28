@@ -1,13 +1,8 @@
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+import { renderPlayerRoute, playerRouteData } from "../fixtures/player-route";
+
 import { describe, expect, it } from "vitest";
 import type { PlayerPage, RankedDaySummary } from "../../app/lib/contracts";
-import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
+
 import {
   CALENDAR,
   UNKNOWN_END,
@@ -18,23 +13,7 @@ import {
   SUMMARY,
   SEASON,
   SEASONS,
-  TAG,
 } from "../fixtures/player-route-data";
-
-async function renderRoute(
-  data: Awaited<ReturnType<typeof playerLoader>>,
-  search = "?season=missing",
-) {
-  const handler = createStaticHandler([
-    { path: "/players/:tag", Component: PlayerRoute, loader: () => data },
-  ]);
-  const context = await handler.query(
-    new Request(`https://clashlens.example/players/%232PP${search}`),
-  );
-  if (context instanceof Response) throw new Error("unexpected route response");
-  const router = createStaticRouter(handler.dataRoutes, context);
-  return renderToString(createElement(StaticRouterProvider, { router, context }));
-}
 
 describe("player day honesty", () => {
   const ENDED_DAY: RankedDaySummary = {
@@ -78,9 +57,8 @@ describe("player day honesty", () => {
   };
 
   function page(days: RankedDaySummary[], extra: Partial<PlayerPage> = {}) {
-    return renderRoute(
-      {
-        requestedTag: TAG,
+    return renderPlayerRoute(
+      playerRouteData({
         player: {
           ...PLAYER,
           calendar: {
@@ -96,17 +74,7 @@ describe("player day honesty", () => {
           ),
           ...extra,
         },
-        error: null,
-        refreshStatus: null,
-        refreshError: null,
-        noJsIdempotencyKey: "test-idempotency-key",
-        lookup: { tag: TAG, state: "tracking" },
-        lookupError: null,
-        seasons: [],
-        selectedSeason: null,
-        historical: null,
-        historicalError: null,
-      },
+      }),
       "",
     ).then((html) => html.split("<script>")[0].replaceAll("<!-- -->", ""));
   }
@@ -331,16 +299,9 @@ describe("player day honesty", () => {
       adjustmentTotal: null,
       flags: [],
     };
-    const html = await renderRoute(
-      {
-        requestedTag: TAG,
+    const html = await renderPlayerRoute(
+      playerRouteData({
         player: PLAYER,
-        error: null,
-        refreshStatus: null,
-        refreshError: null,
-        noJsIdempotencyKey: "test-idempotency-key",
-        lookup: { tag: TAG, state: "tracking" },
-        lookupError: null,
         seasons: SEASONS,
         selectedSeason: SEASON,
         historical: {
@@ -448,8 +409,7 @@ describe("player day honesty", () => {
             },
           ],
         },
-        historicalError: null,
-      },
+      }),
       `?season=${SEASON}`,
     ).then((value) => value.replaceAll("<!-- -->", ""));
     const rows = html.split('label="Daily trophy totals"')[1].split("</details>");
