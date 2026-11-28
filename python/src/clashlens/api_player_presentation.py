@@ -23,6 +23,7 @@ from .reconciliation import (
     MAX_DAILY_ATTACKS,
     MAX_DAILY_DEFENSES,
     all_battles_recorded,
+    battle_id_sort_key,
     day_totals_supported,
 )
 
@@ -43,6 +44,10 @@ _LIVE_WAIT_CODES = frozenset({
     "missing_end_battle_log_baseline", "missing_end_baseline",
     "automatic_defense_basis_unavailable",
 })
+
+
+def iso_utc(value: datetime | None) -> str | None:
+    return None if value is None else value.astimezone(UTC).isoformat()
 
 
 def heatmap_kind(attacks: int | None, defenses: int | None, net: int | None) -> str:
@@ -475,13 +480,6 @@ def screen_event_trophy_value(battle: Mapping[str, Any], lens: str) -> int | Non
     return value
 
 
-def battle_id_sort_key(value: str) -> tuple[int, Any]:
-    try:
-        return 0, int(value)
-    except ValueError:
-        return 1, value
-
-
 def daily_log(day: Any) -> dict[str, Any]:
     return {
         "ranked_day_start": day[0].astimezone(UTC).isoformat(),
@@ -582,9 +580,6 @@ def historical_season_summary(record: dict[str, Any]) -> dict[str, Any]:
     def _optional_int(value: Any) -> int | None:
         return None if value is None else int(value)
 
-    def _iso(value: Any) -> str | None:
-        return None if value is None else value.astimezone(UTC).isoformat()
-
     summary = {
         "kind": "player-season-summary",
         "tag": text_value(record["normalized_tag"]),
@@ -619,7 +614,7 @@ def historical_season_summary(record: dict[str, Any]) -> dict[str, Any]:
         ],
         "daily_entries": json_array(record["daily_entries"]),
         "projection_version": text_value(record["projection_version"]),
-        "published_at": _iso(record["published_at"]),
+        "published_at": iso_utc(record["published_at"]),
     }
     hidden = withhold_unsupported_entries(summary["daily_entries"])
     if hidden:
@@ -674,12 +669,9 @@ def summary_bounds_payload(
             "day_count": SEASON_DAY_COUNT,
         }
 
-    def _iso(value: datetime | None) -> str | None:
-        return None if value is None else value.astimezone(UTC).isoformat()
-
     return {
-        "season_start": _iso(start),
-        "season_end": _iso(end),
-        "last_day_start": _iso(None if end is None else end - RANKED_DAY_DURATION),
+        "season_start": iso_utc(start),
+        "season_end": iso_utc(end),
+        "last_day_start": iso_utc(None if end is None else end - RANKED_DAY_DURATION),
         "day_count": SEASON_DAY_COUNT,
     }

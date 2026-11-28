@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -150,8 +152,6 @@ def _parse_section(content: str, ns: str) -> list[tuple[str, int]]:
     # so "s1x58" is spell 58 even though troop 58 exists.
     out: list[tuple[str, int]] = []
     for entry in content.split("-"):
-        if entry == "":
-            raise DecodeError("malformed", f"empty entry in {ns}")
         if not _QTY_ID_RE.fullmatch(entry):
             for ch in entry:
                 if ch.isalpha() and ch != "x":
@@ -174,18 +174,14 @@ def _decode(raw: str) -> DecodedArmy:
             raise DecodeError("unknown_token", f"unknown token {ch}")
         if ch not in "0123456789x_-.husidpem":
             raise DecodeError("malformed", f"illegal char {ch}")
-    if not raw or raw[0] not in "husid":
+    if raw[0] not in "husid":
         raise DecodeError("malformed", "must start with h/u/s/i/d")
     sections: dict[str, str] = {}
-    pos = 0
     for m in _SECTION_RE.finditer(raw):
         letter, content = m.group(1), m.group(2)
         if letter in sections:
             raise DecodeError("malformed", f"duplicate section {letter}")
         sections[letter] = content
-        pos = m.end()
-    if pos != len(raw):
-        raise DecodeError("malformed", f"trailing {raw[pos:]}")
 
     home_troops: list[TroopFact] = []
     cc_troops: list[TroopFact] = []
@@ -249,8 +245,6 @@ def _decode(raw: str) -> DecodedArmy:
                 if len(parts) > 2:
                     raise DecodeError("malformed", "equipment exceeds two")
                 for part in parts:
-                    if part == "":
-                        raise DecodeError("malformed", "empty equipment")
                     eid = _guard_int(part, "equipment")
                     eq_typed = f"equipment:{eid}"
                     if eq_typed in equip_list:
@@ -264,23 +258,15 @@ def _decode(raw: str) -> DecodedArmy:
 
     pooled = tuple(sorted(home_spells + cc_spells, key=lambda x: x.typed_id))
 
-    from collections import Counter
-
-    def agg_troops(facts: list[TroopFact]) -> list[tuple[str, int]]:
-        c = Counter()
-        for f in facts:
-            c[f.typed_id] += f.quantity
-        return sorted(c.items())
-
-    def agg_spells(facts: tuple[SpellFact, ...]) -> list[tuple[str, int]]:
-        c = Counter()
-        for f in facts:
-            c[f.typed_id] += f.quantity
-        return sorted(c.items())
+    def quantities(facts: Iterable[TroopFact | SpellFact]) -> list[tuple[str, int]]:
+        counts: Counter[str] = Counter()
+        for fact in facts:
+            counts[fact.typed_id] += fact.quantity
+        return sorted(counts.items())
 
     payload = {
-        "home_troops": agg_troops(home_troops),
-        "spells": agg_spells(pooled),
+        "home_troops": quantities(home_troops),
+        "spells": quantities(pooled),
         "heroes": sorted(
             (h.hero_typed_id, h.pet_typed_id, tuple(sorted(h.equipment_typed_ids)))
             for h in heroes

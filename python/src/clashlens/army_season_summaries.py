@@ -14,6 +14,7 @@ from . import army_types
 from .army_analytics import TOP_PRESETS, public_army_states
 from .army_history import HISTORY_CATEGORIES, count_usage, usage_by_category
 from .army_rank_bands import counted_boards
+from .db_rows import as_text as _text
 
 # The completed-season gate is shared with the player summaries so both
 # slices agree on when a season is finalizable.
@@ -45,10 +46,6 @@ _SUMMARY_COLUMNS = (
     "projection_version",
     "content_digest",
 )
-
-
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
 def _check_season_lens(season_id: str, lens: str) -> None:

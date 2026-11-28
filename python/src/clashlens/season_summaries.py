@@ -23,6 +23,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from .db_rows import as_text as _text
 from .domain import SEASON_DAY_COUNT, SEASON_START_TROPHIES
 from .season_lifecycle import acquire_player_season_lock, season_completed
 
@@ -68,10 +69,6 @@ _DAILY_COLUMNS = (
     "partial_reasons",
     "ranked_day_version_id",
 )
-
-
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
 def _int_or_none(value: Any) -> int | None:
