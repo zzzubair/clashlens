@@ -5,42 +5,16 @@ see [Operating Clash Lens on rogue](operating.md).
 
 ## Launch order agreed on September 27
 
-Use [the go-live runbook](go-live.md) for approval points, exact manual-import
-commands, simultaneous alerts and tracking startup, warm-up and safe stop.
-
-The [product map](product-status.md) and [#140](https://github.com/zzzubair/clashlens/issues/140)
-separate collection readiness from public website launch. Tracking must be
-complete before the October 5 05:00 UTC season boundary, targeting a September 30
-start, with 12,500 live players within a total known pool of 22,157 supplied
-tags. Check known-player eligibility weekly at the Monday transition,
-automatically from the October 12 Reset, reusing fresh live profiles and that
-week's completed checks. Add any new list before tracking starts and the
-October 5 list during collection, with one identity per tag. New tags need
-their first check. Starting a cold import at 05:00 is not proof of complete
-Day 1 data.
-
-Before real traffic: prove backups/restores, delivered private Discord alerts,
-repeated imports, accuracy and capacity for 12,500 live players plus weekly
-known-player checks. #128 owns the bounded
-real rehearsal; its resulting cost/storage evidence must be accepted before
-ongoing collection. The complete public website and clan discovery need not
-delay starting from supplied lists. Public release separately needs the real
-domain/logins, full feature checks, invited testing and #131 handover.
-
-Current commands below describe implemented behavior. The old bootstrap command
-caps at 20,000 tags and rejects duplicate input and later new imports. Launch
-lists will use the [manual operator procedure](go-live.md),
-which preserves existing identities and queues checks through existing functions.
-No reusable import feature is needed. Live import remains pending. Weekly
-scheduling and reuse are implemented behind a
-[switch](collector-polling.md#weekly-eligibility-switch); production
-verification remains pending. For trial sizes and commands, see
-[local development](../README.md#local-development).
-For production key allocation and expansion, see
-[Clash API keys](operating.md#clash-api-keys). #128 must measure the actual active
-workload alongside the 22,157-tag known pool and weekly checks. Raising the live-player
-trial limit or adding keys is not required merely because the known pool is
-larger. Keep existing safeguards.
+The [launch map](product-status.md#launch-order) and [#140](https://github.com/zzzubair/clashlens/issues/140)
+give the tracking and public-release criteria. The [go-live runbook](go-live.md)
+covers repeated manual imports, alerts, warm-up before Reset and safe stop.
+Use the [weekly eligibility switch](collector-polling.md#weekly-eligibility-switch)
+for Monday checks and the [local trial](../README.md#local-development) for capacity.
+Measure 12,500 live players alongside weekly checks on the 22,157-tag pool.
+Accept #128's cost and storage evidence before ongoing collection. The full
+website and clan discovery can follow tracking. Public release also needs
+real logins on the public domain, invited testing, feature checks and #131 handover.
+See [Clash API keys](operating.md#clash-api-keys) before changing key allocation.
 
 ## Existing service lifecycle
 
@@ -345,63 +319,11 @@ destination-filter and latency checks before changing callers. Never release
 the public IPv4 as part of routine recovery. A replacement private address
 requires updating both callers through `CLASHLENS_OFFICIAL_API_PROXY_URL`.
 
-#### Measured relay behavior
-
-On September 30, 2026, after rogue's temporary network outage ended, paired
-HTTP/1.1 requests from rogue measured the following times in milliseconds.
-The warm rows exclude the first connection; each run reused one connection for
-all 300 measured requests. The cold runs opened 100 connections each and disabled
-TLS session reuse. Median is the middle sample; p95 and p99 are the times within
-which 95% and 99% of samples finished, using nearest-rank percentiles.
-
-| Path | Samples | Mean ms | Median ms | p95 ms | p99 ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Direct, reused connection | 300 | 80.837 | 80.767 | 82.694 | 87.690 |
-| Paris relay, reused connection | 300 | 93.590 | 93.492 | 95.504 | 99.727 |
-| Direct, new connection | 100 | 242.892 | 240.870 | 246.028 | 324.346 |
-| Paris relay, new connection | 100 | 348.790 | 378.425 | 387.203 | 388.355 |
-
-The warm mean added **12.753 ms**, inside the proposed 60 ms allowance. New
-connections added **105.898 ms** on average, so retaining connection reuse is
-essential. Runs started at 19:56:26 UTC for warm requests and 19:57:27 for cold
-requests, paced at five starts/second per path. All 802 requests completed
-without network errors and returned the expected unauthenticated HTTP 403 with
-a 59-byte `Missing authorization` response. Cold totals include connection and
-encryption setup; they do not meet the 200 ms warm full-response target.
-
-Separate 30-second runs used 24 warmed client slots with a shared ceiling of
-120 request starts/second. The direct path completed 3,530 requests, 117.67
-starts/second, with mean 80.645 ms and p95/p99 82.692/89.913 ms. The relay
-completed 3,552 requests, 118.40 starts/second, with mean 92.935 ms and p95/p99
-95.139/99.033 ms. All responses had the same expected 403 and 59-byte body;
-there were no transport failures. Each path also made 24 warm-up requests.
-The relay's observed container use during that run was 3.527 MiB of its 64 MiB
-limit and 2.48% CPU, with 24 established proxy connections. These are one-time
-resource samples, not long-term maxima.
-
-A separate relay-to-rogue transfer sent 2 GiB in **81.842 seconds**, averaging
-**209.91 Mbps** over Tailscale and SSH with compression disabled. An earlier
-768 MiB transfer took 22.756 seconds, 283.12 Mbps, showing a short burst above
-the advertised rate. Budget against the advertised 200 Mbps rather than the
-burst result. This checks the private network's capacity, not transfer of real
-API response bodies through Tinyproxy. Both transfers generated bytes from
-`/dev/zero` and discarded them on rogue, without writing large files.
-
-Rogue's `tailscale ping` and active peer address confirmed direct traffic to
-`163.172.188.40:41641`, with 10–14 ms round-trip delay. The DERP fallback path
-was not forced or benchmarked. Actual private-address binding, rejection of
-another tailnet client, rejection of other destinations/ports and plain HTTP,
-and automatic recovery of the proxy and Tailscale after reboot were verified.
-The reserved public IPv4 remained unchanged across both provisioning reboots.
-
-The load check measures transport of small unauthenticated responses, using
-Python's standard HTTPS client with CONNECT tunneling and certificate checking;
-it is not a successful collector workload. The collector's own connection reuse,
-certificate rejection, proxy-down behavior, request pacing, timeout and
-cancellation are covered by local tests with a real HTTPS origin and CONNECT
-relay. Successful profile/battle response sizes, provider processing time,
-day-long loss, full collection/storage load, Reset gaps and outage alerts remain
-unverified. Do not treat the unauthenticated rate as proof of launch capacity.
+The September 30 transport check on rogue used unauthenticated requests.
+With connection reuse the Paris relay added 12.753 ms on average, versus
+105.898 ms with new connections. Budget for the advertised 200 Mbps.
+Neither successful collection under load nor Tailscale's fallback route
+was measured. Verify the production criteria below before switching.
 
 #### Production switch-over, separate approval required
 
@@ -926,29 +848,13 @@ The raw-response retention rule, recovery protection and projected cost belong i
 and the enablement prerequisites belong in
 [raw-response cleanup](#raw-response-cleanup).
 
-Validation on 2026-09-19 used a separate PostgreSQL cluster with all 34 migrations
-and synthetic records, under R2 prefix `validation-20260919`. A full backup took
-4.49 seconds, fetching it took 3.46 seconds, and recovery reached the selected
-recent point at 22:53:20 UTC, about 17 seconds after fetch began. The recent
-target was 22:53:03.020339 UTC; it recovered display name `Recovered recent point`
-and 5,080 trophies, excluding later changes to the name and 5,120 trophies.
-An earlier restore to 22:52:18 UTC recovered `Before backup` and 5,040 trophies.
-Both retained the saved-player link, battle link and army summary. The read-only
-R2 key fetched the backup and WAL; direct write/delete attempts were denied.
-These tiny-database timings do not establish production recovery time or worst-case
-data loss. The earlier target was minutes old, **not seven days old**.
-
-The backup sorting fix #134 was merged and deployed; its scheduled service was
-also invoked successfully, as recorded in #122. The September 27 03:00 UTC backup
-fired naturally, as recorded in [#140](https://github.com/zzzubair/clashlens/issues/140).
-The 8 October rehearsal measured restore time at production size by restoring
-a point 4.4 days old and reading its player count; it did not read raw objects.
-Before closing #122, measure data loss,
-verify restored raw references across protected expiry, restore a genuine
-seven-day-old point, and verify host reboot. Earlier small restores and service
-checks do not prove those remaining gates. Keep real collection disabled until
-backups and #124 alerts are proven. This documentation update does not deploy
-or close #122.
+The September 19 synthetic restore verified recent points and a read-only R2
+key. The September 27 backup ran on its timer. The October 8 rehearsal
+restored a production-size database to a point 4.4 days old and checked the
+player count. Before closing [#122](https://github.com/zzzubair/clashlens/issues/122),
+measure data loss, restore a genuine seven-day-old point, read its raw
+references across protected expiry and verify host reboot. Keep real
+collection disabled until backups and #124 alerts are proven.
 
 ## Raw-response cleanup
 

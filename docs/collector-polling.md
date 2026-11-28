@@ -373,47 +373,19 @@ Existing cleanup rules retain cancelled/failed work and referenced evidence.
 Consequently the 9,657 weekly receipts can add 502,164 rows over 52 weeks before
 operator cleanup; no new deletion policy is introduced here.
 
-### Isolated request measurement, September 30
+The September 30 isolated check used 30-player batches and four regular keys.
+Checking 9,657 inactive players with saved league history needed one profile
+request each and no repeats. Their work records and indexes took 4,816,896
+bytes, about 239 MiB over 52 weeks at that rate, excluding observations, jobs
+and raw responses. This accelerated run preceded the response-reuse and
+restart corrections. It excluded active polling, workers and archive uploads.
+Use the population trial for combined capacity, Reset timing and cost.
 
-The opt-in test in `python/tests/test_weekly_eligibility_load.py` used the existing
-`development/fixtures.py` official-API fixture and a throwaway PostgreSQL 18
-database on Rogue. It seeded 22,157 synthetic identities, including 12,500 active
-players and 9,657 inactive players with previously collected league history.
-The weekly admission clock was accelerated, and each 30-player batch was
-collected concurrently through the real collector, local spool and four regular
-key limiters. This differs deliberately from the production scheduler's one
-check in flight every two seconds.
-
-- The complete pass made **9,657 profile requests**, one per inactive player,
-  across 322 batches. No active player received weekly work. The fixture counted
-  zero repeated profiles and zero battle-log or league-history requests.
-- Regular keys received 2,415, 2,414, 2,414 and 2,414 requests. No interactive key
-  was used. The accelerated collection took 324.218 seconds; this is not the
-  production pass duration or a full-stack throughput claim.
-- `collector_work`, including its indexes, occupied **4,816,896 bytes** after the
-  pass, or 4.59 MiB. A linear 52-week projection is about 239 MiB for these work
-  records alone. This excludes observations, processing jobs, raw storage and
-  future changes in the known population.
-
-Run this measurement from `python/` with `CLASHLENS_RUN_WEEKLY_LOAD=1` and an
-isolated `CLASHLENS_TEST_DATABASE_URL`, using the locked Python environment:
+Repeat the load check from `python/` with an isolated
+`CLASHLENS_TEST_DATABASE_URL` and `CLASHLENS_RUN_WEEKLY_LOAD=1`:
 `uv run --locked --python 3.12 pytest -q -s tests/test_weekly_eligibility_load.py`.
-The existing container check runner's `/tmp` temporary-memory mount is required
-on Rogue; its ordinary container filesystem cannot prove free-file capacity and
-the collector correctly refuses it.
-
-The focused tests in `python/tests/test_weekly_eligibility*.py` include the
-Monday boundary, cross-week pending work, concurrent repeat sightings, ordinary
-and unchanged post-Reset evidence, success followed by failure, and ordinary
-discovery and weekly restarts with unfinished league history before and after
-eligible-profile processing. They also include promotion, delayed pre-Reset
-processing, the disabled switch, bounded retries, queue pacing, regular-key
-limits and pausing when live collection is late. The database cases require
-PostgreSQL execution; skipped cases do not validate these behaviors. The
-request measurement above predates the response-reuse and restart corrections.
-The measurement does **not** poll the 12,500 active players or run the processing
-and archive services. The combined stack's 10-minute live-refresh limit, Reset
-timing and complete storage cost still require the population timing trial.
+On rogue use the container check runner's in-memory `/tmp` mount so the
+collector can verify free-file capacity.
 
 ## Queue behavior
 

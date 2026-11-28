@@ -580,46 +580,12 @@ failed release is a stopped system with its data kept. Selecting an older image
 or restoring a database after migrations requires the separate recovery
 procedure and approval; do not guess a compatible combination.
 
-## Practice evidence and limits
+## Verification limits
 
-September 30 practice uses a new clone on rogue, default 200 synthetic players
-and synthetic lists. The command/timing record is
-`/home/zubair/code/p/firstmate/data/cl-golive-plan/practice.md` on the coordinating
-machine. Observed: 269 supplied rows became 203 unique tags. The default stack had already
-imported 200; extending only its fake API population to 202 let two additional
-Legend candidates and one deliberately missing player exercise the later list.
-Rollback kept 200 identities; commit added three; both unfinished and completed
-repeat imports added zero work. Final counts were 202 confirmed-real, 202 Legend,
-zero non-Legend, one HTTP 404 failure and zero unresolved. All 202 had recent
-profile and battle reads. A local receiver got one read-failure alert and one
-recovery, without a repeat message. Safe stop retained all three data volumes.
-
-Corrections: preview already owned the default development ports, so only the
-practice ports were remapped. The first alert baseline ran before collector
-metrics were ready and failed; the corrected run passed. The report needed to
-inspect HTTP status because work marked complete can contain a not-found reply.
-
-The fake stack does not install production alert units. The alert rehearsal
-mapped container names to its own resources, supplied fake backup/restart checks
-and redirected delivery to a local HTTP receiver. It did not execute production
-`ops up`/`down`, natural timer firing or the real backup probe. The positive
-non-Legend case, a check crossing Monday Reset, real-list downloads, Discord
-delivery, real Reset coverage and reboot were not tested here. The command/timing
-record above retains these limits and the exact corrections. No product code
-changed. Production approval and launch evidence remain required.
-
-The later pipeline test-phase result reports supplemental checks of the revised
-commands. Normalization ran on synthetic files; import, repeat import,
-additional-list import and rollback commands ran against an isolated database
-with the actual migrations and enqueue function. PostgreSQL models exercised
-failed and unfinished Reset work followed by Refresh, outcome counts, failure
-categories and warm-up blocking. They also covered unchanged and different
-profile evidence, departures, weekly boundaries and reused profile versions.
-The saved Monday pool ran against the actual isolated schema too.
-
-These command and model checks do not establish collection and processing
-working together through the revised cases. The earlier rehearsal limits above
-remain; its counts do not validate the corrected queries. The revised report's
-runtime for 22,157 tags is still unmeasured. Production operations, real traffic,
-Discord delivery, real Reset coverage and reboot remain unverified by these
-checks and require the separate launch evidence and approvals.
+The September 30 rehearsal used synthetic lists and a local alert receiver.
+It exercised import, repeat import, rollback, warm-up and safe stop.
+Separate database checks covered the revised queries. Their runtime for
+22,157 tags and the combined collector and worker through the revised cases
+were unmeasured. The rehearsal did not verify production service startup,
+timers, backup, a non-Legend player, a check crossing Monday Reset, live list
+downloads, Discord delivery, actual Reset coverage or reboot.

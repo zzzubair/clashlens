@@ -61,15 +61,13 @@ deletion still require their specific approvals.
 | Discord and support | Public discussion/feedback, Discord-only private tickets through an existing bot, and a separate private operator-alert channel using an incoming webhook. No custom ticket bot. General support stays Discord-only; the one email exception is privacy@clashlens.net, used only for UK data protection requests (see, delete or object to data), as named on the privacy page. The alert channel and webhook exist and a real test alert was delivered on September 27. A separate Clash Lens Discord bot for Clashers complements the website with four commands, [/help, /link, /alerts and /stats](discord-bot.md). It is built, and its service is installed but off until the [go-live checklist](discord-bot.md#go-live-checklist) is done. Attack alerts are built: a Discord DM soon after Clash Lens saves an attack on a verified player whose alerts are switched on on the website's Discord alerts page. A DM Discord didn't take, whatever the cause (an outage, a rate limit, a timeout), is tried again, waiting longer each time, for up to 2 minutes after its first try, while Discord still stops repeats, so none is sent twice; a try still waiting on Discord then is stopped. After that the page says it wasn't delivered. Attacks saved more than 15 minutes before the bot sees them, such as while it was down, are never sent. Discord refuses a bot's DM to someone who neither added the bot nor shares a server with it (error 50278), so connecting Discord on the website also adds the Clash Lens bot to the Clasher's own Discord. Turning alerts on sends a confirmation DM at once; when Discord refuses a DM the page says so with a Reconnect Discord button, which adds the bot and confirms again. That needs the website's Discord sign-in to use the Clash Lens bot's application. The [Legend day summary](discord-bot.md#legend-day-summary) is built: once each Reset's Daily board is published, one DM per account sums up the Legend day just ended for each verified player whose summary is on (off until turned on, per player, separately from attack alerts), with the numbers, label and Daily board place the player page shows. | [#138](https://github.com/zzzubair/clashlens/issues/138), [#124](https://github.com/zzzubair/clashlens/issues/124) |
 | Release and operation | Tracking and public website have separate readiness records. Keep exact revisions, usable data checks, restore/reboot/upgrade evidence, costs and an operating guide. | [#131](https://github.com/zzzubair/clashlens/issues/131) |
 
-The [domain rules](domain.md#identity-and-eligibility) own the agreed eligibility
-cadence and evidence requirements. Weekly scheduling and response reuse are
-implemented behind a switch; see the
-[runtime contract and isolated request measurement](collector-polling.md#weekly-eligibility-switch).
-Database validation of the final response-reuse and restart corrections remains
-pending. Combined live-player capacity and production scheduling remain
-unverified; the September 25 manual-import proof predates this change.
-The revised manual commands and their verification limits belong in
-[the go-live runbook](go-live.md#practice-evidence-and-limits).
+The [domain rules](domain.md#identity-and-eligibility) define eligibility.
+The [weekly scheduling contract](collector-polling.md#weekly-eligibility-switch)
+covers reuse of checks. The September 25 import rehearsal predates the final
+reuse and restart corrections. Combined live-player capacity, production
+scheduling and those database corrections were unverified at that checkpoint.
+See the [go-live runbook](go-live.md#verification-limits) for the revised
+commands and their limits.
 
 ## Capacity and implementation limits
 

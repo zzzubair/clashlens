@@ -41,17 +41,14 @@ With rootless Podman installed, start the whole product from a fresh checkout:
 ./dev up
 ```
 
-This starts PostgreSQL 18, the collector, Python API and worker, website, and
-loopback-only Clash, archive, Google, and Discord fixtures. It uses 200
-synthetic Clashers by default; use `./dev up --players 12500` for the launch
-live-tracking population. The four supplied lists contain 22,157 unique tags
-in the total known-player pool, including the live-tracked players. Automatic
-weekly eligibility checks are [implemented behind a switch that defaults to
-off](docs/collector-polling.md#weekly-eligibility-switch). The known pool is not
-a 22,157-player continuous collection load. Verify weekly checks alongside
-12,500 live players using the existing tools. No cloud credentials are needed,
-and the ready message reports the
-measured startup time.
+This starts PostgreSQL 18, the collector, API, worker, website and loopback-only
+Clash, archive, Google and Discord fixtures. It needs no cloud credentials and
+reports startup time. It starts with 200 synthetic Clashers. Use
+`./dev up --players 12500` for the launch workload. The four supplied lists
+contain 22,157 distinct tags, including the 12,500 live players. Measure the
+weekly eligibility checks alongside continuous collection of those live players.
+The [weekly eligibility switch](docs/collector-polling.md#weekly-eligibility-switch)
+defaults on in production and off for the collector run directly.
 
 ```sh
 ./dev status

@@ -245,23 +245,14 @@ account pages it leads to repeat the page's name and reason in one line
 or Discord that has no account yet says "No account found" and asks before
 making one; a new account chooses a username, links a player, then goes on to
 where the Clasher was heading. "Not you? Use a different sign-in" on Choose your
-username logs that sign-in out and starts the sign-up again. The card designs
-are in the [dashboard design](../docs/dashboard.md).
+username logs that sign-in out and starts the sign-up again.
 
-Signed-in users get one page: account tabs for their linked players, with a
-"+ Link player" button after them and, beside them, a toolbar of Player page
-and ⚙ Customise (plus "Updated N min ago" when the Legend day card, which says
-it itself, is not on the page; a phone folds the toolbar into one icon button),
-then a
-3-column grid of Small (1 column), Medium (2) and Large (full row) cards; empty
-grid slots stay empty. The cards follow the selected tab, and one layout serves
-every account. An account outside Legend I gets the Legend I only message
-instead of cards and Customise; one not tracked yet gets the player page's
-status message; with no linked player the page shows how to link one. On a
-phone every card is full width, the Customise bar stays at the bottom and
-dialogs open as bottom sheets.
+The [dashboard design](../docs/dashboard.md#how-the-page-works) covers account
+tabs, the toolbar, card layout and Customise. An untracked account shows its
+player-page status. With no linked player the page explains how to link one.
+On phones, dialogs open as bottom sheets.
 
-All 13 cards are built. Each card reads saved player pages, tracked
+Each card reads saved player pages, tracked
 leaderboards and groups through the private API; a player page is read once
 per load however many cards use it, and a card whose reads fail says it could
 not be loaded without taking the other cards down. Switching account shows its
@@ -270,40 +261,16 @@ shown and reads again only those it changes or adds
 ([`dashboard.tsx`](app/routes/dashboard.tsx)). A page left open past the
 Reset hides the day's numbers behind a new-day notice until it reloads.
 
-Bases you attacked rates each base in its Strength column, Hard / Average /
-Easy with a three-bar meter and one signed result against the Legend average
-(said once in the header), in the mode its settings choose. Strength is neutral
-in colour and a + means the base was harder than the average. Held % compares the base's held share today with today's held
-share among tracked Legend players at similar trophies, whose day started
-within 20 trophies of the base's Reset trophies, widened until that holds 200
-defenses but never past 300 either side, and at least 50 defenses (Average is
-within 15 points). Without that comparison a base with 3+ defenses reads
-"No rating" and its hover text says "no comparison yet". Trophies, the default,
-compares the trophies it gave up a defense today with what the same Legends at
-similar trophies lost a defense (Average is within `BASE_TROPHY_BAND` trophies
-a defense); the hover text puts the total it lost today beside theirs over as
-many defenses, such as "lost −185 in 6 defenses · Legend avg −201". Under 3
-defenses the verdict reads Too early, but the hover text still gives the total
-so far. Its ‹ Day 9 · today ›
-button reads an earlier Legend day of this Season through
-`/resources/players/{tag}/bases?day=N`
-(`GET /v1/players/{tag}/bases?day=N` on the private API, signed-in users only,
-behind the same switch), compared with every player's saved defenses that day,
-and keeps each day it read until the page closes or another account tab is
-chosen. It reads only the day where clicking stops for 0.4 s, and waits up to
-15 s, as the private API reads one earlier day at a time.
+Bases you attacked uses the [card's Strength rules](../docs/dashboard.md#the-13-cards)
+and [per-opponent defense comparisons](../docs/dashboard-data.md#by-card).
+`BASE_TROPHY_BAND` in [dashboard.ts](app/lib/dashboard.ts) defines an average
+rating in Trophies mode. With the Dashboard enabled, the signed-in resource
+`/resources/players/{tag}/bases?day=N` reads earlier days through the private
+API. Each day stays cached until the page closes or the account tab changes.
 
-The first visit offers "Use our layout" or "Build my own". Customise opens a
-bar that names the layout and offers + Add a card, Use default layout, Cancel
-(or Escape, which discards the changes) and Done, which saves; each card gets
-a strip to drag, move (↑ ↓), remove or open its settings. On a phone the bar
-sits at the bottom of the screen in place of the tab bar until Done. Card
-settings and the watchlist picked on the Watchlist card save at once. A user is on
-the default layout (`DEFAULT_LAYOUT` in
-[`dashboard.ts`](app/lib/dashboard.ts)), which follows each release, or on
-their own. Settings are saved in the account's existing 4,096-byte preferences
-box, so there is no database change. The Legend clock uses the device's time
-zone.
+The [default layout](app/lib/dashboard.ts) follows each release. Customise
+saves card settings and the chosen Watchlist immediately. The layout fits in
+the account's existing 4,096-byte preferences. Legend clock uses the device's time zone.
 
 Legend day and Bases you attacked share one read of `GET /v1/players/{tag}/today`
 on the private API, for the selected account only. Its board of every
@@ -474,9 +441,7 @@ every published post, at the public origin. Each of those pages has a title,
 a description and a canonical address. An unknown address shows the normal
 top bar with "Page not found", status 404 and a `noindex` tag.
 
-## Preview on Rogue
-
-### Refresh address boundary
+## Refresh address boundary
 
 The intended production path is Cloudflare Tunnel → a local proxy → the website.
 `npm start` and the website image run `server.ts`, which passes the real socket
@@ -527,83 +492,10 @@ needs that deployment verification. These changes do not alter it. The plain
 Refresh returns that 503 response there. Use the built website with `npm start`
 or `./dev up`.
 
-### September 25 preview deployment
+## Accounts and public profiles
 
-This section records the earlier separate preview. For current production
-operation, see [Operating Clash Lens on rogue](../docs/operating.md).
-
-On September 25, `https://preview.clashlens.net` was configured for real Google
-and Discord sign-in against the saved preview database; completed-provider
-proof is listed below. The main `clashlens.net` site served the coming-soon
-page. Google and Discord used the same application credentials, with
-additional `/auth/google/callback` and
-`/auth/discord/callback` redirects on the preview origin.
-
-The preview has a separate session-signing key. Credentials stay under
-`/srv/clashlens-secrets` on Rogue and mount read-only into the website container.
-Its environment file is
-`/home/zubair/development/clashlens-preview/https/website.env`.
-`CLASHLENS_ARMY_PREVIEW=true` enables the explicitly labelled saved battle
-snapshot in a production build; leave it unset for the main deployment.
-
-Five user services run the preview:
-
-- `clashlens-preview-website`: built website on `127.0.0.1:15173`.
-- `clashlens-preview-proxy`: HTTP gateway on `127.0.0.1:15174`; pins the public
-  host and replaces forwarded client addresses with Cloudflare's visitor address.
-- `clashlens-preview-tunnel`: Cloudflare connection for the preview hostname;
-  readiness is available at `http://127.0.0.1:15175/ready` on Rogue.
-- `clashlens-preview-api`: private API on the existing preview pod's port 8000,
-  published only at `127.0.0.1:18000` on Rogue. Keeps the saved preview database.
-- `clashlens-preview-api-egress`: private Squid connection gateway inside that
-  same pod; permits only HTTPS connections to `api.clashofclans.com:443`.
-
-Their definitions are in `/home/zubair/.config/containers/systemd/` on Rogue.
-The backend services depend on the existing preview pod and database, which
-must be running first. Their environment is in `https/api.env`, and their
-source snapshot is in `https/api-src` under the preview directory. The old
-`clashlens-browse-dates-api` container is retained stopped for rollback.
-The preview collector remains stopped. Player ownership verification uses the
-existing protected interactive API key; the gateway keeps encrypted requests
-on Rogue's already-allowlisted outbound connection. No player token is retained.
-Container request logging is disabled to avoid retaining sign-in callback codes.
-Check service status and the website's `/healthz` endpoint for availability.
-
-[PR #137](https://github.com/zzzubair/clashlens/pull/137) records the September 25
-preview deployment of merged `8107609`, built at
-`/home/zubair/development/clashlens-preview/https/build-20260925-performance-8107609`.
-Its API source is `https/api-src-20260925-performance-8107609`; four changed
-Python files match the merge, while five existing preview-specific files were
-preserved. The preview API is therefore not claimed to be identical to main.
-
-The preview's "Recent real battles" army view remains a fixed September 22
-capture, not a growing live dataset. #137 records improved downloads and selected
-query/render costs, along with remaining 390-to-980-pixel overflow in the opened
-army breakdown, heavy-view stalls and untested physical devices/Safari/Firefox.
-Carry these into #127/#130; do not treat preview checks as full-population proof.
-
-Setup checks (22 September 2026): production build and browser-secret scan
-passed; 93 login/account tests passed. Twelve page checks across phone, tablet
-and desktop sizes found no page overflow or JavaScript errors. Provider-start
-redirects and secure cookies passed for both providers; a real Google sign-in
-created an account and loaded its account data. Discord completion, provider
-linking and physical iPad/Safari testing remain to be verified. Army tests now
-cover automatic filter changes and sortable table headings in the current UI.
-
-Player-verification setup exposed a real response-format mismatch: Supercell
-returns `tag`, `token` and `status`, while the client expected only `status`.
-The client now checks the echoed tag/token against the request and removes
-them before classification. All 31 verification tests pass, including five
-new regression cases. A live deliberately-invalid token was correctly rejected
-through the restricted gateway. The user then linked two real players; a read-only
-database check confirmed both links on the `sloothy` account.
-Python lint passed with the locked environment during checkpoint validation.
-The earlier login accessibility scan reported one `region`
-warning (content outside a page landmark), outside this setup's scope.
-
-Account and public-profile update (22 September 2026): saved players and groups
-have their own navigation tabs. The account link and `/account` open the user's
-public `/users/:username` profile, including after successful player linking.
+The account link and `/account` open the signed-in user's public
+`/users/:username` profile, including after successful player linking.
 Only the owner sees edit, sign-in connection and account-linking controls.
 The linking form includes the in-game API token instructions.
 Each linked account on a profile is one card that opens its player page: name,
@@ -638,37 +530,14 @@ player; other text opens the full results at `/search?q=`. Text that could be a
 tag without its `#` (such as `YQQ` or `Curry2`) also offers an Open `#tag`
 choice beside the name results, since it may be a name.
 
-Two bounded official profile requests fetched the names of `sloothy`'s linked
-players. The normal collector code retained both raw responses in the preview
-spool and the existing worker processed them. No collection loop was started.
-Linked-account names now use the latest parsed identity even when the player's
-Legend season/tier evidence is not publishable. That evidence remains classified
-as conflicting; this change does not publish those profiles' Legend statistics.
-
-Validation: 121 website tests and 16 distinct database/API tests passed, including
-blocked rename attempts, allowed display-name edits and public-search privacy.
-Type checking, targeted JavaScript/Python lint and the browser-asset build check
-passed. Live search by `sloothy`, `@sloothy`, `Sloothyy` and `Sloothy 安` found the
-public profile; clicking a suggestion opened its two linked accounts. Four live
-profile widths and 16 isolated owner/profile-edit layout checks had no page
-overflow. Owner controls were absent in the anonymous live browser. Signed-in
-navigation/edit controls were checked with isolated render data; a real signed-in
-browser roundtrip after this update and physical iPad/Safari remain untested.
+Linked-account names use the latest parsed identity even when conflicting
+Legend Season or tier evidence prevents publishing that player's statistics.
+Player verification checks Supercell's echoed tag and token against the
+request and removes them before classifying the result.
 
 Sign-in connections now explain that Google and Discord can open the same account,
 with a visible reminder to keep at least one connection. The disabled final-unlink
-button is associated with that explanation for assistive technology. Existing
-server protection is unchanged. All 13 provider database/API tests passed,
-including concurrent unlink attempts, alongside 58 account-route tests, type
-checking, targeted lint and the production build. Twenty-four isolated layout
-checks covered Google only, Discord only and both linked, at four widths in both
-themes. A real Discord linking roundtrip remains untested.
-
-The main deployment's configured verification gateway was not running during
-this setup. Before enabling its real traffic, configure that gateway and deploy
-the response fix there too. The preview and main databases currently maintain
-separate rate-limit records for the shared interactive API key; review that
-before running both environments with continuous real traffic.
+button is associated with that explanation for assistive technology.
 
 ## Container check
 
@@ -740,23 +609,9 @@ army, and that battle's army drawn from its Copy army code, using the unit names
 per page. Units the Fan Kit has no art for, such as Noble Iron, show their name
 instead.
 
-The footer uses the exact notice in the policy's "Insert disclaimers" section,
-checked on October 2, 2026. The URL is visible and linked. The root README uses
-the same notice. Its browser test checks the complete rendered text, link, and
-320-pixel layout in light and dark themes; the existing 12.48-pixel footer text
-and wrapping remain unchanged.
+The footer and the [root README](../README.md#fan-content-notice) use Supercell's
+Fan Content Notice with the visible policy link. The footer browser test
+checks the text, link and 320-pixel layout in both themes.
 
-Shared orange accent colours use `--cl-accent` and `--cl-accent-contrast` in
-`theme.css` and the dark overrides in `appearance.css`. Both now hold the
-brand's link and accent text colour for each theme, listed in
-[`../brand/README.md`](../brand/README.md). All four values and every use were
-preserved when renaming the former blue-named settings.
-
-For that rename, full-page Chrome screenshots before and after changing only
-the colour names showed zero changed pixels on both Home in light mode
-(375 × 876) and Sign in in dark mode (375 × 812). These used the local website
-with the data service unavailable and sign-in disabled. The final notice was also visually checked at 320 pixels in both themes, with
-no horizontal overflow. All 496 unit tests, the footer browser test, type
-checking, lint, formatting and `build:verify` passed on Node 22.23.2. Node 24,
-the full browser suite, populated player pages and real providers were not
-checked in this task. Nothing was deployed.
+`--cl-accent` and `--cl-accent-contrast` in `theme.css` and the dark
+overrides in `appearance.css` use the [brand colours](../brand/README.md#colours).
