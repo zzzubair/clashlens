@@ -10,7 +10,6 @@ from collector_db_postgres_support import (
     _hash,
     _player,
 )
-from collector_db_postgres_support import NOW as _PLAYER_NOW
 from domain_test_support import domain_database
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
@@ -25,7 +24,7 @@ def test_due_players_are_claimed_without_collector_work_rows(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
 
         work = database.claim_due_players(limit=10, now=NOW)
@@ -59,8 +58,8 @@ def test_due_players_are_claimed_while_a_worker_row_references_them(
     # manifest lists every member) holds a key-share lock on each player
     # until it commits. On Oct 3 one held 13,264 for 8 minutes.
     with domain_database(database_url) as connection_info:
-        referenced = _player(connection_info, "#REFERENCED", now=_PLAYER_NOW)
-        changing = _player(connection_info, "#CHANGING", now=_PLAYER_NOW)
+        referenced = _player(connection_info, "#REFERENCED", now=NOW)
+        changing = _player(connection_info, "#CHANGING", now=NOW)
         database = CollectorDatabase(connection_info)
 
         with psycopg.connect(connection_info) as worker:
@@ -92,26 +91,19 @@ def test_due_claim_reuses_only_a_current_profile_before_the_first_successful_bat
         for index, (tag, (profile_at, battle_status)) in enumerate(
             cases.items(), start=1
         ):
-            player_id = _player(connection_info, tag, now=_PLAYER_NOW)
+            player_id = _player(connection_info, tag, now=NOW)
             database.record_response(
                 _handoff(
-                    occurrence_key=f"profile-{index}",
-                    response_hash=_hash(f"profile-{index}"),
-                    player_id=player_id,
-                    tag=tag,
-                    completed_at=profile_at,
+                    player_id, f"profile-{index}", _hash(f"profile-{index}"),
+                    tag=tag, completed_at=profile_at,
                 )
             )
             if battle_status is not None:
                 database.record_response(
                     _handoff(
-                        occurrence_key=f"battle-{index}",
-                        response_hash=_hash(f"battle-{index}"),
-                        player_id=player_id,
-                        tag=tag,
-                        endpoint="battle_log",
-                        completed_at=NOW - timedelta(seconds=1),
-                        http_status=battle_status,
+                        player_id, f"battle-{index}", _hash(f"battle-{index}"),
+                        tag=tag, endpoint="battle_log",
+                        completed_at=NOW - timedelta(seconds=1), http_status=battle_status,
                     )
                 )
 
@@ -138,9 +130,9 @@ def test_due_claim_prioritizes_unsuccessful_first_battles_before_repeats(
 ) -> None:
     with domain_database(database_url) as connection_info:
         database = CollectorDatabase(connection_info)
-        repeat_player = _player(connection_info, "#REPEAT", now=_PLAYER_NOW)
-        failed_player = _player(connection_info, "#FAILED", now=_PLAYER_NOW)
-        new_player = _player(connection_info, "#FIRST", now=_PLAYER_NOW)
+        repeat_player = _player(connection_info, "#REPEAT", now=NOW)
+        failed_player = _player(connection_info, "#FAILED", now=NOW)
+        new_player = _player(connection_info, "#FIRST", now=NOW)
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 """
@@ -153,21 +145,14 @@ def test_due_claim_prioritizes_unsuccessful_first_battles_before_repeats(
             )
         database.record_response(
             _handoff(
-                occurrence_key="repeat-battle",
-                response_hash=_hash("repeat-battle"),
-                player_id=repeat_player,
-                tag="#REPEAT",
-                endpoint="battle_log",
+                repeat_player, "repeat-battle", _hash("repeat-battle"),
+                tag="#REPEAT", endpoint="battle_log",
             )
         )
         database.record_response(
             _handoff(
-                occurrence_key="failed-battle",
-                response_hash=_hash("failed-battle"),
-                player_id=failed_player,
-                tag="#FAILED",
-                endpoint="battle_log",
-                http_status=404,
+                failed_player, "failed-battle", _hash("failed-battle"),
+                tag="#FAILED", endpoint="battle_log", http_status=404,
             )
         )
 
@@ -199,11 +184,8 @@ def test_due_claim_prioritizes_unsuccessful_first_battles_before_repeats(
         successful_hash = _hash("successful-retry-battle")
         collector_database.record_response(
             _handoff(
-                occurrence_key="successful-retry-battle",
-                response_hash=successful_hash,
-                player_id=failed_player,
-                tag="#FAILED",
-                endpoint="battle_log",
+                failed_player, "successful-retry-battle", successful_hash,
+                tag="#FAILED", endpoint="battle_log",
             )
         )
         with psycopg.connect(connection_info) as connection:
@@ -213,11 +195,8 @@ def test_due_claim_prioritizes_unsuccessful_first_battles_before_repeats(
             )
         compact = collector_database.record_response(
             _handoff(
-                occurrence_key="compact-successful-battle",
-                response_hash=successful_hash,
-                player_id=failed_player,
-                tag="#FAILED",
-                endpoint="battle_log",
+                failed_player, "compact-successful-battle", successful_hash,
+                tag="#FAILED", endpoint="battle_log",
                 completed_at=NOW + timedelta(minutes=5),
             )
         )
@@ -243,7 +222,7 @@ def test_first_battle_priority_rolls_back_with_response_state(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         with psycopg.connect(connection_info) as connection:
             connection.execute(
@@ -267,9 +246,7 @@ def test_first_battle_priority_rolls_back_with_response_state(
         with pytest.raises(psycopg.errors.RaiseException):
             database.record_response(
                 _handoff(
-                    occurrence_key="rolled-back-battle",
-                    response_hash=_hash("rolled-back-battle"),
-                    player_id=player_id,
+                    player_id, "rolled-back-battle", _hash("rolled-back-battle"),
                     endpoint="battle_log",
                 )
             )
@@ -292,33 +269,19 @@ def test_response_state_compacts_unchanged_and_enqueues_changed_response(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         first_hash = _hash("a")
         second_hash = _hash("b")
 
         first = database.record_response(
-            _handoff(
-                occurrence_key="response-1",
-                response_hash=first_hash,
-                player_id=player_id,
-            )
+            _handoff(player_id, "response-1", first_hash)
         )
         unchanged = database.record_response(
-            _handoff(
-                occurrence_key="response-2",
-                response_hash=first_hash,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=5),
-            )
+            _handoff(player_id, "response-2", first_hash, completed_at=NOW + timedelta(minutes=5))
         )
         changed = database.record_response(
-            _handoff(
-                occurrence_key="response-3",
-                response_hash=second_hash,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=10),
-            )
+            _handoff(player_id, "response-3", second_hash, completed_at=NOW + timedelta(minutes=10))
         )
 
         assert first.changed is True
@@ -358,7 +321,7 @@ def test_response_state_keeps_latest_profile_not_found_and_success_times(
     database_url: str, endpoint: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         options = conninfo_to_dict(connection_info)["options"]
         database = CollectorDatabase(make_conninfo(
             connection_info, options=options + " -c role=clashlens_collector"
@@ -366,8 +329,8 @@ def test_response_state_keeps_latest_profile_not_found_and_success_times(
 
         def check(occurrence, minutes, status, *, recovering=False):
             handoff = _handoff(
-                occurrence_key=occurrence, response_hash=_hash(str(status)),
-                player_id=player_id, endpoint=endpoint, http_status=status,
+                player_id, occurrence, _hash(str(status)),
+                endpoint=endpoint, http_status=status,
                 completed_at=NOW + timedelta(minutes=minutes),
             )
             if recovering:
@@ -417,13 +380,9 @@ def test_changed_response_upsert_is_idempotent_by_occurrence_key(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
-        handoff = _handoff(
-            occurrence_key="retryable-response",
-            response_hash=_hash("a"),
-            player_id=player_id,
-        )
+        handoff = _handoff(player_id, "retryable-response", _hash("a"))
 
         first = database.record_response(handoff)
         retry = database.record_response(handoff)
@@ -451,22 +410,18 @@ def test_older_response_does_not_regress_compact_state(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         latest_hash = _hash("latest")
         database.record_response(
             _handoff(
-                occurrence_key="latest-response",
-                response_hash=latest_hash,
-                player_id=player_id,
+                player_id, "latest-response", latest_hash,
                 completed_at=NOW + timedelta(minutes=10),
             )
         )
         older = database.record_response(
             _handoff(
-                occurrence_key="older-response",
-                response_hash=_hash("older"),
-                player_id=player_id,
+                player_id, "older-response", _hash("older"),
                 completed_at=NOW + timedelta(minutes=5),
             )
         )
@@ -488,31 +443,21 @@ def test_serialized_compact_recovery_tracks_applied_occurrence_separately(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         fingerprint = _hash("used-fields")
         database.record_response(
-            _handoff(
-                occurrence_key="retained",
-                response_hash=_hash("raw-a"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-            )
+            _handoff(player_id, "retained", _hash("raw-a"), content_fingerprint=fingerprint)
         )
         database.record_response(
             _handoff(
-                occurrence_key="newer-compact",
-                response_hash=_hash("raw-b"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=10),
+                player_id, "newer-compact", _hash("raw-b"),
+                content_fingerprint=fingerprint, completed_at=NOW + timedelta(minutes=10),
             )
         )
         older = _handoff(
-            occurrence_key="older-compact",
-            response_hash=_hash("raw-c"),
+            player_id, "older-compact", _hash("raw-c"),
             content_fingerprint=fingerprint,
-            player_id=player_id,
             completed_at=NOW + timedelta(minutes=5),
         )
 
@@ -544,17 +489,11 @@ def test_changed_recovery_after_successor_does_not_reapply_state(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
-        first = _handoff(
-            occurrence_key="changed-a",
-            response_hash=_hash("changed-a"),
-            player_id=player_id,
-        )
+        first = _handoff(player_id, "changed-a", _hash("changed-a"))
         second = _handoff(
-            occurrence_key="changed-b",
-            response_hash=_hash("changed-b"),
-            player_id=player_id,
+            player_id, "changed-b", _hash("changed-b"),
             completed_at=NOW + timedelta(minutes=5),
         )
         first_result = database.record_response(first)
@@ -590,11 +529,7 @@ def test_changed_recovery_after_successor_does_not_reapply_state(
         )
         assert observations == jobs == 2
 
-        conflict = _handoff(
-            occurrence_key=first.occurrence_key,
-            response_hash=_hash("conflicting-body"),
-            player_id=player_id,
-        )
+        conflict = _handoff(player_id, first.occurrence_key, _hash("conflicting-body"))
         with pytest.raises(ValueError, match="occurrence key conflicts"):
             database.record_recovered_response(conflict, serialized=True)
 
@@ -603,30 +538,21 @@ def test_legacy_compact_recovery_fails_closed_when_commit_is_ambiguous(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         fingerprint = _hash("used-fields")
         database.record_response(
-            _handoff(
-                occurrence_key="retained",
-                response_hash=_hash("raw-a"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-            )
+            _handoff(player_id, "retained", _hash("raw-a"), content_fingerprint=fingerprint)
         )
         legacy = _handoff(
-            occurrence_key="legacy-compact",
-            response_hash=_hash("raw-b"),
+            player_id, "legacy-compact", _hash("raw-b"),
             content_fingerprint=fingerprint,
-            player_id=player_id,
             completed_at=NOW + timedelta(minutes=5),
         )
         database.record_response(legacy)
         changed = _handoff(
-            occurrence_key="later-changed",
-            response_hash=_hash("different-used-fields"),
+            player_id, "later-changed", _hash("different-used-fields"),
             content_fingerprint=_hash("different-used-fields"),
-            player_id=player_id,
             completed_at=NOW + timedelta(minutes=10),
         )
         database.record_response(changed)
@@ -649,7 +575,7 @@ def test_transport_failure_is_durable_without_collector_work(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         failure_id = database.record_transport_failure(
             TransportFailure(
@@ -678,15 +604,11 @@ def test_reset_reprocesses_same_hash_as_a_new_boundary_occurrence(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("same-at-reset")
         database.record_response(
-            _handoff(
-                occurrence_key="before-reset",
-                response_hash=response_hash,
-                player_id=player_id,
-            )
+            _handoff(player_id, "before-reset", response_hash)
         )
         boundary = NOW + timedelta(days=1, hours=1)
         sweep_id = database.begin_reset(boundary)
@@ -700,11 +622,8 @@ def test_reset_reprocesses_same_hash_as_a_new_boundary_occurrence(
             ).fetchone()
         result = database.record_response(
             _handoff(
-                occurrence_key="at-reset",
-                response_hash=response_hash,
-                player_id=player_id,
-                completed_at=boundary,
-                collector_work_id=work_id,
+                player_id, "at-reset", response_hash,
+                completed_at=boundary, collector_work_id=work_id,
             )
         )
 
@@ -722,24 +641,16 @@ def test_unchanged_fields_compact_even_when_bytes_differ(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         fingerprint = _hash("same-fields")
         first = database.record_response(
-            _handoff(
-                occurrence_key="fields-1",
-                response_hash=_hash("bytes-1"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-            )
+            _handoff(player_id, "fields-1", _hash("bytes-1"), content_fingerprint=fingerprint)
         )
         ignored = database.record_response(
             _handoff(
-                occurrence_key="fields-2",
-                response_hash=_hash("bytes-2"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=5),
+                player_id, "fields-2", _hash("bytes-2"),
+                content_fingerprint=fingerprint, completed_at=NOW + timedelta(minutes=5),
             )
         )
 
@@ -777,15 +688,13 @@ def test_reset_baseline_stores_unchanged_fields_as_boundary_evidence(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         fingerprint = _hash("boundary-fields")
         database.record_response(
             _handoff(
-                occurrence_key="pre-reset-fields",
-                response_hash=_hash("boundary-bytes-1"),
+                player_id, "pre-reset-fields", _hash("boundary-bytes-1"),
                 content_fingerprint=fingerprint,
-                player_id=player_id,
             )
         )
         boundary = NOW + timedelta(days=1, hours=1)
@@ -801,11 +710,8 @@ def test_reset_baseline_stores_unchanged_fields_as_boundary_evidence(
         assert league_status == "not_applicable"
         result = database.record_response(
             _handoff(
-                occurrence_key="reset-fields",
-                response_hash=_hash("boundary-bytes-2"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=boundary,
+                player_id, "reset-fields", _hash("boundary-bytes-2"),
+                content_fingerprint=fingerprint, completed_at=boundary,
                 collector_work_id=work_id,
             )
         )
@@ -820,12 +726,12 @@ def test_refresh_saves_an_unchanged_profile_for_the_worker_to_judge_again(
     """A Refresh re-decides an untracked player's league (league_week), so it
     saves the profile even when the fields match the last one."""
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         fingerprint = _hash("legend-ii-fields")
         database.record_response(_handoff(
-            occurrence_key="legend-ii", response_hash=_hash("legend-ii-bytes-1"),
-            content_fingerprint=fingerprint, player_id=player_id,
+            player_id, "legend-ii", _hash("legend-ii-bytes-1"),
+            content_fingerprint=fingerprint,
         ))
         with psycopg.connect(connection_info) as connection:
             connection.execute(
@@ -836,9 +742,9 @@ def test_refresh_saves_an_unchanged_profile_for_the_worker_to_judge_again(
                 "SELECT * FROM clashlens_enqueue_interactive('live_refresh', '#2PP', 30, false)"
             ).fetchone()[0]
         result = database.record_response(_handoff(
-            occurrence_key="refresh", response_hash=_hash("legend-ii-bytes-2"),
-            content_fingerprint=fingerprint, player_id=player_id,
-            completed_at=NOW + timedelta(minutes=1), collector_work_id=work_id,
+            player_id, "refresh", _hash("legend-ii-bytes-2"),
+            content_fingerprint=fingerprint, completed_at=NOW + timedelta(minutes=1),
+            collector_work_id=work_id,
         ))
 
         assert result.changed is True
@@ -849,7 +755,7 @@ def test_season_boundary_reset_requires_league_history(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         # 28-day season grid anchored at 1783918800 (a Monday 05:00 UTC).
         boundary = datetime.fromtimestamp(1783918800 + 55 * 2419200, UTC)
@@ -867,32 +773,22 @@ def test_season_boundary_reset_requires_league_history(
 
         database.record_response(
             _handoff(
-                occurrence_key="season-reset-profile",
-                response_hash=_hash("season-p"),
-                player_id=player_id,
-                completed_at=boundary,
-                collector_work_id=work_id,
+                player_id, "season-reset-profile", _hash("season-p"),
+                completed_at=boundary, collector_work_id=work_id,
             )
         )
         database.record_response(
             _handoff(
-                occurrence_key="season-reset-battle",
-                response_hash=_hash("season-b"),
-                endpoint="battle_log",
-                player_id=player_id,
-                completed_at=boundary,
-                collector_work_id=work_id,
+                player_id, "season-reset-battle", _hash("season-b"),
+                endpoint="battle_log", completed_at=boundary, collector_work_id=work_id,
             )
         )
         assert database.complete_intent(work_id) is False
 
         database.record_response(
             _handoff(
-                occurrence_key="season-reset-league",
-                response_hash=_hash("season-l"),
-                endpoint="league_history",
-                player_id=player_id,
-                completed_at=boundary,
+                player_id, "season-reset-league", _hash("season-l"),
+                endpoint="league_history", completed_at=boundary,
                 collector_work_id=work_id,
             )
         )
@@ -903,7 +799,7 @@ def test_discovery_profile_fetches_league_history_once(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         with psycopg.connect(connection_info) as connection:
             created = connection.execute(
@@ -918,21 +814,13 @@ def test_discovery_profile_fetches_league_history_once(
         work_id = intents[0].work_id
 
         database.record_response(
-            _handoff(
-                occurrence_key="discovery-profile",
-                response_hash=_hash("disc-p"),
-                player_id=player_id,
-                collector_work_id=work_id,
-            )
+            _handoff(player_id, "discovery-profile", _hash("disc-p"), collector_work_id=work_id)
         )
         assert database.complete_intent(work_id) is False
         database.record_response(
             _handoff(
-                occurrence_key="discovery-league",
-                response_hash=_hash("disc-l"),
-                endpoint="league_history",
-                player_id=player_id,
-                collector_work_id=work_id,
+                player_id, "discovery-league", _hash("disc-l"),
+                endpoint="league_history", collector_work_id=work_id,
             )
         )
         assert database.complete_intent(work_id) is True
@@ -981,7 +869,7 @@ def test_archive_instance_validation_and_interactive_permit_budget(
 
 def test_health_metrics_report_due_work(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        _player(connection_info, now=_PLAYER_NOW)
+        _player(connection_info, now=NOW)
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE players SET next_due_at = clock_timestamp() - interval '1 second'"
@@ -1001,11 +889,11 @@ def test_reset_membership_freezes_on_first_insert_and_boundary_is_exact(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        first_player = _player(connection_info, now=_PLAYER_NOW)
+        first_player = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         boundary = NOW + timedelta(days=1, hours=1)
         sweep_id = database.begin_reset(boundary)
-        _player(connection_info, "#3PP", now=_PLAYER_NOW)
+        _player(connection_info, "#3PP", now=NOW)
         assert database.begin_reset(boundary) == sweep_id
         with psycopg.connect(connection_info) as connection:
             assert connection.execute(
@@ -1018,7 +906,7 @@ def test_reset_membership_freezes_on_first_insert_and_boundary_is_exact(
 
 def test_unfinished_older_reset_blocks_the_next_boundary(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        _player(connection_info, now=_PLAYER_NOW)
+        _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         first_boundary = NOW + timedelta(days=1, hours=1)
         database.begin_reset(first_boundary)
@@ -1043,7 +931,7 @@ def test_complete_intent_requires_active_work_and_exact_observed_endpoints(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        _player(connection_info, now=_PLAYER_NOW)
+        _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         boundary = NOW + timedelta(days=1, hours=1)
         sweep_id = database.begin_reset(boundary)
@@ -1102,7 +990,7 @@ def test_health_reset_progress_ignores_terminal_historical_sweep(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        _player(connection_info, now=_PLAYER_NOW)
+        _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         boundary = NOW + timedelta(days=1, hours=1)
         sweep_id = database.begin_reset(boundary)
@@ -1194,11 +1082,11 @@ def test_reset_compact_work_freezes_membership_and_pairs_endpoints(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        first_player = _player(connection_info, now=_PLAYER_NOW)
+        first_player = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         boundary = NOW + timedelta(days=1, hours=1)
         sweep_id = database.begin_reset(boundary)
-        _player(connection_info, "#3PP", now=_PLAYER_NOW)
+        _player(connection_info, "#3PP", now=NOW)
         assert database.begin_reset(boundary) == sweep_id
         with psycopg.connect(connection_info) as connection:
             member_ids = connection.execute(
@@ -1214,21 +1102,14 @@ def test_reset_compact_work_freezes_membership_and_pairs_endpoints(
         assert rows == [(work_id, first_player, "pending", "pending")]
         assert database.record_response(
             _handoff(
-                occurrence_key="reset-profile",
-                response_hash=_hash("reset-profile"),
-                player_id=first_player,
-                completed_at=boundary,
-                collector_work_id=work_id,
+                first_player, "reset-profile", _hash("reset-profile"),
+                completed_at=boundary, collector_work_id=work_id,
             )
         ).changed
         assert database.record_response(
             _handoff(
-                occurrence_key="reset-battle",
-                response_hash=_hash("reset-battle"),
-                player_id=first_player,
-                endpoint="battle_log",
-                completed_at=boundary,
-                collector_work_id=work_id,
+                first_player, "reset-battle", _hash("reset-battle"),
+                endpoint="battle_log", completed_at=boundary, collector_work_id=work_id,
             )
         ).changed
         with psycopg.connect(connection_info) as connection:
@@ -1244,7 +1125,7 @@ def test_rankings_and_discovery_use_unleased_compact_work(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         assert database.schedule_rankings_cycle(NOW) is True
         with psycopg.connect(connection_info) as connection:
@@ -1300,8 +1181,8 @@ def test_response_cannot_mark_another_players_work_observed(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        first_player = _player(connection_info, now=_PLAYER_NOW)
-        second_player = _player(connection_info, "#3PP", now=_PLAYER_NOW)
+        first_player = _player(connection_info, now=NOW)
+        second_player = _player(connection_info, "#3PP", now=NOW)
         database = CollectorDatabase(connection_info)
         sweep_id = database.begin_reset(NOW + timedelta(days=1, hours=1))
         assert sweep_id is not None
@@ -1314,11 +1195,8 @@ def test_response_cannot_mark_another_players_work_observed(
         with pytest.raises(ValueError, match="collector work identity"):
             database.record_response(
                 _handoff(
-                    occurrence_key="wrong-player",
-                    response_hash=_hash("wrong-player"),
-                    player_id=second_player,
-                    tag="#3PP",
-                    collector_work_id=first_work_id,
+                    second_player, "wrong-player", _hash("wrong-player"),
+                    tag="#3PP", collector_work_id=first_work_id,
                 )
             )
 
@@ -1327,8 +1205,8 @@ def test_deferred_player_is_not_due_before_the_given_time(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        finished = _player(connection_info, now=_PLAYER_NOW)
-        inactive = _player(connection_info, "#8PP", now=_PLAYER_NOW)
+        finished = _player(connection_info, now=NOW)
+        inactive = _player(connection_info, "#8PP", now=NOW)
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE players SET active = false WHERE id = %s", (inactive,)
@@ -1362,7 +1240,7 @@ def test_a_collector_database_wait_stops_at_its_limit(
 
     monkeypatch.setattr(collector_liveness, "STATEMENT_TIMEOUT", "300ms")
     with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info, max_size=1)
         try:
             with psycopg.connect(connection_info) as holder:

@@ -12,8 +12,10 @@ from claim_jobs_postgres_support import (
     PARSER_VERSION,
     _insert_job,
     _insert_observation,
+    _job_status,
     _processor,
     _production_database,
+    _response_job,
 )
 from domain_test_support import domain_database, store_observation
 
@@ -28,6 +30,14 @@ from clashlens.worker import (
     ObservationProcessor,
     ProcessResult,
 )
+
+
+def _day_job(connection, player_id, key, **fields):
+    return _insert_job(
+        connection, work_type="reconcile_ranked_day", deduplication_key=key,
+        input_json={"player_id": player_id, "ranked_day_start": "2026-08-03T05:00:00Z"},
+        due_at="2026-08-03T19:35:01+00:00", **fields,
+    )
 
 
 def test_expired_refund_cannot_change_a_job_another_worker_took(
@@ -98,15 +108,7 @@ def test_queue_health_counts_overdue_and_scheduled_later_work_apart(
                 ("tomorrow", "2999-01-01T00:00:00Z"),
                 ("next-day", "2999-01-02T00:00:00Z"),
             ):
-                _insert_job(
-                    connection,
-                    work_type="process_observation",
-                    deduplication_key=key,
-                    input_json={},
-                    observation_id=_insert_observation(connection, occurrence_key=key),
-                    due_at=due_at,
-                    max_attempts=3,
-                )
+                _response_job(connection, key, due_at=due_at, max_attempts=3)
         database = Database(connection_info)
         try:
             health = database.queue_health()
@@ -166,13 +168,7 @@ def test_claim_job_applies_each_endpoint_parser_contract(
                     == 7
                 ) is (parser_version == "supercell-battle-parser-v3")
             else:
-                assert (
-                    database.scalar(
-                        "SELECT status FROM python_processing_jobs WHERE id = %s",
-                        (job_id,),
-                    )
-                    == "pending"
-                )
+                assert _job_status(database, job_id) == "pending"
         finally:
             database.close()
 
@@ -241,13 +237,7 @@ def test_replay_observation_claim_carries_source_metadata_and_processes(
             )
             assert result is not None
             assert result.outcome == "processed"
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (job_id,),
-                )
-                == "complete"
-            )
+            assert _job_status(database, job_id) == "complete"
             assert database.scalar("SELECT count(*) FROM player_profile_versions") == 1
         finally:
             database.close()
@@ -303,13 +293,7 @@ def test_unsupported_work_types_stay_pending_and_are_not_claimed(
             assert claim is not None
             assert claim.job_id == supported_job_id
             for job_id in (export_job_id, unknown_job_id):
-                assert (
-                    database.scalar(
-                        "SELECT status FROM python_processing_jobs WHERE id = %s",
-                        (job_id,),
-                    )
-                    == "pending"
-                )
+                assert _job_status(database, job_id) == "pending"
         finally:
             database.close()
 
@@ -343,13 +327,7 @@ def test_direct_job_id_claim_is_subject_to_the_supported_contract_filter(
                 owner="direct-unsupported", job_id=export_job_id
             )
             assert denied is None
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (export_job_id,),
-                )
-                == "pending"
-            )
+            assert _job_status(database, export_job_id) == "pending"
             allowed = database.claim_job(
                 owner="direct-supported", job_id=supported_job_id
             )
@@ -394,13 +372,7 @@ def test_claim_skips_observation_jobs_with_unsupported_versions(
         try:
             claim = database.claim_job(owner="unsupported-version-test")
             assert claim is None
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (job_id,),
-                )
-                == "pending"
-            )
+            assert _job_status(database, job_id) == "pending"
         finally:
             database.close()
 
@@ -423,13 +395,7 @@ def test_claim_skips_analytics_build_with_unsupported_analytics_rule_version(
         try:
             claim = database.claim_job(owner="unsupported-analytics-test")
             assert claim is None
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (job_id,),
-                )
-                == "pending"
-            )
+            assert _job_status(database, job_id) == "pending"
         finally:
             database.close()
 
@@ -445,16 +411,9 @@ def test_claim_skips_reconciliation_with_unsupported_analytics_rule_version(
             player_id = connection.execute(
                 "SELECT id FROM players WHERE normalized_tag = '#2PP'"
             ).fetchone()[0]
-            job_id = _insert_job(
-                connection,
-                work_type="reconcile_ranked_day",
-                deduplication_key="reconcile:unsupported-analytics",
-                input_json={
-                    "player_id": player_id,
-                    "ranked_day_start": "2026-08-03T05:00:00Z",
-                },
+            job_id = _day_job(
+                connection, player_id, "reconcile:unsupported-analytics",
                 analytics_rule_version="analytics-v99",
-                due_at="2026-08-03T19:35:01+00:00",
             )
             connection.commit()
 
@@ -462,13 +421,7 @@ def test_claim_skips_reconciliation_with_unsupported_analytics_rule_version(
         try:
             claim = database.claim_job(owner="unsupported-reconcile-test")
             assert claim is None
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (job_id,),
-                )
-                == "pending"
-            )
+            assert _job_status(database, job_id) == "pending"
         finally:
             database.close()
 
@@ -484,17 +437,7 @@ def test_repair_outlasting_its_lease_completes_on_its_first_attempt(
             player_id = connection.execute(
                 "SELECT id FROM players WHERE normalized_tag = '#2PP'"
             ).fetchone()[0]
-            job_id = _insert_job(
-                connection,
-                work_type="reconcile_ranked_day",
-                deduplication_key="reconcile:long-repair",
-                input_json={
-                    "player_id": player_id,
-                    "ranked_day_start": "2026-08-03T05:00:00Z",
-                },
-                due_at="2026-08-03T19:35:01+00:00",
-                max_attempts=3,
-            )
+            job_id = _day_job(connection, player_id, "reconcile:long-repair", max_attempts=3)
 
         database = Database(connection_info)
         try:
@@ -540,17 +483,7 @@ def test_stuck_repair_is_cancelled_and_retried_without_using_its_last_attempt(
             player_id = connection.execute(
                 "SELECT id FROM players WHERE normalized_tag = '#2PP'"
             ).fetchone()[0]
-            job_id = _insert_job(
-                connection,
-                work_type="reconcile_ranked_day",
-                deduplication_key="reconcile:stuck-repair",
-                input_json={
-                    "player_id": player_id,
-                    "ranked_day_start": "2026-08-03T05:00:00Z",
-                },
-                due_at="2026-08-03T19:35:01+00:00",
-                max_attempts=1,
-            )
+            job_id = _day_job(connection, player_id, "reconcile:stuck-repair", max_attempts=1)
 
         def stuck_rebuild(_database, connection, **_kwargs) -> None:
             connection.execute(
@@ -607,16 +540,7 @@ def test_reconcile_snapshot_and_analytics_jobs_with_current_versions_are_claimab
             player_id = connection.execute(
                 "SELECT id FROM players WHERE normalized_tag = '#2PP'"
             ).fetchone()[0]
-            _insert_job(
-                connection,
-                work_type="reconcile_ranked_day",
-                deduplication_key="reconcile:claimable",
-                input_json={
-                    "player_id": player_id,
-                    "ranked_day_start": "2026-08-03T05:00:00Z",
-                },
-                due_at="2026-08-03T19:35:01+00:00",
-            )
+            _day_job(connection, player_id, "reconcile:claimable")
             _insert_job(
                 connection,
                 work_type="build_snapshot",
@@ -706,13 +630,7 @@ def test_legacy_analytics_job_with_relabeled_version_but_legacy_input_stays_pend
             assert claim is not None
             assert claim.job_id == current_job_id
             for job_id in (selection_legacy_job_id, v1_legacy_job_id):
-                assert (
-                    database.scalar(
-                        "SELECT status FROM python_processing_jobs WHERE id = %s",
-                        (job_id,),
-                    )
-                    == "pending"
-                )
+                assert _job_status(database, job_id) == "pending"
         finally:
             database.close()
 
@@ -720,9 +638,7 @@ def test_legacy_analytics_job_with_relabeled_version_but_legacy_input_stays_pend
 def test_explicit_live_class_outranks_aged_army_backfill(
     database_url: str,
 ) -> None:
-    with _production_database(
-        database_url, include_army_migrations=True
-    ) as connection_info:
+    with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             backfill_job_id = _insert_job(
                 connection,
@@ -755,13 +671,7 @@ def test_explicit_live_class_outranks_aged_army_backfill(
         try:
             live_claim = database.claim_job(owner="live-before-backfill")
             assert live_claim is not None and live_claim.job_id == live_job_id
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (backfill_job_id,),
-                )
-                == "pending"
-            )
+            assert _job_status(database, backfill_job_id) == "pending"
         finally:
             database.close()
 
@@ -914,21 +824,9 @@ def test_claim_does_not_sweep_expired_unsupported_lease_but_maintenance_does(
             claim = database.claim_job(owner="cleanup-test")
             assert claim is not None
             assert claim.job_id == supported_job_id
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (export_job_id,),
-                )
-                == "leased"
-            )
+            assert _job_status(database, export_job_id) == "leased"
             assert database.maintain_queue(max_jobs=100) == 1
-            assert (
-                database.scalar(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (export_job_id,),
-                )
-                == "pending"
-            )
+            assert _job_status(database, export_job_id) == "pending"
             assert (
                 database.scalar(
                     "SELECT failure_category FROM python_processing_jobs WHERE id = %s",
@@ -970,17 +868,9 @@ def test_limited_claims_never_take_or_skip_past_other_work(database_url: str) ->
             ):
                 key = f"limited:{state}:{priority}"
                 response_ids.append(
-                    _insert_job(
-                        connection,
-                        work_type="process_observation",
-                        deduplication_key=key,
-                        input_json={},
-                        observation_id=_insert_observation(
-                            connection, occurrence_key=key
-                        ),
-                        priority=priority,
-                        due_at="2026-08-01T00:00:00Z",
-                        max_attempts=3,
+                    _response_job(
+                        connection, key,
+                        priority=priority, due_at="2026-08-01T00:00:00Z", max_attempts=3,
                     )
                 )
                 connection.execute(
@@ -998,16 +888,7 @@ def test_limited_claims_never_take_or_skip_past_other_work(database_url: str) ->
             player_id = connection.execute(
                 "SELECT id FROM players WHERE normalized_tag = '#2PP'"
             ).fetchone()[0]
-            daily_id = _insert_job(
-                connection,
-                work_type="reconcile_ranked_day",
-                deduplication_key="limited:daily",
-                input_json={
-                    "player_id": player_id,
-                    "ranked_day_start": "2026-08-03T05:00:00Z",
-                },
-                due_at="2026-08-03T19:35:01+00:00",
-            )
+            daily_id = _day_job(connection, player_id, "limited:daily")
             connection.commit()
 
         database = Database(connection_info)

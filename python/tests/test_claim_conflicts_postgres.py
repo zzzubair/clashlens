@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import psycopg
 import pytest
-from claim_jobs_postgres_support import _processor
+from claim_jobs_postgres_support import _job_status, _processor
 from domain_test_support import domain_database, store_observation
 
 from clashlens import claimed_jobs, ingestion, reset_baselines
@@ -92,10 +92,7 @@ def test_final_attempt_failure_write_conflict_recovers_after_expiry(
                 "SELECT attempt_count FROM python_processing_jobs WHERE id = %s",
                 (job_id,),
             ) == (2 if reject_failure_write and not refund_exhausted else 3)
-            assert database.scalar(
-                "SELECT status FROM python_processing_jobs WHERE id = %s",
-                (job_id,),
-            ) == ("leased" if reject_failure_write else "failed")
+            assert _job_status(database, job_id) == ("leased" if reject_failure_write else "failed")
             assert database.scalar("SELECT count(*) FROM player_profile_versions") == 0
 
             database.expire_lease(job_id)
@@ -112,13 +109,7 @@ def test_final_attempt_failure_write_conflict_recovers_after_expiry(
                 )
             elif reject_failure_write:
                 assert recovered == ProcessResult(job_id, "processed")
-                assert (
-                    database.scalar(
-                        "SELECT status FROM python_processing_jobs WHERE id = %s",
-                        (job_id,),
-                    )
-                    == "complete"
-                )
+                assert _job_status(database, job_id) == "complete"
                 assert (
                     database.scalar(
                         "SELECT attempt_count FROM python_processing_jobs WHERE id = %s",

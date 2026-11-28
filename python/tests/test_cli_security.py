@@ -188,6 +188,32 @@ def test_collector_threads_stay_under_the_container_limit(
     assert sum(started.value.args) <= 448
 
 
+def _run_ops(tmp_path, commands, *arguments):
+    ops = Path(__file__).resolve().parents[2] / "ops"
+    script = 'source "$1" help >/dev/null\nSTATE_DIR="$2"\n' + commands
+    return subprocess.run(
+        ["bash", "-c", script, "test-ops", str(ops), str(tmp_path), *arguments],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def _run_ops_up(tmp_path, parallelism="", promotion_rate=""):
+    # Record the first stop and the generated environment without touching host services.
+    return _run_ops(tmp_path, """
+MODE=fixture
+RELEASE=([POSTGRES_IMAGE]=postgres [COLLECTOR_IMAGE]=collector [PYTHON_IMAGE]=python [WEBSITE_IMAGE]=website)
+[[ -z "$3" ]] || CONFIG[CLASHLENS_REGULAR_PARALLELISM]=$3
+[[ -z "$4" ]] || CONFIG[CLASHLENS_PROMOTION_RECHECK_PER_SECOND]=$4
+for step in require_host load_release guard_generated_units guard_existing_resources \
+    guard_trusted_proxy_ip guard_network_subnet cleanup_stale_admin_state ensure_linger \
+    migrate_legacy_units guard_systemd_units write_alert_intent; do
+  eval "$step() { :; }"
+done
+stop_units() { touch "$STATE_DIR/stopped"; write_environment; exit 0; }
+up_stack
+""", parallelism, promotion_rate)
+
+
 @pytest.mark.parametrize(
     ("setting", "forwarded"),
     [
@@ -202,40 +228,9 @@ def test_collector_threads_stay_under_the_container_limit(
 def test_ops_rejects_a_bad_check_limit_before_stopping_and_forwards_a_good_one(
     tmp_path: Path, setting: str | None, forwarded: str | None
 ) -> None:
-    ops = Path(__file__).resolve().parents[2] / "ops"
     # The optional promotion re-check rate is forwarded only when set.
     promotion_rate = "0" if setting == "384" else ""
-    # `./ops up` runs with host checks stubbed; stopping the running services
-    # is recorded, then the environment is written in its place.
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            """
-source "$1" help >/dev/null
-STATE_DIR="$2"
-MODE=fixture
-RELEASE=([POSTGRES_IMAGE]=postgres [COLLECTOR_IMAGE]=collector [PYTHON_IMAGE]=python [WEBSITE_IMAGE]=website)
-[[ -z "$3" ]] || CONFIG[CLASHLENS_REGULAR_PARALLELISM]=$3
-[[ -z "$4" ]] || CONFIG[CLASHLENS_PROMOTION_RECHECK_PER_SECOND]=$4
-for step in require_host load_release guard_generated_units guard_existing_resources \
-    guard_trusted_proxy_ip guard_network_subnet cleanup_stale_admin_state ensure_linger \
-    migrate_legacy_units guard_systemd_units write_alert_intent; do
-  eval "$step() { :; }"
-done
-stop_units() { touch "$STATE_DIR/stopped"; write_environment; exit 0; }
-up_stack
-""",
-            "test-ops-environment",
-            str(ops),
-            str(tmp_path),
-            setting or "",
-            promotion_rate,
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = _run_ops_up(tmp_path, setting or "", promotion_rate)
     if setting is not None and forwarded is None:
         assert result.returncode != 0
         assert "CLASHLENS_REGULAR_PARALLELISM must be a whole number" in result.stderr
@@ -267,14 +262,9 @@ def test_ops_forwards_background_limits_and_keeps_a_connection_a_thread(
 ) -> None:
     # The deploy settings tune background work without a code change; a pool
     # smaller than the worker's 12 threads would make jobs wait for connections.
-    ops = Path(__file__).resolve().parents[2] / "ops"
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            """
-source "$1" help >/dev/null
-STATE_DIR="$2"
+    result = _run_ops(
+        tmp_path,
+        """
 MODE=fixture
 load_fixture_config
 [[ -z "$3" ]] || CONFIG[CLASHLENS_BACKGROUND_JOB_LIMIT]=$3
@@ -283,16 +273,7 @@ WORKER_CONCURRENCY=$5; WORKER_DB_POOL=${6:-$5}
 validate_runtime_values
 write_environment
 """,
-            "test-ops-background",
-            str(ops),
-            str(tmp_path),
-            *limits,
-            threads,
-            pool,
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
+        *limits, threads, pool,
     )
     if refusal is not None:
         assert result.returncode != 0
@@ -314,34 +295,7 @@ write_environment
 def test_ops_rejects_a_bad_promotion_rate_before_stopping(
     tmp_path: Path, rate: str, accepted: bool
 ) -> None:
-    ops = Path(__file__).resolve().parents[2] / "ops"
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            """
-source "$1" help >/dev/null
-STATE_DIR="$2"
-MODE=fixture
-RELEASE=([POSTGRES_IMAGE]=postgres [COLLECTOR_IMAGE]=collector [PYTHON_IMAGE]=python [WEBSITE_IMAGE]=website)
-CONFIG[CLASHLENS_PROMOTION_RECHECK_PER_SECOND]=$3
-for step in require_host load_release guard_generated_units guard_existing_resources \
-    guard_trusted_proxy_ip guard_network_subnet cleanup_stale_admin_state ensure_linger \
-    migrate_legacy_units guard_systemd_units write_alert_intent; do
-  eval "$step() { :; }"
-done
-stop_units() { touch "$STATE_DIR/stopped"; exit 0; }
-up_stack
-""",
-            "test-ops-promotion-rate",
-            str(ops),
-            str(tmp_path),
-            rate,
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = _run_ops_up(tmp_path, promotion_rate=rate)
     assert (tmp_path / "stopped").exists() is accepted, result.stderr
     if not accepted:
         assert result.returncode != 0
@@ -365,30 +319,16 @@ up_stack
 def test_ops_refuses_collector_threads_beyond_its_process_limit(
     tmp_path: Path, pids: str, setting: str | None, keys: int, accepted: bool
 ) -> None:
-    ops = Path(__file__).resolve().parents[2] / "ops"
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            """
-source "$1" help >/dev/null
-STATE_DIR="$2"
+    result = _run_ops(
+        tmp_path,
+        """
 load_fixture_config
 COLLECTOR_PIDS=$3
 [[ -z "$4" ]] || CONFIG[CLASHLENS_REGULAR_PARALLELISM]=$4
 (( $5 == 6 )) || REGULAR_KEY_NAMES=n-1,n-2,n-3,n-4,n-5,n-6,n-7,n-8,n-9 KEY_RATE=28
 validate_runtime_values
 """,
-            "test-ops-threads",
-            str(ops),
-            str(tmp_path),
-            pids,
-            setting or "",
-            str(keys),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
+        pids, setting or "", str(keys),
     )
     assert (result.returncode == 0) is accepted, result.stderr
     if not accepted:

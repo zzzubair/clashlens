@@ -48,46 +48,20 @@ def _serve_arguments(
     )
 
 
-def test_serve_requires_file_backed_official_key(tmp_path: Path, capsys) -> None:
-    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
+@pytest.mark.parametrize("setting", ["missing-key", "missing-proxy", "invalid-key"])
+def test_serve_refuses_unusable_official_credentials(tmp_path: Path, capsys, setting: str) -> None:
+    secret = _write_secret_file(tmp_path, bytes(range(32)))
+    args = ["serve", "--database-url", "postgresql://user:***@db/production", "--secret-file", secret]
+    if setting != "missing-key":
+        value = b"not ascii \xff bytes\n" if setting == "invalid-key" else b"synthetic-official-key-bytes\n"
+        args += ["--official-key-file", _write_official_key_file(tmp_path, value)]
+    if setting == "invalid-key":
+        args += ["--official-proxy-url", "http://proxy.example:8080"]
 
-    result = cli.main(
-        [
-            "serve",
-            "--database-url",
-            "postgresql://user:***@db/production",
-            "--secret-file",
-            secret_file,
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert "postgresql://user" not in captured.err
-    assert (
-        "service command failed" in captured.err
-    )
-
-
-def test_serve_requires_fixed_egress_proxy(tmp_path: Path, capsys) -> None:
-    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
-    key_file = _write_official_key_file(tmp_path, b"synthetic-official-key-bytes\n")
-
-    result = cli.main(
-        [
-            "serve",
-            "--database-url",
-            "postgresql://user:***@db/production",
-            "--secret-file",
-            secret_file,
-            "--official-key-file",
-            key_file,
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert "service command failed" in captured.err
+    assert cli.main(args) == 1
+    error = capsys.readouterr().err
+    assert "service command failed" in error
+    assert "postgresql://user" not in error
 
 
 def test_serve_rejects_credentialed_proxy_url(
@@ -107,31 +81,6 @@ def test_serve_rejects_credentialed_proxy_url(
     combined = captured.out + captured.err + str(exc.value)
     assert "operator" not in combined
     assert "secret" not in combined
-
-
-def test_serve_rejects_invalid_official_key_file_bytes(tmp_path: Path, capsys) -> None:
-    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
-    key_file = _write_official_key_file(tmp_path, b"not ascii \xff bytes\n")
-
-    result = cli.main(
-        [
-            "serve",
-            "--database-url",
-            "postgresql://user:***@db/production",
-            "--secret-file",
-            secret_file,
-            "--official-key-file",
-            key_file,
-            "--official-proxy-url",
-            "http://proxy.example:8080",
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert (
-        "service command failed" in captured.err
-    )
 
 
 def _track_pool_close(monkeypatch) -> list[cli.ApiDatabase]:
@@ -160,41 +109,25 @@ def _assert_no_key_material(capsys, error: Exception) -> None:
     assert "synthetic-official-key-bytes" not in combined
 
 
-def test_serve_app_closes_database_pool_when_credential_registration_fails(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    arguments = _serve_arguments(tmp_path)
-
-    def fail_registration(database: cli.ApiDatabase, fingerprint: str) -> None:
-        del database, fingerprint
-        raise RuntimeError("credential registration exploded")
-
-    monkeypatch.setattr(
-        api_verification, "register_official_credential", fail_registration
-    )
-    closed = _track_pool_close(monkeypatch)
-
-    with pytest.raises(RuntimeError, match="credential registration exploded") as exc:
-        cli._serve_app(arguments)
-    assert len(closed) == 1
-    assert closed[0].pool.closed is True
-    _assert_no_key_material(capsys, exc.value)
-
-
-def test_serve_app_closes_database_pool_when_verification_client_construction_fails(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
+@pytest.mark.parametrize(
+    ("target", "setting", "message"),
+    [
+        (api_verification, "register_official_credential", "credential registration exploded"),
+        (cli, "OfficialVerificationClient", "verification client exploded"),
+    ],
+)
+def test_serve_closes_database_when_verification_setup_fails(
+    tmp_path, monkeypatch, capsys, target, setting, message,
+):
     arguments = _serve_arguments(tmp_path)
     _skip_credential_registration(monkeypatch)
 
-    def fail_construction(self, **kwargs) -> None:
-        del self, kwargs
-        raise RuntimeError("verification client exploded")
+    def fail(*args, **kwargs):
+        raise RuntimeError(message)
 
-    monkeypatch.setattr(cli.OfficialVerificationClient, "__init__", fail_construction)
+    monkeypatch.setattr(target, setting, fail)
     closed = _track_pool_close(monkeypatch)
-
-    with pytest.raises(RuntimeError, match="verification client exploded") as exc:
+    with pytest.raises(RuntimeError, match=message) as exc:
         cli._serve_app(arguments)
     assert len(closed) == 1
     assert closed[0].pool.closed is True

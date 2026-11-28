@@ -43,9 +43,7 @@ CURRENT_ANALYTICS_INPUT = {
 
 
 @contextmanager
-def _production_database(
-    database_url: str, *, include_army_migrations: bool = False
-) -> Iterator[str]:
+def _production_database(database_url: str) -> Iterator[str]:
     schema = f"claim_jobs_{uuid4().hex}"
     with psycopg.connect(database_url, autocommit=True) as admin:
         admin.execute(f'CREATE SCHEMA "{schema}"')
@@ -188,4 +186,21 @@ def _processor(database: Database, archive_server) -> ObservationProcessor:
             secure=False,
             allow_insecure_test_origin=True,
         ),
+    )
+
+
+def _job_status(database: Database, job_id: int) -> str:
+    return database.scalar(
+        "SELECT status FROM python_processing_jobs WHERE id = %s", (job_id,)
+    )
+
+
+def _response_job(connection: psycopg.Connection, key: str, **fields) -> int:
+    return _insert_job(
+        connection,
+        work_type="process_observation",
+        deduplication_key=key,
+        input_json={},
+        observation_id=_insert_observation(connection, occurrence_key=key),
+        **fields,
     )

@@ -9,6 +9,7 @@ from boundary_publication_postgres_support import (
     DAY_START,
     _board_published,
     _player_and_version,
+    _ranked_version,
     _sweep_with_members,
 )
 from domain_test_support import domain_database, store_observation, text
@@ -31,6 +32,55 @@ def _corrections_start_at_once(monkeypatch) -> None:
     monkeypatch.setattr(past_reset_pacing, "NEWEST_RESET_CORRECTION_INTERVAL", timedelta(0))
 
 
+def _record_generation(database, connection, player_id, version_id, input_hash="a" * 64):
+    return boundary._record_boundary_generation(
+        database, connection, boundary_at=BOUNDARY, player_id=player_id,
+        ranked_day_version_id=version_id, ranked_day_input_hash=input_hash,
+    )
+
+
+def _publish_artifacts(connection, generation_id, snapshot_manifest, army_manifest, *, army_state, day):
+    snapshot_id = connection.execute(
+        """
+        INSERT INTO leaderboard_snapshots (
+            snapshot_kind, boundary_at, version, ordering_rule_version, freshness_rule_version,
+            state, measured_coverage, stale_entry_count, eligible_population_count,
+            included_entry_count, fresh_entry_count, input_hash
+        ) VALUES ('frozen', %s, 1, 'order', 'freshness', 'published', 1, 0, 1, 1, 1, repeat('b', 64))
+        RETURNING id
+        """,
+        (BOUNDARY,),
+    ).fetchone()[0]
+    snapshot_identity = boundary._create_boundary_artifact_identity(
+        connection, generation_id=generation_id, artifact_kind="analytics",
+        manifest_id=snapshot_manifest, input_hash="b" * 64, source_identity={"snapshot_id": snapshot_id},
+    )
+    army_identity = boundary._create_boundary_artifact_identity(
+        connection, generation_id=generation_id, artifact_kind="army",
+        manifest_id=army_manifest, input_hash="c" * 64, source_identity={"day": day},
+    )
+    connection.execute(
+        """
+        UPDATE boundary_publication_generations
+        SET snapshot_manifest_id = %s, snapshot_state = 'published',
+            snapshot_id = %s, snapshot_input_hash = %s, snapshot_analytics_publication_id = %s,
+            army_manifest_id = %s, army_state = %s, army_input_hash = %s, army_publication_id = %s
+        WHERE id = %s
+        """,
+        (snapshot_manifest, snapshot_id, "b" * 64, snapshot_identity,
+         army_manifest, army_state, "c" * 64, army_identity, generation_id),
+    )
+    return snapshot_id, snapshot_identity
+
+
+def _correction_count(connection):
+    return connection.execute("SELECT count(*) FROM boundary_publication_corrections").fetchone()[0]
+
+
+def _generation_count(connection):
+    return connection.execute("SELECT count(*) FROM boundary_publication_generations").fetchone()[0]
+
+
 def test_complete_ranked_day_without_profile_is_not_snapshot_complete(
     database_url: str,
 ) -> None:
@@ -42,13 +92,7 @@ def test_complete_ranked_day_without_profile_is_not_snapshot_complete(
                     connection, "#NOPROFILE", 1, "a" * 64
                 )
                 _sweep_with_members(connection, [player_id])
-                assert boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                assert _record_generation(database, connection, player_id, ranked_id)
                 statuses = connection.execute(
                     """
                     SELECT snapshot_status, army_status
@@ -140,13 +184,7 @@ def test_baseline_recomputes_army_status_until_decodes_exist(
                         BOUNDARY,
                     ),
                 )
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, player_id, ranked_id)
                 reset_baselines._record_boundary_baseline(database,
                     connection,
                     boundary_at=BOUNDARY,
@@ -231,13 +269,7 @@ def test_snapshot_publication_uses_only_frozen_manifest_profile(
                 old_observation, BOUNDARY - timedelta(hours=2), 6123, "eligible"
             )
             with database.pool.connection() as connection:
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, player_id, ranked_id)
                 snapshot_job = connection.execute(
                     "SELECT id FROM python_processing_jobs WHERE work_type = 'build_snapshot'"
                 ).fetchone()[0]
@@ -294,13 +326,7 @@ def test_boundary_generation_coalesces_population_and_corrections(
                     (players[-1][1],),
                 )
                 for player_id, version_id in players:
-                    assert boundary._record_boundary_generation(database,
-                        connection,
-                        boundary_at=BOUNDARY,
-                        player_id=player_id,
-                        ranked_day_version_id=version_id,
-                        ranked_day_input_hash="a" * 64,
-                    )
+                    assert _record_generation(database, connection, player_id, version_id)
                 generation = connection.execute(
                     """
                     SELECT id, expected_population_count, target_at
@@ -317,12 +343,7 @@ def test_boundary_generation_coalesces_population_and_corrections(
                     == generation[1]
                 )
                 assert generation[2] == BOUNDARY + timedelta(minutes=5)
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_generations"
-                    ).fetchone()[0]
-                    == 1
-                )
+                assert _generation_count(connection) == 1
 
                 # Pending reset classifications block both artifacts; the
                 # coordinator never publishes from incomplete membership.
@@ -345,13 +366,7 @@ def test_boundary_generation_coalesces_population_and_corrections(
                     "UPDATE ranked_day_versions SET state = 'Complete' WHERE id = %s",
                     (players[-1][1],),
                 )
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=players[-1][0],
-                    ranked_day_version_id=players[-1][1],
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, players[-1][0], players[-1][1])
                 # The army's inputs wait for the board and its statistics.
                 assert (
                     connection.execute(
@@ -479,12 +494,8 @@ def test_boundary_generation_coalesces_population_and_corrections(
                         ),
                     ).fetchone()[0]
                 )
-                assert boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=corrected_version,
-                    ranked_day_input_hash=corrected_hash,
+                assert _record_generation(
+                    database, connection, player_id, corrected_version, corrected_hash,
                 )
                 generations = connection.execute(
                     "SELECT generation, supersedes_id FROM boundary_publication_generations ORDER BY generation"
@@ -541,13 +552,7 @@ def test_decode_only_correction_inherits_snapshot_publication_identity(
                     connection, "#DECODE1", 1, "a" * 64
                 )
                 _sweep_with_members(connection, [player_id])
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, player_id, ranked_id)
                 _board_published(database, connection)
                 generation = connection.execute(
                     """
@@ -557,65 +562,14 @@ def test_decode_only_correction_inherits_snapshot_publication_identity(
                     """
                 ).fetchone()
                 assert generation is not None
-                snapshot_id = connection.execute(
-                    """
-                    INSERT INTO leaderboard_snapshots (
-                        snapshot_kind, boundary_at, version,
-                        ordering_rule_version, freshness_rule_version, state,
-                        measured_coverage, stale_entry_count,
-                        eligible_population_count, included_entry_count,
-                        fresh_entry_count, input_hash
-                    ) VALUES ('frozen', %s, 1, 'order', 'freshness', 'published',
-                              1, 0, 1, 1, 1, repeat('b', 64))
-                    RETURNING id
-                    """,
-                    (BOUNDARY,),
-                ).fetchone()[0]
-                snapshot_identity = boundary._create_boundary_artifact_identity(
-                    connection,
-                    generation_id=int(generation[0]),
-                    artifact_kind="analytics",
-                    manifest_id=int(generation[1]),
-                    input_hash="b" * 64,
-                    source_identity={"snapshot_id": int(snapshot_id)},
-                )
-                army_identity = boundary._create_boundary_artifact_identity(
-                    connection,
-                    generation_id=int(generation[0]),
-                    artifact_kind="army",
-                    manifest_id=int(generation[2]),
-                    input_hash="c" * 64,
-                    source_identity={"day": "test"},
-                )
-                connection.execute(
-                    """
-                    UPDATE boundary_publication_generations
-                    SET snapshot_state = 'published', snapshot_id = %s,
-                        snapshot_input_hash = %s,
-                        snapshot_analytics_publication_id = %s,
-                        army_state = 'ready', army_input_hash = %s,
-                        army_publication_id = %s
-                    WHERE id = %s
-                    """,
-                    (
-                        snapshot_id,
-                        "b" * 64,
-                        snapshot_identity,
-                        "c" * 64,
-                        army_identity,
-                        generation[0],
-                    ),
+                snapshot_id, snapshot_identity = _publish_artifacts(
+                    connection, *generation, army_state="ready", day="test",
                 )
                 connection.execute("SAVEPOINT army_ready_correction")
                 boundary_publication._queue_boundary_army_correction(database,
                     connection, boundary_at=BOUNDARY, generation_id=int(generation[0])
                 )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_corrections"
-                    ).fetchone()[0]
-                    == 1
-                )
+                assert _correction_count(connection) == 1
                 assert (
                     connection.execute(
                         "SELECT count(*) FROM boundary_publication_generations WHERE generation = 2"
@@ -631,12 +585,7 @@ def test_decode_only_correction_inherits_snapshot_publication_identity(
                 boundary_publication._queue_boundary_army_correction(database,
                     connection, boundary_at=BOUNDARY, generation_id=int(generation[0])
                 )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_corrections"
-                    ).fetchone()[0]
-                    == 1
-                )
+                assert _correction_count(connection) == 1
                 connection.execute("ROLLBACK TO SAVEPOINT army_building_correction")
                 connection.execute(
                     "UPDATE boundary_publication_generations SET snapshot_state = 'published', army_state = 'published' WHERE id = %s",
@@ -708,13 +657,7 @@ def test_enqueue_army_routes_frozen_drift_for_each_state_despite_unrelated_recon
                         BOUNDARY,
                     ),
                 )
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, player_id, ranked_id)
                 generation = connection.execute(
                     "SELECT id FROM boundary_publication_generations"
                 ).fetchone()[0]
@@ -756,12 +699,7 @@ def test_enqueue_army_routes_frozen_drift_for_each_state_despite_unrelated_recon
                     ).fetchone()[0]
                     == "pending"
                 )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_corrections"
-                    ).fetchone()[0]
-                    == 0
-                )
+                assert _correction_count(connection) == 0
                 monkeypatch.setattr(
                     boundary_publication,
                     "_boundary_army_manifest_needs_correction",
@@ -779,12 +717,7 @@ def test_enqueue_army_routes_frozen_drift_for_each_state_despite_unrelated_recon
                 assert correction is not None
                 assert correction[0] == "queued"
                 assert list(correction[1]) == ["army"]
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_corrections"
-                    ).fetchone()[0]
-                    == 1
-                )
+                assert _correction_count(connection) == 1
                 connection.execute(
                     "UPDATE python_processing_jobs SET status = 'complete' WHERE id = %s",
                     (unrelated_job,),
@@ -794,12 +727,7 @@ def test_enqueue_army_routes_frozen_drift_for_each_state_despite_unrelated_recon
             try:
                 boundary_publication.reevaluate_boundary_publications(restarted)
                 with restarted.pool.connection() as connection:
-                    assert (
-                        connection.execute(
-                            "SELECT count(*) FROM boundary_publication_corrections"
-                        ).fetchone()[0]
-                        == 1
-                    )
+                    assert _correction_count(connection) == 1
             finally:
                 restarted.close()
         finally:
@@ -817,13 +745,7 @@ def test_enqueue_army_decode_only_inherits_snapshot_after_restart(
                     connection, "#DECODE-RESTART", 1, "a" * 64
                 )
                 _sweep_with_members(connection, [player_id])
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, player_id, ranked_id)
                 generation = connection.execute(
                     """
                     SELECT id, snapshot_manifest_id, army_manifest_id
@@ -838,56 +760,9 @@ def test_enqueue_army_decode_only_inherits_snapshot_after_restart(
                 )
                 army_manifest = boundary._freeze_boundary_manifest(connection, generation_id=int(generation[0]), artifact_kind="army"
                 )
-                snapshot_id = connection.execute(
-                    """
-                    INSERT INTO leaderboard_snapshots (
-                        snapshot_kind, boundary_at, version,
-                        ordering_rule_version, freshness_rule_version, state,
-                        measured_coverage, stale_entry_count,
-                        eligible_population_count, included_entry_count,
-                        fresh_entry_count, input_hash
-                    ) VALUES ('frozen', %s, 1, 'order', 'freshness', 'published',
-                              1, 0, 1, 1, 1, repeat('b', 64))
-                    RETURNING id
-                    """,
-                    (BOUNDARY,),
-                ).fetchone()[0]
-                snapshot_identity = boundary._create_boundary_artifact_identity(
-                    connection,
-                    generation_id=int(generation[0]),
-                    artifact_kind="analytics",
-                    manifest_id=int(snapshot_manifest[0]),
-                    input_hash="b" * 64,
-                    source_identity={"snapshot_id": int(snapshot_id)},
-                )
-                army_identity = boundary._create_boundary_artifact_identity(
-                    connection,
-                    generation_id=int(generation[0]),
-                    artifact_kind="army",
-                    manifest_id=int(army_manifest[0]),
-                    input_hash="c" * 64,
-                    source_identity={"day": "decode-restart"},
-                )
-                connection.execute(
-                    """
-                    UPDATE boundary_publication_generations
-                    SET snapshot_manifest_id = %s, snapshot_state = 'published',
-                        snapshot_id = %s, snapshot_input_hash = %s,
-                        snapshot_analytics_publication_id = %s,
-                        army_manifest_id = %s, army_state = 'published',
-                        army_input_hash = %s, army_publication_id = %s
-                    WHERE id = %s
-                    """,
-                    (
-                        snapshot_manifest[0],
-                        snapshot_id,
-                        "b" * 64,
-                        snapshot_identity,
-                        army_manifest[0],
-                        "c" * 64,
-                        army_identity,
-                        generation[0],
-                    ),
+                snapshot_id, snapshot_identity = _publish_artifacts(
+                    connection, generation[0], snapshot_manifest[0], army_manifest[0],
+                    army_state="published", day="decode-restart",
                 )
                 monkeypatch.setattr(
                     boundary_publication,
@@ -916,12 +791,7 @@ def test_enqueue_army_decode_only_inherits_snapshot_after_restart(
                     ).fetchone()[0]
                     == 0
                 )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_corrections"
-                    ).fetchone()[0]
-                    == 1
-                )
+                assert _correction_count(connection) == 1
             database.close()
             restarted = Database(connection_info)
             try:
@@ -956,12 +826,7 @@ def test_enqueue_army_decode_only_inherits_snapshot_after_restart(
                         ).fetchone()[0]
                         == 0
                     )
-                    assert (
-                        connection.execute(
-                            "SELECT count(*) FROM boundary_publication_corrections"
-                        ).fetchone()[0]
-                        == 1
-                    )
+                    assert _correction_count(connection) == 1
             finally:
                 restarted.close()
         finally:
@@ -979,13 +844,7 @@ def test_boundary_correction_recovery_activates_pending_inputs(
                     connection, "#RECOVER1", 1, "a" * 64
                 )
                 _sweep_with_members(connection, [player_id])
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=player_id,
-                    ranked_day_version_id=ranked_id,
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, player_id, ranked_id)
                 generation = connection.execute(
                     "SELECT id FROM boundary_publication_generations"
                 ).fetchone()[0]
@@ -993,57 +852,9 @@ def test_boundary_correction_recovery_activates_pending_inputs(
                 )
                 army_manifest = boundary._freeze_boundary_manifest(connection, generation_id=int(generation), artifact_kind="army"
                 )
-                snapshot_id = connection.execute(
-                    """
-                    INSERT INTO leaderboard_snapshots (
-                        snapshot_kind, boundary_at, version,
-                        ordering_rule_version, freshness_rule_version, state,
-                        measured_coverage, stale_entry_count,
-                        eligible_population_count, included_entry_count,
-                        fresh_entry_count, input_hash
-                    ) VALUES ('frozen', %s, 1, 'order', 'freshness', 'published',
-                              1, 0, 1, 1, 1, repeat('b', 64))
-                    RETURNING id
-                    """,
-                    (BOUNDARY,),
-                ).fetchone()[0]
-                snapshot_identity = boundary._create_boundary_artifact_identity(
-                    connection,
-                    generation_id=int(generation),
-                    artifact_kind="analytics",
-                    manifest_id=int(snapshot_manifest[0]),
-                    input_hash="b" * 64,
-                    source_identity={"snapshot_id": int(snapshot_id)},
-                )
-                army_identity = boundary._create_boundary_artifact_identity(
-                    connection,
-                    generation_id=int(generation),
-                    artifact_kind="army",
-                    manifest_id=int(army_manifest[0]),
-                    input_hash="c" * 64,
-                    source_identity={"day": "recovery"},
-                )
-                connection.execute(
-                    """
-                    UPDATE boundary_publication_generations
-                    SET snapshot_state = 'published', snapshot_id = %s,
-                        snapshot_input_hash = %s,
-                        snapshot_manifest_id = %s,
-                        snapshot_analytics_publication_id = %s,
-                        army_state = 'published', army_input_hash = %s,
-                        army_manifest_id = %s, army_publication_id = %s
-                    WHERE id = %s
-                    """,
-                    (
-                        snapshot_id,
-                        "b" * 64,
-                        snapshot_manifest[0],
-                        snapshot_identity,
-                        "c" * 64,
-                        army_manifest[0],
-                        army_identity,
-                        generation,
-                    ),
+                _publish_artifacts(
+                    connection, generation, snapshot_manifest[0], army_manifest[0],
+                    army_state="published", day="recovery",
                 )
                 connection.execute(
                     """
@@ -1057,9 +868,7 @@ def test_boundary_correction_recovery_activates_pending_inputs(
                 connection.commit()
             assert boundary_publication.reevaluate_boundary_publications(database, ) == 1
             with database.pool.connection() as connection:
-                generations = connection.execute(
-                    "SELECT count(*) FROM boundary_publication_generations"
-                ).fetchone()[0]
+                generations = _generation_count(connection)
                 correction = connection.execute(
                     """
                     SELECT state, generation_id
@@ -1082,12 +891,7 @@ def test_boundary_correction_recovery_activates_pending_inputs(
                     == 0
                 )
                 boundary_publication.reevaluate_boundary_publications(database, )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_generations"
-                    ).fetchone()[0]
-                    == 2
-                )
+                assert _generation_count(connection) == 2
         finally:
             database.close()
 
@@ -1102,13 +906,7 @@ def test_source_correction_marks_what_changed_when_one_manifest_is_frozen(
                 first = _player_and_version(connection, "#QUEUE1", 1, "a" * 64)
                 second = _player_and_version(connection, "#QUEUE2", 1, "b" * 64)
                 _sweep_with_members(connection, [first[0], second[0]])
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=first[0],
-                    ranked_day_version_id=first[1],
-                    ranked_day_input_hash="a" * 64,
-                )
+                _record_generation(database, connection, first[0], first[1])
                 generation = connection.execute(
                     "SELECT id FROM boundary_publication_generations"
                 ).fetchone()[0]
@@ -1123,28 +921,8 @@ def test_source_correction_marks_what_changed_when_one_manifest_is_frozen(
                     """,
                     (snapshot_manifest[0], generation),
                 )
-                corrected = int(
-                    connection.execute(
-                        """
-                        INSERT INTO ranked_day_versions (
-                            player_id, ranked_day_start, ranked_day_end, official_season_id,
-                            season_day_number, season_anchor_rule_version,
-                            reconciliation_rule_version, result_hash, version, state,
-                            confidence, input_hash, evidence_complete, coverage_complete
-                        ) VALUES (%s, %s, %s, 'test-season', 1, 'test-anchor',
-                                  'test-rules', %s, 2, 'Complete', 'exact', %s, true, true)
-                        RETURNING id
-                        """,
-                        (first[0], DAY_START, BOUNDARY, "c" * 64, "c" * 64),
-                    ).fetchone()[0]
-                )
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=first[0],
-                    ranked_day_version_id=corrected,
-                    ranked_day_input_hash="c" * 64,
-                )
+                corrected = _ranked_version(connection, first[0], 2, "c" * 64)
+                _record_generation(database, connection, first[0], corrected, "c" * 64)
                 assert connection.execute(
                     """
                     SELECT ranked_day_version_id, ranked_day_input_hash
@@ -1178,47 +956,11 @@ def test_boundary_correction_coalesces_before_any_manifest_freezes(
                 first = _player_and_version(connection, "#COALESCE1", 1, "a" * 64)
                 second = _player_and_version(connection, "#COALESCE2", 1, "b" * 64)
                 _sweep_with_members(connection, [first[0], second[0]])
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=first[0],
-                    ranked_day_version_id=first[1],
-                    ranked_day_input_hash="a" * 64,
-                )
-                corrected = int(
-                    connection.execute(
-                        """
-                    INSERT INTO ranked_day_versions (
-                        player_id, ranked_day_start, ranked_day_end, official_season_id,
-                        season_day_number, season_anchor_rule_version,
-                        reconciliation_rule_version, result_hash, version, state,
-                        confidence, input_hash, evidence_complete, coverage_complete
-                    ) VALUES (%s, %s, %s, 'test-season', 1, 'test-anchor',
-                              'test-rules', %s, 2, 'Complete', 'exact', %s, true, true)
-                    RETURNING id
-                    """,
-                        (first[0], DAY_START, BOUNDARY, "c" * 64, "c" * 64),
-                    ).fetchone()[0]
-                )
-                boundary._record_boundary_generation(database,
-                    connection,
-                    boundary_at=BOUNDARY,
-                    player_id=first[0],
-                    ranked_day_version_id=corrected,
-                    ranked_day_input_hash="c" * 64,
-                )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_generations"
-                    ).fetchone()[0]
-                    == 1
-                )
-                assert (
-                    connection.execute(
-                        "SELECT count(*) FROM boundary_publication_corrections"
-                    ).fetchone()[0]
-                    == 0
-                )
+                _record_generation(database, connection, first[0], first[1])
+                corrected = _ranked_version(connection, first[0], 2, "c" * 64)
+                _record_generation(database, connection, first[0], corrected, "c" * 64)
+                assert _generation_count(connection) == 1
+                assert _correction_count(connection) == 0
                 assert connection.execute(
                     """
                     SELECT ranked_day_version_id, ranked_day_input_hash
@@ -1252,13 +994,7 @@ def test_mixed_boundary_last_unavailable_still_enqueues_army(
                         player_id=player_id,
                         state="complete",
                     )
-                    boundary._record_boundary_generation(database,
-                        connection,
-                        boundary_at=BOUNDARY,
-                        player_id=player_id,
-                        ranked_day_version_id=version_id,
-                        ranked_day_input_hash="a" * 64,
-                    )
+                    _record_generation(database, connection, player_id, version_id)
                 reset_baselines._record_boundary_baseline(database,
                     connection,
                     boundary_at=BOUNDARY,

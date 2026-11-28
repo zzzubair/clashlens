@@ -24,7 +24,11 @@ def _player_and_version(
             (tag,),
         ).fetchone()[0]
     )
-    version_id = int(
+    return player_id, _ranked_version(connection, player_id, version, input_hash)
+
+
+def _ranked_version(connection, player_id: int, version: int, input_hash: str) -> int:
+    return int(
         connection.execute(
             """
             INSERT INTO ranked_day_versions (
@@ -40,7 +44,6 @@ def _player_and_version(
             (player_id, DAY_START, BOUNDARY, input_hash, version, input_hash),
         ).fetchone()[0]
     )
-    return player_id, version_id
 
 
 def _sweep_with_members(connection, player_ids: list[int]) -> int:

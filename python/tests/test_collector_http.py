@@ -23,6 +23,20 @@ from clashlens.collector_http import (
 )
 
 
+def _two_key_pool() -> KeyPool:
+    return KeyPool(
+        [ApiKey("regular-1", "one"), ApiKey("regular-2", "two")],
+        starts_per_second=25, concurrency_per_key=1,
+    )
+
+
+def _regular_pool() -> KeyPool:
+    return KeyPool(
+        [ApiKey("regular-1", "secret")],
+        starts_per_second=25, concurrency_per_key=1,
+    )
+
+
 def _most_starts_within(starts: list[float], seconds: float) -> int:
     ordered = sorted(starts)
     return max(
@@ -127,11 +141,7 @@ def test_shared_permit_is_taken_before_each_interactive_start() -> None:
 
 
 def test_paused_key_is_skipped_while_another_key_is_ready() -> None:
-    pool = KeyPool(
-        [ApiKey("regular-1", "one"), ApiKey("regular-2", "two")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _two_key_pool()
     pool.pause("regular-1", 60)
     used: list[str] = []
 
@@ -206,11 +216,7 @@ def test_waiting_request_takes_whichever_key_is_free(
     client = _TimedNetworkClient(
         "https://example.invalid", max_connections=4, total_timeout_seconds=0.15
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "one"), ApiKey("regular-2", "two")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _two_key_pool()
 
     async def fetch(tag: str) -> tuple[object, str]:
         try:
@@ -242,11 +248,7 @@ def test_waiting_request_takes_whichever_key_is_free(
 
 
 def test_waiting_request_takes_a_key_when_its_pause_ends() -> None:
-    pool = KeyPool(
-        [ApiKey("regular-1", "one"), ApiKey("regular-2", "two")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _two_key_pool()
     used: list[str] = []
 
     async def run() -> float:
@@ -278,11 +280,7 @@ def test_waiting_request_takes_a_key_when_its_pause_ends() -> None:
 
 
 def test_queued_request_waits_for_the_first_key_to_leave_its_pause() -> None:
-    pool = KeyPool(
-        [ApiKey("regular-1", "one"), ApiKey("regular-2", "two")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _two_key_pool()
     used: list[str] = []
 
     async def run() -> float:
@@ -451,11 +449,7 @@ def test_official_client_returns_exact_bytes_and_safe_request_proof(
         allow_insecure_test_origin=True,
         max_body_bytes=1024,
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
 
     response = asyncio.run(client.fetch_player(pool, "#2PP", "profile"))
 
@@ -477,22 +471,6 @@ def test_official_client_returns_exact_bytes_and_safe_request_proof(
     assert _OfficialHandler.authorization == "Bearer secret"
 
 
-def test_official_client_rejects_a_response_over_the_raw_response_limit(
-    official_server: str,
-) -> None:
-    client = OfficialApiClient(
-        official_server, allow_insecure_test_origin=True, max_body_bytes=10
-    )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
-
-    with pytest.raises(ProviderFailure, match="response_too_large"):
-        asyncio.run(client.fetch_player(pool, "#2PP", "battle_log"))
-
-
 @pytest.mark.parametrize("tag", ["#SLOWHEADERS", "#SLOWBODY"])
 def test_official_client_enforces_total_deadline_while_bytes_keep_arriving(
     official_server: str, tag: str
@@ -504,11 +482,7 @@ def test_official_client_enforces_total_deadline_while_bytes_keep_arriving(
         response_timeout_seconds=0.12,
         total_timeout_seconds=0.25,
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
 
     started = monotonic()
     with pytest.raises(ProviderFailure, match="timeout") as raised:
@@ -526,11 +500,7 @@ def test_redirects_share_one_total_deadline(official_server: str) -> None:
         response_timeout_seconds=0.25,
         total_timeout_seconds=0.3,
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
 
     with pytest.raises(ProviderFailure, match="timeout"):
         asyncio.run(client.fetch_player(pool, "#REDIRECTONE", "profile"))
@@ -587,11 +557,7 @@ def test_unread_responses_do_not_poison_or_drain_single_connection_pool(
         max_body_bytes=10,
         max_connections=1,
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
 
     with pytest.raises(ProviderFailure, match="response_too_large"):
         asyncio.run(client.fetch_player(pool, "#2PP", "battle_log"))
@@ -608,11 +574,7 @@ def test_official_client_keeps_content_encoded_response_bytes_exact(
     official_server: str,
 ) -> None:
     client = OfficialApiClient(official_server, allow_insecure_test_origin=True)
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
 
     response = asyncio.run(client.fetch_player(pool, "#COMPRESSED", "profile"))
 
@@ -628,11 +590,7 @@ def test_cancellation_keeps_key_permit_until_blocking_request_ends(
         response_timeout_seconds=1,
         total_timeout_seconds=0.25,
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
     original_request = client._request
     request_unwinding = threading.Event()
     allow_request_end = threading.Event()
@@ -785,11 +743,7 @@ def test_dns_past_deadline_cannot_start_network_and_keeps_capacity(
         total_timeout_seconds=0.1,
         max_connections=1,
     )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
+    pool = _regular_pool()
     resolver_started = threading.Event()
     release_resolver = threading.Event()
     original_getaddrinfo = socket.getaddrinfo

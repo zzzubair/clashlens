@@ -62,33 +62,37 @@ def _signed_request_headers(
     }
 
 
+def _serve_arguments(tmp_path, connection_info):
+    secret_file = tmp_path / "hmac.key"
+    secret_file.write_text(
+        base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
+        + "\n",
+        encoding="ascii",
+    )
+    key_file = tmp_path / "official.key"
+    key_file.write_bytes(OFFICIAL_KEY_BYTES)
+    return cli.build_parser().parse_args(
+        [
+            "serve",
+            "--database-url",
+            connection_info,
+            "--secret-file",
+            str(secret_file),
+            "--official-key-file",
+            str(key_file),
+            "--official-proxy-url",
+            "http://127.0.0.1:9",
+        ]
+    )
+
+
 def test_serve_app_uses_api_database_and_wires_official_verification(
     database_url: str, tmp_path: Path
 ) -> None:
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        secret_file = tmp_path / "hmac.key"
-        secret_file.write_text(
-            base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
-            + "\n",
-            encoding="ascii",
-        )
-        key_file = tmp_path / "official.key"
-        key_file.write_bytes(OFFICIAL_KEY_BYTES)
-        arguments = cli.build_parser().parse_args(
-            [
-                "serve",
-                "--database-url",
-                connection_info,
-                "--secret-file",
-                str(secret_file),
-                "--official-key-file",
-                str(key_file),
-                "--official-proxy-url",
-                "http://127.0.0.1:9",
-            ]
-        )
+        arguments = _serve_arguments(tmp_path, connection_info)
 
         app, database = cli._serve_app(arguments)
         key = bytes(range(32))
@@ -182,27 +186,7 @@ def test_serve_app_closes_database_pool_when_startup_fails_after_registration(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        secret_file = tmp_path / "hmac.key"
-        secret_file.write_text(
-            base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
-            + "\n",
-            encoding="ascii",
-        )
-        key_file = tmp_path / "official.key"
-        key_file.write_bytes(OFFICIAL_KEY_BYTES)
-        arguments = cli.build_parser().parse_args(
-            [
-                "serve",
-                "--database-url",
-                connection_info,
-                "--secret-file",
-                str(secret_file),
-                "--official-key-file",
-                str(key_file),
-                "--official-proxy-url",
-                "http://127.0.0.1:9",
-            ]
-        )
+        arguments = _serve_arguments(tmp_path, connection_info)
 
         def fail_create_app(**kwargs):
             del kwargs

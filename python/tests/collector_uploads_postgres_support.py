@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from functools import partial
 
 import psycopg
+from collector_db_postgres_support import _handoff as player_handoff
 from domain_test_support import domain_database
 from psycopg import sql
 
-from clashlens.collector_db import ResponseHandoff
-
 NOW = datetime(2020, 9, 13, 4, 0, tzinfo=UTC)
+_handoff = partial(player_handoff, completed_at=NOW)
 
 
 @contextmanager
@@ -44,35 +45,3 @@ def _archive_instance(connection_info: str) -> None:
             ON CONFLICT (instance_id) DO NOTHING
             """
         )
-
-
-def _handoff(
-    *,
-    occurrence_key: str,
-    response_hash: str,
-    player_id: int,
-    tag: str = "#2PP",
-    endpoint: str = "profile",
-    completed_at: datetime = NOW,
-    collector_work_id: int | None = None,
-    content_fingerprint: str | None = None,
-) -> ResponseHandoff:
-    return ResponseHandoff(
-        occurrence_key=occurrence_key,
-        scope="player",
-        identity_key=tag,
-        endpoint=endpoint,
-        player_id=player_id,
-        normalized_tag=tag,
-        request_started_at=completed_at - timedelta(seconds=1),
-        response_completed_at=completed_at,
-        http_status=200,
-        response_hash=response_hash,
-        content_fingerprint=content_fingerprint or response_hash,
-        byte_size=1,
-        spool_key=f"sha256/{response_hash[:2]}/{response_hash}",
-        collector_version="python-collector-test",
-        key_label="regular-a",
-        evidence_headers={"content-type": "application/json"},
-        collector_work_id=collector_work_id,
-    )
