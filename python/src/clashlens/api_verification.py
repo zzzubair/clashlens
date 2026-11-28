@@ -157,7 +157,7 @@ class TransferCandidate(StrEnum):
 
     Owner: the SQL function ``clashlens_support_transfer`` (migration 0094),
     run only by the support role, is the only place a candidate moves. It
-    rechecks the current owner under lock (``TransferOutcome.LINK_OWNER_CHANGED``
+    rechecks the current owner under lock (``link_owner_changed``
     leaves the candidate ``PENDING``) and replays ``TRANSFERRED`` to the same
     operator and reason, so a retried transfer moves nothing twice. A pending
     candidate nobody uses just stays ``PENDING`` and can no longer transfer.
@@ -168,18 +168,6 @@ class TransferCandidate(StrEnum):
     CONSUMED = "consumed"
     COMPLETED = "completed"
     EXPIRED = "expired"
-
-
-class TransferOutcome(StrEnum):
-    """The status ``clashlens_support_transfer`` returns."""
-
-    TRANSFERRED = "transferred"
-    TRANSFER_NOT_FOUND = "transfer_not_found"
-    TRANSFER_CONFLICT = "transfer_conflict"
-    FRESH_VERIFICATION_REQUIRED = "fresh_verification_required"
-    # Unreachable while the table's state check allows only the four states.
-    TRANSFER_NOT_PENDING = "transfer_not_pending"
-    LINK_OWNER_CHANGED = "link_owner_changed"
 
 
 def register_official_credential(database: ApiDatabase, fingerprint: str) -> None:
