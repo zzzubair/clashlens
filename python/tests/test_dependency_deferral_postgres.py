@@ -129,89 +129,37 @@ def test_dependency_deferrals_do_not_exhaust_the_ordinary_retry_budget(
                     (job_id,),
                 )
 
-            def re_due() -> None:
-                with database.pool.connection() as connection:
-                    connection.execute(
-                        "UPDATE python_processing_jobs SET due_at = clock_timestamp() - interval '1 second' WHERE id = %s",
-                        (job_id,),
-                    )
-
-            # Ordinary slot 1 (attempt_count -> 1), then deferred.
-            claim = database.claim_job(owner="lane-budget", lease_seconds=30)
-            assert claim is not None and claim.job_id == job_id
-            assert not claim.is_dependency_resume
-            with database.pool.connection() as connection:
-                count = connection.execute(
-                    "SELECT attempt_count FROM python_processing_jobs WHERE id = %s", (job_id,)
-                ).fetchone()[0]
-            assert count == 1
-            assert (
-                claimed_jobs.fail_claim(database,
-                    claim,
-                    category="archive_unavailable",
-                    detail="outage",
-                    retryable=True,
-                )
-                == "waiting_dependency"
-            )
-
-            # Deferred resume 1: no budget change, attempts sequence advances.
-            re_due()
-            claim = database.claim_job(owner="lane-budget", lease_seconds=30)
-            assert claim is not None and claim.is_dependency_resume
-            assert claim.attempt_count == 1 and claim.attempt_number == 2
-            assert (
-                claimed_jobs.fail_claim(database,
-                    claim,
-                    category="degraded_capacity",
-                    detail="spool full",
-                    retryable=True,
-                )
-                == "waiting_dependency"
-            )
-
-            # Deferred resume 2 fails with an ORDINARY error: it re-uses slot
-            # 1's ordinal, so with two slots remaining it must stay retryable.
-            re_due()
-            claim = database.claim_job(owner="lane-budget", lease_seconds=30)
-            assert claim is not None and claim.is_dependency_resume
-            assert claim.attempt_count == 1 and claim.attempt_number == 3
-            assert (
-                claimed_jobs.fail_claim(database,
-                    claim,
-                    category="transient_parse_failure",
-                    detail="parser hiccup",
-                    retryable=True,
-                )
-                == "waiting_retry"
-            )
-
-            # Ordinary slots 2 and 3 are still granted in full.
-            re_due()
-            claim = database.claim_job(owner="lane-budget", lease_seconds=30)
-            assert claim is not None and not claim.is_dependency_resume
-            assert claim.attempt_count == 1
-            assert (
-                claimed_jobs.fail_claim(database,
-                    claim,
-                    category="transient_parse_failure",
-                    detail="parser hiccup",
-                    retryable=True,
-                )
-                == "waiting_retry"
-            )
-            re_due()
-            claim = database.claim_job(owner="lane-budget", lease_seconds=30)
-            assert claim is not None and not claim.is_dependency_resume
-            assert (
-                claimed_jobs.fail_claim(database,
-                    claim,
-                    category="transient_parse_failure",
-                    detail="parser hiccup",
-                    retryable=True,
-                )
-                == "failed"
-            )
+            # Runs two and three resume the first ordinary attempt. The last
+            # two still get an ordinary retry each before the budget runs out.
+            attempts = [
+                # resumed, count at claim, failure, detail, expected outcome
+                (False, 1, "archive_unavailable", "outage", "waiting_dependency"),
+                (True, 1, "degraded_capacity", "spool full", "waiting_dependency"),
+                (True, 1, "transient_parse_failure", "parser hiccup", "waiting_retry"),
+                (False, 1, "transient_parse_failure", "parser hiccup", "waiting_retry"),
+                (False, None, "transient_parse_failure", "parser hiccup", "failed"),
+            ]
+            for number, (resumed, count, category, detail, outcome) in enumerate(attempts, 1):
+                if number > 1:
+                    with database.pool.connection() as connection:
+                        connection.execute(
+                            "UPDATE python_processing_jobs SET due_at = clock_timestamp() - interval '1 second'"
+                            " WHERE id = %s", (job_id,),
+                        )
+                claim = database.claim_job(owner="lane-budget", lease_seconds=30)
+                assert claim is not None and claim.job_id == job_id
+                assert claim.is_dependency_resume is resumed
+                if number == 1:
+                    assert database.scalar(
+                        "SELECT attempt_count FROM python_processing_jobs WHERE id = %s", (job_id,)
+                    ) == count
+                elif count is not None:
+                    assert claim.attempt_count == count
+                if resumed:
+                    assert claim.attempt_number == number
+                assert claimed_jobs.fail_claim(
+                    database, claim, category=category, detail=detail, retryable=True,
+                ) == outcome
 
             with database.pool.connection() as connection:
                 state, attempt_count, deferrals, attempt_rows = connection.execute(

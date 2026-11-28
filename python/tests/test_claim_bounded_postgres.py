@@ -5,9 +5,9 @@ import re
 import psycopg
 import pytest
 from claim_jobs_postgres_support import (
-    _insert_job,
     _insert_observation,
     _production_database,
+    _response_job,
 )
 from domain_test_support import domain_database
 
@@ -219,17 +219,6 @@ def _explain_claim(
     match = EXECUTION_TIME_PATTERN.search(plan_text)
     assert match is not None, f"claim plan has no execution time:\n{plan_text}"
     return plan_text, float(match.group(1))
-
-
-def _response_job(connection: psycopg.Connection, key: str, **fields) -> int:
-    return _insert_job(
-        connection,
-        work_type="process_observation",
-        deduplication_key=key,
-        input_json={},
-        observation_id=_insert_observation(connection, occurrence_key=key),
-        **fields,
-    )
 
 
 def test_claims_take_only_work_due_by_the_database_clock(database_url: str) -> None:
@@ -508,38 +497,12 @@ def test_claim_probe_skips_unsupported_head_and_keeps_age_fairness(
     with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             for index in range(300):
-                observation_id = _insert_observation(
-                    connection, occurrence_key=f"unsupported-head-{index}"
+                _response_job(
+                    connection, f"unsupported-head:{index}",
+                    parser_version="supercell-source-parser-v99", priority=100,
                 )
-                _insert_job(
-                    connection,
-                    work_type="process_observation",
-                    deduplication_key=f"unsupported-head:{index}",
-                    input_json={},
-                    observation_id=observation_id,
-                    parser_version="supercell-source-parser-v99",
-                    priority=100,
-                )
-            old_supported_id = _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="supported-behind-head",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="supported-behind-head"
-                ),
-                priority=100,
-            )
-            _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="fresh-unknown-priority",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="fresh-unknown-priority"
-                ),
-                priority=250,
-            )
+            old_supported_id = _response_job(connection, "supported-behind-head", priority=100)
+            _response_job(connection, "fresh-unknown-priority", priority=250)
             connection.execute(
                 """
                 UPDATE python_processing_jobs
@@ -565,26 +528,8 @@ def test_claim_probe_skips_unsupported_head_and_keeps_age_fairness(
 def test_unknown_priority_jobs_are_claimable(database_url: str) -> None:
     with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            aged_unknown_id = _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="unknown:aged",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="unknown-aged"
-                ),
-                priority=250,
-            )
-            fresh_known_id = _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="unknown:fresh-known",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="unknown-fresh-known"
-                ),
-                priority=100,
-            )
+            aged_unknown_id = _response_job(connection, "unknown:aged", priority=250)
+            fresh_known_id = _response_job(connection, "unknown:fresh-known", priority=100)
             connection.execute(
                 """
                 UPDATE python_processing_jobs
@@ -612,16 +557,7 @@ def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
 ) -> None:
     with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            dependency_id = _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="unknown:exhausted-dependency",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="unknown-exhausted-dependency"
-                ),
-                priority=50,
-            )
+            dependency_id = _response_job(connection, "unknown:exhausted-dependency", priority=50)
             connection.execute(
                 """
                 UPDATE python_processing_jobs
@@ -632,14 +568,8 @@ def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
                 """,
                 (dependency_id,),
             )
-            second_dependency_id = _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="unknown:second-exhausted-dependency",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="unknown-second-exhausted-dependency"
-                ),
+            second_dependency_id = _response_job(
+                connection, "unknown:second-exhausted-dependency",
                 priority=10,
             )
             connection.execute(
@@ -653,15 +583,7 @@ def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
                 (second_dependency_id,),
             )
             for index in range(200):
-                _insert_job(
-                    connection,
-                    work_type="process_observation",
-                    deduplication_key=f"dependency:fresh-{index}",
-                    input_json={},
-                    observation_id=_insert_observation(
-                        connection, occurrence_key=f"dependency-fresh-{index}"
-                    ),
-                )
+                _response_job(connection, f"dependency:fresh-{index}")
             connection.commit()
 
         database = Database(connection_info)
@@ -688,15 +610,7 @@ def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
 def test_expired_lease_probe_claims_expired_lease_at_depth(database_url: str) -> None:
     with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            expired_id = _insert_job(
-                connection,
-                work_type="process_observation",
-                deduplication_key="expired:probe",
-                input_json={},
-                observation_id=_insert_observation(
-                    connection, occurrence_key="expired-probe"
-                ),
-            )
+            expired_id = _response_job(connection, "expired:probe")
             connection.execute(
                 """
                 UPDATE python_processing_jobs
@@ -723,15 +637,7 @@ def test_expired_lease_probe_claims_expired_lease_at_depth(database_url: str) ->
                 (expired_id,),
             )
             for index in range(200):
-                _insert_job(
-                    connection,
-                    work_type="process_observation",
-                    deduplication_key=f"expired:fresh-{index}",
-                    input_json={},
-                    observation_id=_insert_observation(
-                        connection, occurrence_key=f"expired-fresh-{index}"
-                    ),
-                )
+                _response_job(connection, f"expired:fresh-{index}")
             connection.commit()
 
         database = Database(connection_info)
@@ -767,16 +673,7 @@ def test_reset_live_and_backfill_priorities_are_claimed_in_order(
     with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             jobs = {
-                priority: _insert_job(
-                    connection,
-                    work_type="process_observation",
-                    deduplication_key=f"declared:{priority}",
-                    input_json={},
-                    observation_id=_insert_observation(
-                        connection, occurrence_key=f"declared-{priority}"
-                    ),
-                    priority=priority,
-                )
+                priority: _response_job(connection, f"declared:{priority}", priority=priority)
                 for priority in (
                     PYTHON_BACKFILL_PRIORITY,
                     PYTHON_LIVE_PRIORITY,
