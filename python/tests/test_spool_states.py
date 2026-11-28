@@ -188,12 +188,12 @@ def test_each_raw_body_stage_decides_what_cleanup_deletes(tmp_path: Path) -> Non
 
     # The once-a-minute sweep removes only what nothing names.
     assert spool.remove_unreferenced(lambda: database) == 1
-    assert hashes[RawBodyStage.UNREFERENCED] not in spool.final_hashes()
+    assert spool.verify(hashes[RawBodyStage.UNREFERENCED]) is None
     # Cleanup of finished uploads skips a body a sidecar names again.
     with spool.delete_unreferenced_batch() as delete:
         assert delete(hashes[RawBodyStage.HANDED_OFF]) is False
         assert delete(hashes[RawBodyStage.DELETABLE]) is True
-    assert spool.final_hashes() == {
+    assert {path.name for path in (spool.root / "sha256").glob("*/*")} == {
         hashes[RawBodyStage.HANDED_OFF],
         hashes[RawBodyStage.RECORDED],
     }

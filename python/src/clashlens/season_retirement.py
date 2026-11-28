@@ -19,6 +19,7 @@ from typing import Any
 from psycopg import sql
 
 from .archive_retention import RECOVERY_WINDOW_DAYS
+from .db_rows import as_text as _text
 from .domain import SEASON_DAY_COUNT
 from .season_finalization_guard import close_blockers
 from .season_lifecycle import (
@@ -31,10 +32,6 @@ from .season_lifecycle import (
 
 RETIREMENT_VERSION = "season-detail-retirement-v1"
 _MIGRATION_RELATIONS = ("clash_lens_schema_migrations",)
-
-
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
 _MEASURED_RELKINDS = ("r", "p", "m", "S")

@@ -284,32 +284,40 @@ def test_rankings_first_spool_io_failure_latches_before_fetch() -> None:
     client = _Client(spool)
     collector = _collector(spool, _Store(spool), client)
 
-    assert asyncio.run(collector.collect_rankings()) == "capacity_paused"
+    assert asyncio.run(collector.collect_player(
+        CollectorWork(None, "global", datetime.now(UTC)),
+        lane="ordinary", endpoints=("global_player_rankings",),
+    )) == ["capacity_paused"]
     assert collector.spool_health.io_failed is True
     assert client.fetch_count == 0
 
 
-def test_rankings_release_io_failure_latches_after_recording() -> None:
-    class FailedReservation(_Reservation):
-        def __exit__(self, *args: object) -> None:
-            super().__exit__(*args)
+def test_rankings_retry_release_failure_latches_after_recording(monkeypatch) -> None:
+    class FailedRelease(_Reservation):
+        def __exit__(self, *_args):
             raise OSError(errno.EIO, "capacity lock unavailable")
 
-    class FailedSpool(_Spool):
-        def reserve(self, _limit: int) -> _Reservation:
-            return FailedReservation(self)
+    class RetrySpool(_Spool):
+        def reserve(self, limit):
+            if "fetch:global_player_rankings" in self.events:
+                return FailedRelease(self)
+            return super().reserve(limit)
 
     class RankingClient(_Client):
-        async def fetch_rankings(self, pool: KeyPool) -> FetchedResponse:
+        async def fetch_rankings(self, pool):
+            self.http_status = 503 if self.fetch_count == 0 else 200
             return await self.fetch_player(pool, "global", "global_player_rankings")
 
-    spool = FailedSpool()
+    spool = RetrySpool()
     client = RankingClient(spool)
     collector = _collector(spool, _Store(spool), client)
-
-    assert asyncio.run(collector.collect_rankings()) == "recorded"
+    monkeypatch.setattr(collector_module, "retry_delay", lambda _: 0)
+    assert asyncio.run(collector.collect_player(
+        CollectorWork(None, "global", datetime.now(UTC)),
+        lane="ordinary", endpoints=("global_player_rankings",),
+    )) == ["recorded"]
     assert collector.spool_health.io_failed is True
-    assert client.fetch_count == 1
+    assert client.fetch_count == 2
 
 
 @pytest.mark.parametrize("failure_point", ["reserve", "publish"])
@@ -358,7 +366,10 @@ def test_spool_io_failure_stays_paused_and_fails_readiness(
         "text/plain",
         b"spool_io_failure\n",
     )
-    assert asyncio.run(collector.collect_rankings()) == "capacity_paused"
+    assert asyncio.run(collector.collect_player(
+        CollectorWork(None, "global", datetime.now(UTC)),
+        lane="ordinary", endpoints=("global_player_rankings",),
+    )) == ["capacity_paused"]
     assert collector.client.fetch_count == fetches_after_failure
 
 
@@ -412,7 +423,7 @@ def test_normal_shutdown_removes_only_unreferenced_spool_bodies(
             )
         )
 
-        assert spool.final_hashes() == {hashes["referenced"], hashes["handoff"]}
+        assert {path.name for path in (spool.root / "sha256").glob("*/*")} == {hashes["referenced"], hashes["handoff"]}
         assert [name for name, _payload in spool.iter_handoffs()] == [
             "pending-handoff"
         ]

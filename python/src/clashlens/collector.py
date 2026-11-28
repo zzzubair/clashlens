@@ -341,14 +341,6 @@ class Collector:
             await drain_to_thread(stack.close)
             raise
 
-    async def collect_rankings(self) -> str:
-        return await self._collect_endpoint(
-            CollectorWork(None, "global", datetime.now(UTC)),
-            "global_player_rankings",
-            "ranking",
-            self.regular_keys,
-        )
-
     async def _collect_endpoint(
         self,
         work: CollectorWork,

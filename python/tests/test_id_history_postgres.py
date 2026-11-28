@@ -21,6 +21,7 @@ from army_season_summaries_postgres_support import SEASON as MEASURE_SEASON
 from army_season_summaries_postgres_support import _seed
 from domain_test_support import (
     domain_database,
+    enqueue_reconciliation,
     store_observation,
 )
 from fastapi.testclient import TestClient
@@ -40,7 +41,6 @@ from clashlens import (
     api_players,
     boundary_publication,
     catalog,
-    reconciliation_db,
 )
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
@@ -80,7 +80,7 @@ def test_raw_battle_reconciles_to_both_player_pages_and_analytics(database_url, 
             _ingest(ci, archive_server, processor, "trace-1", True, code="u5x58")
             # The defender cannot gain a daily event from only its opponent's log.
             for tag in ("#2PP", "#8PP"):
-                job = reconciliation_db.enqueue_reconciliation(database, player_tag=tag, day_start=DAY_START,
+                job = enqueue_reconciliation(database, player_tag=tag, day_start=DAY_START,
                     now=DAY_START + timedelta(hours=2), request_key=f"single-{tag}")
                 assert processor.process_job(job, owner=f"single-{tag}").outcome == "processed"
             with api.pool.connection() as page_connection:
@@ -93,7 +93,7 @@ def test_raw_battle_reconciles_to_both_player_pages_and_analytics(database_url, 
                     trophies=trophies, empty_battle_log=True, normalized_tag=tag)
                 for job in pair[2:]:
                     assert processor.process_job(job, owner=f"baseline-{job}").outcome == "processed"
-                job = reconciliation_db.enqueue_reconciliation(database, player_tag=tag, day_start=DAY_START,
+                job = enqueue_reconciliation(database, player_tag=tag, day_start=DAY_START,
                     now=DAY_START + timedelta(days=1), request_key=f"complete-{tag}")
                 assert processor.process_job(job, owner=f"complete-{tag}").outcome == "processed"
             with api.pool.connection() as page_connection:

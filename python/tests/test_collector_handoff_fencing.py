@@ -277,7 +277,7 @@ def test_normal_upload_shutdown_finishes_owned_upload_and_removes_its_raw_body(
         asyncio.run(scenario())
         assert store.uploaded == digests
         assert store.local_deleted == digests
-        assert spool.final_hashes().isdisjoint(digests)
+        assert all(spool.verify(digest) is None for digest in digests)
     finally:
         spool.close()
 

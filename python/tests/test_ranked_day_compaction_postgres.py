@@ -22,6 +22,7 @@ from domain_test_support import (
     _seed_battle_anchor,
     as_api_role,
     domain_database,
+    enqueue_reconciliation,
     store_observation,
 )
 from domain_test_support import _processor as _sweep_processor
@@ -51,7 +52,7 @@ from clashlens import ranked_day_compaction, reconciliation_db
 from clashlens.api_db import ApiDatabase
 from clashlens.domain import ranked_day_for
 from clashlens.late_battle_sweep import sweep_late_battles
-from clashlens.ranked_day_compaction import DayPass, compact, day_pass
+from clashlens.ranked_day_compaction import compact
 
 
 def _copies(connection: psycopg.Connection, tag: str, day) -> list[tuple]:
@@ -122,7 +123,7 @@ def _ended_day_with_copies(
                 "processed", "processed_with_gaps"
             }
         # Recalculating after each fetch saves another copy, as a battle does.
-        jobs = [reconciliation_db.enqueue_reconciliation(
+        jobs = [enqueue_reconciliation(
             database, player_tag="#2PP", day_start=DAY_START, now=DAY_START,
             request_key=f"copies-{index}",
         )]
@@ -263,7 +264,7 @@ def _published_agreeing_days(connection_info, archive_server, database, processo
     _save_log(connection_info, archive_server, processor, key="agreeing-log",
               rows=[agreeing], observed_at=battle_time + timedelta(seconds=5))
     for day in (DAY, DAY + timedelta(days=1)):
-        _process(processor, reconciliation_db.enqueue_reconciliation(
+        _process(processor, enqueue_reconciliation(
             database, player_tag=OPPONENT, day_start=day, now=day,
             request_key=f"published-{day.isoformat()}",
         ))
@@ -382,7 +383,7 @@ def test_a_result_made_current_again_before_cleanup_stays_unchanged_after_it(
                     "SELECT count(*) FROM boundary_publication_corrections"
                 ).fetchone()[0]
 
-            _process(processor, reconciliation_db.enqueue_reconciliation(
+            _process(processor, enqueue_reconciliation(
                 database, player_tag=OPPONENT, day_start=DAY,
                 now=boundary + timedelta(minutes=53), request_key="late-same-inputs",
             ))
@@ -698,6 +699,24 @@ def test_a_cleanup_run_finishes_every_batch_of_production_sized_days(
                 ]
 
 
+def _day_pass(connection, day_start) -> str:
+    """Where the cleanup of the Legend day starting at ``day_start`` is."""
+    in_pass, newer = connection.execute(
+        """
+        SELECT done.pass_through_id IS NOT NULL,
+               coalesce((SELECT max(version.id) FROM ranked_day_versions AS version
+                         WHERE version.ranked_day_end = %(day)s + interval '24 hours'), 0)
+               > coalesce(done.compacted_through_id, 0)
+        FROM (SELECT) AS one
+        LEFT JOIN ranked_day_compactions AS done ON done.ranked_day_start = %(day)s
+        """,
+        {"day": day_start},
+    ).fetchone()
+    if in_pass:
+        return "in_pass"
+    return "waiting" if newer else "compacted"
+
+
 def test_a_days_cleanup_waits_then_passes_its_players_then_reopens_for_a_newer_copy(
     database_url: str, archive_server
 ) -> None:
@@ -707,17 +726,17 @@ def test_a_days_cleanup_waits_then_passes_its_players_then_reopens_for_a_newer_c
         with _running_processor(connection_info, archive_server) as (database, processor):
             _ended_day_with_copies(connection_info, archive_server, database, processor)
             with psycopg.connect(connection_info, autocommit=True) as connection:
-                states = [day_pass(connection, DAY_START)]
+                states = [_day_pass(connection, DAY_START)]
                 for _ in range(100):
                     connection.execute(
                         "SELECT * FROM clashlens_compact_ranked_days(%s, 1)", (DAY_END,))
-                    if (state := day_pass(connection, DAY_START)) != states[-1]:
+                    if (state := _day_pass(connection, DAY_START)) != states[-1]:
                         states.append(state)
-                    if state is DayPass.COMPACTED:
+                    if state == "compacted":
                         break
                 newest = _copies(connection, "#2PP", DAY_START)[-1][0]
                 _late_copy(connection, newest, DAY_START)
-                reopened = day_pass(connection, DAY_START)
+                reopened = _day_pass(connection, DAY_START)
 
-    assert states == [DayPass.WAITING, DayPass.IN_PASS, DayPass.COMPACTED]
-    assert reopened is DayPass.WAITING
+    assert states == ["waiting", "in_pass", "compacted"]
+    assert reopened == "waiting"

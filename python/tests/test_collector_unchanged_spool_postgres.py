@@ -93,12 +93,12 @@ def test_unchanged_profile_is_recorded_without_saving_its_bytes(
             assert (polls, observations) == (2, 1)
             # Under 10 minutes later, the shared body's sighting time stays put.
             assert sighting == first_sighting
-            assert hashlib.sha256(ignored).hexdigest() not in spool.final_hashes()
+            assert spool.verify(hashlib.sha256(ignored).hexdigest()) is None
             assert spool.iter_handoffs() == []
 
             assert await poll() == ["recorded"]
             assert _sightings(connection_info)[2] == 2
-            assert hashlib.sha256(changed).hexdigest() in spool.final_hashes()
+            assert spool.verify(hashlib.sha256(changed).hexdigest()) == changed
 
         try:
             asyncio.run(scenario())
@@ -151,7 +151,7 @@ def test_timed_out_unchanged_check_still_saves_the_response(
             ]
             polls, _, observations = _sightings(connection_info)
             assert (polls, observations) == (2, 1)
-            assert hashlib.sha256(ignored).hexdigest() in spool.final_hashes()
+            assert spool.verify(hashlib.sha256(ignored).hexdigest()) == ignored
             assert spool.iter_handoffs() == []
         finally:
             database.close()
@@ -237,7 +237,7 @@ def test_collection_moves_on_while_the_worker_holds_its_player(
             assert not collector.spool_health.recovery_required
             polls, _, observations = _sightings(connection_info)
             assert (polls, observations) == (2, 1)
-            assert hashlib.sha256(ignored).hexdigest() in spool.final_hashes()
+            assert spool.verify(hashlib.sha256(ignored).hexdigest()) == ignored
             assert spool.iter_handoffs() == []
         finally:
             database.close()

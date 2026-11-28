@@ -12,7 +12,12 @@ from typing import Any
 import psycopg
 from discord_alerts_postgres_support import SITE, FakeDiscord, _summary_switch, _switch
 from discord_bot_postgres_support import DISCORD_ID, _account, _verify
-from domain_test_support import as_api_role, as_bot_role, domain_database
+from domain_test_support import (
+    as_api_role,
+    as_bot_role,
+    domain_database,
+    enqueue_reconciliation,
+)
 from reset_scenarios_postgres_support import (
     PREVIOUS_SEASON,
     SEASON,
@@ -300,7 +305,7 @@ def test_a_monday_summary_from_one_board_while_it_is_corrected(
             broken[0] = 0
             database = Database(connection_info)
             try:
-                reconciliation_db.enqueue_reconciliation(
+                enqueue_reconciliation(
                     database, player_tag=WAITING, day_start=sunday, now=monday,
                     request_key="after-the-fix",
                 )

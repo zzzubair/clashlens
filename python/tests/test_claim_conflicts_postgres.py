@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from claim_jobs_postgres_support import _job_status, _processor
-from domain_test_support import domain_database, store_observation
+from domain_test_support import domain_database, expire_lease, store_observation
 
 from clashlens import claimed_jobs, ingestion, reset_baselines
 from clashlens.db import Database
@@ -47,7 +47,7 @@ def test_final_attempt_failure_write_conflict_recovers_after_expiry(
             # Spend two ordinary slots through real claims and lease recovery.
             for _ in range(2):
                 assert database.claim_job(owner="previous-worker", job_id=job_id)
-                database.expire_lease(job_id)
+                expire_lease(database, job_id)
                 assert database.maintain_queue(max_jobs=1) == 1
 
             def reject_transaction(*_args, **_kwargs):
@@ -66,7 +66,7 @@ def test_final_attempt_failure_write_conflict_recovers_after_expiry(
                     refund_conflicts -= 1
                     if refund_outlasts_lease and not refund_conflicts:
                         # Stand in for conflicts delayed past the 60 s lease.
-                        database.expire_lease(job_id)
+                        expire_lease(database, job_id)
                     reject_transaction()
                 refund_claim_attempt(connection, claim)
 
@@ -95,7 +95,7 @@ def test_final_attempt_failure_write_conflict_recovers_after_expiry(
             assert _job_status(database, job_id) == ("leased" if reject_failure_write else "failed")
             assert database.scalar("SELECT count(*) FROM player_profile_versions") == 0
 
-            database.expire_lease(job_id)
+            expire_lease(database, job_id)
             assert database.maintain_queue(max_jobs=1) == int(reject_failure_write)
             recovered = processor.process_job(job_id, owner="recovery-worker")
             if refund_exhausted:
@@ -245,7 +245,7 @@ def test_rejected_job_write_fails_only_that_job(
             else:
                 # The lease runs out and queue maintenance retries the job.
                 assert job("status", rejected_job) == "leased"
-                database.expire_lease(rejected_job)
+                expire_lease(database, rejected_job)
                 assert database.maintain_queue(max_jobs=1) == 1
                 assert job("status", rejected_job) == "pending"
         finally:

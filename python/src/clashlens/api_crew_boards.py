@@ -25,7 +25,6 @@ from . import api_crews
 from .api_db import ApiDatabase
 from .api_leaderboard import _LIVE_ORDER_SQL, _LIVE_PLAYERS_SQL
 from .api_player_presentation import (
-    battle_id_sort_key,
     json_array,
     net_so_far,
     screen_events,
@@ -34,6 +33,7 @@ from .api_players import MEMBER_JOINS
 from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION, ranked_day_for
 from .live_board import season_params
+from .reconciliation import battle_id_sort_key
 
 PERIODS = ("today", "week", "season")
 _WEEK_DAYS = 7

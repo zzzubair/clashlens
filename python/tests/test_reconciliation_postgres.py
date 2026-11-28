@@ -9,6 +9,7 @@ import pytest
 from domain_test_support import (
     as_api_role,
     domain_database,
+    requeue_completed_job,
     store_observation,
     text,
 )
@@ -306,14 +307,14 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
                     owner_prefix="dependent-second",
                 )
             )
-            database.requeue_completed_job(second_analytics_job_id)
+            requeue_completed_job(database, second_analytics_job_id)
             replayed_analytics = processor.process_job(
                 second_analytics_job_id,
                 owner="analytics-idempotent",
             )
             assert replayed_analytics is not None
             assert replayed_analytics.outcome == "processed"
-            database.requeue_completed_job(second_job)
+            requeue_completed_job(database, second_job)
             replayed = processor.process_job(second_job, owner="reconcile-idempotent")
             assert replayed is not None and replayed.outcome == "processed"
 

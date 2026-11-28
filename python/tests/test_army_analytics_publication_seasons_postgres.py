@@ -24,6 +24,7 @@ from army_ingestion_postgres_support import store_battle_rows
 from domain_test_support import (
     as_api_role,
     domain_database,
+    requeue_completed_job,
     text,
 )
 
@@ -413,7 +414,7 @@ def test_missing_trophy_change_makes_subsequent_unknown_for_new_and_existing_row
             # Existing-row continue path: re-process same missing payload stays unknown.
             with database.pool.connection() as conn:
                 job_a = int(conn.execute("SELECT id FROM python_processing_jobs WHERE work_type='build_army_analytics' ORDER BY id DESC LIMIT 1").fetchone()[0])
-            database.requeue_completed_job(job_a)
+            requeue_completed_job(database, job_a)
             assert processor.process_job(job_a, owner="reprocess-a").outcome == "processed"
             with database.pool.connection() as conn:
                 trophies_a2 = {int(bid): t for bid, t in conn.execute(

@@ -17,7 +17,12 @@ from claim_jobs_postgres_support import (
     _production_database,
     _response_job,
 )
-from domain_test_support import domain_database, store_observation
+from domain_test_support import (
+    SelectedJobProcessor,
+    domain_database,
+    expire_lease,
+    store_observation,
+)
 
 from clashlens import claimed_jobs, reconciliation_db
 from clashlens.db import (
@@ -27,7 +32,6 @@ from clashlens.db import (
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
 from clashlens.worker import (
     DERIVED_WITHOUT_BUILDS,
-    ObservationProcessor,
     ProcessResult,
 )
 
@@ -56,11 +60,11 @@ def test_expired_refund_cannot_change_a_job_another_worker_took(
         try:
             expired = database.claim_job(owner="expired-worker", job_id=job_id)
             assert expired is not None
-            database.expire_lease(job_id)
+            expire_lease(database, job_id)
             assert database.claim_job(owner="next-worker", job_id=job_id)
             with pytest.raises(LeaseLost), database.connection() as connection, connection.transaction():
                 claimed_jobs.refund_claim_attempt(connection, expired)
-            database.expire_lease(job_id)
+            expire_lease(database, job_id)
             assert database.maintain_queue(max_jobs=1) == 1
             with pytest.raises(LeaseLost), database.connection() as connection, connection.transaction():
                 claimed_jobs.refund_claim_attempt(connection, expired)
@@ -231,7 +235,7 @@ def test_replay_observation_claim_carries_source_metadata_and_processes(
 
             # Release the inspected claim so the processor can pick the same
             # job back up through its public claim path.
-            database.expire_lease(job_id)
+            expire_lease(database, job_id)
             result = _processor(database, archive_server).process_job(
                 job_id, owner="replay-claim-test"
             )
@@ -453,7 +457,7 @@ def test_repair_outlasting_its_lease_completes_on_its_first_attempt(
             monkeypatch.setattr(
                 reconciliation_db, "recalculate_ranked_day", slow_rebuild
             )
-            result = ObservationProcessor(database, archive=object()).process_job(
+            result = SelectedJobProcessor(database, archive=object()).process_job(
                 job_id, owner="slow-repair", lease_seconds=1
             )
 
@@ -499,7 +503,7 @@ def test_stuck_repair_is_cancelled_and_retried_without_using_its_last_attempt(
                 holder.execute("SELECT pg_advisory_lock(4242)")
                 lane = threading.Thread(
                     target=lambda: results.append(
-                        ObservationProcessor(database, archive=object()).process_job(
+                        SelectedJobProcessor(database, archive=object()).process_job(
                             job_id, owner="stuck-repair", lease_seconds=1
                         )
                     ),

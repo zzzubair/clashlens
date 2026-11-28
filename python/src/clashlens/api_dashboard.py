@@ -63,14 +63,14 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from threading import Condition, Lock, Thread
 from typing import Any, Literal
 
 from . import army_types, projected_place
 from .api_db import ApiDatabase
 from .api_leaderboard import LiveBoardCache
-from .api_player_presentation import calendar_payload, screen_events
+from .api_player_presentation import calendar_payload, iso_utc, screen_events
 from .db_rows import text_value
 from .domain import (
     CHAIN_BREAK_REASONS,
@@ -764,10 +764,6 @@ def _automatic_defense(
     return open_slots, (previous_loss + loss) // (previous_defenses + defenses)
 
 
-def _iso(value: datetime | None) -> str | None:
-    return None if value is None else value.astimezone(UTC).isoformat()
-
-
 def _opponents(
     connection: Any,
     tag: str,
@@ -828,7 +824,7 @@ def _opponents(
                     {key: defense[key] for key in ("stars", "trophy_change", "yours")}
                     for defense in defenses
                 ],
-                "observed_at": None if row is None else _iso(row[6]),
+                "observed_at": None if row is None else iso_utc(row[6]),
                 "legends_held": compare(reset_trophies),
             }
         )
@@ -907,9 +903,9 @@ def get_player_today(
     return {
         "tag": tag,
         "calendar": calendar_payload(now),
-        "ranked_day_start": _iso(day.start),
+        "ranked_day_start": iso_utc(day.start),
         "season_day_number": day.day_number,
-        "board_computed_at": None if board is None else _iso(board.computed_at),
+        "board_computed_at": None if board is None else iso_utc(board.computed_at),
         "rank_range": None if board is None else rank_range(board, tag),
         "projected_rank": None if board is None else projected_rank(board, projection, tag),
         "projected_rank_pending": pending,
@@ -957,7 +953,7 @@ def get_player_bases(
     return {
         "tag": tag,
         "season_day_number": day_number,
-        "ranked_day_start": _iso(day_start),
+        "ranked_day_start": iso_utc(day_start),
         "opponents": opponents,
     }
 
@@ -1129,7 +1125,7 @@ def get_player_armies(
         "calendar": calendar_payload(now),
         "days": span,
         **({"season": True} if days == "season" else {}),
-        "covered_days": [_iso(day[0]) for day in covered],
+        "covered_days": [iso_utc(day[0]) for day in covered],
         "rows": rows,
         "total": outcome(
             [sum(counts[index] for counts in mine.values()) for index in range(3)]

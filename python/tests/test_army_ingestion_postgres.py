@@ -14,7 +14,13 @@ from army_ingestion_postgres_support import (
     store_battle_rows,
 )
 from boundary_publication_postgres_support import _sweep_with_members
-from domain_test_support import _processor, domain_database, store_observation, text
+from domain_test_support import (
+    _processor,
+    domain_database,
+    expire_lease,
+    store_observation,
+    text,
+)
 
 from clashlens import (
     army_ingestion,
@@ -1063,7 +1069,7 @@ def test_time_limits_retry_a_battle_log_and_keep_the_lane_working(
                 conn.execute("UPDATE python_processing_jobs SET due_at = now() WHERE id = %s",
                              (limited,))
             if not deferred:
-                db.expire_lease(limited)
+                expire_lease(db, limited)
                 assert db.maintain_queue(max_jobs=1) == 1
             assert proc.process_job(limited, owner="retry").outcome == "processed"
             assert _job_state(db, limited) == ("complete", 1)

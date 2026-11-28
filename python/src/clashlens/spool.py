@@ -503,10 +503,6 @@ class Spool:
             os.close(sha_fd)
         return files
 
-    def final_hashes(self) -> set[str]:
-        with self._capacity_lock():
-            return {digest for digest, _size in self._final_files_locked()}
-
     def _scan_locked(self) -> dict[str, int]:
         counts = {key: 0 for key in self._COUNT_KEYS}
         tracked_temporary_sizes: dict[str, int | None] = {}
@@ -984,20 +980,6 @@ class Spool:
         finally:
             for prefix_fd in prefix_fds.values():
                 os.close(prefix_fd)
-
-    def delete_if_unreferenced(self, digest: str) -> bool:
-        self._final(digest)
-        with self._barrier.cleanup():
-            with self._capacity_lock():
-                stage = raw_body_stage(
-                    handed_off=digest in self._handoff_hashes_locked(),
-                    recorded=True,
-                    finished=True,
-                )
-                if not may_delete(stage):
-                    return False
-                self._delete_locked(digest)
-                return True
 
     @contextmanager
     def delete_unreferenced_batch(self) -> Iterator[Callable[[str], bool]]:

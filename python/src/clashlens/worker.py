@@ -825,22 +825,6 @@ class ObservationProcessor:
             self._plan = deque(plan)
             return self._plan.popleft() if self._plan else None
 
-    def process_job(
-        self,
-        job_id: int,
-        *,
-        owner: str,
-        lease_seconds: int = 30,
-    ) -> ProcessResult | None:
-        started_at = monotonic()
-        claim = self.database.claim_job(
-            owner=owner, lease_seconds=lease_seconds, job_id=job_id
-        )
-        self._record_stage("python_claim", started_at)
-        if claim is None:
-            return None
-        return self._process_claim(claim, lease_seconds=lease_seconds)
-
     def _process_claim(self, claim: Claim, *, lease_seconds: int) -> ProcessResult:
         stage = WORKER_JOB_STAGES.get(claim.work_type)
         timing = (

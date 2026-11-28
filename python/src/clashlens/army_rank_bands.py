@@ -39,6 +39,7 @@ from .army_analytics import (
     new_army_totals,
     rank_band_firsts,
 )
+from .db_rows import as_text as _text
 
 BANDS = tuple(sorted(RANK_BANDS))
 _LAST_POSITION = BANDS[-1][1]
@@ -52,10 +53,6 @@ _retry_at = float("-inf")
 _CURRENT_FORMAT = (
     "NOT totals ?| ARRAY['cc_unknown', 'hero_unknown', 'unknown', 'unknown_present']"
 )
-
-
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
 def refresh_rank_band_totals(database: Any) -> None:

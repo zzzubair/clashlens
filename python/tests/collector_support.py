@@ -64,9 +64,6 @@ class _Spool:
     def verify(self, _digest: str, expected_size: int | None = None) -> bytes:
         return b"x" * (expected_size or 0)
 
-    def final_hashes(self) -> set[str]:
-        return set()
-
     def remove_unreferenced(self, referenced: Callable[[], set[str]]) -> int:
         referenced()
         return 0

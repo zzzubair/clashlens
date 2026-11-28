@@ -597,20 +597,13 @@ class SpoolFirstReader:
             free_inode_floor=free_inode_floor,
         )
         self.stage_metrics = stage_metrics
-        self._counters = {
-            "local_hits": 0, "local_misses": 0, "repairs": 0, "provider_errors": 0,
-        }
 
     def _record_stage(self, stage: str, started_at: float) -> None:
         if self.stage_metrics is not None:
             self.stage_metrics.record(stage, time.monotonic() - started_at)
 
-    def counters(self) -> dict[str, int]:
-        return dict(self._counters)
-
     @property
     def remote_attempts(self) -> dict[str, int]:
-        """Copy provider-attempt counters without exposing mutable state."""
         return dict(getattr(self.archive, "remote_attempts", {}) or {})
 
     def stats(self) -> dict[str, Any]:
@@ -663,20 +656,12 @@ class SpoolFirstReader:
             raise ArchiveReadError("spool_io_failed", "local evidence read failed", retryable=True) from error
         self._record_stage("python_archive_local_verify", verify_started)
         if local is not None:
-            self._counters["local_hits"] += 1
             return ArchiveReadResult(body=local, reference=reference, sha256=expected_hash)
-        self._counters["local_misses"] += 1
-        try:
-            remote = self.archive.read_verified(reference, expected_hash, heartbeat=heartbeat)
-        except ArchiveReadError as error:
-            if error.retryable:
-                self._counters["provider_errors"] += 1
-            raise
+        remote = self.archive.read_verified(reference, expected_hash, heartbeat=heartbeat)
         try:
             repair_started = time.monotonic()
             self.spool.publish(remote.body, expected_hash)
             self._record_stage("python_archive_repair", repair_started)
-            self._counters["repairs"] += 1
             return remote
         except (OSError, SpoolError) as error:
             raise ArchiveReadError("spool_io_failed", "local evidence repair failed", retryable=True) from error

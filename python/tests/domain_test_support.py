@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,9 +20,15 @@ from psycopg.types.json import Jsonb
 
 from clashlens import army_ingestion, boundary_publication, league_decider, league_week
 from clashlens.archive import S3ArchiveReader
-from clashlens.db import DEFAULT_POOL_SIZE, Database
+from clashlens.db import DEFAULT_PARSER_VERSION, DEFAULT_POOL_SIZE, Database
 from clashlens.domain import is_season_boundary, ranked_day_for
-from clashlens.worker import ObservationProcessor
+from clashlens.job_contracts import (
+    ANALYTICS_RULE_VERSION,
+    DOMAIN_RULE_VERSION,
+    PROCESSING_VERSION,
+)
+from clashlens.profile import normalize_player_tag
+from clashlens.worker import ObservationProcessor, ProcessResult
 
 
 def text(value: Any) -> Any:
@@ -573,14 +580,118 @@ def _role_connection(connection_info: str, role: str) -> psycopg.Connection:
     return connection
 
 
+def requeue_completed_job(database: Database, job_id: int) -> None:
+    with database.pool.connection() as connection:
+        connection.execute(
+            """
+            UPDATE python_processing_jobs_worker
+            SET state = 'pending', due_at = clock_timestamp(), outcome = NULL,
+                failure_category = NULL, failure_detail = NULL,
+                lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
+                completed_at = NULL, updated_at = clock_timestamp()
+            WHERE id = %s AND state = 'complete'
+            """,
+            (job_id,),
+        )
+        connection.commit()
+
+
+def expire_lease(database: Database, job_id: int) -> None:
+    with database.pool.connection() as connection:
+        connection.execute(
+            """
+            UPDATE python_processing_jobs_worker
+            SET lease_expires_at = clock_timestamp() - interval '1 second'
+            WHERE id = %s AND state = 'leased'
+            """,
+            (job_id,),
+        )
+        connection.commit()
+
+
+def enqueue_reconciliation(
+    database: Database,
+    *,
+    player_tag: str,
+    day_start: datetime,
+    now: datetime,
+    request_key: str,
+) -> int:
+    del now  # Production jobs use the worker's current time at claim.
+    normalized_tag = normalize_player_tag(player_tag)
+    ranked_day = ranked_day_for(day_start)
+    ranked_day_start = ranked_day.start.astimezone(UTC)
+    ranked_day_start_text = ranked_day_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+    deduplication_key = (
+        f"reconcile:{normalized_tag}:{ranked_day_start_text}:{request_key}"
+    )
+    with database.pool.connection() as connection:
+        player = connection.execute(
+            "SELECT id FROM players WHERE normalized_tag = %s",
+            (normalized_tag,),
+        ).fetchone()
+        if player is None:
+            raise ValueError(f"unknown reconciliation player {normalized_tag}")
+        player_id = int(player[0])
+        row = connection.execute(
+            """
+            INSERT INTO python_processing_jobs_worker (
+                observation_id, work_type, deduplication_key, input_json,
+                state, due_at, parser_version, processing_version,
+                domain_rule_version, analytics_rule_version
+            ) VALUES (
+                NULL, 'reconcile_ranked_day', %s, %s,
+                'pending', clock_timestamp(), %s, %s, %s, %s
+            )
+            ON CONFLICT (deduplication_key) DO UPDATE SET
+                deduplication_key = EXCLUDED.deduplication_key
+            RETURNING id
+            """,
+            (
+                deduplication_key,
+                Jsonb(
+                    {
+                        "player_id": player_id,
+                        "ranked_day_start": ranked_day_start_text,
+                    }
+                ),
+                DEFAULT_PARSER_VERSION,
+                PROCESSING_VERSION,
+                DOMAIN_RULE_VERSION,
+                ANALYTICS_RULE_VERSION,
+            ),
+        ).fetchone()
+        connection.commit()
+        assert row is not None
+        return int(row[0])
+
+
+class SelectedJobProcessor(ObservationProcessor):
+    def process_job(
+        self,
+        job_id: int,
+        *,
+        owner: str,
+        lease_seconds: int = 30,
+    ) -> ProcessResult | None:
+        started_at = monotonic()
+        claim = self.database.claim_job(
+            owner=owner, lease_seconds=lease_seconds, job_id=job_id
+        )
+        self._record_stage("python_claim", started_at)
+        if claim is None:
+            return None
+        return self._process_claim(claim, lease_seconds=lease_seconds)
+
+
 def _processor(
     connection_info: str,
     archive_server,
     *,
     database_factory=Database,
-) -> tuple[Database, ObservationProcessor]:
+) -> tuple[Database, SelectedJobProcessor]:
     database = database_factory(connection_info)
-    processor = ObservationProcessor(
+    processor = SelectedJobProcessor(
         database,
         S3ArchiveReader(
             endpoint=archive_server[0],

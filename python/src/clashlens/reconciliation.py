@@ -1085,7 +1085,7 @@ def serialize_ranked_day_battles(
         events.append((timestamp, battle_id, event))
 
     events.sort(
-        key=lambda item: (item[0], _battle_event_id_sort_key(item[1])),
+        key=lambda item: (item[0], battle_id_sort_key(item[1])),
         reverse=True,
     )
     return [event for _timestamp, _battle_id, event in events]
@@ -1104,7 +1104,7 @@ def _canonical_event_timestamp(value: Any) -> datetime | None:
     return value.astimezone(UTC)
 
 
-def _battle_event_id_sort_key(value: str) -> tuple[int, Any]:
+def battle_id_sort_key(value: str) -> tuple[int, Any]:
     try:
         return 0, int(value)
     except ValueError:

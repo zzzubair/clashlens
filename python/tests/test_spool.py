@@ -418,11 +418,13 @@ def test_cleanup_cannot_delete_raw_response_while_sidecar_exists(
     with spool.reservation() as reservation:
         spool.publish_handoff(body, digest, "request-1", payload, reservation)
 
-    assert spool.delete_if_unreferenced(digest) is False
+    with spool.delete_unreferenced_batch() as delete:
+        assert delete(digest) is False
     assert spool.verify(digest) == body
 
     spool.remove_handoff("request-1")
-    assert spool.delete_if_unreferenced(digest) is True
+    with spool.delete_unreferenced_batch() as delete:
+        assert delete(digest) is True
     assert spool.verify(digest) is None
 
 

@@ -19,7 +19,13 @@ from datetime import datetime, timedelta
 import psycopg
 import pytest
 from boundary_publication_manifests_postgres_support import _freeze_army_inputs
-from domain_test_support import as_api_role, domain_database, store_observation, text
+from domain_test_support import (
+    as_api_role,
+    domain_database,
+    enqueue_reconciliation,
+    store_observation,
+    text,
+)
 from psycopg.types.json import Jsonb
 from reconciliation_postgres_support import (
     DAY_END,
@@ -834,7 +840,7 @@ def test_a_day_that_fails_for_good_leaves_the_board_to_publish_without_it(
             # Fixed and calculated again, the days join the board at once.
             fault[0] = False
             for tag in failing:
-                reconciliation_db.enqueue_reconciliation(
+                enqueue_reconciliation(
                     database, player_tag=tag, day_start=DAY_START, now=DAY_END,
                     request_key="after-the-fix",
                 )

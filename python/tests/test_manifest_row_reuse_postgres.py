@@ -21,7 +21,6 @@ from clashlens import boundary, boundary_members
 from clashlens.boundary_manifest import (
     _apply_list_changes,
     _list_changes,
-    manifest_contents,
     manifest_digest,
 )
 from clashlens.db import Database
@@ -63,6 +62,44 @@ def _fail_members(connection: Any, generation_id: int, condition: str) -> None:
     )
 
 
+def _manifest_contents(connection: Any, manifest_id: int) -> tuple[str, dict[str, Any]]:
+    """A manifest's stored digest and the contents it covers, rebuilt from
+    whatever it and its base store, for checking one against the other."""
+    row = connection.execute(
+        """
+        SELECT manifest.digest, generation.generation, manifest.artifact_kind,
+               manifest.rule_versions, base.rule_versions -> 'season_inputs'
+        FROM boundary_publication_manifests AS manifest
+        JOIN boundary_publication_generations AS generation
+          ON generation.id = manifest.generation_id
+        LEFT JOIN boundary_publication_manifests AS base
+          ON base.id = manifest.base_manifest_id
+        WHERE manifest.id = %s
+        """,
+        (manifest_id,),
+    ).fetchone()
+    rule_versions = dict(row[3])
+    changes = rule_versions.pop("season_input_changes", None)
+    if changes is not None:
+        rule_versions["season_inputs"] = {
+            key: _apply_list_changes(row[4][key], change)
+            for key, change in changes.items()
+        }
+    rows = connection.execute(
+        """
+        SELECT input_identity FROM boundary_publication_manifest_entries(%s)
+        ORDER BY ordinal
+        """,
+        (manifest_id,),
+    ).fetchall()
+    return text(row[0]), {
+        "generation": int(row[1]),
+        "artifact_kind": text(row[2]),
+        "rule_versions": rule_versions,
+        "rows": [identity for (identity,) in rows],
+    }
+
+
 def _freeze(database: Database, connection: Any, generation_id: int, generation: int):
     """Freeze both manifests and check each rebuilds the per-player freeze's
     rows and Season inputs under the digest it stored."""
@@ -74,7 +111,7 @@ def _freeze(database: Database, connection: Any, generation_id: int, generation:
         manifest_id, digest = boundary._freeze_boundary_manifest(
             connection, generation_id=generation_id, artifact_kind=artifact_kind
         )
-        stored_digest, contents = manifest_contents(connection, manifest_id)
+        stored_digest, contents = _manifest_contents(connection, manifest_id)
         assert stored_digest == digest == manifest_digest(contents)
         assert contents["generation"] == generation
         assert contents["rule_versions"].get("season_inputs") == season_inputs
