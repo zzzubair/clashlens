@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -43,6 +44,28 @@ def _rechecked(connection_info: str, observation_id: int) -> list[tuple[str, str
     """The days a saved battle log queued, as a reading or by its reports."""
     return sorted({*_queued(connection_info, f"reconcile:log:{observation_id}:"),
                    *_queued(connection_info, f"reconcile:report:{observation_id}:")})
+
+
+def _seed_last_log(connection_info, digest):
+    with psycopg.connect(connection_info) as connection:
+        player_id, log_id = connection.execute(
+            "SELECT player_id, id FROM collector_observations"
+            " WHERE endpoint = 'battle_log' AND response_completed_at = %s",
+            (DAY_C,),
+        ).fetchone()
+        connection.execute(
+            """
+            INSERT INTO collector_response_state (
+                scope, identity_key, endpoint, player_id, normalized_tag,
+                last_response_hash, last_content_fingerprint, last_occurrence_key,
+                last_applied_occurrence_key, last_seen_at, last_observation_id,
+                last_success_at
+            ) VALUES ('player', %s, 'battle_log', %s, %s, %s, %s, 'reset-log',
+                      'reset-log', %s, %s, %s)
+            """,
+            (TAG, player_id, TAG, digest, digest, DAY_C, log_id, DAY_C),
+        )
+    return player_id
 
 
 def test_unchanged_battle_log_check_after_a_profile_read_queues_the_day(
@@ -191,14 +214,11 @@ def _day(connection_info: str, tag: str, day_start) -> tuple:
 
 
 def _calculate(connection_info: str, archive_server, tag: str, day_start) -> None:
-    database = Database(connection_info)
-    try:
+    with closing(Database(connection_info)) as database:
         job = reconciliation_db.enqueue_reconciliation(
             database, player_tag=tag, day_start=day_start, now=DAY_D,
             request_key=f"test-{tag}",
         )
-    finally:
-        database.close()
     _process(connection_info, archive_server, [job])
 
 
@@ -230,24 +250,7 @@ def test_unchanged_covering_check_lets_a_later_reading_contradict_the_day(
         _process(connection_info, archive_server, jobs)
         _calculate(connection_info, archive_server, TAG, DAY_B)
         before = _day(connection_info, TAG, DAY_B)
-        with psycopg.connect(connection_info) as connection:
-            player_id, log_id = connection.execute(
-                "SELECT player_id, id FROM collector_observations"
-                " WHERE endpoint = 'battle_log' AND response_completed_at = %s",
-                (DAY_C,),
-            ).fetchone()
-            connection.execute(
-                """
-                INSERT INTO collector_response_state (
-                    scope, identity_key, endpoint, player_id, normalized_tag,
-                    last_response_hash, last_content_fingerprint, last_occurrence_key,
-                    last_applied_occurrence_key, last_seen_at, last_observation_id,
-                    last_success_at
-                ) VALUES ('player', %s, 'battle_log', %s, %s, %s, %s, 'reset-log',
-                          'reset-log', %s, %s, %s)
-                """,
-                (TAG, player_id, TAG, digest, digest, DAY_C, log_id, DAY_C),
-            )
+        player_id = _seed_last_log(connection_info, digest)
         unchanged = CollectorDatabase(connection_info).record_response(_handoff(
             occurrence_key="covering-check", response_hash=digest, player_id=player_id,
             endpoint="battle_log", completed_at=DAY_C + timedelta(minutes=45),
@@ -419,24 +422,7 @@ def test_unchanged_full_log_check_covers_nothing(database_url: str, archive_serv
         )[1])
         _process(connection_info, archive_server, jobs)
         _calculate(connection_info, archive_server, TAG, DAY_B)
-        with psycopg.connect(connection_info) as connection:
-            player_id, log_id = connection.execute(
-                "SELECT player_id, id FROM collector_observations"
-                " WHERE endpoint = 'battle_log' AND response_completed_at = %s",
-                (DAY_C,),
-            ).fetchone()
-            connection.execute(
-                """
-                INSERT INTO collector_response_state (
-                    scope, identity_key, endpoint, player_id, normalized_tag,
-                    last_response_hash, last_content_fingerprint, last_occurrence_key,
-                    last_applied_occurrence_key, last_seen_at, last_observation_id,
-                    last_success_at
-                ) VALUES ('player', %s, 'battle_log', %s, %s, %s, %s, 'reset-log',
-                          'reset-log', %s, %s, %s)
-                """,
-                (TAG, player_id, TAG, digest, digest, DAY_C, log_id, DAY_C),
-            )
+        player_id = _seed_last_log(connection_info, digest)
         unchanged = CollectorDatabase(connection_info).record_response(_handoff(
             occurrence_key="full-check", response_hash=hashlib.sha256(full).hexdigest(),
             content_fingerprint=digest, player_id=player_id, endpoint="battle_log",
@@ -562,14 +548,11 @@ def test_a_late_reading_queues_its_own_ended_day_and_the_day_before(
             )
         _process(connection_info, archive_server, jobs)
         for day in (DAY_B, DAY_C):
-            database = Database(connection_info)
-            try:
+            with closing(Database(connection_info)) as database:
                 job = reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day, now=DAY_D,
                     request_key=f"test-{day:%d}",
                 )
-            finally:
-                database.close()
             _process(connection_info, archive_server, [job])
         with psycopg.connect(connection_info) as connection:
             player_id = connection.execute(
@@ -597,14 +580,11 @@ def _quiet_days(connection_info: str, archive_server, days: list,
         )
     _process(connection_info, archive_server, jobs)
     for day in days:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             job = reconciliation_db.enqueue_reconciliation(
                 database, player_tag=TAG, day_start=day, now=end,
                 request_key=f"quiet-{day:%d}",
             )
-        finally:
-            database.close()
         _process(connection_info, archive_server, [job])
     # Tracked, as the weekly league record tracks a player in Legend I this
     # week: its clock is not in these August days.
@@ -644,11 +624,8 @@ def test_the_daily_recheck_queues_the_last_two_ended_days(
     # the ones already due.
     with domain_database(database_url) as connection_info:
         player_id = _quiet_days(connection_info, archive_server, [DAY_B, DAY_C], settled=False)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             count = queue_refresh.queue_recheck(database, "night", DAY_D)
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             queued = connection.execute(
                 "SELECT input_json ->> 'player_id', input_json ->> 'ranked_day_start',"
@@ -673,11 +650,8 @@ def test_evidence_merges_only_into_a_daily_recheck_already_due(
     # one due hours later would leave that evidence waiting behind it.
     with domain_database(database_url) as connection_info:
         player_id = _quiet_days(connection_info, archive_server, [DAY_B, DAY_C], settled=False)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             queue_refresh.queue_recheck(database, "night", DAY_D)
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             queue_refresh.queue_for_reading(
                 connection, player_id, "log:1", DAY_C + timedelta(hours=1))
@@ -695,6 +669,20 @@ def test_evidence_merges_only_into_a_daily_recheck_already_due(
     ]
 
 
+def _add_80_pass_rechecks(connection):
+    connection.execute(
+        "INSERT INTO python_processing_jobs (work_type, deduplication_key,"
+        " input_json, status, due_at, created_at, parser_version, processing_version,"
+        " domain_rule_version, analytics_rule_version, priority)"
+        " SELECT work_type, deduplication_key || ':' || other, input_json"
+        " || jsonb_build_object('player_id', other), status, due_at, created_at,"
+        " parser_version, processing_version, domain_rule_version,"
+        " analytics_rule_version, priority FROM python_processing_jobs,"
+        " generate_series(1000, 1039) AS other"
+        " WHERE deduplication_key LIKE 'reconcile:recheck:%'"
+    )
+
+
 def test_an_evidence_recheck_goes_before_the_daily_pass_due_before_it(
     database_url: str, archive_server
 ) -> None:
@@ -704,22 +692,11 @@ def test_an_evidence_recheck_goes_before_the_daily_pass_due_before_it(
     # order they came due.
     with domain_database(database_url) as connection_info:
         player_id = _quiet_days(connection_info, archive_server, [DAY_B, DAY_C], settled=False)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             queue_refresh.queue_recheck(database, "night", DAY_D)
             with psycopg.connect(connection_info) as connection:
                 # The rest of the pass: more than a claim looks at in order.
-                connection.execute(
-                    "INSERT INTO python_processing_jobs (work_type, deduplication_key,"
-                    " input_json, status, due_at, created_at, parser_version, processing_version,"
-                    " domain_rule_version, analytics_rule_version, priority)"
-                    " SELECT work_type, deduplication_key || ':' || other, input_json"
-                    " || jsonb_build_object('player_id', other), status, due_at, created_at,"
-                    " parser_version, processing_version, domain_rule_version,"
-                    " analytics_rule_version, priority FROM python_processing_jobs,"
-                    " generate_series(1000, 1039) AS other"
-                    " WHERE deduplication_key LIKE 'reconcile:recheck:%'"
-                )
+                _add_80_pass_rechecks(connection)
                 # Evidence before any of the pass is due merges into none of it.
                 connection.execute(
                     "UPDATE python_processing_jobs SET due_at = now() + interval '1 hour'"
@@ -744,8 +721,6 @@ def test_an_evidence_recheck_goes_before_the_daily_pass_due_before_it(
             claimed = [claim.deduplication_key for _ in range(4)
                        for claim in database.claim_jobs(
                            owner="worker-1", work_types=["reconcile_ranked_day"])]
-        finally:
-            database.close()
 
     assert len(pass_order) == 82
     assert set(claimed[:2]) == {f"reconcile:log:1:{player_id}:{day:%Y-%m-%dT%H:%M:%SZ}"
@@ -760,21 +735,10 @@ def test_evidence_merged_into_a_due_daily_recheck_goes_before_the_pass(
     # due before it, adds no job: that recheck runs as one for evidence.
     with domain_database(database_url) as connection_info:
         player_id = _quiet_days(connection_info, archive_server, [DAY_B, DAY_C], settled=False)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             queue_refresh.queue_recheck(database, "night", DAY_D)
             with psycopg.connect(connection_info) as connection:
-                connection.execute(
-                    "INSERT INTO python_processing_jobs (work_type, deduplication_key,"
-                    " input_json, status, due_at, created_at, parser_version, processing_version,"
-                    " domain_rule_version, analytics_rule_version, priority)"
-                    " SELECT work_type, deduplication_key || ':' || other, input_json"
-                    " || jsonb_build_object('player_id', other), status, due_at, created_at,"
-                    " parser_version, processing_version, domain_rule_version,"
-                    " analytics_rule_version, priority FROM python_processing_jobs,"
-                    " generate_series(1000, 1039) AS other"
-                    " WHERE deduplication_key LIKE 'reconcile:recheck:%'"
-                )
+                _add_80_pass_rechecks(connection)
                 connection.execute(
                     "UPDATE python_processing_jobs AS job SET due_at = due.at, created_at = due.at"
                     " FROM (SELECT id, now() - interval '3 hours' + interval '1 second'"
@@ -791,14 +755,20 @@ def test_evidence_merged_into_a_due_daily_recheck_goes_before_the_pass(
             claimed = [claim.deduplication_key for _ in range(4)
                        for claim in database.claim_jobs(
                            owner="worker-1", work_types=["reconcile_ranked_day"])]
-        finally:
-            database.close()
 
     merged = {f"reconcile:recheck:night:{player_id}:{day:%Y-%m-%dT%H:%M:%SZ}"
               for day in (DAY_B, DAY_C)}
     assert set(pass_order[-2:]) == merged
     assert set(claimed[:2]) == merged
     assert claimed[2:] == pass_order[:2]
+
+
+def _recheck_states(connection_info) -> list[str]:
+    with psycopg.connect(connection_info) as connection:
+        return sorted(str(row[0]) for row in connection.execute(
+            "SELECT status FROM python_processing_jobs"
+            " WHERE work_type = 'reconcile_ranked_day'"
+        ))
 
 
 def test_evidence_for_a_day_merges_into_its_waiting_recheck(database_url: str) -> None:
@@ -832,28 +802,18 @@ def test_evidence_for_a_day_merges_into_its_waiting_recheck(database_url: str) -
             with psycopg.connect(connection_info) as connection:
                 queue_refresh.queue_for_reading(connection, player, f"log:{log}", read_at)
 
-        def rechecks() -> list[str]:
-            with psycopg.connect(connection_info) as connection:
-                return sorted(str(row[0]) for row in connection.execute(
-                    "SELECT status FROM python_processing_jobs"
-                    " WHERE work_type = 'reconcile_ranked_day'"
-                ))
-
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             save(1)
             save(2)
-            waiting = rechecks()
+            waiting = _recheck_states(connection_info)
             [running] = database.claim_jobs(owner="worker")
             save(3)
             save(4)
-            following = rechecks()
+            following = _recheck_states(connection_info)
             with psycopg.connect(connection_info) as saving:
                 queue_refresh.queue_for_reading(saving, player, "log:5", read_at)
                 held = database.claim_jobs(owner="worker")
             [follow_up] = database.claim_jobs(owner="worker")
-        finally:
-            database.close()
 
     assert waiting == ["pending"]
     assert following == ["leased", "pending"]
@@ -889,15 +849,7 @@ def test_evidence_for_a_day_whose_recheck_failed_queues_another(database_url: st
                  RECONCILIATION_RULE_VERSION),
             )
 
-        def rechecks() -> list[str]:
-            with psycopg.connect(connection_info) as connection:
-                return sorted(str(row[0]) for row in connection.execute(
-                    "SELECT status FROM python_processing_jobs"
-                    " WHERE work_type = 'reconcile_ranked_day'"
-                ))
-
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with psycopg.connect(connection_info) as connection:
                 queue_refresh.queue_for_reading(connection, player, "log:1", read_at)
             [claim] = database.claim_jobs(owner="worker")
@@ -906,10 +858,8 @@ def test_evidence_for_a_day_whose_recheck_failed_queues_another(database_url: st
                 retryable=True) == "waiting_retry"
             with psycopg.connect(connection_info) as connection:
                 queue_refresh.queue_for_reading(connection, player, "log:2", read_at)
-            after_failure = rechecks()
+            after_failure = _recheck_states(connection_info)
             passed = queue_refresh.queue_recheck(database, "night", day.end)
-        finally:
-            database.close()
 
     assert after_failure == ["pending", "waiting_retry"]
     assert passed == 0

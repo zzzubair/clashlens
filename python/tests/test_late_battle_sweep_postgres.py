@@ -14,7 +14,6 @@ from datetime import datetime, timedelta
 import psycopg
 import pytest
 from domain_test_support import (
-    LIVE_BATTLE_PARSER_VERSION,
     _live_battle_row,
     _processor,
     _seed_battle_anchor,
@@ -57,6 +56,20 @@ def _on_time_defense() -> dict:
         opponent_tag="#QPP",
         opponent_name="Earlier Attacker",
     )
+
+
+def _save_attacker_report(connection_info, archive_server, processor):
+    _seed_battle_anchor(connection_info, ANCHOR)
+    battle_time = DAY + timedelta(days=1, seconds=-10)
+    _save_log(
+        connection_info, archive_server, processor, key="attacker-log", tag=OPPONENT,
+        rows=[_live_battle_row(
+            attack=True, battle_timestamp=battle_time, opponent_tag=TAG,
+            opponent_name="Defender", stars=0, destruction_percentage=49,
+        )],
+        observed_at=battle_time + timedelta(seconds=5),
+    )
+    return battle_time
 
 
 def _publish(database, processor, day: datetime) -> None:
@@ -654,34 +667,7 @@ def test_other_players_day_is_corrected_when_a_late_report_changes_agreement(
     with domain_database(database_url) as connection_info:
         database, processor = _processor(connection_info, archive_server)
         try:
-            _seed_battle_anchor(connection_info, ANCHOR)
-            battle_time = DAY + timedelta(days=1, seconds=-10)
-            _process(
-                processor,
-                store_observation(
-                    connection_info,
-                    archive_server,
-                    occurrence_key="attacker-log",
-                    endpoint="battle_log",
-                    body=json.dumps(
-                        {
-                            "items": [
-                                _live_battle_row(
-                                    attack=True,
-                                    battle_timestamp=battle_time,
-                                    opponent_tag=TAG,
-                                    opponent_name="Defender",
-                                    stars=0,
-                                    destruction_percentage=49,
-                                )
-                            ]
-                        }
-                    ).encode(),
-                    observed_at=battle_time + timedelta(seconds=5),
-                    normalized_tag=OPPONENT,
-                    parser_version=LIVE_BATTLE_PARSER_VERSION,
-                )[1],
-            )
+            battle_time = _save_attacker_report(connection_info, archive_server, processor)
             defense = _late_defense()
             agreed = late_army == "u1x0-2x1"
             if agreed:
@@ -736,34 +722,7 @@ def test_agreement_restored_by_a_later_report_makes_the_first_result_current_aga
     with domain_database(database_url) as connection_info:
         database, processor = _processor(connection_info, archive_server)
         try:
-            _seed_battle_anchor(connection_info, ANCHOR)
-            battle_time = DAY + timedelta(days=1, seconds=-10)
-            _process(
-                processor,
-                store_observation(
-                    connection_info,
-                    archive_server,
-                    occurrence_key="attacker-log",
-                    endpoint="battle_log",
-                    body=json.dumps(
-                        {
-                            "items": [
-                                _live_battle_row(
-                                    attack=True,
-                                    battle_timestamp=battle_time,
-                                    opponent_tag=TAG,
-                                    opponent_name="Defender",
-                                    stars=0,
-                                    destruction_percentage=49,
-                                )
-                            ]
-                        }
-                    ).encode(),
-                    observed_at=battle_time + timedelta(seconds=5),
-                    normalized_tag=OPPONENT,
-                    parser_version=LIVE_BATTLE_PARSER_VERSION,
-                )[1],
-            )
+            battle_time = _save_attacker_report(connection_info, archive_server, processor)
             agreeing = {**_late_defense(), "armyShareCode": "u1x0-2x1"}
             _save_log(
                 connection_info,
@@ -872,34 +831,7 @@ def test_indexed_selection_picks_the_same_player_days_as_before(
     with domain_database(database_url) as connection_info:
         database, processor = _processor(connection_info, archive_server)
         try:
-            _seed_battle_anchor(connection_info, ANCHOR)
-            battle_time = DAY + timedelta(days=1, seconds=-10)
-            _process(
-                processor,
-                store_observation(
-                    connection_info,
-                    archive_server,
-                    occurrence_key="attacker-log",
-                    endpoint="battle_log",
-                    body=json.dumps(
-                        {
-                            "items": [
-                                _live_battle_row(
-                                    attack=True,
-                                    battle_timestamp=battle_time,
-                                    opponent_tag=TAG,
-                                    opponent_name="Defender",
-                                    stars=0,
-                                    destruction_percentage=49,
-                                )
-                            ]
-                        }
-                    ).encode(),
-                    observed_at=battle_time + timedelta(seconds=5),
-                    normalized_tag=OPPONENT,
-                    parser_version=LIVE_BATTLE_PARSER_VERSION,
-                )[1],
-            )
+            battle_time = _save_attacker_report(connection_info, archive_server, processor)
             _save_log(
                 connection_info,
                 archive_server,

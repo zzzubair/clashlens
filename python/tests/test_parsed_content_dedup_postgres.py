@@ -40,6 +40,14 @@ RANKING_FIXTURE = Path(__file__).parents[1] / "testdata" / "global_top_200_v1.js
 NOW = datetime(2026, 8, 6, 6, tzinfo=UTC)
 
 
+def _store_profile(info, archive_server, key, body, *, observed_at=NOW, normalized_tag="#2PP",
+                   **metadata):
+    return store_observation(
+        info, archive_server, occurrence_key=key, endpoint="profile", body=body,
+        observed_at=observed_at, normalized_tag=normalized_tag, **metadata,
+    )
+
+
 def test_snapshot_manifest_uses_owning_ranking_version_observed_at(
     database_url: str, archive_server
 ) -> None:
@@ -122,14 +130,8 @@ def test_one_observation_replays_under_both_parser_versions_without_domain_chang
 ) -> None:
     body = PROFILE_FIXTURE.read_bytes()
     with domain_database(database_url) as connection_info:
-        observation_id, initial_job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="dedup-parser-versioned-observation",
-            endpoint="profile",
-            body=body,
-            observed_at=NOW,
-            normalized_tag="#2PP",
+        observation_id, initial_job_id = _store_profile(
+            connection_info, archive_server, "dedup-parser-versioned-observation", body,
             parser_version="supercell-source-parser-v2",
         )
         database, processor = _processor(connection_info, archive_server)
@@ -200,26 +202,17 @@ def test_reused_semantic_profile_keeps_retained_season_anchor_conflict(
     database_url: str, archive_server
 ) -> None:
     with domain_database(database_url) as connection_info:
-        _anchor_observation_id, anchor_job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="dedup-anchor-seed",
-            endpoint="profile",
-            body=PROFILE_FIXTURE.read_bytes(),
-            observed_at=NOW,
-            normalized_tag="#2PP",
+        _anchor_observation_id, anchor_job_id = _store_profile(
+            connection_info, archive_server, "dedup-anchor-seed",
+            PROFILE_FIXTURE.read_bytes(),
         )
         payload = json.loads(PROFILE_FIXTURE.read_bytes())
         payload["tag"] = "#8PP"
         payload["currentLeagueSeasonId"] = "1781499600"
         payload["previousLeagueSeasonId"] = "1779080400"
-        observation_id, job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="dedup-anchor-conflict",
-            endpoint="profile",
-            body=json.dumps(payload).encode(),
-            observed_at=NOW + timedelta(minutes=1),
+        observation_id, job_id = _store_profile(
+            connection_info, archive_server, "dedup-anchor-conflict",
+            json.dumps(payload).encode(), observed_at=NOW + timedelta(minutes=1),
             normalized_tag="#8PP",
         )
         database, processor = _processor(connection_info, archive_server)
@@ -268,26 +261,15 @@ def test_duplicate_semantic_rows_prefer_current_pointer_without_timestamp_write(
 ) -> None:
     body = PROFILE_FIXTURE.read_bytes()
     with domain_database(database_url) as connection_info:
-        observation_id, first_job = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="dedup-populated-first",
-            endpoint="profile",
-            body=body,
-            observed_at=NOW,
-            normalized_tag="#2PP",
+        observation_id, first_job = _store_profile(
+            connection_info, archive_server, "dedup-populated-first", body,
         )
         database, processor = _processor(connection_info, archive_server)
         try:
             assert processor.process_job(first_job, owner="dedup-populated-first") is not None
-            second_observation, second_job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="dedup-populated-duplicate",
-                endpoint="profile",
-                body=body,
+            second_observation, second_job = _store_profile(
+                connection_info, archive_server, "dedup-populated-duplicate", body,
                 observed_at=NOW + timedelta(minutes=1),
-                normalized_tag="#2PP",
             )
             with psycopg.connect(connection_info) as connection:
                 first_profile_id = connection.execute(
@@ -368,14 +350,8 @@ def test_equal_observed_profile_occurrences_keep_final_occurrence_tie_order(
     with domain_database(database_url) as connection_info:
         jobs = []
         for index, body in enumerate(bodies):
-            _observation_id, job_id = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key=f"dedup-tie-{index}",
-                endpoint="profile",
-                body=body,
-                observed_at=NOW,
-                normalized_tag="#2PP",
+            _observation_id, job_id = _store_profile(
+                connection_info, archive_server, f"dedup-tie-{index}", body,
             )
             jobs.append(job_id)
         database, processor = _processor(connection_info, archive_server)
@@ -411,27 +387,13 @@ def test_public_profile_uses_latest_occurrence_metadata_and_freshness(
     first_at = NOW
     second_at = NOW + timedelta(hours=1)
     with domain_database(database_url) as connection_info:
-        first_observation, first_job = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="dedup-api-v2",
-            endpoint="profile",
-            body=body,
-            observed_at=first_at,
-            normalized_tag="#2PP",
-            parser_version="supercell-source-parser-v2",
-            http_status=200,
+        first_observation, first_job = _store_profile(
+            connection_info, archive_server, "dedup-api-v2", body, observed_at=first_at,
+            parser_version="supercell-source-parser-v2", http_status=200,
         )
-        second_observation, second_job = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="dedup-api-v1",
-            endpoint="profile",
-            body=body,
-            observed_at=second_at,
-            normalized_tag="#2PP",
-            parser_version="supercell-source-parser-v1",
-            http_status=201,
+        second_observation, second_job = _store_profile(
+            connection_info, archive_server, "dedup-api-v1", body, observed_at=second_at,
+            parser_version="supercell-source-parser-v1", http_status=201,
         )
         database, processor = _processor(connection_info, archive_server)
         api = ApiDatabase(connection_info)
@@ -463,10 +425,9 @@ def test_concurrent_profiles_for_one_player_complete_without_retry(
     from unittest.mock import patch
 
     with domain_database(database_url) as connection_info:
-        _, initial_job = store_observation(
-            connection_info, archive_server, occurrence_key="concurrent-profile-initial",
-            endpoint="profile", body=PROFILE_FIXTURE.read_bytes(),
-            observed_at=NOW, normalized_tag="#2PP",
+        _, initial_job = _store_profile(
+            connection_info, archive_server, "concurrent-profile-initial",
+            PROFILE_FIXTURE.read_bytes(),
         )
         database, processor = _processor(connection_info, archive_server)
         try:
@@ -475,11 +436,10 @@ def test_concurrent_profiles_for_one_player_complete_without_retry(
             for index in (1, 2):
                 payload = json.loads(PROFILE_FIXTURE.read_bytes())
                 payload["trophies"] += index
-                _, job = store_observation(
-                    connection_info, archive_server,
-                    occurrence_key=f"concurrent-profile-{index}", endpoint="profile",
-                    body=json.dumps(payload).encode(),
-                    observed_at=NOW + timedelta(minutes=index), normalized_tag="#2PP",
+                _, job = _store_profile(
+                    connection_info, archive_server, f"concurrent-profile-{index}",
+                    json.dumps(payload).encode(),
+                    observed_at=NOW + timedelta(minutes=index),
                 )
                 jobs.append(job)
             barrier = Barrier(2)
@@ -538,9 +498,8 @@ def test_rank_only_profile_check_confirms_without_saving_or_processing(
     body = ranked(812, trophies)
     checked_at = NOW + timedelta(hours=2)
     with domain_database(database_url) as connection_info:
-        _, job = store_observation(
-            connection_info, archive_server, occurrence_key="rank-applied",
-            endpoint="profile", body=body, observed_at=NOW, normalized_tag="#2PP",
+        _, job = _store_profile(
+            connection_info, archive_server, "rank-applied", body,
             parser_version=PROFILE_PARSER_VERSION,
         )
         database, processor = _processor(connection_info, archive_server)
@@ -611,14 +570,8 @@ def test_player_page_and_leaderboard_freshness_follow_the_last_successful_check(
     body = PROFILE_FIXTURE.read_bytes()
     checked_at = NOW + timedelta(hours=2)
     with domain_database(database_url) as connection_info:
-        applied, job = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="freshness-applied",
-            endpoint="profile",
-            body=body,
-            observed_at=NOW,
-            normalized_tag="#2PP",
+        applied, job = _store_profile(
+            connection_info, archive_server, "freshness-applied", body,
         )
         database, processor = _processor(connection_info, archive_server)
         api = ApiDatabase(as_api_role(connection_info))
@@ -709,15 +662,10 @@ def test_player_page_and_leaderboard_freshness_follow_the_last_successful_check(
             assert overdue[:2] == ("stale", checked_at.isoformat())
             assert "stale" in overdue[2]
 
-            failed, _job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="freshness-failed",
-                endpoint="profile",
-                body=b'{"reason": "inMaintenance"}',
-                observed_at=checked_at + timedelta(minutes=5),
-                normalized_tag="#2PP",
-                http_status=503,
+            failed, _job = _store_profile(
+                connection_info, archive_server, "freshness-failed",
+                b'{"reason": "inMaintenance"}',
+                observed_at=checked_at + timedelta(minutes=5), http_status=503,
             )
             collector_checked(failed, checked_at + timedelta(minutes=10))
             assert page(checked_at + timedelta(minutes=11))[:2] == (
@@ -729,14 +677,10 @@ def test_player_page_and_leaderboard_freshness_follow_the_last_successful_check(
             # so its check cannot vouch for the saved one.
             changed = json.loads(body)
             changed["trophies"] += 30
-            pending, _job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="freshness-pending",
-                endpoint="profile",
-                body=json.dumps(changed).encode(),
+            pending, _job = _store_profile(
+                connection_info, archive_server, "freshness-pending",
+                json.dumps(changed).encode(),
                 observed_at=checked_at + timedelta(minutes=12),
-                normalized_tag="#2PP",
             )
             collector_checked(pending, checked_at + timedelta(minutes=12))
             assert page(checked_at + timedelta(minutes=13))[:2] == (
@@ -756,14 +700,9 @@ def test_duplicate_profiles_reuse_canonical_and_semantic_rows(
         database, processor = _processor(connection_info, archive_server)
         try:
             duplicate_jobs = [
-                store_observation(
-                    connection_info,
-                    archive_server,
-                    occurrence_key=f"dedup-profile-{index}",
-                    endpoint="profile",
-                    body=body,
+                _store_profile(
+                    connection_info, archive_server, f"dedup-profile-{index}", body,
                     observed_at=NOW + timedelta(minutes=index),
-                    normalized_tag="#2PP",
                 )[1]
                 for index in range(2)
             ]
@@ -781,14 +720,9 @@ def test_duplicate_profiles_reuse_canonical_and_semantic_rows(
             assert second_updated_at == first_updated_at
             changed = json.loads(body)
             changed["clan"]["name"] = "Changed Clan"
-            store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="dedup-profile-clan-change",
-                endpoint="profile",
-                body=json.dumps(changed).encode(),
-                observed_at=NOW + timedelta(minutes=2),
-                normalized_tag="#2PP",
+            _store_profile(
+                connection_info, archive_server, "dedup-profile-clan-change",
+                json.dumps(changed).encode(), observed_at=NOW + timedelta(minutes=2),
             )
             assert processor.process_once(owner="dedup-profile-3") is not None
 
@@ -862,11 +796,9 @@ def test_history_cleanup_keeps_reports_latest_profiles_and_unfinished_work(
                     result = processor.process_job(job, owner="retention")
                     assert result is not None and result.outcome == "processed"
                     _attach_complete_work(connection_info, observation_id)
-            pending_observation, pending_job = store_observation(
-                connection_info, archive_server,
-                occurrence_key="retention-pending", endpoint="profile",
-                body=PROFILE_FIXTURE.read_bytes(), normalized_tag="#2PP",
-                observed_at=NOW + timedelta(minutes=3),
+            pending_observation, pending_job = _store_profile(
+                connection_info, archive_server, "retention-pending",
+                PROFILE_FIXTURE.read_bytes(), observed_at=NOW + timedelta(minutes=3),
             )
             _attach_complete_work(connection_info, pending_observation)
             with psycopg.connect(connection_info) as connection:

@@ -36,7 +36,7 @@ def _late_defense() -> dict:
     )
 
 
-def _store_log(connection_info, archive_server, *, key, rows, observed_at):
+def _store_log(connection_info, archive_server, *, key, rows, observed_at, tag=TAG):
     return store_observation(
         connection_info,
         archive_server,
@@ -44,7 +44,7 @@ def _store_log(connection_info, archive_server, *, key, rows, observed_at):
         endpoint="battle_log",
         body=json.dumps({"items": rows}).encode(),
         observed_at=observed_at,
-        normalized_tag=TAG,
+        normalized_tag=tag,
         parser_version=LIVE_BATTLE_PARSER_VERSION,
     )[1]
 
@@ -55,13 +55,14 @@ def _process(processor, *job_ids: int) -> None:
         assert result is not None and result.outcome == "processed"
 
 
-def _save_log(connection_info, archive_server, processor, *, key, rows, observed_at):
+def _save_log(connection_info, archive_server, processor, *, key, rows, observed_at, tag=TAG):
     _process(
         processor,
         _store_log(
             connection_info,
             archive_server,
             key=key,
+            tag=tag,
             rows=rows,
             observed_at=observed_at,
         ),

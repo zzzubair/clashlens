@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -22,6 +23,16 @@ from clashlens.league_history import (
 )
 
 OBSERVED_AT = datetime(2026, 8, 4, 12, 5, tzinfo=UTC)
+
+
+def _store_history(info, archive_server, key, body, *, observed_at=OBSERVED_AT):
+    return store_observation(
+        info, archive_server, occurrence_key=key, endpoint="league_history", body=body,
+        observed_at=observed_at, normalized_tag="#2PP",
+        parser_version=LEAGUE_HISTORY_PARSER_VERSION,
+        processing_version="clashlens-domain-processing-v1",
+        domain_rule_version="clashlens-domain-rules-v1",
+    )
 
 
 def test_league_history_parser_reads_season_entries() -> None:
@@ -89,20 +100,10 @@ def test_complete_league_history_stores_season_rows(
 ) -> None:
     with domain_database(database_url) as connection_info:
         body = _payload(_entry())
-        observation_id, job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="league-history:1",
-            endpoint="league_history",
-            body=body,
-            observed_at=OBSERVED_AT,
-            normalized_tag="#2PP",
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
+        observation_id, job_id = _store_history(
+            connection_info, archive_server, "league-history:1", body,
         )
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             claim = database.claim_job(owner="league-history-worker", job_id=job_id)
             assert claim is not None
             assert claim.endpoint == "league_history"
@@ -110,8 +111,6 @@ def test_complete_league_history_stores_season_rows(
                 body, expected_tag="#2PP", observed_at=OBSERVED_AT
             )
             complete_league_history(database, claim, history)
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             rows = connection.execute(
                 """
@@ -156,20 +155,10 @@ def test_public_season_reader_uses_only_valid_legend_history(
         ),
     )
     with domain_database(database_url) as connection_info:
-        _observation_id, job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="league-history:public-reader",
-            endpoint="league_history",
-            body=body,
-            observed_at=OBSERVED_AT,
-            normalized_tag="#2PP",
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
+        _observation_id, job_id = _store_history(
+            connection_info, archive_server, "league-history:public-reader", body,
         )
-        worker = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as worker:
             claim = worker.claim_job(owner="league-history-worker", job_id=job_id)
             assert claim is not None
             complete_league_history(
@@ -179,11 +168,8 @@ def test_public_season_reader_uses_only_valid_legend_history(
                     body, expected_tag="#2PP", observed_at=OBSERVED_AT
                 ),
             )
-        finally:
-            worker.close()
 
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             seasons = api_players.list_player_seasons(api, "#2PP")
             detail = api_players.get_player_season_summary(api, "#2PP", "1781499600")
             assert (
@@ -201,8 +187,6 @@ def test_public_season_reader_uses_only_valid_legend_history(
                 retained = connection.execute(
                     "SELECT count(*) FROM player_league_history_entries"
                 ).fetchone()
-        finally:
-            api.close()
 
     assert retained == (5,)
     assert seasons == [
@@ -271,20 +255,10 @@ def test_partial_day_28_on_final_board_shows_board_rank(
     season_end = datetime(2026, 7, 13, 5, 0, tzinfo=UTC)
     body = _payload(_entry(leagueSeasonId="1783918800"))
     with domain_database(database_url) as connection_info:
-        observation_id, job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="league-history:final-board",
-            endpoint="league_history",
-            body=body,
-            observed_at=OBSERVED_AT,
-            normalized_tag="#2PP",
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
+        observation_id, job_id = _store_history(
+            connection_info, archive_server, "league-history:final-board", body,
         )
-        worker = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as worker:
             claim = worker.claim_job(owner="league-history-worker", job_id=job_id)
             assert claim is not None
             complete_league_history(
@@ -292,8 +266,6 @@ def test_partial_day_28_on_final_board_shows_board_rank(
                 claim,
                 parse_league_history(body, expected_tag="#2PP", observed_at=OBSERVED_AT),
             )
-        finally:
-            worker.close()
         with psycopg.connect(connection_info) as connection:
             player_id = connection.execute(
                 "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -331,11 +303,8 @@ def test_partial_day_28_on_final_board_shows_board_rank(
                 (snapshot_id, player_id, observation_id, season_end),
             )
 
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             detail = api_players.get_player_season_summary(api, "#2PP", "1781499600")
-        finally:
-            api.close()
 
     assert detail is not None
     assert detail["source"] == "official_league_history"
@@ -345,26 +314,21 @@ def test_partial_day_28_on_final_board_shows_board_rank(
     assert detail["official_history"]["final_placement"] == 12
 
 
-def test_complete_league_history_upserts_repeated_seasons(
-    database_url: str, archive_server
+@pytest.mark.parametrize("readings", [
+    pytest.param([(5812, 0), (5840, 1)], id="newer-corrects"),
+    pytest.param([(5840, 2), (5812, 0)], id="older-replay"),
+])
+def test_repeated_season_keeps_one_entry_with_the_latest_trophies(
+    database_url: str, archive_server, readings
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
-            for index, trophies in enumerate((5812, 5840)):
-                observed = OBSERVED_AT + timedelta(hours=index)
+        with closing(Database(connection_info)) as database:
+            for index, (trophies, hours) in enumerate(readings):
+                observed = OBSERVED_AT + timedelta(hours=hours)
                 body = _payload(_entry(leagueTrophies=trophies))
-                _observation_id, job_id = store_observation(
-                    connection_info,
-                    archive_server,
-                    occurrence_key=f"league-history:repeat:{index}",
-                    endpoint="league_history",
-                    body=body,
-                    observed_at=observed,
-                    normalized_tag="#2PP",
-                    parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-                    processing_version="clashlens-domain-processing-v1",
-                    domain_rule_version="clashlens-domain-rules-v1",
+                _observation_id, job_id = _store_history(
+                    connection_info, archive_server, f"league-history:repeat:{index}",
+                    body, observed_at=observed,
                 )
                 claim = database.claim_job(owner="league-history-worker", job_id=job_id)
                 assert claim is not None
@@ -375,8 +339,6 @@ def test_complete_league_history_upserts_repeated_seasons(
                         body, expected_tag="#2PP", observed_at=observed
                     ),
                 )
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             rows = connection.execute(
                 """
@@ -385,44 +347,3 @@ def test_complete_league_history_upserts_repeated_seasons(
                 """
             ).fetchall()
         assert rows == [(5840, 1)]
-
-
-def test_complete_league_history_ignores_stale_replays(
-    database_url: str, archive_server
-) -> None:
-    # A delayed or replayed response with an older observed_at must not move
-    # the stored season row backwards.
-    with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
-            for index, (trophies, hours) in enumerate(((5840, 2), (5812, 0))):
-                observed = OBSERVED_AT + timedelta(hours=hours)
-                body = _payload(_entry(leagueTrophies=trophies))
-                _observation_id, job_id = store_observation(
-                    connection_info,
-                    archive_server,
-                    occurrence_key=f"league-history:stale:{index}",
-                    endpoint="league_history",
-                    body=body,
-                    observed_at=observed,
-                    normalized_tag="#2PP",
-                    parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-                    processing_version="clashlens-domain-processing-v1",
-                    domain_rule_version="clashlens-domain-rules-v1",
-                )
-                claim = database.claim_job(owner="league-history-worker", job_id=job_id)
-                assert claim is not None
-                complete_league_history(
-                    database,
-                    claim,
-                    parse_league_history(
-                        body, expected_tag="#2PP", observed_at=observed
-                    ),
-                )
-        finally:
-            database.close()
-        with psycopg.connect(connection_info) as connection:
-            row = connection.execute(
-                "SELECT league_trophies FROM player_league_history_entries"
-            ).fetchone()
-        assert row == (5840,)

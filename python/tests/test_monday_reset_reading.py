@@ -128,8 +128,23 @@ def test_monday_read_before_the_raise_starts_at_5000_after_a_partial_sunday() ->
 
 
 @pytest.mark.parametrize(("boundary", "proven"), [("weekly", True), ("season", False)])
-def test_only_a_weekly_reset_reading_before_the_raise_proves_the_end(
-    boundary: str, proven: bool,
+@pytest.mark.parametrize("battles,readings,proof_minute", [
+    pytest.param(
+        _battles("offense", 40) + _battles("defense", *(30,) * 8),
+        (), 4, id="clear-at-reset",
+    ),
+    # The late attack may be missing at 05:04. The 05:20 reading proves the
+    # end before the weekly raise. The 05:40 reading already shows the raise.
+    pytest.param(
+        _battles("defense", *(30,) * 8) + (BattleContribution(
+            "offense-late", "offense", 40, battle_timestamp=DAY.end - timedelta(seconds=330)),),
+        (Reading(DAY.end + timedelta(minutes=20), 4800),
+         Reading(DAY.end + timedelta(minutes=40), 5000)),
+        20, id="proved-after-reset",
+    ),
+])
+def test_only_a_weekly_reading_before_the_raise_proves_the_end(
+    boundary, proven, battles, readings, proof_minute,
 ) -> None:
     # An attack of 40 and 8 defenses of 30 end the day at 4,800, with no
     # automatic loss, and the Reset reading at 05:04 shows 4,800. Before a
@@ -140,14 +155,14 @@ def test_only_a_weekly_reset_reading_before_the_raise_proves_the_end(
         next_start_trophies=4800,
         boundary_kind=boundary,
         previous_day=PreviousRankedDay(True, 0, 0, 0, battles_known=True),
-        contributions=_battles("offense", *(40,)) + _battles("defense", *(30,) * 8),
+        contributions=battles, readings=readings,
         start_baseline_evidence={"start_trophies_source": "season_rule"},
         end_baseline_evidence={"profile": {"observed_at": (DAY.end + timedelta(minutes=4)).isoformat()}},
     ))
 
     assert (result.final_trophies_before_reset, result.next_start_trophies) == (4800, 5000)
     assert result.input_evidence.get("end_reading") == ({
-        "read_at": (DAY.end + timedelta(minutes=4)).isoformat(), "trophies": 4800,
+        "read_at": (DAY.end + timedelta(minutes=proof_minute)).isoformat(), "trophies": 4800,
         "outcome": "verified", "exact": False, "new_day_change": 0, "clean": True,
     } if proven else None)
 
@@ -209,32 +224,6 @@ def test_a_reading_before_the_raise_charges_a_quiet_sunday_from_above_5000(
     assert result.automatic_defense_evidence_state == "calculated"
     assert (result.next_start_trophies, result.expected_next_start_trophies) == (5000, 5000)
     assert result.boundary_adjustment == 40
-
-
-@pytest.mark.parametrize(("boundary", "proven"), [("weekly", True), ("season", False)])
-def test_a_later_reading_before_the_raise_proves_the_end(boundary: str, proven: bool) -> None:
-    # 8 defenses of 30 and an attack of 40 reported at 04:54:30 end the day
-    # at 4,800. The Reset reading of 4,800 at 05:04 may or may not show the
-    # attack, so it proves nothing; one at 05:20 shows 4,800 before the
-    # weekly raise and proves the end, the Daily board's total; one at 05:40
-    # shows the raise to 5,000, which proves nothing.
-    result = reconcile_ranked_day(_input(
-        start_trophies=5000,
-        next_start_trophies=4800,
-        boundary_kind=boundary,
-        previous_day=PreviousRankedDay(True, 0, 0, 0, battles_known=True),
-        contributions=_battles("defense", *(30,) * 8) + (BattleContribution(
-            "offense-late", "offense", 40, battle_timestamp=DAY.end - timedelta(seconds=330)),),
-        start_baseline_evidence={"start_trophies_source": "season_rule"},
-        end_baseline_evidence={"profile": {"observed_at": (DAY.end + timedelta(minutes=4)).isoformat()}},
-        readings=(Reading(DAY.end + timedelta(minutes=20), 4800), Reading(DAY.end + timedelta(minutes=40), 5000)),
-    ))
-
-    assert (result.final_trophies_before_reset, result.next_start_trophies) == (4800, 5000)
-    assert result.input_evidence.get("end_reading") == ({
-        "read_at": (DAY.end + timedelta(minutes=20)).isoformat(), "trophies": 4800,
-        "outcome": "verified", "exact": False, "new_day_change": 0, "clean": True,
-    } if proven else None)
 
 
 @pytest.mark.parametrize(("sunday", "monday_battles"), [

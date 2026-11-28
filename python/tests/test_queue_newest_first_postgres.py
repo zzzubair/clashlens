@@ -51,6 +51,14 @@ def _profile(
     )
 
 
+def _battle_log(info, archive_server, key, items, observed_at):
+    return store_observation(
+        info, archive_server, occurrence_key=key, endpoint="battle_log",
+        body=json.dumps({"items": items}).encode(), observed_at=observed_at,
+        normalized_tag="#2PP", parser_version=LIVE_BATTLE_PARSER_VERSION,
+    )
+
+
 def _claimed_jobs(connection_info: str, job_ids: list[int]) -> list[tuple[str, str]]:
     with psycopg.connect(connection_info) as connection:
         rows = connection.execute(
@@ -246,16 +254,8 @@ def test_battle_log_is_skipped_only_when_every_row_is_already_stored(
         ]
 
         def battle_log(name: str, minutes: int, items: list[dict]) -> tuple[int, int]:
-            return store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key=f"battle-log-{name}",
-                endpoint="battle_log",
-                body=json.dumps({"items": items}).encode(),
-                observed_at=day.start + timedelta(hours=2, minutes=minutes),
-                normalized_tag="#2PP",
-                parser_version=LIVE_BATTLE_PARSER_VERSION,
-            )
+            return _battle_log(connection_info, archive_server, f"battle-log-{name}", items,
+                               day.start + timedelta(hours=2, minutes=minutes))
 
         _earlier, earlier_job = battle_log("earlier", 0, [rows[0]])
         slid_observation, slid_job = battle_log("slid", 10, [rows[1], rows[0]])
@@ -314,15 +314,8 @@ def test_returning_battle_report_is_applied_after_the_battle_leaves_the_window(
         corrected = {**original, "stars": 2, "destructionPercentage": 80}
         jobs = []
         for hour, items in ((3, [original]), (4, [corrected]), (5, [original]), (7, [])):
-            _observation, job_id = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key=f"correction-{hour}",
-                endpoint="battle_log",
-                body=json.dumps({"items": items}).encode(),
-                observed_at=DAY.start + timedelta(hours=hour),
-                normalized_tag="#2PP",
-                parser_version=LIVE_BATTLE_PARSER_VERSION,
+            _observation, job_id = _battle_log(
+                connection_info, archive_server, f"correction-{hour}", items, DAY.start + timedelta(hours=hour)
             )
             jobs.append(job_id)
         database, processor = _processor(connection_info, archive_server)
@@ -369,15 +362,8 @@ def test_current_battle_report_confirmed_after_a_queued_log_covers_it(
             latest["destructionPercentage"] = 80
         jobs = []
         for hour, item in ((3, original), (5, original), (7, latest)):
-            _observation, job_id = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key=f"confirmed-{hour}",
-                endpoint="battle_log",
-                body=json.dumps({"items": [item]}).encode(),
-                observed_at=DAY.start + timedelta(hours=hour),
-                normalized_tag="#2PP",
-                parser_version=LIVE_BATTLE_PARSER_VERSION,
+            _observation, job_id = _battle_log(
+                connection_info, archive_server, f"confirmed-{hour}", [item], DAY.start + timedelta(hours=hour)
             )
             jobs.append(job_id)
         database, processor = _processor(connection_info, archive_server)
