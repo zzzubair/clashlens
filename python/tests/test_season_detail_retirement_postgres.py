@@ -149,6 +149,14 @@ def _battle_chain(connection, day_start, attacker_id, defender_id, *, battle_day
     return int(battle_id)
 
 
+def _seed_completed_season(connection):
+    player_id = _player(connection)
+    _full_season(connection, player_id)
+    _seed_army(connection)
+    connection.commit()
+    return player_id
+
+
 def _finalize_and_commit(connection, season=SEASON):
     report = finalize_season_detail(connection, season, CLOSE_AT, apply=True)
     assert report["status"] == "finalized", report
@@ -160,10 +168,7 @@ def test_finalize_preview_then_full_retirement_cycle(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 player_report, army_report = _materialize_all(connection)
                 connection.commit()
             assert player_report["materialized"] == 1
@@ -474,10 +479,7 @@ def test_finalize_blocks_stale_summaries_and_pending_work(
     with domain_database(database_url) as connection_info:
         with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                player_id = _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 # Stale summary blocks finalization.
@@ -625,10 +627,7 @@ def test_post_finalization_writes_are_fenced(database_url: str) -> None:
         api = ApiDatabase(connection_info)
         try:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                player_id = _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 before = api_players.get_player_season_summary(api, "#2PP", SEASON)
@@ -790,10 +789,7 @@ def test_retired_only_replay_is_terminal_and_does_not_recreate_detail(
     with domain_database(database_url) as connection_info:
         with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
@@ -840,10 +836,7 @@ def test_failure_injection_preserves_summaries_and_fence(database_url: str) -> N
     with domain_database(database_url) as connection_info:
         with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
@@ -878,10 +871,7 @@ def test_two_connections_see_fence_and_serialize_finalize(
     with domain_database(database_url) as connection_info:
         with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                player_id = _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
@@ -1139,10 +1129,7 @@ def test_measurement_snapshot_and_projection_labels(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.execute("CREATE SEQUENCE issue82_storage_probe_seq")
                 connection.execute(

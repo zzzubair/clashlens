@@ -21,6 +21,7 @@ from domain_test_support import (
     record_seasons_to,
     store_observation,
 )
+from first_battle_log_postgres_support import LOSS, WIN, _log
 from reconciliation_postgres_support import (
     DAY_END,
     _battle_log,
@@ -33,6 +34,7 @@ from reset_settlement_state_postgres_support import (
     NEW_SEASON,
     OLD_SEASON,
     TAG,
+    _one_win_eight_defenses,
     _process,
     _reset_work,
     _season_profile,
@@ -43,6 +45,7 @@ from clashlens import (
     reconciliation_db,
 )
 from clashlens.api_db import ApiDatabase
+from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
 # The player's own days: the weekly league record proves their Legend
 # battle opponents Legend I too, so they have days of their own.
@@ -451,6 +454,29 @@ def _dropped_profile(trophies: int) -> bytes:
     return json.dumps(payload).encode()
 
 
+def _official_job_count(connection_info):
+    return _rows(connection_info, "SELECT count(*) FROM python_processing_jobs "
+                 "WHERE deduplication_key LIKE 'reconcile:official-final:%'")[0][0]
+
+
+def _season_history(connection_info, archive_server, observed_at, *, trophies,
+                    key="league-history", played=True):
+    return store_observation(
+        connection_info, archive_server, occurrence_key=key,
+        endpoint="league_history", normalized_tag=TAG, observed_at=observed_at,
+        parser_version=LEAGUE_HISTORY_PARSER_VERSION,
+        processing_version="clashlens-domain-processing-v1",
+        domain_rule_version="clashlens-domain-rules-v1",
+        body=json.dumps({"items": [{
+            "leagueSeasonId": str(int(BOUNDARIES["season"].timestamp())),
+            "leagueTrophies": trophies, "leagueTierId": 105000036, "placement": 10568,
+            "attackWins": 1 if played else 0, "attackLosses": 0, "attackStars": 3 if played else 0,
+            "defenseWins": 0, "defenseLosses": 8 if played else 0, "defenseStars": 16 if played else 0,
+            "maxBattles": 8,
+        }]}).encode(),
+    )
+
+
 def _store_dropped_login(connection_info, archive_server, key, at, final) -> int:
     return store_observation(
         connection_info, archive_server, occurrence_key=key,
@@ -480,15 +506,9 @@ def test_last_season_day_ends_at_the_official_total(
     database_url: str, archive_server, reset_reading: str, login: str | None,
     official_gaps: tuple[int | None, ...], state: str,
 ) -> None:
-    from first_battle_log_postgres_support import LOSS, WIN, _log
-
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
-
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
-    battles = [(last_day + timedelta(hours=1), True)] + [
-        (last_day + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    battles = _one_win_eight_defenses(last_day)
     final = 6000 + WIN - 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = []
@@ -520,22 +540,9 @@ def test_last_season_day_ends_at_the_official_total(
         before = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
         # The official Season-end placement arrives hours later.
         for hours, gap in enumerate(official_gaps, start=6):
-            _, history_job = store_observation(
-                connection_info, archive_server,
-                occurrence_key=f"league-history-{hours}",
-                endpoint="league_history", normalized_tag=TAG,
-                observed_at=boundary + timedelta(hours=hours),
-                parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-                processing_version="clashlens-domain-processing-v1",
-                domain_rule_version="clashlens-domain-rules-v1",
-                body=json.dumps({"items": [{
-                    "leagueSeasonId": str(int(boundary.timestamp())),
-                    "leagueTrophies": None if gap is None else final + gap,
-                    "leagueTierId": 105000036, "placement": 10568,
-                    "attackWins": 1, "attackLosses": 0, "attackStars": 3,
-                    "defenseWins": 0, "defenseLosses": 8, "defenseStars": 16,
-                    "maxBattles": 8,
-                }]}).encode(),
+            _, history_job = _season_history(
+                connection_info, archive_server, boundary + timedelta(hours=hours),
+                trophies=None if gap is None else final + gap, key=f"league-history-{hours}",
             )
             _process(connection_info, archive_server, [history_job])
         if login == "after_history":
@@ -566,21 +573,16 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
     more, so the day ends Inconsistent at the official total."""
     import time
 
-    from first_battle_log_postgres_support import LOSS, WIN, _log
-
     from clashlens.db import DEFAULT_PARSER_VERSION, Database
     from clashlens.job_contracts import (
         ANALYTICS_RULE_VERSION,
         DOMAIN_RULE_VERSION,
         PROCESSING_VERSION,
     )
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
-    battles = [(last_day + timedelta(hours=1), True)] + [
-        (last_day + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    battles = _one_win_eight_defenses(last_day)
     final = 6000 + WIN - 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = _reset_work(connection_info, archive_server, last_day,
@@ -591,20 +593,9 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
         monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", lambda *_, **__: False)
         _process(connection_info, archive_server, jobs)
         monkeypatch.undo()
-        history_job = store_observation(
-            connection_info, archive_server, occurrence_key="league-history",
-            endpoint="league_history", normalized_tag=TAG,
-            observed_at=boundary + timedelta(hours=6),
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
-            body=json.dumps({"items": [{
-                "leagueSeasonId": str(int(boundary.timestamp())),
-                "leagueTrophies": final - 30, "leagueTierId": 105000036,
-                "placement": 10568, "attackWins": 1, "attackLosses": 0,
-                "attackStars": 3, "defenseWins": 0, "defenseLosses": 8,
-                "defenseStars": 16, "maxBattles": 8,
-            }]}).encode(),
+        history_job = _season_history(
+            connection_info, archive_server, boundary + timedelta(hours=6),
+            trophies=final - 30,
         )[1]
         failures: list[BaseException] = []
 
@@ -638,11 +629,7 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
                         time.sleep(0.05)
             waiting.join(timeout=60)
         after = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
-        queued = _rows(
-            connection_info,
-            "SELECT count(*) FROM python_processing_jobs"
-            " WHERE deduplication_key LIKE 'reconcile:official-final:%'",
-        )[0][0]
+        queued = _official_job_count(connection_info)
 
     assert failures == []
     assert queued == 1
@@ -657,16 +644,12 @@ def test_official_total_saved_days_after_a_finished_repair_ends_the_last_day(
     again gives the official total, 4,980: the day is queued once, however
     often that total is read, and ends at it."""
     from domain_test_support import repair_season
-    from first_battle_log_postgres_support import LOSS, WIN, _log
 
     from clashlens.domain import ranked_day_for
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
-    battles = [(last_day + timedelta(hours=1), True)] + [
-        (last_day + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    battles = _one_win_eight_defenses(last_day)
     start = 5020 - WIN + 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = _reset_work(connection_info, archive_server, last_day,
@@ -678,30 +661,15 @@ def test_official_total_saved_days_after_a_finished_repair_ends_the_last_day(
         _process(connection_info, archive_server, [])
         before = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
         history_jobs = [
-            store_observation(
-                connection_info, archive_server, occurrence_key=f"league-history-{hours}",
-                endpoint="league_history", normalized_tag=TAG,
-                observed_at=boundary + timedelta(days=3, hours=hours),
-                parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-                processing_version="clashlens-domain-processing-v1",
-                domain_rule_version="clashlens-domain-rules-v1",
-                body=json.dumps({"items": [{
-                    "leagueSeasonId": str(int(boundary.timestamp())),
-                    "leagueTrophies": 4980, "leagueTierId": 105000036,
-                    "placement": 10568, "attackWins": 1, "attackLosses": 0,
-                    "attackStars": 3, "defenseWins": 0, "defenseLosses": 8,
-                    "defenseStars": 16, "maxBattles": 8,
-                }]}).encode(),
+            _season_history(
+                connection_info, archive_server, boundary + timedelta(days=3, hours=hours),
+                trophies=4980, key=f"league-history-{hours}",
             )[1]
             for hours in (2, 3)
         ]
         _process(connection_info, archive_server, history_jobs)
         after = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
-        queued = _rows(
-            connection_info,
-            "SELECT count(*) FROM python_processing_jobs"
-            " WHERE deduplication_key LIKE 'reconcile:official-final:%'",
-        )[0][0]
+        queued = _official_job_count(connection_info)
         repaired = _rows(
             connection_info,
             "SELECT count(*) FROM python_processing_jobs"
@@ -727,15 +695,10 @@ def test_official_total_ends_a_last_day_whose_season_end_reset_was_never_read(
     recalculation checks the day against it. Matching, the day stays
     Partial, as nothing shows the day's battles after its last battle log;
     40 below the calculated end, it is Inconsistent."""
-    from first_battle_log_postgres_support import LOSS, WIN, _log
-
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
-    battles = [(last_day + timedelta(hours=1), True)] + [
-        (last_day + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    battles = _one_win_eight_defenses(last_day)
     final = 6000 + WIN - 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = _reset_work(connection_info, archive_server, last_day,
@@ -755,20 +718,9 @@ def test_official_total_ends_a_last_day_whose_season_end_reset_was_never_read(
         database.close()
         _process(connection_info, archive_server, jobs)
         before = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
-        _process(connection_info, archive_server, [store_observation(
-            connection_info, archive_server, occurrence_key="league-history",
-            endpoint="league_history", normalized_tag=TAG,
-            observed_at=boundary + timedelta(hours=6),
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
-            body=json.dumps({"items": [{
-                "leagueSeasonId": str(int(boundary.timestamp())),
-                "leagueTrophies": final + gap, "leagueTierId": 105000036,
-                "placement": 10568, "attackWins": 1, "attackLosses": 0,
-                "attackStars": 3, "defenseWins": 0, "defenseLosses": 8,
-                "defenseStars": 16, "maxBattles": 8,
-            }]}).encode(),
+        _process(connection_info, archive_server, [_season_history(
+            connection_info, archive_server, boundary + timedelta(hours=6),
+            trophies=final + gap,
         )[1]])
         after = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
         recalculations = _rows(
@@ -791,16 +743,12 @@ def test_official_total_recalculates_a_last_day_saved_under_older_rules(
     League history read twice gives an official total 30 below its
     calculated end: the day is queued once, recalculated under the current
     rules and Inconsistent at that total."""
-    from first_battle_log_postgres_support import LOSS, WIN, _log
 
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
     from clashlens.reconciliation import RECONCILIATION_RULE_VERSION
 
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
-    battles = [(last_day + timedelta(hours=1), True)] + [
-        (last_day + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    battles = _one_win_eight_defenses(last_day)
     final = 6000 + WIN - 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = _reset_work(connection_info, archive_server, last_day,
@@ -815,28 +763,13 @@ def test_official_total_recalculates_a_last_day_saved_under_older_rules(
                 " SET reconciliation_rule_version = 'legend-ranked-day-reconciliation-v2'"
             )
         _process(connection_info, archive_server, [
-            store_observation(
-                connection_info, archive_server, occurrence_key=f"league-history-{hours}",
-                endpoint="league_history", normalized_tag=TAG,
-                observed_at=boundary + timedelta(hours=hours),
-                parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-                processing_version="clashlens-domain-processing-v1",
-                domain_rule_version="clashlens-domain-rules-v1",
-                body=json.dumps({"items": [{
-                    "leagueSeasonId": str(int(boundary.timestamp())),
-                    "leagueTrophies": final - 30, "leagueTierId": 105000036,
-                    "placement": 10568, "attackWins": 1, "attackLosses": 0,
-                    "attackStars": 3, "defenseWins": 0, "defenseLosses": 8,
-                    "defenseStars": 16, "maxBattles": 8,
-                }]}).encode(),
+            _season_history(
+                connection_info, archive_server, boundary + timedelta(hours=hours),
+                trophies=final - 30, key=f"league-history-{hours}",
             )[1]
             for hours in (6, 7)
         ])
-        queued = _rows(
-            connection_info,
-            "SELECT count(*) FROM python_processing_jobs"
-            " WHERE deduplication_key LIKE 'reconcile:official-final:%'",
-        )[0][0]
+        queued = _official_job_count(connection_info)
         with psycopg.connect(connection_info) as connection:
             current = connection.execute(
                 f"SELECT state, next_start_trophies FROM ranked_day_versions WHERE {OWN_DAYS}"
@@ -857,9 +790,6 @@ def test_a_late_attack_never_explains_a_survivors_official_total(
     The official total is that attack's gain below the day's calculated end.
     The attack cannot explain the gap, as the official total counts every
     battle, so the day stays Inconsistent at the official total."""
-    from first_battle_log_postgres_support import LOSS, WIN, _log
-
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
@@ -874,20 +804,9 @@ def test_a_late_attack_never_explains_a_survivors_official_total(
         jobs += _reset_work(connection_info, archive_server, boundary,
                             profile=_season_profile(5000, NEW_SEASON), log=_log(*battles))
         _process(connection_info, archive_server, jobs)
-        _process(connection_info, archive_server, [store_observation(
-            connection_info, archive_server, occurrence_key="league-history",
-            endpoint="league_history", normalized_tag=TAG,
-            observed_at=boundary + timedelta(hours=6),
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
-            body=json.dumps({"items": [{
-                "leagueSeasonId": str(int(boundary.timestamp())),
-                "leagueTrophies": final - WIN, "leagueTierId": 105000036,
-                "placement": 10568, "attackWins": 1, "attackLosses": 0,
-                "attackStars": 3, "defenseWins": 0, "defenseLosses": 8,
-                "defenseStars": 16, "maxBattles": 8,
-            }]}).encode(),
+        _process(connection_info, archive_server, [_season_history(
+            connection_info, archive_server, boundary + timedelta(hours=6),
+            trophies=final - WIN,
         )[1]])
         days = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}
 
@@ -902,17 +821,13 @@ def test_official_total_leaves_an_older_seasons_last_day_as_saved(
     as one read on 9 October 2026 does for the last day of 6 September. The
     day's calculation accepts only the current and previous Seasons, so
     nothing is queued and the saved result stays as it was."""
-    from first_battle_log_postgres_support import LOSS, WIN, _log
 
     from clashlens.domain import SEASON_ANCHOR_RULE_VERSION
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
     boundary = BOUNDARIES["season"]
     last_day = boundary - timedelta(days=1)
     later = boundary + timedelta(days=28)
-    battles = [(last_day + timedelta(hours=1), True)] + [
-        (last_day + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    battles = _one_win_eight_defenses(last_day)
     final = 6000 + WIN - 8 * LOSS
     saved = (
         f"SELECT id, state, next_start_trophies FROM ranked_day_versions WHERE {OWN_DAYS}"
@@ -943,27 +858,12 @@ def test_official_total_leaves_an_older_seasons_last_day_as_saved(
                 (str(int(later.timestamp())), str(int(boundary.timestamp())),
                  later, boundary, SEASON_ANCHOR_RULE_VERSION),
             )
-        _process(connection_info, archive_server, [store_observation(
-            connection_info, archive_server, occurrence_key="league-history",
-            endpoint="league_history", normalized_tag=TAG,
-            observed_at=later + timedelta(days=4),
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
-            body=json.dumps({"items": [{
-                "leagueSeasonId": str(int(boundary.timestamp())),
-                "leagueTrophies": final - 30, "leagueTierId": 105000036,
-                "placement": 10568, "attackWins": 1, "attackLosses": 0,
-                "attackStars": 3, "defenseWins": 0, "defenseLosses": 8,
-                "defenseStars": 16, "maxBattles": 8,
-            }]}).encode(),
+        _process(connection_info, archive_server, [_season_history(
+            connection_info, archive_server, later + timedelta(days=4),
+            trophies=final - 30,
         )[1]])
         after = _rows(connection_info, saved)
-        queued = _rows(
-            connection_info,
-            "SELECT count(*) FROM python_processing_jobs"
-            " WHERE deduplication_key LIKE 'reconcile:official-final:%'",
-        )[0][0]
+        queued = _official_job_count(connection_info)
 
     assert before
     assert queued == 0
@@ -976,7 +876,6 @@ def test_day_1_is_judged_with_the_official_total_of_the_season_before(
     # A Day 1 profile read before the game's reset to 5,000 shows the
     # previous Season's official total, which Day 1 is judged with; it still
     # starts at 5,000.
-    from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
 
     boundary = BOUNDARIES["season"]
     with domain_database(database_url) as connection_info:
@@ -985,20 +884,9 @@ def test_day_1_is_judged_with_the_official_total_of_the_season_before(
         jobs += _reset_work(connection_info, archive_server, boundary,
                             profile=_season_profile(5000, NEW_SEASON),
                             log=_battle_log(empty=True))
-        jobs.append(store_observation(
-            connection_info, archive_server, occurrence_key="league-history",
-            endpoint="league_history", normalized_tag=TAG,
-            observed_at=boundary + timedelta(hours=5),
-            parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-            processing_version="clashlens-domain-processing-v1",
-            domain_rule_version="clashlens-domain-rules-v1",
-            body=json.dumps({"items": [{
-                "leagueSeasonId": str(int(boundary.timestamp())),
-                "leagueTrophies": 5965, "leagueTierId": 105000036,
-                "placement": 10568, "attackWins": 0, "attackLosses": 0,
-                "attackStars": 0, "defenseWins": 0, "defenseLosses": 0,
-                "defenseStars": 0, "maxBattles": 8,
-            }]}).encode(),
+        jobs.append(_season_history(
+            connection_info, archive_server, boundary + timedelta(hours=5),
+            trophies=5965, played=False,
         )[1])
         _process(connection_info, archive_server, jobs)
         with _running_processor(connection_info, archive_server) as (database, processor):

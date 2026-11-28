@@ -270,6 +270,18 @@ def _published_agreeing_days(connection_info, archive_server, database, processo
     return agreeing
 
 
+def _dispute_published_day(connection_info, archive_server, database, processor, agreeing):
+    boundary = DAY + timedelta(days=2)
+    _save_log(connection_info, archive_server, processor,
+              key="disagreeing-log",
+              rows=[{**agreeing, "armyShareCode": "u3x0-2x1"}],
+              observed_at=DAY + timedelta(days=1, minutes=20))
+    assert sweep_late_battles(
+        database, now=boundary + timedelta(minutes=31)
+    ) == (1, 0)
+    return _published(connection_info, DAY, OPPONENT)[1]
+
+
 def test_late_corrections_after_cleanup_save_the_same_results(
     database_url: str, archive_server
 ) -> None:
@@ -291,14 +303,7 @@ def test_late_corrections_after_cleanup_save_the_same_results(
             boundary = DAY + timedelta(days=2)
             _finish_reset_sweep(connection_info, boundary)
 
-            _save_log(connection_info, archive_server, processor,
-                      key="disagreeing-log",
-                      rows=[{**agreeing, "armyShareCode": "u3x0-2x1"}],
-                      observed_at=DAY + timedelta(days=1, minutes=20))
-            assert sweep_late_battles(
-                database, now=boundary + timedelta(minutes=31)
-            ) == (1, 0)
-            disputed = _published(connection_info, DAY, OPPONENT)[1]
+            disputed = _dispute_published_day(connection_info, archive_server, database, processor, agreeing)
             assert _compact(
                 connection_info, boundary + timedelta(minutes=32)
             )["deleted_versions"] >= 2
@@ -355,14 +360,7 @@ def test_a_result_made_current_again_before_cleanup_stays_unchanged_after_it(
             first = _published(connection_info, DAY, OPPONENT)[1]
             boundary = DAY + timedelta(days=2)
             _finish_reset_sweep(connection_info, boundary)
-            _save_log(connection_info, archive_server, processor,
-                      key="disagreeing-log",
-                      rows=[{**agreeing, "armyShareCode": "u3x0-2x1"}],
-                      observed_at=DAY + timedelta(days=1, minutes=20))
-            assert sweep_late_battles(
-                database, now=boundary + timedelta(minutes=31)
-            ) == (1, 0)
-            disputed = _published(connection_info, DAY, OPPONENT)[1]
+            disputed = _dispute_published_day(connection_info, archive_server, database, processor, agreeing)
             _save_log(connection_info, archive_server, processor,
                       key="agreeing-again-log", rows=[agreeing],
                       observed_at=DAY + timedelta(days=1, minutes=40))

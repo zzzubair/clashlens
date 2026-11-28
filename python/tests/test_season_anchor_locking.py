@@ -1,60 +1,30 @@
-from __future__ import annotations
+from datetime import UTC, datetime, timedelta
 
-from datetime import UTC, datetime
-from types import SimpleNamespace
-from typing import Any
-
-from clashlens import season_anchors
-
-
-class _Result:
-    def __init__(self, row: tuple[Any, ...] | None = None) -> None:
-        self._row = row
-
-    def fetchone(self) -> tuple[Any, ...] | None:
-        return self._row
+import psycopg
+from domain_test_support import domain_database
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from snapshot_publication_postgres_support import _process_profile
 
 
-class _Connection:
-    def __init__(self) -> None:
-        self.statements: list[str] = []
-
-    def execute(self, statement: str, params: Any = None) -> _Result:
-        del params
-        self.statements.append(statement)
-        if "FROM legend_season_anchors AS a" in statement:
-            return _Result(
-                (
-                    1,
-                    "1783918800",
-                    "1781499600",
-                    datetime(2026, 7, 13, 5, tzinfo=UTC),
-                    datetime(2026, 8, 9, tzinfo=UTC),
-                )
+def test_same_season_profile_saves_its_evidence_while_the_anchor_is_locked(
+    database_url, archive_server,
+):
+    at = datetime(2026, 8, 9, tzinfo=UTC)
+    with domain_database(database_url) as info:
+        _process_profile(info, archive_server, occurrence_key="first", tag="#2PP",
+                         trophies=6100, observed_at=at)
+        options = conninfo_to_dict(info)["options"]
+        reader = make_conninfo(info, options=f"{options} -c lock_timeout=1s")
+        with psycopg.connect(info) as holder:
+            assert holder.execute(
+                "SELECT id FROM legend_season_anchors WHERE state = 'confirmed' FOR UPDATE"
+            ).fetchone() is not None
+            observation = _process_profile(
+                reader, archive_server, occurrence_key="later", tag="#2PP",
+                trophies=6101, observed_at=at + timedelta(hours=1),
             )
-        return _Result()
-
-
-def test_same_season_anchor_common_path_does_not_lock_confirmed_row() -> None:
-    connection = _Connection()
-    profile: Any = SimpleNamespace(
-        eligibility_state="eligible",
-        parser_version="supercell-source-parser-v2",
-        current_league_season_id="1783918800",
-        previous_league_season_id="1781499600",
-        observed_at=datetime(2026, 8, 9, 1, tzinfo=UTC),
-    )
-
-    outcome = season_anchors.record(connection, 42, profile)
-
-    anchor_reads = [
-        statement
-        for statement in connection.statements
-        if "FROM legend_season_anchors AS a" in statement
-    ]
-    assert outcome == "accepted"
-    assert len(anchor_reads) == 1
-    assert "FOR UPDATE" not in anchor_reads[0]
-    assert any(
-        "INSERT INTO season_anchor_evidence" in sql for sql in connection.statements
-    )
+            assert holder.execute(
+                "SELECT e.outcome FROM season_anchor_evidence e "
+                "JOIN player_profile_effects p ON p.profile_version_id = e.profile_version_id "
+                "WHERE p.observation_id = %s", (observation,),
+            ).fetchall() == [("accepted",)]

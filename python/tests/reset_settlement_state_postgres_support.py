@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 from domain_test_support import (
@@ -111,3 +111,9 @@ def _season_profile(trophies: int, season_id: int) -> bytes:
 
 
 OLD_SEASON, NEW_SEASON = 1783918800, 1786338000  # Seasons around August 10.
+
+
+def _one_win_eight_defenses(day):
+    return [(day + timedelta(hours=1), True)] + [
+        (day + timedelta(hours=hour), False) for hour in range(2, 10)
+    ]

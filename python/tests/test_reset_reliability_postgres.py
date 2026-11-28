@@ -148,6 +148,12 @@ def _calculate(database: Database, processor, tag: str) -> list[str]:
     return outcomes
 
 
+def _calculate_swept_days(connection_info, archive_server, database, processor):
+    _swept(connection_info, archive_server, processor)
+    for tag in PLAYERS:
+        _calculate(database, processor, tag)
+
+
 def _build(database: Database, processor) -> None:
     """Run the waiting builds one at a time, with the publication check
     before each, as the worker runs it every 10 seconds."""
@@ -376,9 +382,7 @@ def test_the_board_publishes_before_its_army_inputs_freeze(
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             _build(database, processor)
             assert _board(database) == (1, list(PLAYERS))
             with database.pool.connection() as connection:
@@ -406,9 +410,7 @@ def test_the_board_is_served_once_built_before_its_statistics(
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             for build in _waiting(database, ["build_snapshot"]):
                 assert processor.process_job(build, owner="build").outcome == "processed"
             assert _waiting(database, ["build_analytics"])
@@ -439,9 +441,7 @@ def test_a_board_build_that_fails_once_runs_again_and_publishes(
     monkeypatch.setattr(module, name, faulty)
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             outcomes = []
             for _ in range(10):
                 boundary_publication.reevaluate_boundary_publications(database)
@@ -465,9 +465,7 @@ def test_army_results_publish_while_the_boards_statistics_keep_failing(
     monkeypatch.setattr(boundary_publication, "complete_analytics", failing)
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             for _ in range(4):
                 boundary_publication.reevaluate_boundary_publications(database)
                 for job_id in _waiting(database, BUILDS):
@@ -550,9 +548,7 @@ def test_an_army_rerun_waits_a_minute_however_often_the_statistics_failed(
     monkeypatch.setattr(army_ingestion, "complete_army_analytics", army_once)
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             for work_types in (["build_snapshot", "build_analytics"],) * 5 + (BUILDS,):
                 boundary_publication.reevaluate_boundary_publications(database)
                 for job_id in _waiting(database, work_types):
@@ -609,9 +605,7 @@ def test_a_battle_log_job_leaves_the_army_freeze_to_the_background_check(
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             boundary_publication.reevaluate_boundary_publications(database)
             for build in _waiting(database, ["build_snapshot"]):
                 assert processor.process_job(build, owner="build").outcome == "processed"
@@ -652,9 +646,7 @@ def test_a_failed_build_runs_again_only_once_a_repair_lets_it(
     monkeypatch.setattr(snapshots, "complete_snapshot", faulty)
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             boundary_publication.reevaluate_boundary_publications(database)
             for build in _waiting(database, ["build_snapshot"]):
                 processor.process_job(build, owner="build")
@@ -682,9 +674,7 @@ def test_a_past_resets_statistics_wait_out_the_quiet_window(
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             boundary_publication.reevaluate_boundary_publications(database)
             for build in _waiting(database, ["build_snapshot"]):
                 assert processor.process_job(build, owner="build").outcome == "processed"
@@ -723,9 +713,7 @@ def test_an_army_freeze_past_the_query_limit_waits_before_trying_again(
     monkeypatch.setattr(boundary_manifest, "_army_rows", slow_once)
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             _build(database, processor)
             boundary_publication.reevaluate_boundary_publications(database)
             with database.pool.connection() as connection:
@@ -774,9 +762,7 @@ def test_a_paused_repair_holds_no_first_board_past_0600(
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
             _repair_lists(connection_info, "paused")
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             # Before 06:00 the repair holds it.
             monkeypatch.setattr(board_deadline, "HARD_DEADLINE", timedelta(days=36500))
             _build(database, processor)
@@ -795,9 +781,7 @@ def test_a_repair_holds_a_correction_started_before_it_past_0600(
     monkeypatch.setattr(past_reset_pacing, "NEWEST_RESET_CORRECTION_INTERVAL", timedelta.min)
     with domain_database(database_url) as connection_info:
         with _running_processor(connection_info, archive_server) as (database, processor):
-            _swept(connection_info, archive_server, processor)
-            for tag in PLAYERS:
-                _calculate(database, processor, tag)
+            _calculate_swept_days(connection_info, archive_server, database, processor)
             _build(database, processor)
             assert _board(database) == (1, list(PLAYERS))
             with database.pool.connection() as connection:

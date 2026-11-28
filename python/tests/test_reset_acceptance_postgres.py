@@ -277,6 +277,15 @@ def test_a_reset_the_check_never_saw_gets_its_record_when_it_returns(
         assert [row[0] for row in recorded] == [RESET + timedelta(days=d) for d in (0, 1, 2)]
 
 
+def _refresh(connection_info) -> dict:
+    with psycopg.connect(_as_worker(connection_info)) as connection:
+        record = reset_acceptance.refresh(
+            connection, readable_boundary=None, readable_at=None
+        )
+    assert record is not None
+    return record
+
+
 def test_a_processed_time_whose_jobs_were_cleaned_up_stays_unknown(
     database_url: str,
 ) -> None:
@@ -292,11 +301,7 @@ def test_a_processed_time_whose_jobs_were_cleaned_up_stays_unknown(
             )
             owner.execute("DELETE FROM python_processing_jobs WHERE observation_id = 9003")
         for _check in range(2):
-            with psycopg.connect(_as_worker(connection_info)) as connection:
-                record = reset_acceptance.refresh(
-                    connection, readable_boundary=None, readable_at=None
-                )
-            assert record is not None
+            record = _refresh(connection_info)
             assert record["collection_finished_at"] == RESET + timedelta(minutes=9)
             assert record["proof_processed_at"] is None
 
@@ -320,15 +325,7 @@ def test_a_reset_response_processed_by_a_replay_counts_as_processed(
                 " WHERE observation_id = 9002"
             )
 
-        def refresh() -> dict:
-            with psycopg.connect(_as_worker(connection_info)) as connection:
-                record = reset_acceptance.refresh(
-                    connection, readable_boundary=None, readable_at=None
-                )
-            assert record is not None
-            return record
-
-        assert refresh()["proof_processed_at"] is None
+        assert _refresh(connection_info)["proof_processed_at"] is None
         with psycopg.connect(connection_info, autocommit=True) as owner:
             owner.execute("SET session_replication_role = replica")
             owner.execute(
@@ -338,7 +335,7 @@ def test_a_reset_response_processed_by_a_replay_counts_as_processed(
                 " 9002, 'complete', %s)",
                 (RESET + timedelta(hours=2),),
             )
-        assert refresh()["proof_processed_at"] == RESET + timedelta(hours=2)
+        assert _refresh(connection_info)["proof_processed_at"] == RESET + timedelta(hours=2)
 
 
 def test_a_replaced_reset_response_still_holds_back_the_processed_time(
@@ -371,15 +368,7 @@ def test_a_replaced_reset_response_still_holds_back_the_processed_time(
                 (RESET + timedelta(minutes=15),),
             )
 
-        def refresh() -> dict:
-            with psycopg.connect(_as_worker(connection_info)) as connection:
-                record = reset_acceptance.refresh(
-                    connection, readable_boundary=None, readable_at=None
-                )
-            assert record is not None
-            return record
-
-        assert refresh()["proof_processed_at"] is None
+        assert _refresh(connection_info)["proof_processed_at"] is None
         with psycopg.connect(connection_info, autocommit=True) as owner:
             owner.execute("SET session_replication_role = replica")
             owner.execute(
@@ -387,7 +376,7 @@ def test_a_replaced_reset_response_still_holds_back_the_processed_time(
                 " WHERE observation_id = 9010",
                 (RESET + timedelta(minutes=20),),
             )
-        assert refresh()["proof_processed_at"] == RESET + timedelta(minutes=20)
+        assert _refresh(connection_info)["proof_processed_at"] == RESET + timedelta(minutes=20)
 
 
 def test_the_alert_probe_prints_the_latest_resets_progress(

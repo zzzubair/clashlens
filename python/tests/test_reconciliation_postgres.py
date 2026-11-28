@@ -31,6 +31,19 @@ from clashlens import (
 from clashlens.api_db import ApiDatabase
 
 
+def _first_reconcile_job(database):
+    with database.pool.connection() as connection:
+        job = connection.execute(
+            """
+            SELECT id FROM python_processing_jobs WHERE work_type = 'reconcile_ranked_day'
+              AND input_json->>'ranked_day_start' = %s ORDER BY id LIMIT 1
+            """,
+            (DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ"),),
+        ).fetchone()
+        assert job is not None
+        return int(job[0])
+
+
 def test_reset_evidence_rejects_a_different_work_identity(
     database_url: str, archive_server
 ) -> None:
@@ -122,20 +135,7 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
             assert len(results) == 5
 
             ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                first_job_row = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert first_job_row is not None
-            first_job = int(first_job_row[0])
+            first_job = _first_reconcile_job(database)
             first = processor.process_job(first_job, owner="reconcile-first")
             assert first is not None and first.outcome == "processed"
             with database.pool.connection() as connection:
@@ -692,22 +692,10 @@ def test_postgres_persists_complete_inferred_shield_evidence(
             ):
                 result = processor.process_job(job_id, owner=f"shield-source-{job_id}")
                 assert result is not None and result.outcome == "processed"
-            ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert reconcile_job is not None
+            DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
+            reconcile_job = _first_reconcile_job(database)
             result = processor.process_job(
-                int(reconcile_job[0]), owner="shield-reconcile"
+                reconcile_job, owner="shield-reconcile"
             )
             assert result is not None and result.outcome == "processed"
             with database.pool.connection() as connection:
@@ -790,17 +778,8 @@ def test_republication_rebuilds_a_day_wrongly_inferred_shielded(
             for job_id in jobs:
                 result = processor.process_job(job_id, owner=f"false-shield-{job_id}")
                 assert result is not None and result.outcome == "processed"
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id LIMIT 1
-                    """,
-                    (DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ"),),
-                ).fetchone()
-            result = processor.process_job(int(reconcile_job[0]), owner="first")
+            reconcile_job = _first_reconcile_job(database)
+            result = processor.process_job(reconcile_job, owner="first")
             assert result is not None and result.outcome == "processed"
             with database.pool.connection() as connection:
                 first = connection.execute(latest_version_sql, (DAY_START,)).fetchone()
@@ -913,19 +892,7 @@ def test_reconciliation_publishes_frozen_canonical_battle_projection(
                 result = processor.process_job(job_id, owner=f"events-source-{job_id}")
                 assert result is not None and result.outcome == "processed"
             ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert reconcile_job is not None
+            reconcile_job = _first_reconcile_job(database)
             with database.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -973,7 +940,7 @@ def test_reconciliation_publishes_frozen_canonical_battle_projection(
                     SET status = 'cancelled', updated_at = clock_timestamp()
                     WHERE id = %s
                     """,
-                    (int(reconcile_job[0]),),
+                    (reconcile_job,),
                 )
                 connection.commit()
             republication_jobs = republish.enqueue_current_season_republication(database,
@@ -1132,22 +1099,10 @@ def test_completion_binds_coverage_chain_to_sweep_battle_log_observation_ids(
                     job_id, owner=f"identity-source-{job_id}"
                 )
                 assert result is not None and result.outcome == "processed"
-            ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert reconcile_job is not None
+            DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
+            reconcile_job = _first_reconcile_job(database)
             result = processor.process_job(
-                int(reconcile_job[0]), owner="identity-reconcile"
+                reconcile_job, owner="identity-reconcile"
             )
             assert result is not None and result.outcome == "processed"
             with database.pool.connection() as connection:

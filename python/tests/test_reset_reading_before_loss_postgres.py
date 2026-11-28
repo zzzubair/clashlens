@@ -27,6 +27,7 @@ from reset_reading_before_loss_postgres_support import (
 )
 from reset_settlement_state_postgres_support import (
     TAG,
+    _one_win_eight_defenses,
     _process,
     _reset_work,
 )
@@ -119,9 +120,7 @@ def _early_reading_days(
     ``saved_before_rule``, a pytest monkeypatch, the later profile is saved as
     before a changed profile recalculated the day before. Return day B's start
     and calculated end."""
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     day_c = [(DAY_C + timedelta(hours=1), True)]
     start_b = 6000
     end_b = start_b + WIN - 8 * LOSS
@@ -224,9 +223,7 @@ def test_recheck_refreshes_saved_days_until_one_stays_the_same(
     # starts too low and is Inconsistent though its own end reading is right;
     # day D, 1 defense, averages its automatic loss with day C's 8 defenses,
     # all known though day C's readings disagree.
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     day_c = [(DAY_C + timedelta(hours=hour), False) for hour in range(1, 9)]
     day_d = [(DAY_D + timedelta(hours=1), False)]
     end_b = 6000 + WIN - 8 * LOSS
@@ -497,9 +494,7 @@ def test_reading_during_a_battle_log_gap_cannot_contradict_the_day(
     # Day B's Reset reading proves it. A new-day attack at 05:08 is in no
     # saved log: the next, at 05:30, is a full 50 rows of other battles
     # sharing no row with the Reset log. A 05:20 reading shows that attack.
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     end_b = 6000 + WIN - 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = _reset_work(
@@ -533,6 +528,28 @@ def test_reading_during_a_battle_log_gap_cannot_contradict_the_day(
     assert day_b_row[8] == []
 
 
+def _day_with_delayed_defense(connection_info, archive_server, day_b, end_b):
+    season_zero = json.loads(_profile(end_b))
+    season_zero["currentLeagueSeasonId"] = 0
+    jobs = _reset_work(
+        connection_info, archive_server, DAY_B, profile=_profile(6000), log=_log()
+    )
+    jobs += _reset_work(
+        connection_info, archive_server, DAY_C,
+        profile=json.dumps(season_zero).encode(), log=_log(*day_b),
+    )
+    for endpoint, body, minutes in (
+        ("profile", _profile(end_b - LOSS), 20), ("battle_log", _log(*day_b), 25),
+    ):
+        jobs.append(store_observation(
+            connection_info, archive_server, occurrence_key=f"before-{minutes}",
+            endpoint=endpoint, body=body,
+            observed_at=DAY_C + timedelta(minutes=minutes), normalized_tag=TAG,
+        )[1])
+    _process(connection_info, archive_server, jobs)
+    _day_end_recheck(connection_info, archive_server)
+
+
 def test_each_new_day_battle_saved_after_the_reading_recalculates_the_day_before(
     database_url: str, archive_server
 ) -> None:
@@ -541,12 +558,8 @@ def test_each_new_day_battle_saved_after_the_reading_recalculates_the_day_before
     # not hold yet, so day B is Inconsistent, and stays so when the 05:30 log
     # brings only a 0-trophy attack at 05:06; the 05:35 log brings the
     # defense, which the reading showed, and day B is Complete.
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     end_b = 6000 + WIN - 8 * LOSS
-    season_zero = json.loads(_profile(end_b))
-    season_zero["currentLeagueSeasonId"] = 0
     log = json.loads(_log(*day_b))
     zero_attack, defense = (
         {**log["items"][0], "stars": 0, "destructionPercentage": 0,
@@ -556,23 +569,7 @@ def test_each_new_day_battle_saved_after_the_reading_recalculates_the_day_before
          "battleTimestamp": f"{DAY_C + timedelta(minutes=7):%Y%m%dT%H%M%S.000Z}"},
     )
     with domain_database(database_url) as connection_info:
-        jobs = _reset_work(
-            connection_info, archive_server, DAY_B, profile=_profile(6000), log=_log()
-        )
-        jobs += _reset_work(
-            connection_info, archive_server, DAY_C,
-            profile=json.dumps(season_zero).encode(), log=_log(*day_b),
-        )
-        for endpoint, body, minutes in (
-            ("profile", _profile(end_b - LOSS), 20), ("battle_log", _log(*day_b), 25),
-        ):
-            jobs.append(store_observation(
-                connection_info, archive_server, occurrence_key=f"before-{minutes}",
-                endpoint=endpoint, body=body,
-                observed_at=DAY_C + timedelta(minutes=minutes), normalized_tag=TAG,
-            )[1])
-        _process(connection_info, archive_server, jobs)
-        _day_end_recheck(connection_info, archive_server)
+        _day_with_delayed_defense(connection_info, archive_server, day_b, end_b)
         states = [_latest_days(connection_info, (DAY_B,))[0]]
         for minutes, late in ((30, [zero_attack]), (35, [zero_attack, defense])):
             _, log_job = store_observation(
@@ -595,9 +592,7 @@ def test_each_later_reading_and_covering_log_recalculates_the_day_before(
     # any new-day battle, contradicts it once the 05:45 log shows no battle
     # came; a 05:50 reading back at the Reset reading's value, with a 05:55
     # log, cannot erase that disagreement.
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     end_b = 6000 + WIN - 8 * LOSS
     with domain_database(database_url) as connection_info:
         jobs = _reset_work(
@@ -639,35 +634,15 @@ def test_own_report_after_the_opponents_recalculates_the_day_before(
     # defense reported at 05:07. The attacker's log brings it first: the
     # 05:20 reading may show it, so it no longer contradicts, and the Season 0
     # Reset reading confirms day B. The player's own 05:35 log brings it too.
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     end_b = 6000 + WIN - 8 * LOSS
-    season_zero = json.loads(_profile(end_b))
-    season_zero["currentLeagueSeasonId"] = 0
     log = json.loads(_log(*day_b))
     at = f"{DAY_C + timedelta(minutes=7):%Y%m%dT%H%M%S.000Z}"
     attack = {**log["items"][0], "stars": 2, "destructionPercentage": 60,
               "opponentPlayerTag": TAG, "battleTimestamp": at}
     defense = {**log["items"][1], "opponentPlayerTag": "#GQPP", "battleTimestamp": at}
     with domain_database(database_url) as connection_info:
-        jobs = _reset_work(
-            connection_info, archive_server, DAY_B, profile=_profile(6000), log=_log()
-        )
-        jobs += _reset_work(
-            connection_info, archive_server, DAY_C,
-            profile=json.dumps(season_zero).encode(), log=_log(*day_b),
-        )
-        for endpoint, body, minutes in (
-            ("profile", _profile(end_b - LOSS), 20), ("battle_log", _log(*day_b), 25),
-        ):
-            jobs.append(store_observation(
-                connection_info, archive_server, occurrence_key=f"before-{minutes}",
-                endpoint=endpoint, body=body,
-                observed_at=DAY_C + timedelta(minutes=minutes), normalized_tag=TAG,
-            )[1])
-        _process(connection_info, archive_server, jobs)
-        _day_end_recheck(connection_info, archive_server)
+        _day_with_delayed_defense(connection_info, archive_server, day_b, end_b)
         states = [_latest_days(connection_info, (DAY_B,))[0]]
         for tag, items, minutes in (
             ("#GQPP", [attack], 30), (TAG, log["items"] + [defense], 35),
@@ -785,9 +760,7 @@ def test_new_day_attack_in_the_reset_reading_moves_out_of_both_days(
     # at 05:08 that its 05:21 log, served from cache, lacks; a later log
     # brings it. Day B ends without
     # it and day C starts from that end, not from the reading, and counts it once.
-    day_b = [(DAY_B + timedelta(hours=1), True)] + [
-        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
-    ]
+    day_b = _one_win_eight_defenses(DAY_B)
     new_day_attack = (DAY_C + timedelta(minutes=8), True)
     # _log names at most 9 opponents, so the tenth battle gets its own.
     cached = json.loads(_log(*day_b))
