@@ -66,6 +66,21 @@ def test_recovery_replays_applied_then_received_order(
         spool.close()
 
 
+class CompactingStore(_Store):
+    checks = 0
+
+    def record_unchanged_response(self, _handoff: Any) -> bool:
+        self.checks += 1
+        return True
+
+
+class TrackedReservation(_Reservation):
+    closed = False
+
+    def __exit__(self, *_args: object) -> None:
+        self.closed = True
+
+
 def test_cleanup_batch_acknowledges_a_file_already_removed_by_a_crash(
     tmp_path: Path,
 ) -> None:
@@ -294,13 +309,15 @@ def test_upload_loop_cancellation_still_stops_the_uploads_process() -> None:
     asyncio.run(scenario())
 
 
-def test_same_endpoint_waits_for_predecessor_handoff_ack() -> None:
-    class BlockingStore(_Store):
-        def __init__(self, spool: _Spool) -> None:
-            super().__init__(spool)
-            self.entered = threading.Event()
-            self.release = threading.Event()
+class _BlockingStore(_Store):
+    def __init__(self, spool: _Spool) -> None:
+        super().__init__(spool)
+        self.entered = threading.Event()
+        self.release = threading.Event()
 
+
+def test_same_endpoint_waits_for_predecessor_handoff_ack() -> None:
+    class BlockingStore(_BlockingStore):
         def record_response(self, handoff: Any) -> object:
             if not self.handoffs:
                 self.entered.set()
@@ -349,13 +366,6 @@ class _Profiles(_Client):
 
 
 def test_only_known_unchanged_responses_skip_the_spool() -> None:
-    class CompactingStore(_Store):
-        checks = 0
-
-        def record_unchanged_response(self, _handoff: Any) -> bool:
-            self.checks += 1
-            return True
-
     spool = _Spool()
     store = CompactingStore(spool)
     collector = _collector(
@@ -391,13 +401,6 @@ def test_only_known_unchanged_responses_skip_the_spool() -> None:
 
 
 def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held() -> None:
-    class CompactingStore(_Store):
-        checks = 0
-
-        def record_unchanged_response(self, _handoff: Any) -> bool:
-            self.checks += 1
-            return True
-
     spool = _Spool()
     store = CompactingStore(spool)
     collector = _collector(spool, store, _Client(spool))
@@ -446,12 +449,7 @@ def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held() -> None:
 
 
 def test_refresh_is_saved_while_an_unchanged_check_waits() -> None:
-    class SlowStore(_Store):
-        def __init__(self, spool: _Spool) -> None:
-            super().__init__(spool)
-            self.entered = threading.Event()
-            self.release = threading.Event()
-
+    class SlowStore(_BlockingStore):
         def record_unchanged_response(self, _handoff: Any) -> bool:
             self.entered.set()
             assert self.release.wait(timeout=5)
@@ -492,12 +490,7 @@ def test_refresh_survives_cancellation_while_a_fallback_waits_on_the_database() 
 ):
     first, changed = b"a", b"b"
 
-    class SlowFallbackStore(_Store):
-        def __init__(self, spool: _Spool) -> None:
-            super().__init__(spool)
-            self.entered = threading.Event()
-            self.release = threading.Event()
-
+    class SlowFallbackStore(_BlockingStore):
         def record_unchanged_response(self, _handoff: Any) -> bool:
             return False
 
@@ -555,12 +548,7 @@ def _poll_profile(collector: Any) -> Any:
 
 
 def test_cancelled_unchanged_check_still_saves_the_response() -> None:
-    class SlowStore(_Store):
-        def __init__(self, spool: _Spool) -> None:
-            super().__init__(spool)
-            self.entered = threading.Event()
-            self.release = threading.Event()
-
+    class SlowStore(_BlockingStore):
         def record_unchanged_response(self, _handoff: Any) -> bool:
             self.entered.set()
             assert self.release.wait(timeout=2)
@@ -625,12 +613,7 @@ def test_unreachable_database_at_shutdown_still_saves_the_response() -> None:
 
 
 def test_post_publish_failure_fences_a_waiting_successor() -> None:
-    class FailedStore(_Store):
-        def __init__(self, spool: _Spool) -> None:
-            super().__init__(spool)
-            self.entered = threading.Event()
-            self.release = threading.Event()
-
+    class FailedStore(_BlockingStore):
         def record_response(self, handoff: Any) -> object:
             self.entered.set()
             assert self.release.wait(timeout=2)
@@ -667,12 +650,6 @@ def test_post_publish_failure_fences_a_waiting_successor() -> None:
 
 
 def test_pair_failure_drains_sibling_publication_before_reservation_close() -> None:
-    class TrackedReservation(_Reservation):
-        closed = False
-
-        def __exit__(self, *_args: object) -> None:
-            self.closed = True
-
     class BlockingSpool(_Spool):
         def __init__(self) -> None:
             super().__init__()
@@ -753,12 +730,6 @@ def test_capacity_failure_before_sidecar_keeps_automatic_recovery() -> None:
 
 
 def test_cancelled_reservation_acquire_closes_late_result() -> None:
-    class TrackedReservation(_Reservation):
-        closed = False
-
-        def __exit__(self, *_args: object) -> None:
-            self.closed = True
-
     class BlockingReserveSpool(_Spool):
         def __init__(self) -> None:
             super().__init__()

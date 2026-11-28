@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
+from collector_db_postgres_support import _handoff
 from domain_test_support import (
     _live_battle_row,
     _processor,
@@ -17,10 +18,7 @@ from domain_test_support import (
 )
 
 from clashlens.battle import LIVE_SOURCE_PARSER_VERSION
-from clashlens.collector_db import (
-    CollectorDatabase,
-    ResponseHandoff,
-)
+from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_metrics import health_metrics
 from clashlens.collector_uploads import claim_upload, complete_upload, fail_upload
 from clashlens.domain import ranked_day_for
@@ -30,6 +28,13 @@ from clashlens.job_contracts import (
     PROCESSING_VERSION,
 )
 from clashlens.operator_recovery import replay_failed_jobs, retry_failed_item
+
+
+def _metrics_handoff(player_id, key, response_hash, completed_at, *, byte_size, fingerprint=None):
+    return replace(
+        _handoff(player_id, key, response_hash, completed_at=completed_at, content_fingerprint=fingerprint),
+        byte_size=byte_size, collector_version="metrics-test",
+    )
 
 
 def test_health_metrics_survive_restart_and_separate_failed_uploads(
@@ -46,23 +51,9 @@ def test_health_metrics_survive_restart_and_separate_failed_uploads(
         completed_at = datetime.now(UTC) - timedelta(seconds=2)
         response_hash = hashlib.sha256(b"body").hexdigest()
         database = CollectorDatabase(connection_info)
-        success = ResponseHandoff(
-            occurrence_key="metrics-response",
-            scope="player",
-            identity_key="#2PP",
-            endpoint="profile",
-            player_id=int(player_id),
-            normalized_tag="#2PP",
-            request_started_at=completed_at - timedelta(seconds=1),
-            response_completed_at=completed_at,
-            http_status=200,
-            response_hash=response_hash,
-            content_fingerprint=response_hash,
+        success = _metrics_handoff(
+            int(player_id), "metrics-response", response_hash, completed_at,
             byte_size=4,
-            spool_key=f"sha256/{response_hash[:2]}/{response_hash}",
-            collector_version="metrics-test",
-            key_label="regular-a",
-            evidence_headers={"content-type": "application/json"},
         )
         database.record_response(success)
         failed_hash = hashlib.sha256(b"provider failure").hexdigest()
@@ -306,23 +297,9 @@ def test_upload_clocks_ignore_repeat_sightings_and_restart_for_fresh_uploads(
             completed_at = datetime.now(UTC)
             fingerprint = hashlib.sha256(label.encode()).hexdigest()
             database.record_response(
-                ResponseHandoff(
-                    occurrence_key=label,
-                    scope="player",
-                    identity_key="#2PP",
-                    endpoint="profile",
-                    player_id=int(player_id),
-                    normalized_tag="#2PP",
-                    request_started_at=completed_at - timedelta(seconds=1),
-                    response_completed_at=completed_at,
-                    http_status=200,
-                    response_hash=response_hash,
-                    content_fingerprint=fingerprint,
-                    byte_size=10,
-                    spool_key=f"sha256/{response_hash[:2]}/{response_hash}",
-                    collector_version="metrics-test",
-                    key_label="regular-a",
-                    evidence_headers={"content-type": "application/json"},
+                _metrics_handoff(
+                    int(player_id), label, response_hash, completed_at,
+                    byte_size=10, fingerprint=fingerprint,
                 )
             )
 
@@ -403,23 +380,9 @@ def test_health_metrics_count_saved_responses(database_url: str) -> None:
             for index in range(3):
                 body_hash = hashlib.sha256(f"body {index}".encode()).hexdigest()
                 database.record_response(
-                    ResponseHandoff(
-                        occurrence_key=f"saved-{index}",
-                        scope="player",
-                        identity_key="#2PP",
-                        endpoint="profile",
-                        player_id=int(player_id),
-                        normalized_tag="#2PP",
-                        request_started_at=completed_at - timedelta(seconds=1),
-                        response_completed_at=completed_at,
-                        http_status=200,
-                        response_hash=body_hash,
-                        content_fingerprint=body_hash,
+                    _metrics_handoff(
+                        int(player_id), f"saved-{index}", body_hash, completed_at,
                         byte_size=6,
-                        spool_key=f"sha256/{body_hash[:2]}/{body_hash}",
-                        collector_version="metrics-test",
-                        key_label="regular-a",
-                        evidence_headers={"content-type": "application/json"},
                     )
                 )
                 if index == 0:

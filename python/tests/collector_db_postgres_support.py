@@ -35,10 +35,10 @@ def _player(connection_info: str, tag: str = "#2PP", *, now: datetime) -> int:
 
 
 def _handoff(
-    *,
+    player_id: int,
     occurrence_key: str,
     response_hash: str,
-    player_id: int,
+    *,
     tag: str = "#2PP",
     endpoint: str = "profile",
     completed_at: datetime = NOW,

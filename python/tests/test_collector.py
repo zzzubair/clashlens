@@ -33,6 +33,10 @@ collector_module = importlib.import_module("clashlens.collector")
 spool_module = importlib.import_module("clashlens.spool")
 
 
+def _fresh_profile_work(now: datetime) -> CollectorWork:
+    return CollectorWork(1, "#2PP", now, profile_fresh_until=now + timedelta(seconds=1))
+
+
 def test_reset_pair_is_reserved_then_fetched_profile_first_then_handed_off() -> None:
     spool = _Spool()
     store = _Store(spool)
@@ -77,12 +81,7 @@ def test_fresh_discovery_profile_is_reused_only_for_first_regular_collection(
     client = _Client(spool)
     collector = _collector(spool, store, client)
     now = datetime.now(UTC)
-    work = CollectorWork(
-        1,
-        "#2PP",
-        now,
-        profile_fresh_until=now + timedelta(seconds=1),
-    )
+    work = _fresh_profile_work(now)
 
     outcomes = asyncio.run(collector.collect_player(work, lane=lane))
 
@@ -92,8 +91,9 @@ def test_fresh_discovery_profile_is_reused_only_for_first_regular_collection(
     )
 
 
-def test_regular_collection_fetches_profile_if_freshness_expires_while_reserving(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("delay", ["reservation", "battle"])
+def test_regular_collection_fetches_profile_if_freshness_expires(
+    monkeypatch: pytest.MonkeyPatch, delay: str,
 ) -> None:
     now = datetime.now(UTC)
     clock = [now]
@@ -110,34 +110,6 @@ def test_regular_collection_fetches_profile_if_freshness_expires_while_reserving
                 clock[0] = now + timedelta(seconds=2)
             return super().reserve(limit)
 
-    spool = DelayedReservationSpool()
-    store = _Store(spool)
-    collector = _collector(spool, store, _Client(spool))
-    work = CollectorWork(
-        1,
-        "#2PP",
-        now,
-        profile_fresh_until=now + timedelta(seconds=1),
-    )
-
-    outcomes = asyncio.run(collector.collect_player(work, lane="ordinary"))
-
-    assert outcomes == ["recorded", "recorded"]
-    assert sorted(handoff.endpoint for handoff in store.handoffs) == [
-        "battle_log",
-        "profile",
-    ]
-
-
-def test_regular_collection_fetches_profile_if_battle_finishes_after_freshness(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = datetime.now(UTC)
-    clock = [now]
-    monkeypatch.setattr(
-        collector_module, "datetime", SimpleNamespace(now=lambda _zone: clock[0])
-    )
-
     class DelayedBattleClient(_Client):
         async def fetch_player(
             self, pool: KeyPool, tag: str, endpoint: str
@@ -146,15 +118,11 @@ def test_regular_collection_fetches_profile_if_battle_finishes_after_freshness(
                 clock[0] = now + timedelta(seconds=2)
             return await super().fetch_player(pool, tag, endpoint)
 
-    spool = _Spool()
+    spool = DelayedReservationSpool() if delay == "reservation" else _Spool()
     store = _Store(spool)
-    collector = _collector(spool, store, DelayedBattleClient(spool))
-    work = CollectorWork(
-        1,
-        "#2PP",
-        now,
-        profile_fresh_until=now + timedelta(seconds=1),
-    )
+    client = DelayedBattleClient(spool) if delay == "battle" else _Client(spool)
+    collector = _collector(spool, store, client)
+    work = _fresh_profile_work(now)
 
     outcomes = asyncio.run(collector.collect_player(work, lane="ordinary"))
 
@@ -178,12 +146,7 @@ def test_regular_collection_fetches_profile_when_first_battle_fails() -> None:
     store = _Store(spool)
     collector = _collector(spool, store, FailedBattleClient(spool))
     now = datetime.now(UTC)
-    work = CollectorWork(
-        1,
-        "#2PP",
-        now,
-        profile_fresh_until=now + timedelta(seconds=1),
-    )
+    work = _fresh_profile_work(now)
 
     outcomes = asyncio.run(collector.collect_player(work, lane="ordinary"))
 

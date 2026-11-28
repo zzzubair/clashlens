@@ -15,7 +15,6 @@ from collector_uploads_postgres_support import (
     _handoff,
     upload_database,
 )
-from collector_uploads_postgres_support import NOW as _PLAYER_NOW
 
 from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_uploads import (
@@ -29,6 +28,13 @@ from clashlens.collector_uploads import (
     renew_upload,
 )
 from clashlens.raw_body import RECORDED_SQL
+
+
+def _complete_upload(database, claim, reference, *, now=NOW, owner=None):
+    complete_upload(
+        database, claim, archive_reference=reference,
+        archive_instance_id="fixture-instance", now=now, owner=owner,
+    )
 
 
 def _kept_until(seen: datetime) -> datetime:
@@ -46,21 +52,13 @@ def test_cleanup_batch_marks_only_deleted_eligible_copies(database_url: str) -> 
             tag = f"#2P{'PYL'[index]}"
             observations[response_hash] = database.record_response(
                 _handoff(
-                    occurrence_key=f"batch-{index}",
-                    response_hash=response_hash,
-                    player_id=_player(connection_info, tag, now=_PLAYER_NOW),
+                    _player(connection_info, tag, now=NOW), f"batch-{index}", response_hash,
                     tag=tag,
                 )
             ).observation_id
             claim = claim_upload(database, owner="uploader", now=NOW)
             assert claim is not None
-            complete_upload(
-                database,
-                claim,
-                archive_reference=f"s3://evidence/{index}",
-                archive_instance_id="fixture-instance",
-                now=NOW,
-            )
+            _complete_upload(database, claim, f"s3://evidence/{index}")
         deletable, protected, processing = hashes
         with psycopg.connect(connection_info) as connection:
             connection.execute(
@@ -85,15 +83,11 @@ def test_upload_claim_is_fenced_and_cleanup_waits_for_processing(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("a")
         result = database.record_response(
-            _handoff(
-                occurrence_key="upload-response",
-                response_hash=response_hash,
-                player_id=player_id,
-            )
+            _handoff(player_id, "upload-response", response_hash)
         )
         claim = claim_upload(database, owner="uploader-a", lease_seconds=60, now=NOW)
         assert claim is not None
@@ -103,34 +97,10 @@ def test_upload_claim_is_fenced_and_cleanup_waits_for_processing(
             is None
         )
         with pytest.raises(RuntimeError, match="upload lease lost"):
-            complete_upload(
-                database,
-                claim,
-                archive_reference="s3://evidence/a",
-                archive_instance_id="fixture-instance",
-                owner="uploader-b",
-                now=NOW,
-            )
+            _complete_upload(database, claim, "s3://evidence/a", owner="uploader-b")
 
-        with psycopg.connect(connection_info) as connection:
-            connection.execute(
-                """
-                INSERT INTO archive_instances (
-                    instance_id, endpoint, region, bucket, marker_key,
-                    marker_hash, marker_payload_version
-                ) VALUES ('fixture-instance', 'archive.test:443', 'us-east-1',
-                          'evidence', 'clashlens/archive-instance.json',
-                          repeat('f', 64), 'v1')
-                ON CONFLICT (instance_id) DO NOTHING
-                """
-            )
-        complete_upload(
-            database,
-            claim,
-            archive_reference="s3://evidence/a",
-            archive_instance_id="fixture-instance",
-            now=NOW,
-        )
+        _archive_instance(connection_info)
+        _complete_upload(database, claim, "s3://evidence/a")
         assert database.deletable_hashes(limit=10) == []
         with psycopg.connect(connection_info) as connection:
             connection.execute(
@@ -144,9 +114,7 @@ def test_upload_claim_is_fenced_and_cleanup_waits_for_processing(
         assert database.deletable_hashes(limit=10) == []
         republished = database.record_response(
             _handoff(
-                occurrence_key="upload-response-again",
-                response_hash=response_hash,
-                player_id=player_id,
+                player_id, "upload-response-again", response_hash,
                 completed_at=NOW + timedelta(minutes=5),
             )
         )
@@ -162,58 +130,38 @@ def test_cleanup_prioritizes_oldest_last_use_over_a_reused_upload(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        first_player = _player(connection_info, now=_PLAYER_NOW)
-        second_player = _player(connection_info, "#8VV", now=_PLAYER_NOW)
-        cold_player = _player(connection_info, "#9YY", now=_PLAYER_NOW)
+        first_player = _player(connection_info, now=NOW)
+        second_player = _player(connection_info, "#8VV", now=NOW)
+        cold_player = _player(connection_info, "#9YY", now=NOW)
         database = CollectorDatabase(connection_info)
         _archive_instance(connection_info)
         hot_hash = _hash("shared-history")
         cold_hash = _hash("one-use-profile")
 
         database.record_response(
-            _handoff(
-                occurrence_key="shared-history-first",
-                response_hash=hot_hash,
-                player_id=first_player,
-                endpoint="league_history",
-            )
+            _handoff(first_player, "shared-history-first", hot_hash, endpoint="league_history")
         )
         hot_claim = claim_upload(database, owner="hot-uploader", now=NOW)
         assert hot_claim is not None
-        complete_upload(
-            database,
-            hot_claim,
-            archive_reference="s3://evidence/shared-history",
-            archive_instance_id="fixture-instance",
-            now=NOW,
-        )
+        _complete_upload(database, hot_claim, "s3://evidence/shared-history")
         database.record_response(
             _handoff(
-                occurrence_key="cold-profile",
-                response_hash=cold_hash,
-                player_id=cold_player,
-                tag="#9YY",
-                completed_at=NOW + timedelta(minutes=5),
+                cold_player, "cold-profile", cold_hash,
+                tag="#9YY", completed_at=NOW + timedelta(minutes=5),
             )
         )
         cold_claim = claim_upload(
             database, owner="cold-uploader", now=NOW + timedelta(minutes=5)
         )
         assert cold_claim is not None
-        complete_upload(
-            database,
-            cold_claim,
-            archive_reference="s3://evidence/one-use-profile",
-            archive_instance_id="fixture-instance",
+        _complete_upload(
+            database, cold_claim, "s3://evidence/one-use-profile",
             now=NOW + timedelta(minutes=5),
         )
         database.record_response(
             _handoff(
-                occurrence_key="shared-history-reused",
-                response_hash=hot_hash,
-                player_id=second_player,
-                tag="#8VV",
-                endpoint="league_history",
+                second_player, "shared-history-reused", hot_hash,
+                tag="#8VV", endpoint="league_history",
                 completed_at=NOW + timedelta(minutes=10),
             )
         )
@@ -234,13 +182,14 @@ def test_cleanup_lookup_checks_a_slice_of_a_resets_unprocessed_uploads(
     # again. Each lookup checks the next slice, so every one is still found.
     with upload_database(database_url) as connection_info:
         _archive_instance(connection_info)
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         hashes = [_hash(f"reset-{n}") for n in range(300)]
         for n, response_hash in enumerate(hashes):
             database.record_response(_handoff(
-                occurrence_key=f"reset-{n}", response_hash=response_hash,
-                player_id=player_id, completed_at=NOW + timedelta(seconds=n)))
+                player_id, f"reset-{n}", response_hash,
+                completed_at=NOW + timedelta(seconds=n),
+            ))
         processed = hashes[::15]
         with psycopg.connect(connection_info) as connection:
             connection.execute(
@@ -292,14 +241,10 @@ def _kept_uploads_read(plan: dict) -> int:
 
 def test_upload_renewal_requires_the_same_live_claim(database_url: str) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         database.record_response(
-            _handoff(
-                occurrence_key="renew-upload-response",
-                response_hash=_hash("renew-upload"),
-                player_id=player_id,
-            )
+            _handoff(player_id, "renew-upload-response", _hash("renew-upload"))
         )
         claim = claim_upload(database, owner="uploader", lease_seconds=60, now=NOW)
         assert claim is not None
@@ -329,51 +274,29 @@ def test_complete_upload_reconciles_only_the_exact_settled_claim(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("complete-retry")
         database.record_response(
-            _handoff(
-                occurrence_key="complete-retry-response",
-                response_hash=response_hash,
-                player_id=player_id,
-            )
+            _handoff(player_id, "complete-retry-response", response_hash)
         )
         claim = claim_upload(database, owner="uploader", now=NOW)
         assert claim is not None
         _archive_instance(connection_info)
         reference = f"s3://evidence/sha256/{response_hash[:2]}/{response_hash}"
 
-        complete_upload(
-            database,
-            claim,
-            archive_reference=reference,
-            archive_instance_id="fixture-instance",
-            now=NOW + timedelta(seconds=1),
-        )
+        _complete_upload(database, claim, reference, now=NOW + timedelta(seconds=1))
         # This is the call made after a commit acknowledgement is lost.
-        complete_upload(
-            database,
-            claim,
-            archive_reference=reference,
-            archive_instance_id="fixture-instance",
-            now=NOW + timedelta(seconds=2),
-        )
+        _complete_upload(database, claim, reference, now=NOW + timedelta(seconds=2))
 
         with pytest.raises(UploadLeaseLost, match="upload lease lost"):
-            complete_upload(
-                database,
-                claim,
-                archive_reference=reference + "-different",
-                archive_instance_id="fixture-instance",
+            _complete_upload(
+                database, claim, reference + "-different",
                 now=NOW + timedelta(seconds=2),
             )
         with pytest.raises(UploadLeaseLost, match="upload lease lost"):
-            complete_upload(
-                database,
-                replace(claim, attempt_count=claim.attempt_count + 1),
-                archive_reference=reference,
-                archive_instance_id="fixture-instance",
+            _complete_upload(
+                database, replace(claim, attempt_count=claim.attempt_count + 1), reference,
                 now=NOW + timedelta(seconds=2),
             )
         with psycopg.connect(connection_info) as connection:
@@ -395,14 +318,10 @@ def test_fail_upload_reconciles_exact_retry_but_fences_an_old_owner(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         database.record_response(
-            _handoff(
-                occurrence_key="fail-retry-response",
-                response_hash=_hash("fail-retry"),
-                player_id=player_id,
-            )
+            _handoff(player_id, "fail-retry-response", _hash("fail-retry"))
         )
         claim = claim_upload(database, owner="uploader-a", now=NOW)
         assert claim is not None
@@ -455,40 +374,18 @@ def test_late_upload_counts_86_days_from_its_latest_sighting(
     response_at = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
     uploaded_later = response_at + timedelta(days=40)
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("season-dated")
         database.record_response(
-            _handoff(
-                occurrence_key="season-dated-response",
-                response_hash=response_hash,
-                player_id=player_id,
-                completed_at=response_at,
-            )
+            _handoff(player_id, "season-dated-response", response_hash, completed_at=response_at)
         )
         claim = claim_upload(
             database, owner="uploader", lease_seconds=60, now=uploaded_later
         )
         assert claim is not None
-        with psycopg.connect(connection_info) as connection:
-            connection.execute(
-                """
-                INSERT INTO archive_instances (
-                    instance_id, endpoint, region, bucket, marker_key,
-                    marker_hash, marker_payload_version
-                ) VALUES ('fixture-instance', 'archive.test:443', 'us-east-1',
-                          'evidence', 'clashlens/archive-instance.json',
-                          repeat('f', 64), 'v1')
-                ON CONFLICT (instance_id) DO NOTHING
-                """
-            )
-        complete_upload(
-            database,
-            claim,
-            archive_reference="s3://evidence/season-dated",
-            archive_instance_id="fixture-instance",
-            now=uploaded_later,
-        )
+        _archive_instance(connection_info)
+        _complete_upload(database, claim, "s3://evidence/season-dated", now=uploaded_later)
         with psycopg.connect(connection_info) as connection:
             row = connection.execute(
                 """
@@ -507,35 +404,27 @@ def test_pending_upload_uses_later_ignored_hash_sighting_for_retention(
     seen_next_season = response_at + timedelta(days=29)
     upload_at = response_at + timedelta(days=2)
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("pending-next-season")
         fingerprint = _hash("pending-used-fields")
         database.record_response(
             _handoff(
-                occurrence_key="pending-first",
-                response_hash=response_hash,
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=response_at,
+                player_id, "pending-first", response_hash,
+                content_fingerprint=fingerprint, completed_at=response_at,
             )
         )
         displaced = database.record_response(
             _handoff(
-                occurrence_key="pending-ignored-hash",
-                response_hash=_hash("pending-ignored-hash"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=seen_next_season,
+                player_id, "pending-ignored-hash", _hash("pending-ignored-hash"),
+                content_fingerprint=fingerprint, completed_at=seen_next_season,
             )
         )
         assert displaced.changed is False
         late = database.record_response(
             _handoff(
-                occurrence_key="pending-late-replay",
-                response_hash=response_hash,
+                player_id, "pending-late-replay", response_hash,
                 content_fingerprint=fingerprint,
-                player_id=player_id,
                 completed_at=response_at + timedelta(days=1),
             )
         )
@@ -552,13 +441,7 @@ def test_pending_upload_uses_later_ignored_hash_sighting_for_retention(
         claim = claim_upload(database, owner="uploader", now=upload_at)
         assert claim is not None
         _archive_instance(connection_info)
-        complete_upload(
-            database,
-            claim,
-            archive_reference="s3://evidence/pending-next-season",
-            archive_instance_id="fixture-instance",
-            now=upload_at,
-        )
+        _complete_upload(database, claim, "s3://evidence/pending-next-season", now=upload_at)
         with psycopg.connect(connection_info) as connection:
             row = connection.execute(
                 """
@@ -578,14 +461,10 @@ def test_retryable_upload_failure_returns_to_pending_with_a_fence(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         database.record_response(
-            _handoff(
-                occurrence_key="failed-upload-response",
-                response_hash=_hash("a"),
-                player_id=player_id,
-            )
+            _handoff(player_id, "failed-upload-response", _hash("a"))
         )
         claim = claim_upload(database, owner="uploader", lease_seconds=60, now=NOW)
         assert claim is not None
@@ -606,37 +485,16 @@ def test_retired_archive_location_reuploads_under_a_generation(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         hash_a, hash_b = _hash("retired-a"), _hash("retired-b")
         database.record_response(
-            _handoff(
-                occurrence_key="retired-a-1",
-                response_hash=hash_a,
-                player_id=player_id,
-            )
+            _handoff(player_id, "retired-a-1", hash_a)
         )
         claim = claim_upload(database, owner="uploader", now=NOW)
         assert claim is not None
-        with psycopg.connect(connection_info) as connection:
-            connection.execute(
-                """
-                INSERT INTO archive_instances (
-                    instance_id, endpoint, region, bucket, marker_key,
-                    marker_hash, marker_payload_version
-                ) VALUES ('fixture-instance', 'archive.test:443', 'us-east-1',
-                          'evidence', 'clashlens/archive-instance.json',
-                          repeat('f', 64), 'v1')
-                ON CONFLICT (instance_id) DO NOTHING
-                """
-            )
-        complete_upload(
-            database,
-            claim,
-            archive_reference="s3://evidence/old-a",
-            archive_instance_id="fixture-instance",
-            now=NOW,
-        )
+        _archive_instance(connection_info)
+        _complete_upload(database, claim, "s3://evidence/old-a")
         # Retirement tombstones the old location; later re-observation must
         # not write to it again. B's upload completes first so the recycled
         # row is the only pending upload when A is observed again.
@@ -645,32 +503,16 @@ def test_retired_archive_location_reuploads_under_a_generation(
                 "UPDATE archive_catalogue SET availability = 'expired' WHERE archive_reference = 's3://evidence/old-a'"
             )
         database.record_response(
-            _handoff(
-                occurrence_key="retired-b",
-                response_hash=hash_b,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=5),
-            )
+            _handoff(player_id, "retired-b", hash_b, completed_at=NOW + timedelta(minutes=5))
         )
         claim_b = claim_upload(
             database, owner="uploader", now=NOW + timedelta(minutes=5)
         )
         assert claim_b is not None
         assert claim_b.response_hash == hash_b
-        complete_upload(
-            database,
-            claim_b,
-            archive_reference="s3://evidence/b-done",
-            archive_instance_id="fixture-instance",
-            now=NOW + timedelta(minutes=5),
-        )
+        _complete_upload(database, claim_b, "s3://evidence/b-done", now=NOW + timedelta(minutes=5))
         reobserved = database.record_response(
-            _handoff(
-                occurrence_key="retired-a-2",
-                response_hash=hash_a,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=10),
-            )
+            _handoff(player_id, "retired-a-2", hash_a, completed_at=NOW + timedelta(minutes=10))
         )
         assert reobserved.changed is True
 
@@ -689,13 +531,7 @@ def test_retired_archive_location_reuploads_under_a_generation(
             f"s3://evidence/sha256/{hash_a[:2]}/{hash_a}"
             f"/generation/{recycled.generation}"
         )
-        complete_upload(
-            database,
-            recycled,
-            archive_reference=generation_reference,
-            archive_instance_id="fixture-instance",
-            now=NOW + timedelta(minutes=10),
-        )
+        _complete_upload(database, recycled, generation_reference, now=NOW + timedelta(minutes=10))
         with psycopg.connect(connection_info) as connection:
             rows = connection.execute(
                 """
@@ -717,27 +553,17 @@ def test_identical_response_reuploads_when_its_location_is_tombstoned(
     database_url: str, availability: str
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("identical-retired")
         database.record_response(
-            _handoff(
-                occurrence_key="identical-first",
-                response_hash=response_hash,
-                player_id=player_id,
-            )
+            _handoff(player_id, "identical-first", response_hash)
         )
         claim = claim_upload(database, owner="uploader", now=NOW)
         assert claim is not None
         _archive_instance(connection_info)
         old_reference = f"s3://evidence/sha256/{response_hash[:2]}/{response_hash}"
-        complete_upload(
-            database,
-            claim,
-            archive_reference=old_reference,
-            archive_instance_id="fixture-instance",
-            now=NOW,
-        )
+        _complete_upload(database, claim, old_reference)
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE archive_catalogue SET availability = %s WHERE archive_reference = %s",
@@ -746,9 +572,7 @@ def test_identical_response_reuploads_when_its_location_is_tombstoned(
 
         repeated = database.record_response(
             _handoff(
-                occurrence_key=f"identical-after-{availability}",
-                response_hash=response_hash,
-                player_id=player_id,
+                player_id, f"identical-after-{availability}", response_hash,
                 completed_at=NOW + timedelta(minutes=5),
             )
         )
@@ -768,13 +592,7 @@ def test_identical_response_reuploads_when_its_location_is_tombstoned(
         assert len(recycled.generation) == 32
         assert recycled.generation not in old_reference
         with pytest.raises(UploadLeaseLost, match="upload lease lost"):
-            complete_upload(
-                database,
-                claim,
-                archive_reference=old_reference,
-                archive_instance_id="fixture-instance",
-                now=NOW + timedelta(minutes=5),
-            )
+            _complete_upload(database, claim, old_reference, now=NOW + timedelta(minutes=5))
 
 
 @pytest.mark.parametrize(
@@ -792,7 +610,7 @@ def test_upload_never_reuses_a_tombstoned_legacy_location(
     # A location catalogued before upload rows existed has no upload row, so
     # its bytes seen again would upload to the same key without a generation.
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         response_hash = _hash("legacy-location")
         reference = f"s3://evidence/sha256/{response_hash[:2]}/{response_hash}"
@@ -808,11 +626,7 @@ def test_upload_never_reuses_a_tombstoned_legacy_location(
                 (response_hash, reference, NOW - timedelta(days=200), NOW - timedelta(days=1), at_claim),
             )
         observed = database.record_response(
-            _handoff(
-                occurrence_key="legacy-location-seen-again",
-                response_hash=response_hash,
-                player_id=player_id,
-            )
+            _handoff(player_id, "legacy-location-seen-again", response_hash)
         )
         claim = claim_upload(database, owner="uploader", lease_seconds=120, now=NOW)
         assert claim is not None
@@ -824,13 +638,7 @@ def test_upload_never_reuses_a_tombstoned_legacy_location(
                 "UPDATE archive_catalogue SET availability = %s WHERE archive_reference = %s",
                 (at_completion, reference),
             )
-        complete_upload(
-            database,
-            claim,
-            archive_reference=destination,
-            archive_instance_id="fixture-instance",
-            now=NOW + timedelta(minutes=1),
-        )
+        _complete_upload(database, claim, destination, now=NOW + timedelta(minutes=1))
         with psycopg.connect(connection_info) as connection:
             bound = connection.execute(
                 "SELECT archive_reference FROM collector_observations WHERE id = %s",
@@ -865,36 +673,22 @@ def test_ignored_raw_change_follows_the_retained_observation_archive(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         hash_a, hash_b = _hash("retained-a"), _hash("ignored-b")
         fingerprint = _hash("used-fields")
         first = database.record_response(
-            _handoff(
-                occurrence_key="retained-a",
-                response_hash=hash_a,
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-            )
+            _handoff(player_id, "retained-a", hash_a, content_fingerprint=fingerprint)
         )
         claim = claim_upload(database, owner="uploader", now=NOW)
         assert claim is not None
         _archive_instance(connection_info)
         reference = f"s3://evidence/sha256/{hash_a[:2]}/{hash_a}"
-        complete_upload(
-            database,
-            claim,
-            archive_reference=reference,
-            archive_instance_id="fixture-instance",
-            now=NOW,
-        )
+        _complete_upload(database, claim, reference)
         ignored = database.record_response(
             _handoff(
-                occurrence_key="ignored-b-available",
-                response_hash=hash_b,
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=5),
+                player_id, "ignored-b-available", hash_b,
+                content_fingerprint=fingerprint, completed_at=NOW + timedelta(minutes=5),
             )
         )
         assert ignored.changed is False
@@ -914,11 +708,8 @@ def test_ignored_raw_change_follows_the_retained_observation_archive(
 
         preserved = database.record_response(
             _handoff(
-                occurrence_key="ignored-b-after-expiry",
-                response_hash=hash_b,
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=10),
+                player_id, "ignored-b-after-expiry", hash_b,
+                content_fingerprint=fingerprint, completed_at=NOW + timedelta(minutes=10),
             )
         )
         assert preserved.changed is True
@@ -934,11 +725,11 @@ def test_hash_reuse_attaches_existing_archive_without_second_upload(
     database_url: str,
 ) -> None:
     with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
+        player_id = _player(connection_info, now=NOW)
         database = CollectorDatabase(connection_info)
         hash_a, hash_b = _hash("a"), _hash("b")
         first = database.record_response(
-            _handoff(occurrence_key="a-1", response_hash=hash_a, player_id=player_id)
+            _handoff(player_id, "a-1", hash_a)
         )
         claim = claim_upload(database, owner="uploader", now=NOW)
         assert claim is not None
@@ -952,13 +743,7 @@ def test_hash_reuse_attaches_existing_archive_without_second_upload(
                           'evidence', 'clashlens/archive-instance.json', repeat('f', 64), 'v1')
                 """
             )
-        complete_upload(
-            database,
-            claim,
-            archive_reference="s3://evidence/a",
-            archive_instance_id="fixture-instance",
-            now=NOW,
-        )
+        _complete_upload(database, claim, "s3://evidence/a")
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE python_processing_jobs SET status = 'complete', completed_at = %s",
@@ -966,22 +751,11 @@ def test_hash_reuse_attaches_existing_archive_without_second_upload(
             )
         database.delete_spool_if_deletable([hash_a], lambda _: True)
         database.record_response(
-            _handoff(
-                occurrence_key="b-1",
-                response_hash=hash_b,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=5),
-            )
+            _handoff(player_id, "b-1", hash_b, completed_at=NOW + timedelta(minutes=5))
         )
         claim = claim_upload(database, owner="uploader", now=NOW + timedelta(minutes=5))
         assert claim is not None
-        complete_upload(
-            database,
-            claim,
-            archive_reference="s3://evidence/b",
-            archive_instance_id="fixture-instance",
-            now=NOW + timedelta(minutes=5),
-        )
+        _complete_upload(database, claim, "s3://evidence/b", now=NOW + timedelta(minutes=5))
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE python_processing_jobs SET status = 'complete', completed_at = %s",
@@ -989,12 +763,7 @@ def test_hash_reuse_attaches_existing_archive_without_second_upload(
             )
         database.delete_spool_if_deletable([hash_b], lambda _: True)
         reused = database.record_response(
-            _handoff(
-                occurrence_key="a-2",
-                response_hash=hash_a,
-                player_id=player_id,
-                completed_at=NOW + timedelta(minutes=10),
-            )
+            _handoff(player_id, "a-2", hash_a, completed_at=NOW + timedelta(minutes=10))
         )
         assert reused.changed is True
         assert (
