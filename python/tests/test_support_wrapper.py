@@ -11,113 +11,65 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[2]
 
 
-def test_support_transfer_is_a_restricted_host_wrapper() -> None:
-    wrapper = ROOT / "deploy" / "support-transfer"
-    # The caller can never pass a database address or token, and the operator
-    # identity comes only from sudo.
+@pytest.mark.parametrize("name, arguments, secret", [
+    ("support-transfer", [
+        "--verification-request-id", "00000000-0000-4000-8000-000000000029",
+        "--player-tag", "#2PP",
+        "--from-account-public-id", "00000000-0000-4000-8000-000000000030",
+        "--to-account-public-id", "00000000-0000-4000-8000-000000000031",
+    ], "sentinel-player-secret-must-not-appear"),
+    ("support-recovery", [
+        "--target-account-public-id", "00000000-0000-4000-8000-00000000abcd",
+        "--player-tag", "#2PP", "--discord-user-id", "1234567890123456789",
+    ], "sentinel-recovery-secret-must-not-appear"),
+    ("replay-request", [
+        "--observation-id", "7", "--parser-version", "profile-parser-v2",
+    ], "sentinel-replay-secret-must-not-appear"),
+])
+def test_host_wrapper_denies_untrusted_operator(name, arguments, secret):
+    wrapper = ROOT / "deploy" / name
     text = wrapper.read_text(encoding="utf-8")
     assert "CLASHLENS_DATABASE_URL" not in text
-    assert "token" not in text.lower()
     assert re.search(r"(?<!SUDO_)\$\{?USER\b", text) is None
-    # A stuck database answers unavailable within seconds, as replay-request does.
+    if name != "support-recovery":
+        assert "token" not in text.lower()
+
+    syntax = subprocess.run(["bash", "-n", wrapper], check=False, capture_output=True, text=True)
+    assert syntax.returncode == 0, syntax.stderr
+    rejected = subprocess.run(
+        [wrapper, *arguments, "--reason", secret], check=False, capture_output=True, text=True,
+        env={**os.environ, "SUDO_USER": "untrusted", "SUDO_UID": "1000"},
+    )
+    assert rejected.returncode != 0
+    assert rejected.stdout.strip() == f"{name.replace('-', '_')}_status=denied"
+    assert secret not in rejected.stdout + rejected.stderr
+
+
+def test_support_transfer_limits_database_waits():
+    text = (ROOT / "deploy" / "support-transfer").read_text()
     assert "PGOPTIONS='-c statement_timeout=10000 -c lock_timeout=10000'" in text
 
-    shell = shutil.which("bash")
-    assert shell is not None
-    syntax = subprocess.run(
-        [shell, "-n", str(wrapper)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert syntax.returncode == 0, syntax.stderr
 
-    rejected = subprocess.run(
-        [
-            str(wrapper),
-            "--verification-request-id",
-            "00000000-0000-4000-8000-000000000029",
-            "--player-tag",
-            "#2PP",
-            "--from-account-public-id",
-            "00000000-0000-4000-8000-000000000030",
-            "--to-account-public-id",
-            "00000000-0000-4000-8000-000000000031",
-            "--reason",
-            "sentinel-player-secret-must-not-appear",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "SUDO_USER": "untrusted", "SUDO_UID": "1000"},
-    )
-    assert rejected.returncode != 0
-    assert rejected.stdout.strip() == "support_transfer_status=denied"
-    assert "sentinel-player-secret-must-not-appear" not in (
-        rejected.stdout + rejected.stderr
-    )
-
-
-def test_support_recovery_is_a_restricted_host_wrapper() -> None:
+def test_support_recovery_requires_sudo_and_a_private_token_prompt():
     wrapper = ROOT / "deploy" / "support-recovery"
-    # The operator identity comes only from sudo, and the caller can never pass
-    # a database address, API key or token.
-    text = wrapper.read_text(encoding="utf-8")
+    # The denied run stops at the root check, before the permission list and token prompt.
+    text = wrapper.read_text()
     assert 'operator_identity="sudo:${SUDO_USER}:${SUDO_UID}"' in text
-    assert re.search(r"(?<!SUDO_)\$\{?USER\b", text) is None
-    assert "CLASHLENS_DATABASE_URL" not in text
     assert re.search(r"--official-(key-file|proxy-url)", text) is None
     assert re.search(r"--[a-z-]*token", text) is None
-    # The denied runs below stop at the root check, so only these two lines
-    # guard the operator permission list and the token prompt call.
     assert 'grep -Fqx -- "$SUDO_USER" "$OPERATOR_ALLOWLIST"' in text
     assert "read_recovery_token || status_unavailable" in text
-
-    shell = shutil.which("bash")
-    assert shell is not None
-    syntax = subprocess.run(
-        [shell, "-n", str(wrapper)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert syntax.returncode == 0, syntax.stderr
-
-    rejected = subprocess.run(
-        [
-            str(wrapper),
-            "--target-account-public-id",
-            "00000000-0000-4000-8000-00000000abcd",
-            "--player-tag",
-            "#2PP",
-            "--discord-user-id",
-            "1234567890123456789",
-            "--reason",
-            "sentinel-recovery-secret-must-not-appear",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "SUDO_USER": "untrusted", "SUDO_UID": "1000"},
-    )
-    assert rejected.returncode != 0
-    assert rejected.stdout.strip() == "support_recovery_status=denied"
-    assert "sentinel-recovery-secret-must-not-appear" not in (
-        rejected.stdout + rejected.stderr
-    )
-
-    denied_without_sudo = subprocess.run(
-        [str(wrapper)],
-        check=False,
-        capture_output=True,
-        text=True,
+    denied = subprocess.run(
+        [wrapper], check=False, capture_output=True, text=True,
         env={**os.environ, "SUDO_USER": "", "SUDO_UID": ""},
     )
-    assert denied_without_sudo.returncode != 0
-    assert denied_without_sudo.stdout.strip() == "support_recovery_status=denied"
+    assert denied.returncode != 0
+    assert denied.stdout.strip() == "support_recovery_status=denied"
 
 
 def test_support_recovery_token_prompt_is_visible_and_does_not_echo() -> None:
@@ -176,44 +128,3 @@ unset recovery_token
     assert "Current in-game API token: " in decoded
     assert secret not in decoded
     assert f"accepted_length={len(secret)}" in decoded
-
-
-def test_replay_request_is_a_restricted_host_wrapper() -> None:
-    wrapper = ROOT / "deploy" / "replay-request"
-    # The caller can never pass a database address or token, and the operator
-    # identity comes only from sudo.
-    text = wrapper.read_text(encoding="utf-8")
-    assert "CLASHLENS_DATABASE_URL" not in text
-    assert "token" not in text.lower()
-    assert re.search(r"(?<!SUDO_)\$\{?USER\b", text) is None
-
-    shell = shutil.which("bash")
-    assert shell is not None
-    syntax = subprocess.run(
-        [shell, "-n", str(wrapper)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert syntax.returncode == 0, syntax.stderr
-
-    rejected = subprocess.run(
-        [
-            str(wrapper),
-            "--observation-id",
-            "7",
-            "--reason",
-            "sentinel-replay-secret-must-not-appear",
-            "--parser-version",
-            "profile-parser-v2",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "SUDO_USER": "untrusted", "SUDO_UID": "1000"},
-    )
-    assert rejected.returncode != 0
-    assert rejected.stdout.strip() == "replay_request_status=denied"
-    assert "sentinel-replay-secret-must-not-appear" not in (
-        rejected.stdout + rejected.stderr
-    )

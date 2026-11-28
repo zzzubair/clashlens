@@ -18,8 +18,6 @@ from clashlens.verification import (
     load_official_api_key_file,
 )
 
-FIXTURES = Path(__file__).parents[1] / "testdata" / "player_token_verification"
-
 
 @pytest.mark.parametrize("status", [200, 301, 302, 303, 307, 308])
 def test_verification_sends_one_request_even_when_redirected(status: int) -> None:
@@ -72,60 +70,27 @@ def test_verification_sends_one_request_even_when_redirected(status: int) -> Non
         server.server_close()
 
 
-@pytest.mark.parametrize(
-    "fixture_name",
-    [
-        "valid_token.json",
-        "invalid_token.json",
-        "api_key_authentication_failure.json",
-        "fixed_egress_authentication_failure.json",
-        "rate_limit.json",
-        "malformed_response.json",
-        "provider_failure.json",
-    ],
-)
-def test_sanitized_official_response_fixtures_have_exact_classification(
-    fixture_name: str,
-) -> None:
-    fixture = json.loads((FIXTURES / fixture_name).read_text(encoding="utf-8"))
-    body = (
-        fixture["body_text"].encode("utf-8")
-        if "body_text" in fixture
-        else json.dumps(fixture["body"], separators=(",", ":")).encode("utf-8")
-    )
-
-    result = classify_official_response(fixture["http_status"], body)
-
-    assert result.outcome == VerificationOutcome(fixture["expected_outcome"])
-    assert result.key_action == KeyAction(fixture["expected_key_action"])
+@pytest.mark.parametrize("status, body, outcome, action", [
+    (403, b'{"reason":"accessDenied","message":"Invalid authorization"}', "verification_unavailable", "quarantine"),
+    (403, b'{"reason":"accessDenied.invalidIp","message":"Invalid IP address"}', "verification_unavailable", "quarantine"),
+    (200, b'{"status":"invalid"}', "invalid_token", "none"),
+    (200, b'{malformed', "verification_unavailable", "none"),
+    (503, b'{"reason":"serviceUnavailable","message":"Service unavailable"}', "verification_unavailable", "none"),
+    (429, b'{"reason":"throttled","message":"Request was throttled."}', "verification_unavailable", "cooldown"),
+    (200, b'{"status":"ok"}', "verified", "none"),
+    (403, b'{"reason":"accessDenied","message":"Changed provider wording"}', "verification_unavailable", "none"),
+    (200, b'{"status":"OK"}', "verification_unavailable", "none"),
+])
+def test_official_response_classification(status, body, outcome, action):
+    result = classify_official_response(status, body)
+    assert result.outcome == VerificationOutcome(outcome)
+    assert result.key_action == KeyAction(action)
 
 
-def test_unknown_authentication_response_does_not_quarantine_by_guess() -> None:
-    result = classify_official_response(
-        403,
-        b'{"reason":"accessDenied","message":"Changed provider wording"}',
-    )
-
-    assert result.outcome is VerificationOutcome.UNAVAILABLE
-    assert result.key_action is KeyAction.NONE
-
-
-def test_changed_success_response_is_not_guessed_as_valid_or_invalid() -> None:
-    result = classify_official_response(200, b'{"status":"OK"}')
-
-    assert result.outcome is VerificationOutcome.UNAVAILABLE
-    assert result.key_action is KeyAction.NONE
-
-
-def test_transport_ambiguity_fixture_fails_closed_without_key_state_change() -> None:
-    fixture = json.loads(
-        (FIXTURES / "transport_ambiguity.json").read_text(encoding="utf-8")
-    )
-
+def test_transport_ambiguity_fails_closed_without_key_state_change():
     result = classify_transport_ambiguity()
-
-    assert result.outcome == VerificationOutcome(fixture["expected_outcome"])
-    assert result.key_action == KeyAction(fixture["expected_key_action"])
+    assert result.outcome is VerificationOutcome.UNAVAILABLE
+    assert result.key_action is KeyAction.NONE
 
 
 @pytest.mark.parametrize("suffix", [b"", b"\n", b"\r\n"])
