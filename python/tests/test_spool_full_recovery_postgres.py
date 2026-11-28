@@ -407,7 +407,7 @@ def test_a_lost_saved_copy_is_read_back_from_the_archive(
             objects[original] = body
         elif archived_at == "generation":
             objects[f"{original}/generation/{generation}"] = body
-        spool.delete_if_unreferenced(digest)
+        spool.delete(digest)
         assert spool.verify(digest) is None
         endpoint = "127.0.0.1:9" if history == "unreachable" else archive_server[0]
         reader = _lost_copy_reader(root, endpoint)
@@ -461,7 +461,7 @@ def test_missing_proof_needs_the_archive_marker_to_match(
         # A restored database lists the upload as pending; the saved copy is
         # gone and the archive has no object at the upload's location.
         digest = _save(connection_info, database, spool, TAGS[0])
-        spool.delete_if_unreferenced(digest)
+        spool.delete(digest)
         objects = archive_server[3].objects
         objects.clear()
         if marker != "unreadable":
@@ -634,7 +634,7 @@ def test_a_copy_that_appears_after_a_missing_read_is_found_by_the_next_attempt(
                     "UPDATE collector_response_uploads SET upload_generation = %s",
                     (generation,),
                 )
-        spool.delete_if_unreferenced(digest)
+        spool.delete(digest)
         archive_server[3].objects.clear()
         reader = _lost_copy_reader(root, archive_server[0])
         read = reader.archive.read_verified
