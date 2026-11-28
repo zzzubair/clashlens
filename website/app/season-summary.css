@@ -278,18 +278,6 @@
 .player-page .season-summary-table [data-side="Attacks"] [data-stars="0"] {
   --seg: var(--cl-outline);
 }
-.player-page .season-summary-table [data-side="Defenses"] [data-stars="3"] {
-  --seg: var(--cl-negative);
-}
-.player-page .season-summary-table [data-side="Defenses"] [data-stars="2"] {
-  --seg: color-mix(in oklab, var(--cl-negative) 60%, white);
-}
-.player-page .season-summary-table [data-side="Defenses"] [data-stars="1"] {
-  --seg: color-mix(in oklab, var(--cl-negative) 30%, white);
-}
-.player-page .season-summary-table [data-side="Defenses"] [data-stars="0"] {
-  --seg: color-mix(in srgb, var(--cl-positive) 70%, var(--cl-raised));
-}
 
 /* ---------- Averages ---------- */
 

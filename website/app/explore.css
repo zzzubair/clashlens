@@ -25,7 +25,6 @@
 
 .button[aria-current="page"] {
   color: var(--cl-action-text);
-  border-color: var(--cl-action-border);
   background: var(--cl-action-soft);
 }
 
@@ -466,9 +465,6 @@
   top: var(--cl-header-h);
   color: var(--cl-muted);
   border-bottom: 0;
-  /* The page's own colour, so the open table shows no band behind its
-     headings, yet rows passing under them stay hidden. */
-  background: var(--cl-paper);
   /* Collapsed borders stay behind when the row sticks; a shadow travels with it. */
   box-shadow: inset 0 -1px 0 var(--cl-outline);
 }

@@ -78,10 +78,7 @@
 .front-hero h1 {
   max-width: 16ch;
   margin: 0;
-  font-family: var(--cl-font);
   font-size: clamp(2.25rem, 1.6rem + 2.6vw, 3.25rem);
-  letter-spacing: -0.035em;
-  line-height: 1.05;
   text-wrap: balance;
 }
 
@@ -203,10 +200,7 @@
 /* "+104 today": the dashboard's chip, its word in the body face. */
 .teaser-net {
   align-self: center;
-  padding: 0.2rem 0.45rem 0.15rem;
   color: var(--cl-positive);
-  background: var(--cl-positive-soft);
-  border-radius: 999px;
   font-size: 1rem;
   white-space: nowrap;
 }
@@ -323,10 +317,6 @@
   padding-left: 0;
 }
 
-.teaser-ranks > span + span {
-  border-left: 1px solid var(--cl-card-line);
-}
-
 .teaser-ranks small {
   display: flex;
   gap: 0.35rem;
@@ -340,8 +330,6 @@
 }
 
 .teaser-ranks .rank-mark {
-  height: 1.45rem;
-  padding: 0 0.45rem 0 0.5rem;
   font-size: 1.05rem;
 }
 
@@ -409,7 +397,6 @@
   gap: 0.75rem 1rem;
   align-items: center;
   justify-content: space-between;
-  padding-inline: 0.25rem;
 }
 
 .teaser-cta h2 {

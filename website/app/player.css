@@ -100,9 +100,6 @@
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
   }
 }
-.player-page h2 {
-  font-size: var(--head-2);
-}
 .player-page > .data-section > .section-note {
   max-width: 68ch;
   margin: 0 0 0.5rem;
@@ -194,9 +191,6 @@
   color: var(--cl-ink);
 }
 .player-page .player-identity > .player-crews {
-  padding: 0.15rem clamp(0.4rem, 1.6vw, 0.6rem);
-  background: var(--cl-action-soft);
-  border: 1px solid var(--cl-action-edge);
   border-radius: 999px;
 }
 .player-page .player-clan::before {
@@ -231,7 +225,6 @@
   display: inline-flex;
   gap: 0.25em;
   align-items: center;
-  color: var(--cl-action-text);
   text-decoration: none;
 }
 .player-page .player-crews a:hover bdi {
@@ -375,8 +368,6 @@
     visibility: hidden;
   }
   .player-page .trophy-line-dot {
-    width: 0.3rem;
-    height: 0.3rem;
     border-width: 1px;
   }
 }
@@ -623,7 +614,6 @@
     justify-self: start;
   }
   .player-page .player-freshness > p {
-    right: auto;
     left: 0;
   }
 }

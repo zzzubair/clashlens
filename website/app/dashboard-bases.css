@@ -95,9 +95,7 @@
 .opponents-key {
   display: flex;
   flex-wrap: wrap;
-  order: 99;
   gap: 0.2rem 0.9rem;
-  margin: 0.25rem 0 0;
   color: var(--cl-faint);
   font-size: 0.8125rem;
   font-weight: 500;

@@ -36,20 +36,8 @@
 }
 /* Page titles take the scoreboard face the trophy counts use. */
 :root h1 {
-  font-family: var(--cl-font-score);
   font-size: clamp(2.35rem, 1.65rem + 3vw, 3.45rem);
-  font-weight: 700;
-  line-height: 0.98;
-  letter-spacing: 0;
   text-shadow: none;
-}
-/* Section and card titles in the body face, set firm and close. */
-:root h2 {
-  font-family: var(--cl-font-heading);
-  font-size: clamp(1.15rem, 1.05rem + 0.35vw, 1.3rem);
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
 }
 :root h2 small {
   letter-spacing: 0;
@@ -65,7 +53,7 @@
   font-weight: 600;
   letter-spacing: 0;
 }
-:root :is(table, .metric-card, .season-summary, .stat, .score) {
+:root :is(table, .metric-card, .season-summary, .score) {
   font-variant-numeric: tabular-nums;
 }
 /* Big numbers read like a scoreboard; small ones stay in the body face. */
@@ -89,7 +77,6 @@
   color: var(--cl-header-muted);
   border: 0;
   border-radius: var(--cl-radius);
-  font-weight: 560;
 }
 :root .primary-nav a:hover {
   color: var(--cl-header-ink);
@@ -98,7 +85,6 @@
 /* The current tab: bright text and a gold bar as wide as its name, resting
    on the bar's bottom edge. */
 :root .primary-nav a[aria-current="page"] {
-  color: var(--cl-header-ink);
   background: transparent;
   box-shadow: none;
 }
@@ -110,7 +96,6 @@
   height: 2px;
   background: var(--cl-action);
   border-radius: 2px 2px 0 0;
-  content: "";
 }
 :root :is(.site-nav, .site-menu-extras) .nav-link:not(.nav-link-primary),
 :root .site-header :is(.theme-toggle, .header-search-toggle) {
@@ -137,10 +122,8 @@
     .button-primary
   ) {
   color: var(--cl-brand-night);
-  background: var(--cl-action);
   border: 0;
   border-radius: var(--cl-radius);
-  box-shadow: none;
   font-weight: 650;
   letter-spacing: -0.005em;
   text-shadow: none;
@@ -168,15 +151,6 @@
   background: var(--cl-fill-hover);
   border-color: transparent;
 }
-/* Join Discord is a way out of the site, so it sits back with the tabs. */
-:root .site-nav-wide .nav-link.nav-discord:not(.nav-link-primary) {
-  color: var(--cl-header-muted);
-}
-:root
-  .site-nav-wide
-  .nav-link.nav-discord:not(.nav-link-primary):is(:hover, :focus-visible) {
-  color: var(--cl-header-ink);
-}
 /* The top bar's Sign in: a soft ember tint, so the page's own main action
    stays the only solid one on screen, inside an ember edge that keeps 3:1
    against the bar (--cl-action-edge, for any ember pill that must read as
@@ -188,8 +162,6 @@
   --cl-action-edge: #a8582a;
 }
 :root .site-header .nav-link-primary {
-  color: var(--cl-action-text);
-  background: var(--cl-action-soft);
   border: 1px solid var(--cl-action-edge);
   border-radius: var(--cl-radius);
   box-shadow: none;
@@ -204,14 +176,7 @@
 /* Secondary: a light fill inside a crisp warm edge that keeps 3:1 against
    the page, a card and the hero, so a button is easy to find. Sections and
    rows have no edges, so an edge means "you can press this". */
-:root {
-  --cl-control-fill: rgb(255 253 250 / 0.65);
-  --cl-control-fill-hover: #fffcf9;
-  --cl-control-edge: #8b735c;
-}
 :root[data-theme="dark"] {
-  --cl-control-fill: rgb(255 240 228 / 0.06);
-  --cl-control-fill-hover: rgb(255 240 228 / 0.13);
   --cl-control-edge: #756b63;
 }
 :root
@@ -223,7 +188,6 @@
     .snapshot-pagination a
   ) {
   color: var(--cl-ink);
-  background: var(--cl-control-fill);
   border: 1px solid var(--cl-control-edge);
   border-radius: var(--cl-radius);
   box-shadow: none;
@@ -316,22 +280,11 @@
    its own sizes. .tab-row's ember chips (below) are the old second style,
    left only until the crew's board tabs and Analytics' unit types move. */
 :root :is(.leaderboard-view-switch, .dash-switch) {
-  background: var(--cl-raised);
   border: 0;
-  border-radius: calc(var(--cl-radius) + 3px);
   box-shadow: none;
-}
-:root[data-theme="dark"] :is(.leaderboard-view-switch, .dash-switch) {
-  background: var(--cl-panel);
 }
 :root :is(.leaderboard-view-switch, .dash-switch) :is(.button, button) {
-  color: var(--cl-muted);
-  background: transparent;
-  border: 0;
-  border-radius: var(--cl-radius);
-  box-shadow: none;
   text-shadow: none;
-  font-weight: 600;
 }
 :root :is(.leaderboard-view-switch, .dash-switch) :is(.button, button):hover {
   color: var(--cl-ink);
@@ -359,19 +312,11 @@
 
 /* ---------- Surfaces: flat colours with hairline edges, no glows ---------- */
 :root {
-  --cl-sheet-fill: rgb(255 253 249 / 0.94);
-  --cl-sheet-solid: #fffdf9;
-  --cl-sheet-line: rgb(170 100 40 / 0.17);
-  --cl-sheet-border: var(--cl-sheet-line);
   --cl-card-fill: var(--cl-sheet-fill);
   --cl-card-quiet: 0 0 transparent;
-  /* The Clasher's own row, and a row a jump opened: one ember wash on every
-     board, strong enough to find at a glance. */
-  --cl-you-wash: rgb(255 138 31 / 0.15);
 }
 :root[data-theme="dark"] {
   --cl-sheet-fill: rgb(255 238 222 / 0.045);
-  --cl-sheet-solid: #141110;
   --cl-sheet-line: rgb(255 226 200 / 0.09);
   --cl-sheet-border: transparent;
   --cl-you-wash: rgb(255 140 40 / 0.12);
@@ -410,8 +355,6 @@
 }
 :root :is(.dash-card, .crew-board, .group-card) {
   position: relative;
-  background: var(--cl-sheet-fill);
-  box-shadow: none;
 }
 /* Pop-ups stay opaque over the page, including a form that opens from a button
    (New watchlist), so rows under it never show through. */
@@ -428,9 +371,6 @@
 }
 /* ---------- Each page's one hero panel ----------
    Flat surface with a clean hairline edge; no glow, no lit rim, no halo. */
-:root {
-  --cl-hero-radius: 20px;
-}
 :root :is(.dash-card[data-card="legend-day"], .crew-head, .front-teaser) {
   position: relative;
   background: var(--cl-sheet-fill);
@@ -493,22 +433,12 @@
 /* ---------- Tables ---------- */
 
 :root :is(.leaderboard-table, .data-table) thead th {
-  color: var(--cl-faint);
   background: transparent;
   border-bottom: 1px solid var(--cl-border);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
   text-transform: none;
 }
 :root :is(.leaderboard-table, .data-table) tbody tr:nth-child(even) {
   background: transparent;
-}
-:root :is(.leaderboard-table, .data-table) tbody tr:hover {
-  background: var(--cl-header-soft);
-}
-:root .leaderboard-table .player-name {
-  font-weight: 650;
 }
 
 /* Level 3, a page's main table or list: no box, on the page itself. Put
@@ -552,24 +482,10 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  min-width: 2.35rem;
-  height: 1.65rem;
-  padding: 0 0.55rem;
-  color: var(--cl-ink);
-  background: var(--cl-raised);
   border: 0;
-  border-radius: 3px;
-  clip-path: polygon(0.4rem 0, 100% 0, calc(100% - 0.4rem) 100%, 0 100%);
-  font-size: 0.9375rem;
-  font-weight: 650;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   box-shadow: none;
-}
-/* In light, a plate below the podium is a deeper sand, so it shows on an
-   ivory sheet and on the sand page alike. */
-:root:not([data-theme="dark"]) :is(.rank-mark, .crew-rank) {
-  background: #e2ceb2;
 }
 :root
   :is(
@@ -577,7 +493,6 @@
     .log-rank[data-podium-rank] .rank-mark,
     .rank-mark[data-podium-rank]
   ) {
-  color: var(--cl-brand-night);
   border: 0;
   box-shadow: none;
 }
@@ -685,15 +600,11 @@
   margin: 0;
 }
 :root .page-hero h1 {
-  font-family: var(--cl-font-score);
   font-size: clamp(2.5rem, 1.9rem + 2.4vw, 3.5rem);
-  line-height: 0.98;
-  letter-spacing: 0;
 }
 :root .page-hero p {
   max-width: 60ch;
   color: var(--cl-muted);
-  font-size: 0.9375rem;
 }
 :root .page-hero > :not(h1, p) {
   grid-row: 1 / span 2;
@@ -702,8 +613,6 @@
 @media (max-width: 40rem) {
   :root .page-hero {
     grid-template-columns: minmax(0, 1fr);
-    margin-bottom: 1.25rem;
-    padding-top: 0.5rem;
   }
   :root .page-hero > :not(h1, p) {
     grid-row: auto;
@@ -770,49 +679,6 @@
   border-color: var(--cl-action-edge);
 }
 
-/* Stat tiles: a small label over a big scoreboard number, split by hairlines
-   rather than boxed. */
-:root .stat-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
-  gap: 0;
-  margin: 0;
-}
-:root .stat {
-  display: grid;
-  gap: 0.15rem;
-  align-content: start;
-  min-width: 0;
-  margin: 0;
-  padding: 0.25rem 1rem 0.25rem 0;
-  background: transparent;
-  border-radius: 0;
-}
-:root .stat + .stat {
-  padding-left: 1rem;
-  border-left: 1px solid var(--cl-border);
-}
-:root .stat :is(dt, .stat-label) {
-  color: var(--cl-muted);
-  font-size: 0.8125rem;
-  font-weight: 550;
-}
-:root .stat :is(dd, .stat-value) {
-  margin: 0;
-  font-family: var(--cl-font-score);
-  font-size: 1.85rem;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
-}
-:root .stat .stat-note {
-  color: var(--cl-muted);
-  font-family: var(--cl-font);
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-
 /* A thin bar for a share or a rate: <span class="meter"><span style="--value: 28%"></span></span> */
 :root .meter {
   display: block;
@@ -827,16 +693,6 @@
   height: 100%;
   background: var(--cl-meter);
   border-radius: inherit;
-}
-
-/* Lists of rows inside a panel: a divider between rows. */
-:root .row-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-:root .row-list > li + li {
-  border-top: 1px solid var(--cl-border);
 }
 
 /* Results: gains, losses and neutral numbers. */

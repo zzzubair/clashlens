@@ -13,20 +13,13 @@
   /* Light theme, "ember day": ivory sheets lifted off a warm sand page by
      a soft warm shadow, with the logo's orange and yellow as the only
      colour. Dark is in appearance.css. */
-  --cl-ink: #1c1510;
-  --cl-paper: #ece2d4;
   /* Surfaces are a little see-through, so a panel takes the page's warm
      light. --cl-solid is for anything that floats over other content (menus,
      sheets, dialogs). */
   --cl-surface: rgb(255 253 250 / 0.86);
   --cl-solid: #fffcf9;
-  --cl-panel: rgb(110 60 20 / 0.045);
-  --cl-raised: rgb(110 60 20 / 0.085);
   /* A tinted control under the pointer. */
   --cl-fill-hover: rgb(110 60 20 / 0.14);
-  --cl-muted: #5c5047;
-  --cl-faint: #655950;
-  --cl-border: rgb(90 50 20 / 0.11);
   --cl-outline: rgb(90 50 20 / 0.2);
   /* Ember text keeps 4.5:1 on the sand page as well as on white. */
   --cl-accent: #a63c08;
@@ -38,14 +31,10 @@
   --cl-action-hover: #ffa040;
   --cl-action-shade: #b3261e;
   --cl-on-action: #1a1206;
-  --cl-action-text: #a63c08;
   --cl-action-soft: rgb(255 138 31 / 0.11);
   --cl-action-border: rgb(220 110 30 / 0.45);
-  --cl-header-bg: rgb(238 229 216 / 0.8);
   --cl-header-solid: #eee5d8;
   --cl-header-ink: #1c1510;
-  --cl-header-muted: #665a50;
-  --cl-header-soft: rgb(110 60 20 / 0.06);
   --cl-orange: #ff8a1f;
   --cl-gold: #855700;
   --cl-star: #e8a200;
@@ -61,15 +50,11 @@
      read as one family. The heat map's own scale is in season-heat.css. */
   --cl-sky: #b93c0a;
   --cl-sky-soft: #fff4e8;
-  --cl-positive: #1f6d33;
   --cl-positive-soft: #e2f4e3;
-  --cl-negative: #b22d22;
   --cl-negative-soft: #ffe9e5;
-  --cl-radius: 10px;
   /* Panel edges and the small lift of a tip or menu over the page; cards
      themselves are flat (see Surfaces in brand.css). */
   --cl-card-line: rgb(150 80 20 / 0.13);
-  --cl-card-radius: 14px;
   --cl-card-drop:
     0 1px 2px rgb(170 100 40 / 0.08), 0 10px 24px -14px rgb(190 110 40 / 0.26);
   --cl-glass: rgb(255 252 248 / 0.72);
@@ -101,7 +86,6 @@
 body {
   min-width: 0;
   color: var(--cl-ink);
-  background: var(--cl-paper);
 }
 
 a {
@@ -714,10 +698,6 @@ h3 {
 .form-help {
   margin: 0;
   font-size: 0.86rem;
-}
-
-.danger-button {
-  background: #b3261e;
 }
 
 .status-banner {

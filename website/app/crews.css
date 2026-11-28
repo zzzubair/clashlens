@@ -49,11 +49,6 @@
   vertical-align: 0.1rem;
 }
 
-.crew-chip-owner {
-  color: var(--cl-brand-night);
-  background: var(--cl-brand-fill);
-}
-
 .crew-chip-admin {
   color: var(--cl-action-text);
   background: var(--cl-action-soft);
@@ -856,12 +851,6 @@
   }
 }
 
-/* The signed-in clasher's own accounts. */
-.crew-row-you .crew-row {
-  background: var(--cl-you-wash);
-  box-shadow: inset 3px 0 0 var(--cl-action);
-}
-
 /* A name with its line under it fits the row's height, so a row with that
    line is no taller than one without and boards side by side line up. */
 .crew-who {
@@ -872,7 +861,6 @@
 .crew-who b {
   display: block;
   overflow: hidden;
-  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -896,8 +884,6 @@
 /* Numbers stay in the ink colour on every board; the sign says gain or loss. */
 .crew-value {
   font-family: var(--cl-font);
-  font-size: 1.25rem;
-  font-weight: 700;
   line-height: 1.1;
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -918,8 +904,6 @@
   margin-top: 0.15rem;
   color: var(--cl-muted);
   font-family: var(--cl-font);
-  font-size: 0.8125rem;
-  font-weight: 700;
   letter-spacing: 0;
 }
 
