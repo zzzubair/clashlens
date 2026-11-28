@@ -58,7 +58,6 @@
   "test_freshness_metrics_postgres.py": 2.0,
   "test_group_comparison_postgres.py": 2.11,
   "test_hmac_proof.py": 0.0,
-  "test_hmac_validation.py": 0.01,
   "test_id_history_postgres.py": 4.58,
   "test_interactive_credential_cooldown_postgres.py": 0.24,
   "test_late_battle_postgres.py": 0.27,

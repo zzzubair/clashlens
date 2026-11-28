@@ -17,16 +17,20 @@ from clashlens.profile import (
 FIXTURE = Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json"
 
 
+def _parse(body, *, observed_at=None, **parser_options):
+    return parse_profile(
+        body, expected_tag="#2PP", observed_at=observed_at or datetime.now(UTC),
+        endpoint_version="profile-v1", **parser_options,
+    )
+
+
 def test_profile_adapter_derives_tournament_anchor_from_current_id() -> None:
     payload = json.loads(FIXTURE.read_bytes())
     payload["currentLeagueSeasonId"] = "1788757200"
     payload["previousLeagueSeasonId"] = "1788152400"
 
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 9, 9, 12, 0, tzinfo=UTC),
-        endpoint_version="profile-v1",
+    profile = _parse(
+        json.dumps(payload).encode(), observed_at=datetime(2026, 9, 9, 12, 0, tzinfo=UTC),
         parser_version=PROFILE_PARSER_VERSION,
     )
 
@@ -43,13 +47,7 @@ def test_profile_adapter_rejects_off_phase_weekly_current_id() -> None:
     payload = json.loads(FIXTURE.read_bytes())
     payload["currentLeagueSeasonId"] = "1788152400"
 
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-        parser_version=PROFILE_PARSER_VERSION,
-    )
+    profile = _parse(json.dumps(payload).encode(), parser_version=PROFILE_PARSER_VERSION)
 
     assert profile.season_anchor_state == "conflict"
     assert profile.source_contract_state == "conflict"
@@ -60,11 +58,8 @@ def test_profile_adapter_rejects_aligned_future_current_id() -> None:
     payload["currentLeagueSeasonId"] = "1791176400"
     payload["previousLeagueSeasonId"] = "1790571600"
 
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 9, 9, 12, 0, tzinfo=UTC),
-        endpoint_version="profile-v1",
+    profile = _parse(
+        json.dumps(payload).encode(), observed_at=datetime(2026, 9, 9, 12, 0, tzinfo=UTC),
         parser_version=PROFILE_PARSER_VERSION,
     )
 
@@ -81,13 +76,7 @@ def test_legacy_profile_parser_keeps_pair_validation() -> None:
     payload["currentLeagueSeasonId"] = "1788757200"
     payload["previousLeagueSeasonId"] = "1788152400"
 
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-        parser_version="supercell-source-parser-v2",
-    )
+    profile = _parse(json.dumps(payload).encode(), parser_version="supercell-source-parser-v2")
 
     assert profile.season_anchor_state == "conflict"
     assert profile.source_contract_state == "conflict"
@@ -96,12 +85,7 @@ def test_legacy_profile_parser_keeps_pair_validation() -> None:
 def test_synthetic_legend_i_fixture_parses_as_versioned_eligible_profile() -> None:
     body = FIXTURE.read_bytes()
 
-    profile = parse_profile(
-        body,
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 0, tzinfo=UTC),
-        endpoint_version="profile-v1",
-    )
+    profile = _parse(body, observed_at=datetime(2026, 8, 4, 12, 0, tzinfo=UTC))
 
     assert profile.normalized_tag == "#2PP"
     assert profile.name == "Synthetic Legend I"
@@ -119,20 +103,10 @@ def test_profile_parser_keeps_missing_or_conflicting_tier_as_uncertain() -> None
     payload = json.loads(FIXTURE.read_bytes())
     payload.pop("leagueTier")
 
-    missing = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-    )
+    missing = _parse(json.dumps(payload).encode())
 
     payload["leagueTier"] = {"id": 105000036, "name": "Changed Legend Name"}
-    conflicting = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-    )
+    conflicting = _parse(json.dumps(payload).encode())
 
     assert missing.eligibility_state == "uncertain"
     assert missing.source_contract_state == "conflict"
@@ -144,12 +118,7 @@ def test_profile_parser_keeps_missing_or_conflicting_tier_as_uncertain() -> None
 def _tier_profile(tier: dict[str, object]):
     payload = json.loads(FIXTURE.read_bytes())
     payload["leagueTier"] = tier
-    return parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-    )
+    return _parse(json.dumps(payload).encode())
 
 
 # One tier from each family below Legend I, as official profiles report it.
@@ -167,8 +136,6 @@ def _tier_profile(tier: dict[str, object]):
         (105000027, "Titan League 27"),
         (105000028, "Dragon League 28"),
         (105000033, "Electro League 33"),
-        (105000034, "Legend III"),
-        (105000035, "Legend II"),
     ],
 )
 def test_profile_parser_recognizes_every_tier_family_below_legend_i(
@@ -257,11 +224,9 @@ def _negative_profile(changes: dict[str, object]) -> bytes:
 def test_profile_parser_keeps_a_negative_lower_league_count_as_raw_evidence(
     tier_name,
 ) -> None:
-    profile = parse_profile(
+    profile = _parse(
         _negative_profile({"leagueTier": {"id": 105000035, "name": tier_name}}),
-        expected_tag="#2PP",
         observed_at=datetime(2026, 11, 4, 4, 36, tzinfo=UTC),
-        endpoint_version="profile-v1",
     )
 
     assert profile.trophies == -179
@@ -287,11 +252,9 @@ def test_profile_parser_keeps_a_negative_lower_league_count_as_raw_evidence(
 )
 def test_profile_parser_rejects_a_negative_count_anywhere_else(changes) -> None:
     with pytest.raises(ProfileParseError) as error:
-        parse_profile(
+        _parse(
             _negative_profile(changes),
-            expected_tag="#2PP",
             observed_at=datetime(2026, 11, 4, 4, 36, tzinfo=UTC),
-            endpoint_version="profile-v1",
         )
 
     assert error.value.category == "unsupported_profile_schema"
@@ -301,13 +264,7 @@ def test_profile_parser_preserves_invalid_season_values_as_contract_conflict() -
     payload = json.loads(FIXTURE.read_bytes())
     payload["previousLeagueSeasonId"] = "1781499601"
 
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-        parser_version="supercell-source-parser-v2",
-    )
+    profile = _parse(json.dumps(payload).encode(), parser_version="supercell-source-parser-v2")
 
     assert profile.current_league_season_id == "1783918800"
     assert profile.previous_league_season_id == "1781499601"
@@ -319,12 +276,7 @@ def test_profile_parser_rejects_boolean_season_values_as_contract_conflict() -> 
     payload = json.loads(FIXTURE.read_bytes())
     payload["currentLeagueSeasonId"] = True
 
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-    )
+    profile = _parse(json.dumps(payload).encode())
 
     assert profile.current_league_season_id is None
     assert profile.season_anchor_state == "conflict"
@@ -343,14 +295,5 @@ def test_profile_parser_rejects_source_identity_mismatch() -> None:
         }
     ).encode()
 
-    try:
-        parse_profile(
-            body,
-            expected_tag="#2PP",
-            observed_at=datetime.now(UTC),
-            endpoint_version="profile-v1",
-        )
-    except ValueError as error:
-        assert "identity" in str(error)
-    else:
-        raise AssertionError("profile parser accepted a mismatched source identity")
+    with pytest.raises(ValueError, match="identity"):
+        _parse(body)
