@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import threading
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -25,6 +26,7 @@ from reconciliation_postgres_support import (
     _battle_log,
     _processor,
     _profile,
+    _running_processor,
 )
 from reset_settlement_state_postgres_support import (
     BOUNDARIES,
@@ -94,15 +96,12 @@ def test_reset_start_needs_a_profile_naming_the_resets_season(
                             log=_battle_log(empty=True))
         _process(connection_info, archive_server, jobs)
         # The opening day is otherwise reconciled when its battles arrive.
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             job = reconciliation_db.enqueue_reconciliation(
                 database, player_tag=TAG, day_start=boundary, now=boundary,
                 request_key="opening",
             )
             assert processor.process_job(job, owner="opening") is not None
-        finally:
-            database.close()
         days = _rows(connection_info, f"""
             SELECT DISTINCT ON (ranked_day_start) ranked_day_start,
                    official_season_id, season_day_number, start_trophies,
@@ -161,16 +160,13 @@ def test_rejected_reset_profile_gives_no_start(
                             log=_battle_log(empty=True))
         _process(connection_info, archive_server, jobs)
         # Both days are otherwise reconciled when their battles arrive.
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for day_start in (boundary - timedelta(days=1), boundary):
                 job = reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
                     now=boundary, request_key=day_start.isoformat(),
                 )
                 assert processor.process_job(job, owner="day") is not None
-        finally:
-            database.close()
         days = _rows(connection_info, f"""
             SELECT DISTINCT ON (ranked_day_start) ranked_day_start,
                    start_trophies, next_start_trophies,
@@ -231,8 +227,7 @@ def test_reset_profile_read_after_the_first_battle_gives_no_start(
                             profile_at=boundary + timedelta(minutes=30),
                             log_at=boundary + timedelta(minutes=31))
         _process(connection_info, archive_server, jobs)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for day_start in (boundary - timedelta(days=1), boundary):
                 job = reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
@@ -240,8 +235,6 @@ def test_reset_profile_read_after_the_first_battle_gives_no_start(
                     request_key=day_start.isoformat(),
                 )
                 assert processor.process_job(job, owner="day") is not None
-        finally:
-            database.close()
         days = {row[0]: row[1:] for row in _rows(connection_info, f"""
             SELECT DISTINCT ON (ranked_day_start) ranked_day_start,
                    start_trophies, next_start_trophies, attack_count,
@@ -284,8 +277,7 @@ def test_legend_ii_reset_profile_is_current_but_gives_no_start(
                             profile=json.dumps(payload).encode(),
                             log=_battle_log(empty=True))
         _process(connection_info, archive_server, jobs)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for day_start in (DAY_END - timedelta(days=1), DAY_END):
                 job = reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
@@ -293,8 +285,6 @@ def test_legend_ii_reset_profile_is_current_but_gives_no_start(
                     request_key=day_start.isoformat(),
                 )
                 assert processor.process_job(job, owner="day") is not None
-        finally:
-            database.close()
         days = {row[0]: row[1:] for row in _rows(connection_info, f"""
             SELECT DISTINCT ON (ranked_day_start) ranked_day_start,
                    start_trophies, next_start_trophies
@@ -341,15 +331,12 @@ def test_season_opening_reading_of_the_old_season_starts_day_1_at_5000(
         jobs += _reset_work(connection_info, archive_server, boundary,
                             profile=old_reading, log=_battle_log(empty=True))
         _process(connection_info, archive_server, jobs)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             job = reconciliation_db.enqueue_reconciliation(
                 database, player_tag=TAG, day_start=boundary,
                 now=boundary + timedelta(days=1), request_key="day-1",
             )
             assert processor.process_job(job, owner="day-1") is not None
-        finally:
-            database.close()
         before = {row[0]: row[1:] for row in _rows(connection_info, DAY_ROWS)}
         login = boundary + timedelta(days=login_day - 1, hours=5)
         _, login_job = store_observation(
@@ -364,12 +351,9 @@ def test_season_opening_reading_of_the_old_season_starts_day_1_at_5000(
         _process(connection_info, archive_server, jobs)
         after = {row[0]: row[1:] for row in _rows(connection_info, DAY_ROWS)}
         # The player page reads the start's source as the data-service role.
-        api = ApiDatabase(as_api_role(connection_info))
-        try:
+        with closing(ApiDatabase(as_api_role(connection_info))) as api:
             with api.pool.connection() as page_connection:
                 page = api_players.read_player_page(page_connection, TAG, now=login, freshness_seconds=900)
-        finally:
-            api.close()
         opening_day = next((
             day for day in page["screen_ready"]["days"]
             if day["ranked_day_start"] == boundary.isoformat()
@@ -445,16 +429,13 @@ def test_season_rule_starts_day_1_at_5000_once_a_new_season_profile_exists(
             observed_at=boundary + login, normalized_tag=TAG,
         )[1])
         _process(connection_info, archive_server, jobs)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for day_start in (boundary - timedelta(days=1), boundary):
                 job = reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
                     now=boundary + login, request_key=f"{day_start.isoformat()}-late",
                 )
                 assert processor.process_job(job, owner="day") is not None
-        finally:
-            database.close()
         days = {row[0]: row[1:] for row in _rows(connection_info, DAY_ROWS)}
     ended = days[boundary - timedelta(days=1)]
     assert (ended[0], ended[3]) == ("Complete" if log_ok else "Partial", 5000)
@@ -633,8 +614,7 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
             except BaseException as error:  # noqa: BLE001
                 failures.append(error)
 
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as calculation, calculation.transaction():
                 player_id = calculation.execute(
                     "SELECT id FROM players WHERE normalized_tag = %s", (TAG,)
@@ -657,8 +637,6 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
                         assert time.monotonic() < deadline, "history never waited"
                         time.sleep(0.05)
             waiting.join(timeout=60)
-        finally:
-            database.close()
         after = {row[0]: row for row in _rows(connection_info, DAY_ROWS)}[last_day]
         queued = _rows(
             connection_info,
@@ -1023,15 +1001,12 @@ def test_day_1_is_judged_with_the_official_total_of_the_season_before(
             }]}).encode(),
         )[1])
         _process(connection_info, archive_server, jobs)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             job = reconciliation_db.enqueue_reconciliation(
                 database, player_tag=TAG, day_start=boundary, now=boundary,
                 request_key="opening",
             )
             assert processor.process_job(job, owner="opening") is not None
-        finally:
-            database.close()
         day_1 = _rows(connection_info, f"""
             SELECT DISTINCT ON (ranked_day_start) start_trophies,
                    input_evidence -> 'start_baseline_evidence' ->> 'official_final_trophies'

@@ -43,6 +43,7 @@ from reconciliation_postgres_support import (
     DAY_END,
     DAY_START,
     _processor,
+    _running_processor,
     _store_baseline_pair,
 )
 
@@ -222,8 +223,7 @@ def test_a_running_recalculation_holds_off_the_cleanup_of_its_player_day(
     database_url: str, archive_server
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _ended_day_with_copies(connection_info, archive_server, database, processor)
             after_reset = DAY_END + timedelta(minutes=40)
             with psycopg.connect(connection_info) as recalculation:
@@ -242,8 +242,6 @@ def test_a_running_recalculation_holds_off_the_cleanup_of_its_player_day(
             assert _compact(connection_info, after_reset)["status"] == "idle"
             with database.pool.connection() as connection:
                 assert len(_copies(connection, "#2PP", DAY_START)) < len(copies)
-        finally:
-            database.close()
 
 
 def _published_agreeing_days(connection_info, archive_server, database, processor):
@@ -407,8 +405,7 @@ def test_a_slow_cleanup_batch_gives_its_player_days_back_and_later_finishes(
     # On 2026-10-03 one batch held 400 player-day locks for 407 seconds.
     monkeypatch.setattr(ranked_day_compaction, "BATCH_TIMEOUT", "1s")
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _ended_day_with_copies(connection_info, archive_server, database, processor)
             after_reset = DAY_END + timedelta(minutes=40)
             # A run already out of time starts no batch.
@@ -446,8 +443,6 @@ def test_a_slow_cleanup_batch_gives_its_player_days_back_and_later_finishes(
             assert result["status"] == "idle" and result["deleted_versions"] > 0
             with database.pool.connection() as connection:
                 assert len(_copies(connection, "#2PP", DAY_START)) < len(copies)
-        finally:
-            database.close()
 
 
 def _late_copy(connection: psycopg.Connection, copy_id: int, day) -> None:
@@ -484,8 +479,7 @@ def test_late_corrections_to_an_older_day_do_not_keep_later_days_waiting(
     # On 2026-10-04 late corrections kept restarting the cleanup of September
     # 30 and October 1, and October 2 and 3 were never reached.
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _ended_day_with_copies(connection_info, archive_server, database, processor)
             older_day = DAY_START - timedelta(days=1)
             with psycopg.connect(connection_info, autocommit=True) as connection:
@@ -507,8 +501,6 @@ def test_late_corrections_to_an_older_day_do_not_keep_later_days_waiting(
                     (copies[-1][0], DAY_START),
                 ).fetchone()[0]
                 assert len(_copies(connection, "#2PP", DAY_START)) < len(copies)
-        finally:
-            database.close()
 
 
 def test_a_cleanup_run_finishes_every_batch_of_production_sized_days(
@@ -523,8 +515,7 @@ def test_a_cleanup_run_finishes_every_batch_of_production_sized_days(
     # day, checked against 70,236 inputs: a plan made for that batch also
     # read every input again for each copy.
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _ended_day_with_copies(connection_info, archive_server, database, processor)
             days = (DAY_START - timedelta(days=1), DAY_START)
             with psycopg.connect(connection_info) as connection:
@@ -707,8 +698,6 @@ def test_a_cleanup_run_finishes_every_batch_of_production_sized_days(
                 assert _copies(connection, "#SIZE1", DAY_START)[-1][1] == copies[
                     "#SIZE1", DAY_START, 2
                 ]
-        finally:
-            database.close()
 
 
 def test_a_days_cleanup_waits_then_passes_its_players_then_reopens_for_a_newer_copy(
@@ -717,8 +706,7 @@ def test_a_days_cleanup_waits_then_passes_its_players_then_reopens_for_a_newer_c
     """A day with extra copies waits; a pass holds its place batch by batch
     until every player is checked; a copy saved since makes it wait again."""
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _ended_day_with_copies(connection_info, archive_server, database, processor)
             with psycopg.connect(connection_info, autocommit=True) as connection:
                 states = [day_pass(connection, DAY_START)]
@@ -732,8 +720,6 @@ def test_a_days_cleanup_waits_then_passes_its_players_then_reopens_for_a_newer_c
                 newest = _copies(connection, "#2PP", DAY_START)[-1][0]
                 _late_copy(connection, newest, DAY_START)
                 reopened = day_pass(connection, DAY_START)
-        finally:
-            database.close()
 
     assert states == [DayPass.WAITING, DayPass.IN_PASS, DayPass.COMPACTED]
     assert reopened is DayPass.WAITING

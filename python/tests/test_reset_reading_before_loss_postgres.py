@@ -11,6 +11,7 @@ starts from the reading less that loss. On 2 October 2026 this explained
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -520,14 +521,11 @@ def test_reading_during_a_battle_log_gap_cannot_contradict_the_day(
                 observed_at=DAY_C + timedelta(minutes=minutes), normalized_tag=TAG,
             )[1])
         _process(connection_info, archive_server, jobs)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             jobs = [reconciliation_db.enqueue_reconciliation(
                 database, player_tag=TAG, day_start=DAY_B, now=DAY_D,
                 request_key="after-gap",
             )]
-        finally:
-            database.close()
         _process(connection_info, archive_server, jobs)
         (day_b_row,) = _latest_days(connection_info, (DAY_B,))
 
@@ -715,14 +713,11 @@ def test_monday_charge_read_before_the_raise_starts_no_next_day(
                             profile=_profile(5000), log=_log(*defenses))
         _process(connection_info, archive_server, jobs)
         for day_start in (day_z, DAY_A):
-            database = Database(connection_info)
-            try:
+            with closing(Database(connection_info)) as database:
                 jobs = [reconciliation_db.enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start, now=DAY_C,
                     request_key="settle",
                 )]
-            finally:
-                database.close()
             _process(connection_info, archive_server, jobs)
         day_z_row, day_a_row = _latest_days(connection_info, (day_z, DAY_A))
 
@@ -1039,8 +1034,7 @@ def test_a_log_not_joined_to_the_reset_log_makes_no_reading_trustworthy(
                 body=body, observed_at=DAY_C + timedelta(minutes=minutes), normalized_tag=TAG,
             )[1])
         _process(connection_info, archive_server, jobs)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = %s", (TAG,)
@@ -1049,8 +1043,6 @@ def test_a_log_not_joined_to_the_reset_log_makes_no_reading_trustworthy(
                     database, connection, player_id, ranked_day_for(DAY_B),
                     reset_profile_observation_id=None, end_battle_log_observation_id=None,
                 )
-        finally:
-            database.close()
 
     later = [reading for reading in readings if reading.trophies == 6040]
     assert later and all(reading.uncovered for reading in later)
@@ -1070,8 +1062,7 @@ def test_a_reading_during_the_day_is_trusted_without_a_log_after_its_end(
             body=_profile(6010), observed_at=DAY_B + timedelta(hours=7), normalized_tag=TAG,
         )[1])
         _process(connection_info, archive_server, jobs)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = %s", (TAG,)
@@ -1080,8 +1071,6 @@ def test_a_reading_during_the_day_is_trusted_without_a_log_after_its_end(
                     database, connection, player_id, ranked_day_for(DAY_B),
                     reset_profile_observation_id=None, end_battle_log_observation_id=None,
                 )
-        finally:
-            database.close()
 
     noon = [reading for reading in readings if reading.trophies == 6010]
     assert noon and not any(reading.confirm_only or reading.uncovered for reading in noon)

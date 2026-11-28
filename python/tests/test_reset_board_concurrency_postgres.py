@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -81,8 +82,7 @@ def _states(connection) -> tuple[int, int]:
 
 def test_member_results_do_not_wait_for_each_other(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 players = _board(connection, MEMBERS)
                 # The first result creates the board under the full lock.
@@ -98,8 +98,6 @@ def test_member_results_do_not_wait_for_each_other(database_url: str) -> None:
                 held.commit()
             with database.pool.connection() as connection:
                 assert _states(connection) == (MEMBERS - 3, 0)
-        finally:
-            database.close()
 
 
 def test_last_results_see_every_other_one_and_build_once(database_url: str) -> None:
@@ -297,13 +295,10 @@ def test_reset_work_goes_before_recent_live_work(database_url: str) -> None:
                     (waited, waited, jobs[key]),
                 )
             connection.commit()
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             claimed = [
                 database.claim_job(owner=f"lane-{index}") for index in range(4)
             ]
-        finally:
-            database.close()
         assert [claim.job_id for claim in claimed if claim] == [
             jobs["old"], jobs["delayed"], jobs["reset"], jobs["live"]
         ]
@@ -330,16 +325,13 @@ def test_planned_claim_yields_to_waiting_reset_work(database_url: str) -> None:
                 )
             }
             connection.commit()
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             # Asking for one job by number still takes it.
             asked = database.claim_job(owner="operator", job_id=jobs["asked"])
             claimed = [
                 database.claim_job(owner="lane", job_id=jobs["planned"], planned=True)
                 for _ in range(2)
             ]
-        finally:
-            database.close()
         assert asked is not None and asked.job_id == jobs["asked"]
         assert [claim.job_id if claim else None for claim in claimed] == [
             jobs["reset"], jobs["planned"]
@@ -360,13 +352,10 @@ def test_reset_priority_jobs_are_claimable_alongside_unlimited_work(
                 priority=PYTHON_RESET_PRIORITY,
             )
             connection.commit()
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             claim = database.claim_job(
                 owner="derived", work_types=("reconcile_ranked_day",)
             )
-        finally:
-            database.close()
         assert claim is not None and claim.job_id == job_id
 
 
@@ -420,8 +409,7 @@ def test_reset_backlog_and_live_work_take_turns_in_every_lane(
                 (live_waited, live_waited, PYTHON_LIVE_PRIORITY),
             )
             connection.commit()
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             processor = ObservationProcessor(database, archive=object())
             claimed = {
                 lane: [
@@ -442,8 +430,6 @@ def test_reset_backlog_and_live_work_take_turns_in_every_lane(
                 for _ in range(6)
                 for work_types in (POPULATION_BUILD_WORK_TYPES, DERIVED_WITHOUT_BUILDS)
             ]
-        finally:
-            database.close()
         assert {
             lane: [classes[claim.job_id] for claim in claims if claim]
             for lane, claims in claimed.items()

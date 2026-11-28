@@ -151,15 +151,11 @@ def _seed_snapshot_job(
             (generation_id,),
         )
         connection.commit()
-        fixture_database = Database(connection_info)
-        try:
-            manifest = boundary._freeze_boundary_manifest(
-                connection,
-                generation_id=int(generation_id),
-                artifact_kind="snapshot",
-            )
-        finally:
-            fixture_database.close()
+        manifest = boundary._freeze_boundary_manifest(
+            connection,
+            generation_id=int(generation_id),
+            artifact_kind="snapshot",
+        )
         assert manifest is not None
         manifest_id, manifest_digest = manifest
         job_id = connection.execute(

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timedelta
 
 import psycopg
@@ -25,6 +26,7 @@ from reconciliation_postgres_support import (
     DAY_START,
     _processor,
     _profile,
+    _running_processor,
     _seed_reset_collection_identity,
 )
 from reset_acceptance_postgres_support import _as_worker
@@ -249,8 +251,7 @@ def test_board_publishes_at_0530_without_an_unfinished_player_and_adds_them_once
     database_url: str, archive_server, monkeypatch, capsys
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             _calculate(database, processor, "#2PP")
             # Before 05:30 the board waits for the player still unfinished.
@@ -316,8 +317,6 @@ def test_board_publishes_at_0530_without_an_unfinished_player_and_adds_them_once
             assert _members(database)[0] == 3
             _build(database, processor)
             assert _board(database) == (3, ["#2PP", LATE])
-        finally:
-            database.close()
 
 
 def test_at_0600_the_board_publishes_without_every_unfinished_player(
@@ -376,8 +375,7 @@ def test_the_board_publishes_before_its_army_inputs_freeze(
     # 2 min 58 s on 14 Oct 2026, and its build job stayed unseen until then.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -398,8 +396,6 @@ def test_the_board_publishes_before_its_army_inputs_freeze(
                     (DAY_END,),
                 ).fetchone()
             assert published < army_frozen
-        finally:
-            database.close()
 
 
 def test_the_board_is_served_once_built_before_its_statistics(
@@ -409,25 +405,19 @@ def test_the_board_is_served_once_built_before_its_statistics(
     # shows: 1 min 22 s on 14 Oct 2026.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
             for build in _waiting(database, ["build_snapshot"]):
                 assert processor.process_job(build, owner="build").outcome == "processed"
             assert _waiting(database, ["build_analytics"])
-            api = ApiDatabase(as_api_role(connection_info))
-            try:
+            with closing(ApiDatabase(as_api_role(connection_info))) as api:
                 served = api_leaderboard.get_frozen_leaderboard(api, limit=100)
-            finally:
-                api.close()
             assert served is not None and served["reset_at"] == DAY_END.isoformat()
             assert sorted(entry["tag"] for entry in served["entries"]) == list(PLAYERS)
             _build(database, processor)
             assert _board(database) == (1, list(PLAYERS))
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("failing", ["build_snapshot", "build_analytics"])
@@ -448,8 +438,7 @@ def test_a_board_build_that_fails_once_runs_again_and_publishes(
 
     monkeypatch.setattr(module, name, faulty)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -461,8 +450,6 @@ def test_a_board_build_that_fails_once_runs_again_and_publishes(
                     outcomes.append(processor.process_job(job_id, owner=f"build-{job_id}").outcome)
             assert (faults, outcomes.count("failed")) == ([], 1)
             assert _board(database) == (1, list(PLAYERS))
-        finally:
-            database.close()
 
 
 def test_army_results_publish_while_the_boards_statistics_keep_failing(
@@ -477,8 +464,7 @@ def test_army_results_publish_while_the_boards_statistics_keep_failing(
 
     monkeypatch.setattr(boundary_publication, "complete_analytics", failing)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -494,8 +480,6 @@ def test_army_results_publish_while_the_boards_statistics_keep_failing(
                     (DAY_END,),
                 ).fetchall()
             assert [tuple(map(text, row)) for row in states] == [("building", "published")]
-        finally:
-            database.close()
 
 
 def test_a_failed_army_build_runs_again_and_a_left_out_players_day_still_joins_the_board(
@@ -525,11 +509,8 @@ def test_a_failed_army_build_runs_again_and_a_left_out_players_day_still_joins_t
                         outcomes.append(result.outcome)
 
         def served() -> list[tuple[str, str]]:
-            api = ApiDatabase(as_api_role(connection_info))
-            try:
+            with closing(ApiDatabase(as_api_role(connection_info))) as api:
                 board = api_leaderboard.get_frozen_leaderboard(api, limit=100)
-            finally:
-                api.close()
             assert board is not None and board["reset_at"] == DAY_END.isoformat()
             return [(entry["tag"], entry["confidence"]) for entry in board["entries"]]
 
@@ -568,8 +549,7 @@ def test_an_army_rerun_waits_a_minute_however_often_the_statistics_failed(
     monkeypatch.setattr(boundary_publication, "complete_analytics", statistics)
     monkeypatch.setattr(army_ingestion, "complete_army_analytics", army_once)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -594,16 +574,13 @@ def test_an_army_rerun_waits_a_minute_however_often_the_statistics_failed(
                 "build_analytics": timedelta(minutes=16),
                 "build_army_analytics": timedelta(minutes=1),
             }
-        finally:
-            database.close()
 
 
 def test_an_army_build_that_gave_up_on_pending_members_runs_at_once_they_settle(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             jobs, army_job, _input = _freeze_army_inputs(
                 connection_info, archive_server, processor)
             with database.pool.connection() as connection:
@@ -622,8 +599,6 @@ def test_an_army_build_that_gave_up_on_pending_members_runs_at_once_they_settle(
             [(rerun, _input)] = jobs("build_army_analytics")
             result = processor.process_job(rerun, owner="rerun")
             assert (result and result.outcome) == "processed"
-        finally:
-            database.close()
 
 
 def test_a_battle_log_job_leaves_the_army_freeze_to_the_background_check(
@@ -633,8 +608,7 @@ def test_a_battle_log_job_leaves_the_army_freeze_to_the_background_check(
     # inputs in its own job: 3 to 9 minutes of a response slot.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -659,8 +633,6 @@ def test_a_battle_log_job_leaves_the_army_freeze_to_the_background_check(
             frozen_by_the_job = army_frozen()
             boundary_publication.reevaluate_boundary_publications(database)
             assert [frozen_by_the_job, army_frozen()] == [False, True]
-        finally:
-            database.close()
 
 
 def test_a_failed_build_runs_again_only_once_a_repair_lets_it(
@@ -679,8 +651,7 @@ def test_a_failed_build_runs_again_only_once_a_repair_lets_it(
 
     monkeypatch.setattr(snapshots, "complete_snapshot", faulty)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -702,8 +673,6 @@ def test_a_failed_build_runs_again_only_once_a_repair_lets_it(
                 _due_now(database, job_id)
             _build(database, processor)
             assert (held, _board(database)) == ([], (1, list(PLAYERS)))
-        finally:
-            database.close()
 
 
 def test_a_past_resets_statistics_wait_out_the_quiet_window(
@@ -712,8 +681,7 @@ def test_a_past_resets_statistics_wait_out_the_quiet_window(
     # Before, only its board and army builds waited; its statistics ran.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -733,8 +701,6 @@ def test_a_past_resets_statistics_wait_out_the_quiet_window(
                 claim = database.claim_job(owner="statistics", work_types=["build_analytics"])
                 claimed.append(claim and claim.work_type)
             assert claimed == [None, "build_analytics"]
-        finally:
-            database.close()
 
 
 def test_an_army_freeze_past_the_query_limit_waits_before_trying_again(
@@ -756,8 +722,7 @@ def test_an_army_freeze_past_the_query_limit_waits_before_trying_again(
 
     monkeypatch.setattr(boundary_manifest, "_army_rows", slow_once)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -777,8 +742,6 @@ def test_an_army_freeze_past_the_query_limit_waits_before_trying_again(
             assert ([tuple(map(text, row)) for row in failed], alerted, waited, tries) == (
                 [("build_army_analytics", "1")], 1, [1], [1, 1])
             assert _board(database) == (1, list(PLAYERS))
-        finally:
-            database.close()
 
 
 def _repair_lists(connection_info: str, state: str) -> None:
@@ -809,8 +772,7 @@ def test_a_paused_repair_holds_no_first_board_past_0600(
     # Before, it held the board until someone resumed or ended the repair.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _repair_lists(connection_info, "paused")
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
@@ -822,8 +784,6 @@ def test_a_paused_repair_holds_no_first_board_past_0600(
             monkeypatch.setattr(board_deadline, "HARD_DEADLINE", timedelta(hours=1))
             _build(database, processor)
             assert _board(database) == (1, list(PLAYERS))
-        finally:
-            database.close()
 
 
 def test_a_repair_holds_a_correction_started_before_it_past_0600(
@@ -834,8 +794,7 @@ def test_a_repair_holds_a_correction_started_before_it_past_0600(
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     monkeypatch.setattr(past_reset_pacing, "NEWEST_RESET_CORRECTION_INTERVAL", timedelta.min)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
@@ -860,8 +819,6 @@ def test_a_repair_holds_a_correction_started_before_it_past_0600(
                 connection.execute("UPDATE domain_repair_items SET state = 'done'")
             _build(database, processor)
             assert _board(database) == (2, list(PLAYERS))
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("failing", [(LATE,), PLAYERS])
@@ -879,8 +836,7 @@ def test_a_day_that_fails_for_good_leaves_the_board_to_publish_without_it(
 
     monkeypatch.setattr(reconciliation_db, "reconcile_ranked_day", faulty)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 fault[0] = tag in failing
@@ -901,8 +857,6 @@ def test_a_day_that_fails_for_good_leaves_the_board_to_publish_without_it(
                 assert set(_calculate(database, processor, tag)) == {"processed"}
             _build(database, processor)
             assert _board(database)[1] == list(PLAYERS)
-        finally:
-            database.close()
 
 
 def test_a_day_meeting_a_busy_reset_hands_its_lease_back_and_backs_off(
@@ -911,8 +865,7 @@ def test_a_day_meeting_a_busy_reset_hands_its_lease_back_and_backs_off(
     # Before, it kept its lease and its try, and came back when the lease
     # ran out at the head of the queue, as the oldest waiting work.
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             with database.pool.connection() as connection:
                 job_id = connection.execute(
@@ -947,8 +900,6 @@ def test_a_day_meeting_a_busy_reset_hands_its_lease_back_and_backs_off(
             assert processor.process_job(job_id, owner="free").outcome == "processed"
             assert job()[::3] == ("complete", 1)
             assert _members(database)[1]["#2PP"] == "complete"
-        finally:
-            database.close()
 
 
 def _release_after_a_wait(publisher) -> None:
@@ -972,8 +923,7 @@ def test_the_last_day_waits_out_a_brief_hold_on_the_reset(
     # 14 Oct 2026 the last day saved 2 min 35 s late.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             _calculate(database, processor, "#2PP")
             with psycopg.connect(connection_info) as publisher:
@@ -984,8 +934,6 @@ def test_the_last_day_waits_out_a_brief_hold_on_the_reset(
                 holder.join()
             assert set(outcomes) == {"processed"}
             assert _members(database) == (1, {"#2PP": "complete", LATE: "complete"})
-        finally:
-            database.close()
 
 
 def test_the_0530_check_waits_out_a_brief_hold_on_the_reset(
@@ -995,8 +943,7 @@ def test_the_0530_check_waits_out_a_brief_hold_on_the_reset(
     # no one out.
     monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(days=36500))
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             _calculate(database, processor, "#2PP")
             monkeypatch.setattr(board_deadline, "BOARD_DEADLINE", timedelta(minutes=30))
@@ -1009,8 +956,6 @@ def test_the_0530_check_waits_out_a_brief_hold_on_the_reset(
             assert _members(database) == (1, {"#2PP": "complete", LATE: "unavailable"})
             _build(database, processor)
             assert _board(database) == (1, ["#2PP"])
-        finally:
-            database.close()
 
 
 def test_the_day_recheck_pass_waits_for_room_and_never_runs_into_the_reset(
@@ -1019,8 +964,7 @@ def test_the_day_recheck_pass_waits_for_room_and_never_runs_into_the_reset(
     # On 11 Oct 2026 the 23:00 pass queued about 17,500 rechecks into a lane
     # finishing 5,800 to 8,250 an hour, and the work due rose into the Reset.
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             _calculate(database, processor, "#2PP")
             _calculate(database, processor, LATE)
@@ -1066,19 +1010,14 @@ def test_the_day_recheck_pass_waits_for_room_and_never_runs_into_the_reset(
                         (key,),
                     )
                 assert (queued(night) > 0) == (key == "late-live")
-        finally:
-            database.close()
 
 
 def test_worker_sessions_compile_no_query_code(database_url: str) -> None:
     # Compiling a plan's code took 24% of database time on 12 Oct 2026.
     with domain_database(database_url) as connection_info:
-        database = Database(connection_info, statement_timeout_seconds=WORKER_STATEMENT_TIMEOUT_SECONDS)
-        try:
+        with closing(Database(connection_info, statement_timeout_seconds=WORKER_STATEMENT_TIMEOUT_SECONDS)) as database:
             with database.pool.connection() as connection:
                 assert connection.execute("SHOW jit").fetchone()[0] == "off"
-        finally:
-            database.close()
 
 
 # Older accepted profiles per member, and the freeze's budget, set by running
@@ -1178,8 +1117,7 @@ def test_deep_profile_history_cannot_hold_the_board_freeze_past_its_budget(
 
     monkeypatch.setattr(boundary_manifest, "_freeze", budgeted)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             legacy = _deep_history(connection_info, HISTORY_DEPTH)
             # #2PP is renamed, then seen at one time under both names, so
@@ -1237,8 +1175,6 @@ def test_deep_profile_history_cannot_hold_the_board_freeze_past_its_budget(
                 ("#2PP", 6000, readings["tied-new"], "Renamed"),
                 (LATE, 6000, frozen[1][5], "Legacy")]
             assert frozen[1][2] == legacy
-        finally:
-            database.close()
 
 
 # Responses of a member whose profile is not accepted, after their last
@@ -1321,8 +1257,7 @@ def test_a_long_run_of_unaccepted_profiles_cannot_slow_the_board_freeze(
 
     monkeypatch.setattr(boundary_manifest, "_freeze", counted)
     with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             _swept(connection_info, archive_server, processor)
             _unaccepted_run(connection_info, "#2PP", UNACCEPTED_RUN)
             capsys.readouterr()
@@ -1362,8 +1297,6 @@ def test_a_long_run_of_unaccepted_profiles_cannot_slow_the_board_freeze(
                     """,
                     (f"-{DAY_START:%d}-profile",),
                 ).fetchall()
-        finally:
-            database.close()
     assert [(text(row[0]), *row[1:]) for row in frozen] == [
         (text(row[0]), *row[1:]) for row in readings]
     # On the code before the fix the freezes read up to 8,179 pages; on the

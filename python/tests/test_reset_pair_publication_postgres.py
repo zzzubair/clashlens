@@ -17,6 +17,7 @@ from reconciliation_postgres_support import (
     _battle_log,
     _processor,
     _profile,
+    _running_processor,
     _seed_reset_collection_identity,
     _store_baseline_pair,
 )
@@ -165,20 +166,16 @@ def test_reset_pair_with_production_parser_versions_publishes_army_day(
             observed_at=DAY_START + timedelta(hours=7),
             normalized_tag="#2PP",
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for job_id in (*pairs[0][2:], middle_job):
                 result = processor.process_job(job_id, owner=f"source-{job_id}")
                 assert result is not None and result.outcome == "processed"
             outcomes: dict[int, str] = {}
 
             def process(job_id: int) -> None:
-                db, own_processor = _processor(connection_info, archive_server)
-                try:
+                with _running_processor(connection_info, archive_server) as (_db, own_processor):
                     result = own_processor.process_job(job_id, owner=f"pair-{job_id}")
                     outcomes[job_id] = result.outcome if result else "unclaimed"
-                finally:
-                    db.close()
 
             with psycopg.connect(connection_info) as holder:
                 lock_key = "reset-baseline:" + str(
@@ -249,8 +246,6 @@ def test_reset_pair_with_production_parser_versions_publishes_army_day(
                     (DAY_START,),
                 ).fetchone()
             assert completed_day is not None
-        finally:
-            database.close()
 
 
 def test_republication_finishes_days_left_by_partial_reset_pairs(
@@ -279,8 +274,7 @@ def test_republication_finishes_days_left_by_partial_reset_pairs(
                 ("end", DAY_END, 6040, True, None),
             )
         ]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             with monkeypatch.context() as patch:
                 patch.setattr(
                     reconciliation_db.reset_baselines,
@@ -410,8 +404,6 @@ def test_republication_finishes_days_left_by_partial_reset_pairs(
                 ).fetchall()
             assert [row[0] for row in day_states] == [DAY_START, DAY_END]
             assert all(text(row[1]) != "Live" for row in day_states)
-        finally:
-            database.close()
 
 
 def test_republication_retries_failed_reset_repair_left_live(
@@ -444,8 +436,7 @@ def test_republication_retries_failed_reset_repair_left_live(
             observed_at=DAY_START + timedelta(hours=7),
             normalized_tag="#2PP",
         )[1]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             with monkeypatch.context() as patch:
                 patch.setattr(
                     reconciliation_db.reset_baselines,
@@ -662,8 +653,6 @@ def test_republication_retries_failed_reset_repair_left_live(
             )
             assert day_state() != "Live"
             assert repair() == idle
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize(
@@ -719,12 +708,9 @@ def test_reset_pair_proves_the_reset_only_when_collected_in_time_and_order(
             profile_observation_id=profile_id,
             battle_observation_id=battle_log_id,
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (_database, processor):
             for job_id in (profile_job, battle_job):
                 assert processor.process_job(job_id, owner=f"order-{job_id}") is not None
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             evidence = connection.execute(
                 "SELECT state, failure_reasons FROM reset_baseline_evidence"
@@ -809,11 +795,8 @@ def test_reset_evidence_holds_its_pair_while_the_collector_saves_a_retry(
             "_load_reset_endpoint_evidence",
             save_retry_after_reading,
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (_database, processor):
             result = processor.process_job(jobs["profile"], owner="race")
-        finally:
-            database.close()
         collector.join(timeout=10)
         assert result is not None and result.outcome == "processed"
         assert saved.is_set()
@@ -1002,8 +985,7 @@ def test_republication_finishes_ended_days_left_live(
             endpoint="profile", body=_profile(6000), observed_at=DAY_START,
             normalized_tag="#2PP", parser_version=PROFILE_PARSER_VERSION,
         )[1]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             assert processor.process_job(profile_job, owner="p").outcome == "processed"
             with database.pool.connection() as connection:
                 player_id = connection.execute(
@@ -1159,8 +1141,6 @@ def test_republication_finishes_ended_days_left_live(
             [job], _ = repair()
             assert processor.process_job(job, owner="eight").outcome == "processed"
             assert repair() == ([], blocked)
-        finally:
-            database.close()
 
 
 def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
@@ -1178,8 +1158,7 @@ def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
             endpoint="profile", body=_profile(5000), observed_at=DAY_START,
             normalized_tag="#2PP", parser_version=PROFILE_PARSER_VERSION,
         )[1]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             assert processor.process_job(profile_job, owner="p").outcome == "processed"
             original = reconciliation_db.reconcile_ranked_day
             with database.pool.connection() as connection:
@@ -1235,8 +1214,6 @@ def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
             assert "missing_end_baseline" in finished[4]
             # A day already finished keeps its result.
             assert _latest_day(database, player_id, older.start) == older_finished
-        finally:
-            database.close()
 
 
 def test_failed_season_opening_reset_finishes_only_the_closing_day(
@@ -1263,8 +1240,7 @@ def test_failed_season_opening_reset_finishes_only_the_closing_day(
             profile_observation_id=observed["profile"][0],
             battle_observation_id=observed["battle_log"][0],
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for _, job_id in observed.values():
                 assert processor.process_job(job_id, owner="open").outcome == "processed"
             with database.pool.connection() as connection:
@@ -1295,5 +1271,3 @@ def test_failed_season_opening_reset_finishes_only_the_closing_day(
                         ends_day=False, starts_ended_day=True,
                     )
             assert queued == []
-        finally:
-            database.close()

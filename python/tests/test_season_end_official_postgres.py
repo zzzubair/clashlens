@@ -11,6 +11,7 @@ published under the old rule. See docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -133,13 +134,10 @@ def test_day_28_board_shows_the_saved_official_final(
         # The fix is deployed and the board correction runs for that Season.
         monkeypatch.setattr(snapshots, "reset_trophies", _new_rule)
         season_id = str(int(old.timestamp()))
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             queued = boundary.queue_board_rebuilds(database, season_id, queue=True)
             story.wait(timedelta(hours=1))
             again = boundary.queue_board_rebuilds(database, season_id, queue=False)
-        finally:
-            database.close()
         after_days = _days(connection_info, day_28)
         after_board = story.served_board(day_1)
         with psycopg.connect(connection_info) as connection:
@@ -217,19 +215,13 @@ def test_day_28_board_and_player_pages_show_the_official_final_ranks(
             before_board = story.served_board(day_1)
 
         # The fixes are deployed and the board correction runs for that Season.
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             queued = boundary.queue_board_rebuilds(database, season_id, queue=True)
             story.wait(timedelta(hours=1))
             again = boundary.queue_board_rebuilds(database, season_id, queue=False)
-        finally:
-            database.close()
         after_board = story.served_board(day_1)
-        api = ApiDatabase(as_api_role(connection_info))
-        try:
+        with closing(ApiDatabase(as_api_role(connection_info))) as api:
             pages = {tag: get_player_season_summary(api, tag, season_id) for tag in finals}
-        finally:
-            api.close()
         unfinished = story.unfinished_jobs()
 
     def standing(board):

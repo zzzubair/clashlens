@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import closing
 from threading import Event
 
 import psycopg
@@ -63,8 +64,7 @@ def test_one_claim_leases_a_batch_each_fenced_on_its_own(
 ) -> None:
     with domain_database(database_url) as connection_info:
         job_ids = _queue_profiles(connection_info, archive_server, TAGS[:5])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             claims = database.claim_jobs(
                 owner="batch", lease_seconds=60, limit=3, work_types=RESPONSE_WORK_TYPES
             )
@@ -85,8 +85,6 @@ def test_one_claim_leases_a_batch_each_fenced_on_its_own(
             )
             with pytest.raises(LeaseLost):
                 database.renew_claim(forged, lease_seconds=60)
-        finally:
-            database.close()
 
 
 def test_claims_given_back_unstarted_keep_their_attempts_and_run_at_once(
@@ -94,8 +92,7 @@ def test_claims_given_back_unstarted_keep_their_attempts_and_run_at_once(
 ) -> None:
     with domain_database(database_url) as connection_info:
         job_ids = _queue_profiles(connection_info, archive_server, TAGS[:4])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             claims = database.claim_jobs(
                 owner="stopping", lease_seconds=60, limit=4, work_types=RESPONSE_WORK_TYPES
             )
@@ -127,8 +124,6 @@ def test_claims_given_back_unstarted_keep_their_attempts_and_run_at_once(
             )
             assert sorted(claim.job_id for claim in again) == sorted(released)
             assert {claim.attempt_number for claim in again} == {2}
-        finally:
-            database.close()
 
 
 def test_only_one_build_runs_across_worker_processes(
@@ -369,12 +364,9 @@ def test_queue_health_reports_each_kind_of_work_apart(
     with domain_database(database_url) as connection_info:
         _queue_builds(connection_info, 2)
         _queue_profiles(connection_info, archive_server, TAGS[:3])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             database.claim_job(owner="health", work_types=RESPONSE_WORK_TYPES)
             health = database.queue_health()
-        finally:
-            database.close()
     assert (health["pending"], health["leased"], health["overdue"]) == (4, 1, 4)
     assert {kind: values["overdue"] for kind, values in health["kinds"].items()} == {
         "responses": 2, "builds": 2
@@ -387,16 +379,13 @@ def test_each_process_plans_its_own_share_of_the_newest_jobs(
 ) -> None:
     with domain_database(database_url) as connection_info:
         job_ids = _queue_profiles(connection_info, archive_server, TAGS[:6])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             shares = []
             for share in (1, 2):
                 processor = ObservationProcessor(database, archive=None)
                 processor.plan_share = (share, 2)
                 first = processor._next_planned_job()
                 shares.append({first, *processor._plan})
-        finally:
-            database.close()
     assert shares[0].isdisjoint(shares[1])
     assert shares[0] | shares[1] == set(job_ids)
 
@@ -406,8 +395,7 @@ def test_a_batched_claim_that_waited_half_its_lease_is_renewed_before_it_starts(
 ) -> None:
     with domain_database(database_url) as connection_info:
         _queue_profiles(connection_info, archive_server, TAGS[:3])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             processor = ObservationProcessor(database, archive=None, claim_batch=3)
             processor.batch_lanes[RESPONSE_WORK_TYPES] = 3
             first = processor._claim_next(
@@ -427,5 +415,3 @@ def test_a_batched_claim_that_waited_half_its_lease_is_renewed_before_it_starts(
                 ).fetchone()[0]
             assert remaining > 1.5  # without renewal, under 0.9 seconds were left
             assert processor.release_batched_claims() == 1
-        finally:
-            database.close()

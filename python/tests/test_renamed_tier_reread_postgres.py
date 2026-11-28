@@ -13,6 +13,7 @@ See docs/testing.md.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import datetime, timedelta
 
 import pytest
@@ -98,8 +99,7 @@ def test_reset_readings_kept_uncertain_before_the_fix_are_re_read(
 def _shown(story: Story, season: datetime, *days: datetime) -> dict[datetime, tuple]:
     """Each Legend day's saved state and its Daily board's entries as the API
     serves them: (tag, trophies, confidence)."""
-    api = ApiDatabase(as_api_role(story.connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(story.connection_info))) as api:
         return {
             start: (story.saved_day(STEADY, start)["state"], [
                 (entry["tag"], entry["trophies"], entry["confidence"])
@@ -111,5 +111,3 @@ def _shown(story: Story, season: datetime, *days: datetime) -> dict[datetime, tu
             ])
             for start in days
         }
-    finally:
-        api.close()

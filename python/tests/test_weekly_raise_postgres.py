@@ -10,6 +10,7 @@ raise still cannot be followed by an unraised one. See docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 
@@ -293,8 +294,7 @@ def test_season_repair_mends_a_sunday_and_monday_saved_before_the_fix(
                          for entry in story.served_board(monday)["entries"]}
 
         story.fixed()
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             def repair(action: str) -> dict:
                 return season_repair(database, str(int(season.timestamp())), action, max_jobs=100)
 
@@ -305,8 +305,6 @@ def test_season_repair_mends_a_sunday_and_monday_saved_before_the_fix(
                     break
                 story.wait(timedelta(hours=1))
             receipt = repair("receipt")
-        finally:
-            database.close()
         sundays = {tag: story.saved_day(tag, sunday) for tag in players}
         mondays = {tag: story.saved_day(tag, monday) for tag in players}
         loss_states = _loss_states(connection_info, sunday)
@@ -375,8 +373,7 @@ def test_season_repair_rebuilds_its_boards_within_minutes_and_no_other(
         story.run_worker()
         story.fixed()
         sunday_waiting = _waiting_corrections(connection_info, sunday)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             def repair() -> str:
                 return season_repair(
                     database, str(int(season.timestamp())), "queue", max_jobs=100)["phase"]
@@ -393,8 +390,6 @@ def test_season_repair_rebuilds_its_boards_within_minutes_and_no_other(
             while later[-1] != "done" and len(later) < 4:
                 story.wait(timedelta(minutes=10))
                 later.append(repair())
-        finally:
-            database.close()
         unfinished = story.unfinished_jobs()
 
     assert sunday_waiting == [("queued", False)]

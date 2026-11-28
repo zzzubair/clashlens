@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -89,8 +90,7 @@ def test_week_starts_at_monday_0500_utc(database_url, offset, expected):
 def test_sunday_check_does_not_satisfy_monday_but_repeats_reuse_it(database_url, archive_server):
     with domain_database(database_url) as info:
         _profile(info, archive_server, at=MONDAY - timedelta(seconds=1))
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             assert next_check(database, MONDAY - timedelta(microseconds=1), schedule=True) is None
             assert next_check(database, MONDAY, schedule=True) is None  # Reset not captured yet.
             database.begin_reset(MONDAY, local_regular_inflight=0)
@@ -118,8 +118,6 @@ def test_sunday_check_does_not_satisfy_monday_but_repeats_reuse_it(database_url,
             database.begin_reset(following, local_regular_inflight=0)
             second = next_check(database, following, schedule=True)
             assert second is not None and second.work_id != first.work_id
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("unchanged,own_failure", [(True, False), (False, False), (False, True)])
@@ -131,8 +129,7 @@ def test_queued_weekly_check_reuses_refresh_awaiting_processing(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             original = database.record_response(_handoff(
                 occurrence_key="old-profile", response_hash="a" * 64,
                 player_id=player, completed_at=MONDAY - timedelta(days=1),
@@ -199,16 +196,13 @@ def test_queued_weekly_check_reuses_refresh_awaiting_processing(
                     "SELECT status FROM python_processing_jobs WHERE id = %s", (job,),
                 ).fetchone()[0]) == "pending"
                 assert connection.execute("SELECT count(*) FROM collector_work").fetchone()[0] == 2
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
 def test_successful_fetch_survives_failure_before_enqueue(database_url, scheduled):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.record_response(_handoff(
                 occurrence_key="successful-refresh", response_hash="a" * 64,
                 player_id=player, completed_at=MONDAY + timedelta(seconds=1),
@@ -224,8 +218,6 @@ def test_successful_fetch_survives_failure_before_enqueue(database_url, schedule
                 ).fetchone()[0] == 0
                 assert connection.execute("SELECT count(*) FROM collector_work").fetchone()[0] == 0
                 assert text(connection.execute("SELECT eligibility_state FROM players").fetchone()[0]) == "unknown"
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("weekly", [False, True])
@@ -236,8 +228,7 @@ def test_discovery_admission_reuses_external_profile_and_finishes_history(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.record_response(_handoff(
                 occurrence_key="old-profile", response_hash="a" * 64,
                 player_id=player, completed_at=MONDAY - timedelta(days=1),
@@ -277,8 +268,6 @@ def test_discovery_admission_reuses_external_profile_and_finishes_history(
                     "SELECT clashlens_eligibility_checked_since(%s, %s, %s)",
                     (player, MONDAY, now),
                 ).fetchone()[0] is False
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("weekly", [False, True])
@@ -286,8 +275,7 @@ def test_discovery_admission_reuses_external_profile_and_finishes_history(
 def test_discovery_restart_fetches_only_unfinished_endpoints(database_url, weekly, history_recorded):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             with psycopg.connect(info) as connection:
                 assert connection.execute(
@@ -309,8 +297,7 @@ def test_discovery_restart_fetches_only_unfinished_endpoints(database_url, weekl
                     player_id=player, collector_work_id=work, endpoint="league_history",
                     completed_at=now,
                 ))
-            database.close()
-            database = _collector(info)
+        with closing(_collector(info)) as database:
             resumed = (next_check(database, now, schedule=False) if weekly else
                        _collector_pass(database, now)[0])
             assert resumed is not None and resumed.work_id == work
@@ -322,8 +309,6 @@ def test_discovery_restart_fetches_only_unfinished_endpoints(database_url, weekl
             assert asyncio.run(collector.intents.collect(resumed)) == "complete"
             assert client.fetch_count == (0 if history_recorded else 1)
             assert "fetch:profile" not in spool.events
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("weekly", [False, True])
@@ -334,8 +319,7 @@ def test_processed_eligible_profile_preserves_history_across_restart(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             with psycopg.connect(info) as connection:
                 assert connection.execute(
@@ -378,8 +362,7 @@ def test_processed_eligible_profile_preserves_history_across_restart(
                 connection.execute("UPDATE players SET next_due_at = %s WHERE id = %s", (at, player))
             due = database.claim_due_players(limit=1, now=at)
             assert len(due) == 1 and due[0].player_id == player
-            database.close()
-            database = _collector(info)
+        with closing(_collector(info)) as database:
             resumed = (next_check(database, at, schedule=False) if weekly else
                        _collector_pass(database, at)[0])
             assert resumed is not None and resumed.work_id == work
@@ -398,8 +381,6 @@ def test_processed_eligible_profile_preserves_history_across_restart(
                 ).fetchone()
                 assert text(status) == "complete" and text(history) == "observed"
                 assert retained == observation
-        finally:
-            database.close()
 
 
 def test_first_time_discovery_is_immediate_and_concurrent_repeats_share_work(database_url):
@@ -431,8 +412,7 @@ def test_promotion_reuses_identity_and_starts_regular_battle_collection(database
     monday = MONDAY + timedelta(weeks=max(0, weeks_passed + 1))
     with domain_database(database_url) as info:
         _profile(info, archive_server, at=monday - timedelta(days=1))
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(monday, local_regular_inflight=0)
             check = next_check(database, monday, schedule=True)
             assert check is not None
@@ -454,8 +434,6 @@ def test_promotion_reuses_identity_and_starts_regular_battle_collection(database
                 row = connection.execute("SELECT active, eligibility_state FROM players WHERE id = %s", (check.player_id,)).fetchone()
                 assert (row[0], text(row[1])) == (True, "eligible")
                 assert connection.execute("SELECT count(*) FROM player_profile_versions WHERE player_id = %s", (check.player_id,)).fetchone()[0] == 2
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("tier,tracked", [
@@ -468,8 +446,7 @@ def test_lower_tier_ends_tracking_but_an_unlisted_tier_never_does(
 ):
     with domain_database(database_url) as info:
         _profile(info, archive_server, at=MONDAY - timedelta(days=1), eligible=True)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             # The collector's own parser accepts this profile; one the parser
             # marks conflict waits for a second (test_conflict_eligibility_postgres).
@@ -480,8 +457,6 @@ def test_lower_tier_ends_tracking_but_an_unlisted_tier_never_does(
             assert (row[0], text(row[1])) == ((True, "eligible") if tracked else (False, "ineligible"))
             # Either way this week needs no weekly request.
             assert next_check(database, MONDAY + timedelta(seconds=6), schedule=True) is None
-        finally:
-            database.close()
 
 
 def test_weekly_selection_queues_exactly_the_players_without_this_weeks_answer(
@@ -489,8 +464,7 @@ def test_weekly_selection_queues_exactly_the_players_without_this_weeks_answer(
 ):
     instant = MONDAY + timedelta(days=1)
     with domain_database(database_url) as info:
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             players = {}
 
             def player(name, active=False, state="unknown"):
@@ -585,14 +559,11 @@ def test_weekly_selection_queues_exactly_the_players_without_this_weeks_answer(
                         "SELECT player_id FROM collector_work WHERE id > %s", (last,),
                     )]
                 assert sorted(by_id[i] for i in selected) == expected
-        finally:
-            database.close()
 
 
 def test_live_profiles_satisfy_week_without_extra_requests(database_url, archive_server):
     with domain_database(database_url) as info:
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             # A post-Reset departure is already this week's inactive check.
             _profile(info, archive_server, at=MONDAY, eligible=False)
@@ -600,15 +571,12 @@ def test_live_profiles_satisfy_week_without_extra_requests(database_url, archive
             assert next_check(database, MONDAY + timedelta(seconds=1), schedule=True) is None
             with psycopg.connect(info) as connection:
                 assert connection.execute("SELECT count(*) FROM collector_work WHERE eligibility_recheck").fetchone()[0] == 0
-        finally:
-            database.close()
 
 
 def test_weekly_work_pauses_when_live_players_are_two_minutes_overdue(database_url):
     with domain_database(database_url) as info:
         inactive = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             with psycopg.connect(info) as connection:
                 connection.execute(
@@ -620,16 +588,13 @@ def test_weekly_work_pauses_when_live_players_are_two_minutes_overdue(database_u
                 assert connection.execute("SELECT count(*) FROM collector_work").fetchone()[0] == 0
                 connection.execute("UPDATE players SET next_due_at = %s WHERE active", (MONDAY,))
             assert next_check(database, MONDAY, schedule=True).player_id == inactive
-        finally:
-            database.close()
 
 
 def test_queue_is_bounded_and_ordinary_loop_does_not_bypass_weekly_pacing(database_url):
     with domain_database(database_url) as info:
         for index in range(35):
             _player(info, f"#TEST{index}")
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             next_check(database, MONDAY, schedule=True)
             next_check(database, MONDAY + timedelta(minutes=2), schedule=True)
@@ -637,8 +602,6 @@ def test_queue_is_bounded_and_ordinary_loop_does_not_bypass_weekly_pacing(databa
             with psycopg.connect(info) as connection:
                 times = [row[0] for row in connection.execute("SELECT due_at FROM collector_work ORDER BY due_at").fetchall()]
                 assert times == [MONDAY + timedelta(seconds=2 * index) for index in range(30)]
-        finally:
-            database.close()
 
 
 def _untracked_players(connection, count):
@@ -754,8 +717,7 @@ def test_unchanged_post_reset_profile_reuses_recognized_old_observation(database
     with domain_database(database_url) as info:
         old = MONDAY - timedelta(days=1)
         observation = _profile(info, archive_server, at=old)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             with psycopg.connect(info) as connection:
                 player, digest, size = connection.execute(
                     """SELECT observation.player_id, observation.response_hash, catalogue.byte_size
@@ -778,15 +740,12 @@ def test_unchanged_post_reset_profile_reuses_recognized_old_observation(database
             with psycopg.connect(info) as connection:
                 assert connection.execute("SELECT count(*) FROM collector_observations").fetchone()[0] == 1
                 assert connection.execute("SELECT count(*) FROM collector_work").fetchone()[0] == 0
-        finally:
-            database.close()
 
 
 def test_restart_finishes_durable_profile_without_waiting_for_processing(database_url):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             first = next_check(database, MONDAY, schedule=True)
             assert first is not None
@@ -799,29 +758,23 @@ def test_restart_finishes_durable_profile_without_waiting_for_processing(databas
             assert resumed.work_id == first.work_id
             assert not resumed.profile_required
             assert resumed.league_history_required
-        finally:
-            database.close()
 
 
 def test_delayed_pre_reset_profile_cannot_cancel_mondays_unfetched_check(database_url, archive_server):
     with domain_database(database_url) as info:
         _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             first = next_check(database, MONDAY, schedule=True)
             _profile(info, archive_server, at=MONDAY - timedelta(seconds=1))
             pending = next_check(database, MONDAY + timedelta(seconds=2), schedule=False)
             assert pending is not None and pending.work_id == first.work_id
             assert pending.profile_required
-        finally:
-            database.close()
 
 
 def test_finished_initial_and_refresh_checks_are_reused_before_processing(database_url):
     with domain_database(database_url) as info:
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             database.begin_reset(MONDAY, local_regular_inflight=0)
             for kind, tag in (("initial_collection", "#2PP"), ("live_refresh", "#2PQ")):
                 player = _player(info, tag)
@@ -847,8 +800,6 @@ def test_finished_initial_and_refresh_checks_are_reused_before_processing(databa
             assert next_check(database, MONDAY + timedelta(seconds=1), schedule=True) is None
             with psycopg.connect(info) as connection:
                 assert connection.execute("SELECT count(*) FROM collector_work").fetchone()[0] == 2
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("kind", ["discovery_profile", "initial_collection", "live_refresh"])
@@ -859,8 +810,7 @@ def test_unchanged_pending_profile_reuse_depends_on_fetch_completion(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             old = MONDAY - timedelta(days=1)
             original = database.record_response(_handoff(
                 occurrence_key="old-pending-profile", response_hash="a" * 64,
@@ -925,8 +875,6 @@ def test_unchanged_pending_profile_reuse_depends_on_fetch_completion(
                 assert connection.execute(
                     "SELECT profile_observation_id FROM collector_work WHERE id = %s", (work,),
                 ).fetchone()[0] == original.observation_id
-        finally:
-            database.close()
 
 
 def _next_reset():
@@ -954,8 +902,7 @@ def test_temporary_failure_retries_the_same_weeks_work_until_the_api_answers(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             start = _next_reset()
             database.begin_reset(start, local_regular_inflight=0)
             with psycopg.connect(info) as connection:
@@ -991,8 +938,6 @@ def test_temporary_failure_retries_the_same_weeks_work_until_the_api_answers(
                     "SELECT clashlens_enqueue_eligibility_profiles(%s, %s, false)",
                     ([player], start + timedelta(hours=1)),
                 ).fetchone()[0] == 0
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("weekly", [False, True])
@@ -1002,8 +947,7 @@ def test_failed_check_retries_only_temporary_failures_and_a_bounded_number_of_ti
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             start = _next_reset()
             database.begin_reset(start, local_regular_inflight=0)
             with psycopg.connect(info) as connection:
@@ -1035,8 +979,6 @@ def test_failed_check_retries_only_temporary_failures_and_a_bounded_number_of_ti
                     "SELECT clashlens_enqueue_eligibility_profiles(%s, %s, false)",
                     ([player], start + timedelta(hours=1)),
                 ).fetchone()[0] == 0
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("weekly", [False, True])
@@ -1048,8 +990,7 @@ def test_recognized_profile_keeps_retrying_failed_league_history(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             # Processing compares profile times with the database clock: use the last Reset.
             start = _next_reset() - timedelta(days=1)
             database.begin_reset(start, local_regular_inflight=0)
@@ -1108,8 +1049,6 @@ def test_recognized_profile_keeps_retrying_failed_league_history(
             assert asyncio.run(collector.intents.collect(retry)) == "complete"
             assert spool.events.count("fetch:league_history") == 1
             assert "fetch:profile" not in spool.events
-        finally:
-            database.close()
 
 
 def test_unchanged_weekly_profile_reprocesses_an_unrecognized_league(
@@ -1117,8 +1056,7 @@ def test_unchanged_weekly_profile_reprocesses_an_unrecognized_league(
 ):
     with domain_database(database_url) as info:
         player = _player(info)
-        database = _collector(info)
-        try:
+        with closing(_collector(info)) as database:
             old = MONDAY - timedelta(days=1)
             payload = json.loads(PROFILE.read_bytes())
             payload["tag"] = "#2PP"
@@ -1183,5 +1121,3 @@ def test_unchanged_weekly_profile_reprocesses_an_unrecognized_league(
                 assert connection.execute(
                     "SELECT profile_observation_id FROM collector_work WHERE id = %s", (check.work_id,),
                 ).fetchone()[0] == result.observation_id
-        finally:
-            database.close()
