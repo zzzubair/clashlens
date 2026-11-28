@@ -6,6 +6,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from api_migration_support import migrated_production_database
+from psycopg.types.json import Jsonb
 
 from clashlens import api_accounts, api_verification, cli
 from clashlens.api_db import ApiDatabase
@@ -29,8 +30,9 @@ def _seed_account_with_verified_player(
     database: ApiDatabase,
     connection_info: str,
     *,
-    google_subject: str,
-    username: str,
+    google_subject: str = "recover-google-subject",
+    username: str = "recoveruser",
+    tag: str = "#2PP",
 ) -> str:
     result = api_accounts.create_account(database,
         RequestBinding(
@@ -55,11 +57,12 @@ def _seed_account_with_verified_player(
         connection.execute(
             """
             INSERT INTO players (normalized_tag, active)
-            VALUES ('#2PP', false) ON CONFLICT (normalized_tag) DO NOTHING
-            """
+            VALUES (%s, false) ON CONFLICT (normalized_tag) DO NOTHING
+            """,
+            (tag,),
         )
         player_id = connection.execute(
-            "SELECT id FROM players WHERE normalized_tag = '#2PP'"
+            "SELECT id FROM players WHERE normalized_tag = %s", (tag,)
         ).fetchone()[0]
         request_id = str(uuid4())
         connection.execute(
@@ -70,12 +73,12 @@ def _seed_account_with_verified_player(
                 response_status, response_json, completed_at
             ) VALUES (
                 %s, 'typescript-website', 'google', %s, %s,
-                'player_links.verify', 'POST', '/v1/players/#2PP/verifytoken',
-                '{"tag":"#2PP"}'::jsonb, 'complete', 200,
-                '{"status":"linked","tag":"#2PP"}'::jsonb, clock_timestamp()
+                'player_links.verify', 'POST', %s,
+                %s, 'complete', 200, %s, clock_timestamp()
             )
             """,
-            (request_id, google_subject, account.internal_id),
+            (request_id, google_subject, account.internal_id, f"/v1/players/{tag}/verifytoken",
+             Jsonb({"tag": tag}), Jsonb({"status": "linked", "tag": tag})),
         )
         connection.execute(
             """
@@ -171,12 +174,7 @@ def test_recovery_attaches_discord_after_token_verification(
     with migrated_production_database(database_url) as connection_info:
         database = ApiDatabase(connection_info)
         try:
-            public_id = _seed_account_with_verified_player(
-                database,
-                connection_info,
-                google_subject="recover-google-subject",
-                username="recoveruser",
-            )
+            public_id = _seed_account_with_verified_player(database, connection_info)
             client = FakeVerificationClient(200, b'{"status":"ok"}')
             code = _run_recovery(
                 monkeypatch,
@@ -225,12 +223,7 @@ def test_recovery_refuses_an_invalid_current_token(
     with migrated_production_database(database_url) as connection_info:
         database = ApiDatabase(connection_info)
         try:
-            public_id = _seed_account_with_verified_player(
-                database,
-                connection_info,
-                google_subject="recover-google-subject",
-                username="recoveruser",
-            )
+            public_id = _seed_account_with_verified_player(database, connection_info)
             client = FakeVerificationClient(200, b'{"status":"invalid"}')
             code = _run_recovery(
                 monkeypatch,
@@ -255,12 +248,7 @@ def test_recovery_refuses_a_discord_identity_owned_elsewhere(
     with migrated_production_database(database_url) as connection_info:
         database = ApiDatabase(connection_info)
         try:
-            public_id = _seed_account_with_verified_player(
-                database,
-                connection_info,
-                google_subject="recover-google-subject",
-                username="recoveruser",
-            )
+            public_id = _seed_account_with_verified_player(database, connection_info)
             other = api_accounts.create_account(database,
                 RequestBinding(
                     request_id=str(uuid4()),
@@ -318,64 +306,11 @@ def test_recovery_audits_a_failed_player_account_mismatch(
     with migrated_production_database(database_url) as connection_info:
         database = ApiDatabase(connection_info)
         try:
-            public_id = _seed_account_with_verified_player(
-                database,
-                connection_info,
-                google_subject="recover-google-subject",
-                username="recoveruser",
+            public_id = _seed_account_with_verified_player(database, connection_info)
+            _seed_account_with_verified_player(
+                database, connection_info, google_subject="other-google-subject",
+                username="otherplayer", tag="#8PP",
             )
-            other = api_accounts.create_account(database,
-                RequestBinding(
-                    request_id=str(uuid4()),
-                    caller="typescript-website",
-                    provider="google",
-                    provider_subject="other-google-subject",
-                    account_id=None,
-                    operation="account.create",
-                    method="POST",
-                    request_target="/v1/account",
-                    identity={"username": "otherplayer"},
-                ),
-                username="otherplayer",
-                normalized_username="otherplayer",
-                display_name="Otherplayer",
-            )
-            assert other.status_code == 201
-            other_account = api_accounts.resolve_account(database, "google", "other-google-subject")
-            assert other_account is not None
-            with psycopg.connect(connection_info) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO players (normalized_tag, active)
-                    VALUES ('#8PP', false) ON CONFLICT (normalized_tag) DO NOTHING
-                    """
-                )
-                player_id = connection.execute(
-                    "SELECT id FROM players WHERE normalized_tag = '#8PP'"
-                ).fetchone()[0]
-                request_id = str(uuid4())
-                connection.execute(
-                    """
-                    INSERT INTO private_api_requests (
-                        request_id, caller, provider, provider_subject, account_id,
-                        operation, method, request_target, identity_json, state,
-                        response_status, response_json, completed_at
-                    ) VALUES (
-                        %s, 'typescript-website', 'google', 'other-google-subject', %s,
-                        'player_links.verify', 'POST', '/v1/players/#8PP/verifytoken',
-                        '{"tag":"#8PP"}'::jsonb, 'complete', 200,
-                        '{"status":"linked","tag":"#8PP"}'::jsonb, clock_timestamp()
-                    )
-                    """,
-                    (request_id, other_account.internal_id),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO verified_player_links (player_id, account_id, verification_request_id)
-                    VALUES (%s, %s, %s)
-                    """,
-                    (player_id, other_account.internal_id, request_id),
-                )
 
             # The token proof succeeds, but the proven player belongs to a
             # different account than the target.
