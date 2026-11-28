@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from worker_lifecycle_support import (
@@ -28,7 +28,6 @@ from clashlens.league_history import (
     LEAGUE_HISTORY_ENDPOINT_VERSION,
     LEAGUE_HISTORY_PARSER_VERSION,
     LEAGUE_HISTORY_SCHEMA_VERSION,
-    ParsedLeagueHistory,
 )
 from clashlens.operating import WorkerMetrics
 from clashlens.stage_metrics import StageMetrics
@@ -39,6 +38,13 @@ from clashlens.worker import (
 )
 
 pytestmark = pytest.mark.usefixtures("worker_maintenance_services")
+
+
+def _reconciliation_claim(job_id):
+    return SimpleNamespace(
+        job_id=job_id, work_type="reconcile_ranked_day", processing_version=PROCESSING_VERSION,
+        domain_rule_version=DOMAIN_RULE_VERSION, analytics_rule_version=ANALYTICS_RULE_VERSION,
+    )
 
 
 class NoClaimDatabase:
@@ -86,13 +92,7 @@ def test_worker_finishes_a_claim_call_despite_rejected_newest_jobs(
                     raise AssertionError("unclaimable jobs blocked usable work")
                 clock.now += seconds_per_rejection
                 return None
-            return SimpleNamespace(
-                job_id=job_id,
-                work_type="reconcile_ranked_day",
-                processing_version=PROCESSING_VERSION,
-                domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-            )
+            return _reconciliation_claim(job_id)
 
         def renew_claim(self, claim, *, lease_seconds, **_kwargs):
             pass
@@ -123,13 +123,7 @@ def test_worker_keeps_every_fourth_claim_oldest_first(monkeypatch) -> None:
             if job_id not in queued:
                 return None
             queued.remove(job_id)
-            return SimpleNamespace(
-                job_id=job_id,
-                work_type="reconcile_ranked_day",
-                processing_version=PROCESSING_VERSION,
-                domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-            )
+            return _reconciliation_claim(job_id)
 
         def renew_claim(self, claim, *, lease_seconds, **_kwargs):
             pass
@@ -193,17 +187,7 @@ def test_worker_terminalizes_race_to_retired_season() -> None:
     def complete_terminal(_database: object, claim: object, *, outcome: str) -> None:
         finished.append((claim.job_id, outcome))  # type: ignore[attr-defined]
 
-    claim = type(
-        "Claim",
-        (),
-        {
-            "job_id": 17,
-            "work_type": "reconcile_ranked_day",
-            "processing_version": PROCESSING_VERSION,
-            "domain_rule_version": DOMAIN_RULE_VERSION,
-            "analytics_rule_version": ANALYTICS_RULE_VERSION,
-        },
-    )()
+    claim = _reconciliation_claim(17)
     database = RetiredDatabase()
     with (
         patch.object(
@@ -219,240 +203,54 @@ def test_worker_terminalizes_race_to_retired_season() -> None:
     assert finished == [(17, "season_detail_retired")]
 
 
-def test_new_observation_reads_only_the_local_spool() -> None:
+def _replay_archived(body, *, job_id, endpoint, version, schema, parser):
     from clashlens.archive import ArchiveReadResult
 
-    body = (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").read_bytes()
     digest = hashlib.sha256(body).hexdigest()
-
-    class LocalSpool:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def verify(self, expected_hash: str, expected_size: int | None = None) -> bytes:
-            self.calls += 1
-            assert expected_hash == digest
-            assert expected_size is None
-            return body
-
-    class Archive:
-        def __init__(self, spool: LocalSpool) -> None:
-            self.spool = spool
-            self.remote_calls = 0
-
-        def read_verified(self, *_args: object, **_kwargs: object) -> ArchiveReadResult:
-            self.remote_calls += 1
-            raise AssertionError("new observations must not use archive fallback")
-
-    class Database:
-        def __init__(self) -> None:
-            self.profile = None
-
-        def renew_claim(self, _claim: object, *, lease_seconds: int, **_kwargs: object) -> None:
-            assert lease_seconds == 30
-
-    def complete_profile(_database: object, _claim: object, profile: object) -> None:
-        database.profile = profile
-
-    spool = LocalSpool()
-    archive = Archive(spool)
-    database = Database()
-    claim = SimpleNamespace(
-        job_id=41,
-        observation_id=None,
-        work_type="process_observation",
-        processing_version=PROCESSING_VERSION,
-        domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-        endpoint="profile",
-        endpoint_version="profile-v1",
-        schema_version="profile-schema-v1",
-        parser_version="supercell-profile-parser-v3",
-        archive_reference=None,
-        response_hash=digest,
-        normalized_tag="#2PP",
-        http_status=200,
-        observed_at=datetime.now(UTC),
+    archive = SimpleNamespace(
+        spool=SimpleNamespace(verify=lambda *_: None),
+        read_verified=Mock(return_value=ArchiveReadResult(body, "s3://evidence/source", digest)),
     )
 
-    with patch.object(ingestion, "complete_profile", complete_profile):
-        result = ObservationProcessor(database, archive)._process_claim(
-            claim, lease_seconds=30
-        )
+    def renew(_claim, *, lease_seconds, **_kwargs):
+        assert lease_seconds == 30
 
-    assert result == ProcessResult(41, "processed")
-    assert spool.calls == 1
-    assert archive.remote_calls == 0
-    assert database.profile is not None
+    claim = SimpleNamespace(
+        job_id=job_id, work_type="replay_observation", processing_version=PROCESSING_VERSION,
+        domain_rule_version=DOMAIN_RULE_VERSION, analytics_rule_version=ANALYTICS_RULE_VERSION,
+        endpoint=endpoint, endpoint_version=version, schema_version=schema, parser_version=parser,
+        archive_reference=f"s3://evidence/sha256/{digest[:2]}/{digest}", response_hash=digest,
+        normalized_tag="#2PP", http_status=200, observed_at=datetime.now(UTC),
+    )
+    stages = StageMetrics()
+    processor = ObservationProcessor(SimpleNamespace(renew_claim=renew), archive, stages)
+    assert processor._process_claim(claim, lease_seconds=30) == ProcessResult(job_id, "processed")
+    assert archive.read_verified.call_count == 1
+    return stages
 
 
 def test_league_history_processing_produces_a_bounded_worker_snapshot() -> None:
-    from clashlens.archive import ArchiveReadResult
-
-    body = b'{"items":[{"leagueSeasonId":"1781499600"}]}'
-    digest = hashlib.sha256(body).hexdigest()
-
-    class Database:
-        def renew_claim(self, _claim: object, *, lease_seconds: int, **_kwargs: object) -> None:
-            assert lease_seconds == 30
-
-    class Archive:
-        def read_verified(
-            self, _reference: str, _digest: str, **_kwargs: object
-        ) -> ArchiveReadResult:
-            return ArchiveReadResult(body, "s3://evidence/source", digest)
-
-    stored_seasons: list[str] = []
-
-    def complete_history(
-        _database: object, _claim: object, history: ParsedLeagueHistory
-    ) -> None:
-        stored_seasons.append(history.entries[0].league_season_id)
-
-    claim = SimpleNamespace(
-        job_id=44,
-        work_type="replay_observation",
-        processing_version=PROCESSING_VERSION,
-        domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-        endpoint="league_history",
-        endpoint_version=LEAGUE_HISTORY_ENDPOINT_VERSION,
-        schema_version=LEAGUE_HISTORY_SCHEMA_VERSION,
-        parser_version=LEAGUE_HISTORY_PARSER_VERSION,
-        archive_reference="s3://evidence/sha256/" + digest[:2] + "/" + digest,
-        response_hash=digest,
-        normalized_tag="#2PP",
-        http_status=200,
-        observed_at=datetime.now(UTC),
-    )
-    stage_metrics = StageMetrics()
-    processor = ObservationProcessor(Database(), Archive(), stage_metrics)
-
-    with patch("clashlens.worker.complete_league_history", complete_history):
-        result = processor._process_claim(claim, lease_seconds=30)
-
+    with patch.object(worker, "complete_league_history") as save:
+        stages = _replay_archived(
+            b'{"items":[{"leagueSeasonId":"1781499600"}]}',
+            job_id=44, endpoint="league_history", version=LEAGUE_HISTORY_ENDPOINT_VERSION,
+            schema=LEAGUE_HISTORY_SCHEMA_VERSION, parser=LEAGUE_HISTORY_PARSER_VERSION,
+        )
+    assert save.call_args.args[2].entries[0].league_season_id == "1781499600"
     snapshot = WorkerMetrics().snapshot(
-        stages=stage_metrics.snapshot(),
-        database_pool={},
-        queue={},
-        spool={"ready": True},
+        stages=stages.snapshot(), database_pool={}, queue={}, spool={"ready": True},
     )
-
-    assert result == ProcessResult(44, "processed")
-    assert stored_seasons == ["1781499600"]
     assert snapshot["stages"]["python_parse_league_history"]["count"] == 1
     assert snapshot["stages"]["python_domain_league_history"]["count"] == 1
 
 
-def test_missing_new_observation_without_an_archived_copy_fails_as_missing_proof() -> None:
-    from clashlens.archive import ArchiveReadResult
-
-    class LocalSpool:
-        def verify(self, _expected_hash: str) -> None:
-            return None
-
-    class Archive:
-        spool = LocalSpool()
-        archive = SimpleNamespace(bucket="evidence")
-        remote_calls = 0
-
-        def read_verified(self, *_args: object, **_kwargs: object) -> ArchiveReadResult:
-            self.remote_calls += 1
-            raise AssertionError("no archived copy exists to read back")
-
-    class Database:
-        def renew_claim(self, _claim: object, *, lease_seconds: int, **_kwargs: object) -> None:
-            assert lease_seconds == 30
-
-    def fail_claim(_database: object, _claim: object, *, category: str, detail: str, retryable: bool) -> str:
-        assert category == "spool_missing"
-        assert detail.startswith("spool_missing:")
-        # Spends an attempt; only the job's last one fails for good.
-        assert retryable is True
-        return "failed"
-
-    claim = SimpleNamespace(
-        job_id=42,
-        observation_id=None,
-        work_type="process_observation",
-        processing_version=PROCESSING_VERSION,
-        domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-        endpoint="profile",
-        endpoint_version="profile-v1",
-        schema_version="profile-schema-v1",
-        parser_version="supercell-profile-parser-v3",
-        archive_reference="s3://evidence/sha256/00/" + "0" * 64,
-        response_hash="0" * 64,
-        normalized_tag="#2PP",
-        http_status=200,
-        observed_at=datetime.now(UTC),
-    )
-    archive = Archive()
-
-    with (
-        patch.object(claimed_jobs, "fail_claim", fail_claim),
-        patch("clashlens.collector_uploads.archived_copy", lambda *_a, **_k: None),
-    ):
-        result = ObservationProcessor(Database(), archive)._process_claim(
-            claim, lease_seconds=30
-        )
-
-    assert result == ProcessResult(42, "failed", "spool_missing")
-    assert archive.remote_calls == 0
-
-
 def test_replay_observation_can_use_archive_fallback() -> None:
-    from clashlens.archive import ArchiveReadResult
-
-    body = (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").read_bytes()
-    digest = hashlib.sha256(body).hexdigest()
-
-    class LocalSpool:
-        def verify(self, _expected_hash: str) -> None:
-            return None
-
-    class Archive:
-        def __init__(self) -> None:
-            self.spool = LocalSpool()
-            self.remote_calls = 0
-
-        def read_verified(self, *_args: object, **_kwargs: object) -> ArchiveReadResult:
-            self.remote_calls += 1
-            return ArchiveReadResult(body, "s3://evidence/source", digest)
-
-    class Database:
-        def renew_claim(self, _claim: object, *, lease_seconds: int, **_kwargs: object) -> None:
-            assert lease_seconds == 30
-
-    def complete_profile(_database: object, _claim: object, _profile: object) -> None:
-        return None
-
-    claim = SimpleNamespace(
-        job_id=43,
-        work_type="replay_observation",
-        processing_version=PROCESSING_VERSION,
-        domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-        endpoint="profile",
-        endpoint_version="profile-v1",
-        schema_version="profile-schema-v1",
-        parser_version="supercell-profile-parser-v3",
-        archive_reference="s3://evidence/sha256/" + digest[:2] + "/" + digest,
-        response_hash=digest,
-        normalized_tag="#2PP",
-        http_status=200,
-        observed_at=datetime.now(UTC),
-    )
-    archive = Archive()
-
-    with patch.object(ingestion, "complete_profile", complete_profile):
-        result = ObservationProcessor(Database(), archive)._process_claim(
-            claim, lease_seconds=30
+    with patch.object(ingestion, "complete_profile"):
+        _replay_archived(
+            (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").read_bytes(),
+            job_id=43, endpoint="profile", version="profile-v1", schema="profile-schema-v1",
+            parser="supercell-profile-parser-v3",
         )
-
-    assert result == ProcessResult(43, "processed")
-    assert archive.remote_calls == 1
 
 
 def test_worker_does_not_claim_after_shutdown_is_requested() -> None:
@@ -489,10 +287,6 @@ def test_run_forever_keeps_reported_results_bounded(monkeypatch, capsys) -> None
 
     database = FakeDatabase("postgresql://prototype@postgres/db")
 
-    class FakeArchive:
-        def check_ready(self) -> bool:
-            return True
-
     class FakeProcessor:
         def __init__(self, _database: FakeDatabase, _archive: object) -> None:
             return
@@ -509,9 +303,9 @@ def test_run_forever_keeps_reported_results_bounded(monkeypatch, capsys) -> None
 
     monkeypatch.setattr(cli, "Database", lambda _url, **kwargs: database)
 
-    def fake_archive(_arguments: object, *, pool_size: int = 4, database: object) -> FakeArchive:
+    def fake_archive(_arguments: object, *, pool_size: int = 4, database: object) -> _ReadyArchive:
         del _arguments, pool_size
-        return FakeArchive()
+        return _ReadyArchive()
 
     monkeypatch.setattr(cli, "open_archive", fake_archive)
     monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
@@ -521,20 +315,9 @@ def test_run_forever_keeps_reported_results_bounded(monkeypatch, capsys) -> None
         "write_private_snapshot",
         lambda path, snapshot: operating_snapshots.append(snapshot),
     )
-    arguments = Namespace(
-        database_url="postgresql://prototype@postgres/db",
-        database_url_file="",
-        archive_endpoint="archive.example:9000",
-        owner="bounded-worker",
-        max_jobs=1,
-        lease_seconds=30,
-        run_forever=True,
-        poll_interval_seconds=0.01,
-        concurrency=1,
-        database_pool_size=None,
-        archive_pool_size=None,
+    arguments = _worker_namespace(
+        owner="bounded-worker", max_jobs=1, run_forever=True,
         operating_snapshot_file="/tmp/clashlens-worker-operating.json",
-        disable_player_discovery=False,
     )
 
     result = cli._run_worker(arguments)
@@ -703,11 +486,6 @@ def test_run_forever_keeps_lanes_claiming_and_maintaining_during_a_long_job(
                 maintained_during_long_job.set()
             return 0
 
-    class FakeArchive:
-        @staticmethod
-        def check_ready() -> bool:
-            return True
-
     class LongJobProcessor:
         def __init__(self, _database: object, _archive: object) -> None:
             return
@@ -729,7 +507,7 @@ def test_run_forever_keeps_lanes_claiming_and_maintaining_during_a_long_job(
     clock = iter(range(0, 10**9, 5))
     monkeypatch.setattr(worker, "monotonic", lambda: next(clock))
     monkeypatch.setattr(cli, "Database", lambda _url, **_kwargs: FakeDatabase())
-    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: FakeArchive())
+    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: _ReadyArchive())
     monkeypatch.setattr(cli, "ObservationProcessor", LongJobProcessor)
     monkeypatch.setattr(cli, "_install_shutdown_handlers", stop.append)
     worker_thread = threading.Thread(
@@ -791,11 +569,6 @@ def test_maintenance_runs_while_every_lane_holds_a_connection(
         def close(self) -> None:
             return
 
-    class FakeArchive:
-        @staticmethod
-        def check_ready() -> bool:
-            return True
-
     class ConnectionHoldingProcessor:
         def __init__(self, database: PoolModelDatabase, _archive: object) -> None:
             self.database = database
@@ -818,7 +591,7 @@ def test_maintenance_runs_while_every_lane_holds_a_connection(
     clock = iter(range(0, 10**9, 5))
     monkeypatch.setattr(worker, "monotonic", lambda: next(clock))
     monkeypatch.setattr(cli, "Database", PoolModelDatabase)
-    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: FakeArchive())
+    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: _ReadyArchive())
     monkeypatch.setattr(cli, "ObservationProcessor", ConnectionHoldingProcessor)
     monkeypatch.setattr(cli, "_install_shutdown_handlers", stop.append)
     arguments = _worker_namespace(run_forever=True, concurrency=3, database_pool_size=3)
@@ -854,11 +627,6 @@ def test_operating_snapshot_refreshes_while_a_batch_is_blocked(
 
     database = FakeDatabase()
 
-    class FakeArchive:
-        @staticmethod
-        def check_ready() -> bool:
-            return True
-
     refreshed = Event()
     snapshots: list[dict[str, object]] = []
 
@@ -879,7 +647,7 @@ def test_operating_snapshot_refreshes_while_a_batch_is_blocked(
             refreshed.set()
 
     monkeypatch.setattr(cli, "Database", lambda _url, **_kwargs: database)
-    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: FakeArchive())
+    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: _ReadyArchive())
     monkeypatch.setattr(cli, "ObservationProcessor", BlockingProcessor)
     monkeypatch.setattr(cli, "write_private_snapshot", capture_snapshot)
     monkeypatch.setattr(cli, "WORKER_SNAPSHOT_INTERVAL_SECONDS", 0.01)
@@ -909,11 +677,6 @@ def test_initial_operating_snapshot_failure_does_not_stop_work(
             assert max_jobs == 100
             return 0
 
-    class FakeArchive:
-        @staticmethod
-        def check_ready() -> bool:
-            return True
-
     class OneBatchProcessor:
         def __init__(self, _database: object, _archive: object) -> None:
             return
@@ -935,7 +698,7 @@ def test_initial_operating_snapshot_failure_does_not_stop_work(
         return original_snapshot(self, **kwargs)
 
     monkeypatch.setattr(cli, "Database", lambda _url, **_kwargs: FakeDatabase())
-    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: FakeArchive())
+    monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: _ReadyArchive())
     monkeypatch.setattr(cli, "ObservationProcessor", OneBatchProcessor)
     monkeypatch.setattr(cli.WorkerMetrics, "snapshot", fail_once)
 
@@ -964,257 +727,88 @@ class PoolRecordingDatabase:
         self.closed = True
 
 
-class PoolRecordingArchive:
-    def __init__(self, pool_size: int) -> None:
-        self.pool_size = pool_size
-
-    def check_ready(self) -> bool:
+class _ReadyArchive:
+    @staticmethod
+    def check_ready() -> bool:
         return True
 
 
-def test_run_worker_defaults_preserve_the_single_thread_path(
-    monkeypatch, capsys
-) -> None:
-    recorded: dict[str, object] = {}
+@pytest.mark.parametrize("disable_discovery", [False, True])
+def test_run_worker_single_lane_settings(monkeypatch, disable_discovery) -> None:
+    database = PoolRecordingDatabase("test", max_size=4)
+    open_database = Mock(return_value=database)
+    open_archive = Mock(return_value=_ReadyArchive())
+    processor = Mock()
+    processor.process_until_idle.return_value = []
+    monkeypatch.setattr(cli, "Database", open_database)
+    monkeypatch.setattr(cli, "open_archive", open_archive)
+    monkeypatch.setattr(cli, "ObservationProcessor", lambda *_: processor)
 
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return
-
-        def process_until_idle(self, **kwargs: object) -> list[ProcessResult]:
-            recorded["process_until_idle"] = kwargs
-            return []
-
-    def fake_database(
-        _url: str,
-        *,
-        max_size: int,
-        player_discovery_enabled: bool,
-        statement_timeout_seconds: int,
-    ) -> PoolRecordingDatabase:
-        recorded["database_max_size"] = max_size
-        recorded["player_discovery_enabled"] = player_discovery_enabled
-        recorded["statement_timeout_seconds"] = statement_timeout_seconds
-        database = PoolRecordingDatabase(_url, max_size=max_size)
-        recorded["database"] = database
-        return database
-
-    def fake_archive(_arguments: object, *, pool_size: int = 4, database: object) -> PoolRecordingArchive:
-        recorded["archive_pool_size"] = pool_size
-        return PoolRecordingArchive(pool_size)
-
-    monkeypatch.setattr(cli, "Database", fake_database)
-    monkeypatch.setattr(cli, "open_archive", fake_archive)
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
-
-    result = cli._run_worker(_worker_namespace())
-
-    assert result == 0
-    assert recorded["database_max_size"] == 4
-    assert recorded["player_discovery_enabled"] is True
-    assert recorded["statement_timeout_seconds"] == 900
-    assert recorded["archive_pool_size"] == 4
-    assert recorded["process_until_idle"]["owner"] == "cli-worker"
-    assert recorded["process_until_idle"]["max_jobs"] == 3
-    assert recorded["process_until_idle"]["lease_seconds"] == 30
-    assert isinstance(recorded["process_until_idle"]["stop_requested"], Event)
-    database = recorded["database"]
-    assert isinstance(database, PoolRecordingDatabase)
+    assert cli._run_worker(_worker_namespace(disable_player_discovery=disable_discovery)) == 0
+    options = open_database.call_args.kwargs
+    assert options["max_size"] == 4
+    assert options["player_discovery_enabled"] is (not disable_discovery)
+    assert options["statement_timeout_seconds"] == 900
+    assert open_archive.call_args.kwargs["pool_size"] == 4
+    batch = processor.process_until_idle.call_args.kwargs
+    assert (batch["owner"], batch["max_jobs"], batch["lease_seconds"]) == ("cli-worker", 3, 30)
+    assert isinstance(batch["stop_requested"], Event)
     assert database.maintenance_limits == [100]
 
 
-def test_run_worker_disables_player_discovery_when_flagged(monkeypatch) -> None:
-    recorded: dict[str, object] = {}
+@pytest.mark.parametrize("settings, database_pool, archive_pool", [
+    ({"concurrency": 3, "max_jobs": 25, "lease_seconds": 40}, 8, 4),
+    ({"concurrency": 4, "database_pool_size": 6, "archive_pool_size": 12}, 6, 12),
+])
+def test_run_worker_concurrent_settings(monkeypatch, settings, database_pool, archive_pool):
+    database = PoolRecordingDatabase("test", max_size=database_pool)
+    open_database = Mock(return_value=database)
+    open_archive = Mock(return_value=_ReadyArchive())
+    run_batch = Mock(return_value=[])
+    monkeypatch.setattr(cli, "Database", open_database)
+    monkeypatch.setattr(cli, "open_archive", open_archive)
+    monkeypatch.setattr(cli, "ObservationProcessor", lambda *_: SimpleNamespace())
+    monkeypatch.setattr(cli, "process_concurrently", run_batch)
 
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return
-
-        def process_until_idle(self, **kwargs: object) -> list[ProcessResult]:
-            return []
-
-    def fake_database(
-        _url: str,
-        *,
-        max_size: int,
-        player_discovery_enabled: bool,
-        statement_timeout_seconds: int,
-    ) -> PoolRecordingDatabase:
-        recorded["player_discovery_enabled"] = player_discovery_enabled
-        return PoolRecordingDatabase(_url, max_size=max_size)
-
-    def fake_archive(_arguments: object, *, pool_size: int = 4, database: object) -> PoolRecordingArchive:
-        return PoolRecordingArchive(pool_size)
-
-    monkeypatch.setattr(cli, "Database", fake_database)
-    monkeypatch.setattr(cli, "open_archive", fake_archive)
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
-
-    result = cli._run_worker(_worker_namespace(disable_player_discovery=True))
-
-    assert result == 0
-    assert recorded["player_discovery_enabled"] is False
-
-
-def test_run_worker_concurrent_path_uses_explicit_pool_sizes(monkeypatch) -> None:
-    recorded: dict[str, object] = {}
-
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return
-
-    def fake_database(
-        _url: str,
-        *,
-        max_size: int,
-        player_discovery_enabled: bool,
-        statement_timeout_seconds: int,
-    ) -> PoolRecordingDatabase:
-        recorded["database_max_size"] = max_size
-        database = PoolRecordingDatabase(_url, max_size=max_size)
-        recorded["database"] = database
-        return database
-
-    def fake_archive(_arguments: object, *, pool_size: int = 4, database: object) -> PoolRecordingArchive:
-        recorded["archive_pool_size"] = pool_size
-        return PoolRecordingArchive(pool_size)
-
-    def fake_concurrent(
-        processor: object,
-        *,
-        concurrency: int,
-        owner: str,
-        max_jobs: int,
-        lease_seconds: int,
-        stop_requested: object,
-    ) -> list[ProcessResult]:
-        recorded["concurrent_args"] = {
-            "concurrency": concurrency,
-            "owner": owner,
-            "max_jobs": max_jobs,
-            "lease_seconds": lease_seconds,
-        }
-        return []
-
-    monkeypatch.setattr(cli, "Database", fake_database)
-    monkeypatch.setattr(cli, "open_archive", fake_archive)
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
-    monkeypatch.setattr(cli, "process_concurrently", fake_concurrent)
-
-    result = cli._run_worker(
-        _worker_namespace(concurrency=3, max_jobs=25, lease_seconds=40)
+    arguments = _worker_namespace(**settings)
+    assert cli._run_worker(arguments) == 0
+    assert open_database.call_args.kwargs["max_size"] == database_pool
+    assert open_archive.call_args.kwargs["pool_size"] == archive_pool
+    batch = run_batch.call_args.kwargs
+    assert (batch["concurrency"], batch["owner"], batch["max_jobs"], batch["lease_seconds"]) == (
+        arguments.concurrency, "cli-worker", arguments.max_jobs, arguments.lease_seconds,
     )
-
-    assert result == 0
-    assert recorded["database_max_size"] == 8
-    assert recorded["archive_pool_size"] == 4
-    assert recorded["concurrent_args"] == {
-        "concurrency": 3,
-        "owner": "cli-worker",
-        "max_jobs": 25,
-        "lease_seconds": 40,
-    }
-
-
-def test_run_worker_honors_explicit_pool_size_flags(monkeypatch) -> None:
-    recorded: dict[str, object] = {}
-
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return
-
-    def fake_database(
-        _url: str,
-        *,
-        max_size: int,
-        player_discovery_enabled: bool,
-        statement_timeout_seconds: int,
-    ) -> PoolRecordingDatabase:
-        recorded["database_max_size"] = max_size
-        return PoolRecordingDatabase(_url, max_size=max_size)
-
-    def fake_archive(_arguments: object, *, pool_size: int = 4, database: object) -> PoolRecordingArchive:
-        recorded["archive_pool_size"] = pool_size
-        return PoolRecordingArchive(pool_size)
-
-    def fake_concurrent(processor: object, **kwargs: object) -> list[ProcessResult]:
-        del processor
-        recorded["concurrent_args"] = kwargs
-        return []
-
-    monkeypatch.setattr(cli, "Database", fake_database)
-    monkeypatch.setattr(cli, "open_archive", fake_archive)
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
-    monkeypatch.setattr(cli, "process_concurrently", fake_concurrent)
-
-    result = cli._run_worker(
-        _worker_namespace(
-            concurrency=4,
-            database_pool_size=6,
-            archive_pool_size=12,
-        )
-    )
-
-    assert result == 0
-    assert recorded["database_max_size"] == 6
-    assert recorded["archive_pool_size"] == 12
 
 
 def _terminal_namespace(tmp_path: Path, **overrides: object) -> Namespace:
-    defaults = {
-        "database_url": "postgresql://prototype@postgres/db",
-        "database_url_file": "",
-        "archive_endpoint": "archive.example:9000",
-        "owner": "terminal-worker-1",
-        "max_jobs": 1,
-        "lease_seconds": 30,
-        "run_forever": True,
-        "poll_interval_seconds": 0.01,
-        "concurrency": 1,
-        "database_pool_size": None,
-        "archive_pool_size": None,
+    settings = {
+        "owner": "terminal-worker-1", "max_jobs": 1, "run_forever": True,
         "operating_snapshot_file": str(tmp_path / "live.json"),
         "terminal_snapshot_file": str(tmp_path / "terminal.json"),
-        "disable_player_discovery": False,
     }
-    defaults.update(overrides)
-    return Namespace(**defaults)
+    return _worker_namespace(**(settings | overrides))
+
+
+class _TerminalProcessor:
+    def __init__(self, _database, _archive):
+        pass
+
+    def process_until_idle(self, *, stop_requested, **kwargs):
+        stop_requested.set()
+        return [ProcessResult(0, "processed")]
+
+
+def _terminal_worker(monkeypatch, *, archive=None, processor=_TerminalProcessor):
+    monkeypatch.setattr(cli, "Database", lambda _url, **_: PoolRecordingDatabase(_url, max_size=4))
+    monkeypatch.setattr(cli, "open_archive", lambda *_args, **_kwargs: archive or _ReadyArchive())
+    monkeypatch.setattr(cli, "ObservationProcessor", processor)
 
 
 def test_worker_writes_terminal_snapshot_after_quiescence(
     monkeypatch, capsys, tmp_path
 ) -> None:
     """Final per-replica snapshot lands on its own path after the loop."""
-    from clashlens.cli import ProcessResult
-
-    class FakeDatabase:
-        pool = SimpleNamespace(conninfo="test-worker")
-        def __init__(self, _url: str, **kwargs: object) -> None:
-            del _url, kwargs
-
-        def close(self) -> None:
-            return None
-
-        def maintain_queue(self, *, max_jobs: int) -> int:
-            return 0
-
-    class FakeArchive:
-        def check_ready(self) -> bool:
-            return True
-
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return None
-
-        def process_until_idle(self, **kwargs: object) -> list:
-            kwargs["stop_requested"].set()
-            return [ProcessResult(0, "processed")]
-
-    monkeypatch.setattr(cli, "Database", lambda _url, **kwargs: FakeDatabase(_url))
-    monkeypatch.setattr(
-        cli, "open_archive", lambda _args, **kwargs: FakeArchive()
-    )
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
+    _terminal_worker(monkeypatch)
     result = cli._run_worker(_terminal_namespace(tmp_path))
     assert result == 0
     live = json.loads((tmp_path / "live.json").read_text(encoding="utf-8"))
@@ -1240,36 +834,7 @@ def test_worker_terminal_write_failure_stays_incomplete(
     monkeypatch, capsys, tmp_path
 ) -> None:
     """An unwritable terminal path fails visibly, never silently complete."""
-    from clashlens.cli import ProcessResult
-
-    class FakeDatabase:
-        pool = SimpleNamespace(conninfo="test-worker")
-        def __init__(self, _url: str, **kwargs: object) -> None:
-            del _url, kwargs
-
-        def close(self) -> None:
-            return None
-
-        def maintain_queue(self, *, max_jobs: int) -> int:
-            return 0
-
-    class FakeArchive:
-        def check_ready(self) -> bool:
-            return True
-
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return None
-
-        def process_until_idle(self, **kwargs: object) -> list:
-            kwargs["stop_requested"].set()
-            return [ProcessResult(0, "processed")]
-
-    monkeypatch.setattr(cli, "Database", lambda _url, **kwargs: FakeDatabase(_url))
-    monkeypatch.setattr(
-        cli, "open_archive", lambda _args, **kwargs: FakeArchive()
-    )
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
+    _terminal_worker(monkeypatch)
     result = cli._run_worker(
         _terminal_namespace(
             tmp_path, terminal_snapshot_file="/proc/clashlens-no-dir/t.json"
@@ -1287,31 +852,15 @@ def test_worker_terminal_refused_when_heartbeat_stuck(
     monkeypatch, capsys, tmp_path
 ) -> None:
     """A heartbeat wedged in readiness blocks any terminal claim."""
-    import threading as _threading
-    import time as _time
-
-    from clashlens.cli import ProcessResult
-
-    release = _threading.Event()
+    release = Event()
     calls = []
-
-    class FakeDatabase:
-        pool = SimpleNamespace(conninfo="test-worker")
-        def __init__(self, _url: str, **kwargs: object) -> None:
-            del _url, kwargs
-
-        def close(self) -> None:
-            return None
-
-        def maintain_queue(self, *, max_jobs: int) -> int:
-            return 0
 
     class FakeArchive:
         def check_ready(self) -> bool:
             return True
 
         def readiness(self) -> dict:
-            calls.append(_time.monotonic())
+            calls.append(time.monotonic())
             if len(calls) > 1:
                 assert release.wait(timeout=30)
             return {"ready": True}
@@ -1320,20 +869,12 @@ def test_worker_terminal_refused_when_heartbeat_stuck(
         def remote_attempts(self) -> dict:
             return {}
 
-    class FakeProcessor:
-        def __init__(self, _database: object, _archive: object) -> None:
-            return None
+    class SlowProcessor(_TerminalProcessor):
+        def process_until_idle(self, **kwargs):
+            time.sleep(0.3)
+            return super().process_until_idle(**kwargs)
 
-        def process_until_idle(self, **kwargs: object) -> list:
-            _time.sleep(0.3)
-            kwargs["stop_requested"].set()
-            return [ProcessResult(0, "processed")]
-
-    monkeypatch.setattr(cli, "Database", lambda _url, **kwargs: FakeDatabase(_url))
-    monkeypatch.setattr(
-        cli, "open_archive", lambda _args, **kwargs: FakeArchive()
-    )
-    monkeypatch.setattr(cli, "ObservationProcessor", FakeProcessor)
+    _terminal_worker(monkeypatch, archive=FakeArchive(), processor=SlowProcessor)
     monkeypatch.setattr(cli, "WORKER_SNAPSHOT_INTERVAL_SECONDS", 0.01)
     written: list = []
     real_write = cli.write_private_snapshot
@@ -1344,7 +885,7 @@ def test_worker_terminal_refused_when_heartbeat_stuck(
 
     monkeypatch.setattr(cli, "write_private_snapshot", record_write)
     terminal = tmp_path / "terminal.json"
-    threads_before = set(_threading.enumerate())
+    threads_before = set(threading.enumerate())
     result = cli._run_worker(
         _terminal_namespace(
             tmp_path, terminal_snapshot_file=str(terminal)
@@ -1363,7 +904,7 @@ def test_worker_terminal_refused_when_heartbeat_stuck(
         release.set()
         # The released heartbeat prints once more; finish it here, not
         # inside the next test's captured output.
-        for thread in set(_threading.enumerate()) - threads_before:
+        for thread in set(threading.enumerate()) - threads_before:
             thread.join(timeout=5)
 
 

@@ -10,12 +10,19 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
+import clashlens.filesystem as fs
 import clashlens.spool as spool_module
 from clashlens.archive import ArchiveReadResult, SpoolFirstReader
 from clashlens.spool import Spool, SpoolError, validate_root
+
+
+def _directory_identity(path: Path) -> tuple[int, int]:
+    info = path.stat()
+    return info.st_dev, info.st_ino
 
 
 class Fallback:
@@ -84,8 +91,6 @@ def test_public_reservation_covers_request_and_publish_without_double_counting(
 def test_reservation_uses_reconciled_counts_without_rescanning_files(
     tmp_path: Path,
 ) -> None:
-    from unittest import mock
-
     root = tmp_path / "spool"
     spool = Spool(root, max_body_bytes=1024, max_bytes=2048, max_objects=2)
     body = b"cached counts"
@@ -161,18 +166,14 @@ def test_directory_sync_failure_is_retried_before_prefix_reuse(
     syncs = {"parent": 0, "prefix": 0, "tmp": 0}
     original_sync = spool_module._fsync_dir
 
-    def directory_identity(path: Path) -> tuple[int, int]:
-        info = path.stat()
-        return info.st_dev, info.st_ino
-
     def fail_first_directory_sync(fd: int) -> None:
         info = os.fstat(fd)
         identity = (info.st_dev, info.st_ino)
-        if identity == directory_identity(root / "sha256"):
+        if identity == _directory_identity(root / "sha256"):
             directory = "parent"
-        elif identity == directory_identity(root / "tmp"):
+        elif identity == _directory_identity(root / "tmp"):
             directory = "tmp"
-        elif identity == directory_identity(root / "sha256" / digest[:2]):
+        elif identity == _directory_identity(root / "sha256" / digest[:2]):
             directory = "prefix"
         else:
             original_sync(fd)
@@ -220,15 +221,11 @@ def test_concurrent_winner_with_failed_prefix_sync_is_repaired(
         nonlocal prefix_syncs
         info = os.fstat(fd)
         prefix = root / "sha256" / digest[:2]
-        if prefix.exists() and (info.st_dev, info.st_ino) == directory_identity(prefix):
+        if prefix.exists() and (info.st_dev, info.st_ino) == _directory_identity(prefix):
             prefix_syncs += 1
             if prefix_syncs == 1:
                 raise OSError(errno.EIO, "prefix sync failed")
         original_sync(fd)
-
-    def directory_identity(path: Path) -> tuple[int, int]:
-        info = path.stat()
-        return info.st_dev, info.st_ino
 
     def write_temp_then_publish_competitor(body: bytes, reservation) -> str:
         nonlocal nested_writer_started
@@ -309,15 +306,11 @@ def test_directory_flush_does_not_block_an_unrelated_publication_or_cleanup_fenc
             first_thread
             and threading.get_ident() == first_thread[0]
             and first_prefix.exists()
-            and (info.st_dev, info.st_ino) == directory_identity(first_prefix)
+            and (info.st_dev, info.st_ino) == _directory_identity(first_prefix)
         ):
             first_flush_started.set()
             assert release_first_flush.wait(timeout=2)
         original_sync(fd)
-
-    def directory_identity(path: Path) -> tuple[int, int]:
-        info = path.stat()
-        return info.st_dev, info.st_ino
 
     def observed_condition_wait(timeout: float | None = None) -> bool:
         if cleanup_thread and threading.get_ident() == cleanup_thread[0]:
@@ -841,8 +834,6 @@ def test_publish_rejects_symlinked_hash_prefix_without_touching_outside(
     body = b"race-resistant"
     digest = hashlib.sha256(body).hexdigest()
     prefix = root / "sha256" / digest[:2]
-    prefix.mkdir()
-    prefix.rmdir()
     outside = tmp_path / "outside"
     outside.mkdir()
     prefix.symlink_to(outside, target_is_directory=True)
@@ -877,8 +868,6 @@ def test_reconcile_counts_files_a_crash_left_behind(tmp_path: Path) -> None:
 
 
 def test_reserve_enforces_free_space_floor(tmp_path: Path) -> None:
-    from clashlens.spool import SpoolError
-
     root = tmp_path / "spool"
     filesystem = os.statvfs(tmp_path)
     huge_floor = filesystem.f_bavail * filesystem.f_frsize * 10
@@ -996,10 +985,6 @@ def _capacity(
 def test_btrfs_zero_inodes_passes_inode_gate_but_not_byte_or_object_limits(
     tmp_path: Path,
 ) -> None:
-    from unittest import mock
-
-    from clashlens import spool as spool_module
-
     root = tmp_path / "spool"
     spool = Spool(
         root,
@@ -1038,10 +1023,6 @@ def test_btrfs_zero_inodes_passes_inode_gate_but_not_byte_or_object_limits(
 def test_physical_capacity_accounts_for_concurrent_reservations(
     tmp_path: Path, free_bytes: int, free_inodes: int, error: str
 ) -> None:
-    from unittest import mock
-
-    from clashlens import spool as spool_module
-
     spool = Spool(
         tmp_path / error,
         max_body_bytes=1024,
@@ -1061,10 +1042,6 @@ def test_physical_capacity_accounts_for_concurrent_reservations(
 
 
 def test_unknown_and_failed_capacity_do_not_admit(tmp_path: Path) -> None:
-    from unittest import mock
-
-    from clashlens import spool as spool_module
-
     root = tmp_path / "spool"
     spool = Spool(root, max_body_bytes=1024)
     for facts in (
@@ -1133,10 +1110,6 @@ def test_failed_response_write_removes_partial_temporary_file(
 
 
 def test_finite_zero_floor_still_requires_one_inode(tmp_path: Path) -> None:
-    from unittest import mock
-
-    from clashlens import spool as spool_module
-
     root = tmp_path / "spool"
     spool = Spool(root, max_body_bytes=1024, free_inode_floor=0)
     exhausted = _capacity("ext4", "finite", free_inodes=0)
@@ -1144,6 +1117,11 @@ def test_finite_zero_floor_still_requires_one_inode(tmp_path: Path) -> None:
         with pytest.raises(SpoolError, match="free-inode floor"):
             spool.reserve(512)
         assert spool.readiness() == (False, "degraded_free_inodes")
+
+
+def _mount(mount_id, path, filesystem, source, device):
+    return {"mount_id": mount_id, "mount_point": path, "filesystem_type": filesystem,
+            "source": source, "major_minor": device, "options": "rw"}
 
 
 def test_mountinfo_parsing_covers_root_nested_escaped_and_prefix_collision(
@@ -1176,78 +1154,29 @@ def test_mountinfo_parsing_covers_root_nested_escaped_and_prefix_collision(
     assert _is_prefix("/mnt/a", "/mnt/ab/c") is False
     # Strict mnt_id mapping with most-specific cross-check.
     mounts = [
-        {
-            "mount_id": 1,
-            "mount_point": "/",
-            "filesystem_type": "ext4",
-            "source": "/dev/sda",
-            "major_minor": "8:1",
-            "options": "rw",
-        },
-        {
-            "mount_id": 2,
-            "mount_point": "/mnt/data",
-            "filesystem_type": "ext4",
-            "source": "/dev/sdb",
-            "major_minor": "8:2",
-            "options": "rw",
-        },
+        _mount(1, "/", "ext4", "/dev/sda", "8:1"),
+        _mount(2, "/mnt/data", "ext4", "/dev/sdb", "8:2"),
     ]
     assert _match_mount("/mnt/data/file", 2, mounts)["mount_id"] == 2
     # Root remains the most-specific match when no nested mount applies.
     assert _match_mount("/mnt/ab/c", 1, mounts)["mount_id"] == 1
     # Prefix collision: /mnt/a never matches /mnt/ab/c, even with its mnt_id.
     collision = [
-        {
-            "mount_id": 1,
-            "mount_point": "/",
-            "filesystem_type": "ext4",
-            "source": "/dev/sda",
-            "major_minor": "8:1",
-            "options": "rw",
-        },
-        {
-            "mount_id": 3,
-            "mount_point": "/mnt/a",
-            "filesystem_type": "ext4",
-            "source": "/dev/sdc",
-            "major_minor": "8:3",
-            "options": "rw",
-        },
+        _mount(1, "/", "ext4", "/dev/sda", "8:1"),
+        _mount(3, "/mnt/a", "ext4", "/dev/sdc", "8:3"),
     ]
     assert _match_mount("/mnt/ab/c", 3, collision) is None
     # Missing, duplicate, and non-prefix identities are unknown.
     assert _match_mount("/mnt/data/file", 99, mounts) is None
     dup = mounts + [
-        {
-            "mount_id": 2,
-            "mount_point": "/other",
-            "filesystem_type": "xfs",
-            "source": "/dev/x",
-            "major_minor": "8:3",
-            "options": "rw",
-        }
+        _mount(2, "/other", "xfs", "/dev/x", "8:3")
     ]
     assert _match_mount("/mnt/data/file", 2, dup) is None
     assert _match_mount("/elsewhere", 2, mounts) is None
     # Ambiguous same-length bind mounts are unknown.
     bind = [
-        {
-            "mount_id": 10,
-            "mount_point": "/mnt/bind",
-            "filesystem_type": "ext4",
-            "source": "/dev/sda",
-            "major_minor": "8:1",
-            "options": "rw",
-        },
-        {
-            "mount_id": 11,
-            "mount_point": "/mnt/bind",
-            "filesystem_type": "xfs",
-            "source": "/dev/sdb",
-            "major_minor": "8:2",
-            "options": "rw",
-        },
+        _mount(10, "/mnt/bind", "ext4", "/dev/sda", "8:1"),
+        _mount(11, "/mnt/bind", "xfs", "/dev/sdb", "8:2"),
     ]
     assert _match_mount("/mnt/bind/file", 10, bind) is None
     # Pure classifier agrees with Go on representative cases.
@@ -1284,27 +1213,9 @@ def _fake_stat(dev):
 
 
 def test_btrfs_anon_dev_with_matching_mnt_id_is_dynamic() -> None:
-    from unittest import mock
-
-    import clashlens.filesystem as fs
-
     mounts = [
-        {
-            "mount_id": 10,
-            "mount_point": "/",
-            "filesystem_type": "ext4",
-            "source": "/dev/sda",
-            "major_minor": "8:1",
-            "options": "rw",
-        },
-        {
-            "mount_id": 20,
-            "mount_point": "/mnt/btrfs",
-            "filesystem_type": "btrfs",
-            "source": "/dev/sdb",
-            "major_minor": "8:2",
-            "options": "rw",
-        },
+        _mount(10, "/", "ext4", "/dev/sda", "8:1"),
+        _mount(20, "/mnt/btrfs", "btrfs", "/dev/sdb", "8:2"),
     ]
     # Btrfs getattr anon_dev (0:100) differs from mountinfo s_dev (8:2),
     # yet the verified mnt_id mapping must still grant dynamic.
@@ -1317,27 +1228,9 @@ def test_btrfs_anon_dev_with_matching_mnt_id_is_dynamic() -> None:
 
 
 def test_nested_btrfs_subvolume_resolves_most_specific() -> None:
-    from unittest import mock
-
-    import clashlens.filesystem as fs
-
     mounts = [
-        {
-            "mount_id": 20,
-            "mount_point": "/mnt/btrfs",
-            "filesystem_type": "btrfs",
-            "source": "/dev/sdb",
-            "major_minor": "8:2",
-            "options": "rw",
-        },
-        {
-            "mount_id": 21,
-            "mount_point": "/mnt/btrfs/subvol",
-            "filesystem_type": "btrfs",
-            "source": "/dev/sdb",
-            "major_minor": "8:2",
-            "options": "rw",
-        },
+        _mount(20, "/mnt/btrfs", "btrfs", "/dev/sdb", "8:2"),
+        _mount(21, "/mnt/btrfs/subvol", "btrfs", "/dev/sdb", "8:2"),
     ]
     with (
         mock.patch.object(fs, "_read_fd_mnt_id", return_value=21),
@@ -1353,19 +1246,8 @@ def test_nested_btrfs_subvolume_resolves_most_specific() -> None:
 
 
 def test_fdinfo_mountinfo_failure_mismatch_ambiguity_are_unknown() -> None:
-    from unittest import mock
-
-    import clashlens.filesystem as fs
-
     mounts = [
-        {
-            "mount_id": 1,
-            "mount_point": "/",
-            "filesystem_type": "ext4",
-            "source": "/dev/sda",
-            "major_minor": "8:1",
-            "options": "rw",
-        },
+        _mount(1, "/", "ext4", "/dev/sda", "8:1"),
     ]
     with mock.patch.object(fs, "_read_fd_mnt_id", return_value=None):
         assert fs._identify_via_fd("/file", 99) == "unknown"
@@ -1382,21 +1264,10 @@ def test_fdinfo_mountinfo_failure_mismatch_ambiguity_are_unknown() -> None:
 
 
 def test_non_btrfs_device_mismatch_falls_back_to_finite(tmp_path: Path) -> None:
-    from unittest import mock
-
-    import clashlens.filesystem as fs
-
     target = tmp_path / "spool"
     target.mkdir()
     mounts = [
-        {
-            "mount_id": 1,
-            "mount_point": "/",
-            "filesystem_type": "ext4",
-            "source": "/dev/sda",
-            "major_minor": "8:1",
-            "options": "rw",
-        },
+        _mount(1, "/", "ext4", "/dev/sda", "8:1"),
     ]
     real_stat = os.stat(target)
     mismatched_dev = os.makedev(
@@ -1435,35 +1306,22 @@ def test_non_btrfs_device_mismatch_falls_back_to_finite(tmp_path: Path) -> None:
 
 
 def test_descriptors_close_and_probe_failures_propagate(tmp_path: Path) -> None:
-    from unittest import mock
-
-    import clashlens.filesystem as fs
-
     target = tmp_path / "spool"
     target.mkdir()
     # open failure propagates without a descriptor to close.
     with mock.patch.object(fs.os, "open", side_effect=OSError("open failed")):
-        try:
+        with pytest.raises(OSError, match="open failed"):
             fs.filesystem_capacity(target)
-            assert False, "open failure must propagate"
-        except OSError:
-            pass
     # fstatvfs failure propagates and the descriptor still closes.
     real_close = os.close
     with mock.patch.object(fs.os, "close", side_effect=real_close) as close_mock:
         with mock.patch.object(
             fs.os, "fstatvfs", side_effect=OSError("fstatvfs failed")
         ):
-            try:
+            with pytest.raises(OSError, match="fstatvfs failed"):
                 fs.filesystem_capacity(target)
-                assert False, "fstatvfs failure must propagate"
-            except OSError:
-                pass
         assert close_mock.called
     # mount_facts open failure propagates for host incomplete handling.
     with mock.patch.object(fs.os, "open", side_effect=OSError("open failed")):
-        try:
+        with pytest.raises(OSError, match="open failed"):
             fs.mount_facts(target)
-            assert False, "mount open failure must propagate"
-        except OSError:
-            pass
