@@ -66,43 +66,9 @@ def test_current_allocation_matches_published_formula_for_all_possible_results()
                 gain(destruction),
                 0 if stars == 0 else gain(destruction),
             ), (stars, destruction)
+            assert allocation.rule_version == "legend-trophy-allocation-v2"
             cases += 1
     assert cases == 200
-
-
-@pytest.mark.parametrize(
-    ("destruction", "trophies"),
-    [
-        (50, 16),
-        (52, 16),
-        (53, 17),
-        (54, 17),
-        (55, 17),
-        (56, 18),
-        (58, 18),
-        (59, 19),
-        (98, 32),
-        (99, 32),
-    ],
-)
-def test_two_star_threshold_uses_56_not_55(destruction: int, trophies: int) -> None:
-    allocation = allocate_trophies(2, destruction)
-
-    assert (allocation.attacker_gain, allocation.defender_loss) == (
-        trophies,
-        trophies,
-    )
-    assert allocation.rule_version == "legend-trophy-allocation-v2"
-
-
-def test_zero_star_defense_exception_is_preserved() -> None:
-    for destruction, gain in zip(
-        (0, 9, 10, 20, 30, 40, 48, 49), (0, 0, 1, 2, 3, 4, 4, 4), strict=True
-    ):
-        allocation = allocate_trophies(0, destruction)
-        assert (allocation.attacker_gain, allocation.defender_loss) == (gain, 0)
-    one_star = allocate_trophies(1, 1)
-    assert (one_star.attacker_gain, one_star.defender_loss) == (5, 5)
 
 
 def test_explicit_v1_keeps_its_historical_55_allocation() -> None:
