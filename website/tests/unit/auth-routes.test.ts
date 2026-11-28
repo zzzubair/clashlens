@@ -1,3 +1,5 @@
+import { unwrap } from "../fixtures/static-route";
+import { loginConfig } from "../fixtures/login-config";
 vi.mock("../../app/services/players.server", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../app/services/players.server")>();
@@ -73,31 +75,10 @@ vi.mock("../../app/services/python.server", async (importOriginal) => {
   return { ...actual, createPythonClient: mocks.createPythonClient };
 });
 
-const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 const ORIGIN = "https://clashlens.example";
 const CALLBACK_ORIGIN = "https://accounts.google.com/o/oauth2/v2/auth";
 const IDEMPOTENCY_KEY = "00000000-0000-4000-8000-000000000001";
-
-interface DataWithResponseInit<T> {
-  type: "DataWithResponseInit";
-  data: T;
-  init: { status?: number; headers?: Record<string, string> };
-}
-
-function dataOf<T>(result: unknown): {
-  data: T;
-  status: number;
-  headers: Record<string, string>;
-} {
-  expect(result).toMatchObject({ type: "DataWithResponseInit" });
-  const wrapped = result as DataWithResponseInit<T>;
-  return {
-    data: wrapped.data,
-    status: wrapped.init.status ?? 200,
-    headers: wrapped.init.headers ?? {},
-  };
-}
 
 beforeEach(() => {
   mocks.loggedOut.clear();
@@ -112,18 +93,7 @@ function isResponse(value: unknown): value is Response {
   return value instanceof Response;
 }
 
-function testConfig(): WebsiteConfig {
-  return loadWebsiteConfig({
-    NODE_ENV: "test",
-    CLASHLENS_LOGIN_ENABLED: "true",
-    CLASHLENS_PUBLIC_ORIGIN: ORIGIN,
-    CLASHLENS_GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
-    CLASHLENS_GOOGLE_CLIENT_SECRET: "test-client-secret",
-    CLASHLENS_DISCORD_CLIENT_ID: "1234567890123456789",
-    CLASHLENS_DISCORD_CLIENT_SECRET: "discord-test-secret",
-    CLASHLENS_LOGIN_SECRET_B64: TEST_SECRET,
-  });
-}
+const testConfig = () => loginConfig(ORIGIN);
 
 function makeService(): {
   service: {
@@ -195,7 +165,7 @@ describe("refresh behind the public HTTPS address", () => {
           address: "127.0.0.1",
         }),
       } as never);
-      expect(dataOf(result)).toMatchObject({ status: 202, data: work });
+      expect(unwrap(result)).toMatchObject({ status: 202, data: work });
     },
   );
 
@@ -212,7 +182,7 @@ describe("refresh behind the public HTTPS address", () => {
       }),
       params: { tag: "#2PP" },
     } as never);
-    expect(dataOf(result)).toMatchObject({ status: 403 });
+    expect(unwrap(result)).toMatchObject({ status: 403 });
     expect(mocks.createPythonClient).not.toHaveBeenCalled();
   });
 });
@@ -775,7 +745,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(400);
@@ -815,7 +785,7 @@ describe("auth.google.callback loader", () => {
         },
       ),
     } as never);
-    const { data, status } = dataOf<{ error: { code: string } | null }>(result);
+    const { data, status } = unwrap<{ error: { code: string } | null }>(result);
     expect(status).toBe(400);
     expect(data.error?.code).toBe("login_required");
     expect(service.validateCallback).not.toHaveBeenCalled();
@@ -848,7 +818,7 @@ describe("auth.google.callback loader", () => {
         },
       ),
     } as never);
-    const { data, status } = dataOf<{ error: { code: string } | null }>(result);
+    const { data, status } = unwrap<{ error: { code: string } | null }>(result);
     expect(status).toBe(400);
     expect(data.error?.code).toBe("login_required");
     expect(service.validateCallback).not.toHaveBeenCalled();
@@ -865,7 +835,7 @@ describe("auth.google.callback loader", () => {
     const result = await callbackLoader({
       request: unlinkGoogleRequest(login),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);
@@ -938,7 +908,7 @@ describe("auth.google.callback loader", () => {
     const result = await callbackLoader({
       request: unlinkGoogleRequest(login),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);
@@ -958,7 +928,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(400);
@@ -1103,7 +1073,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);
@@ -1156,7 +1126,7 @@ describe("auth.google.callback loader", () => {
         headers: testCase.cookie === undefined ? {} : { cookie: testCase.cookie },
       });
       const result = await callbackLoader({ request } as never);
-      const { data, status, headers } = dataOf<{
+      const { data, status, headers } = unwrap<{
         error: { code: string } | null;
       }>(result);
       expect(status, testCase.label).toBe(400);
@@ -1185,7 +1155,7 @@ describe("auth.google.callback loader", () => {
         { headers: { cookie: header } },
       ),
     } as never);
-    const { status, headers } = dataOf(result);
+    const { status, headers } = unwrap(result);
     expect(status).toBe(503);
     expect(headers["Set-Cookie"]).toContain(`${OAUTH_COOKIE_NAME}=; Max-Age=0`);
   });
@@ -1197,7 +1167,7 @@ describe("auth.google.callback loader", () => {
     const result = await callbackLoader({
       request: new Request(`${ORIGIN}/auth/google/callback?code=x&state=y`),
     } as never);
-    const { data, status, headers } = dataOf<{
+    const { data, status, headers } = unwrap<{
       error: { code: string } | null;
     }>(result);
     expect(status).toBe(503);

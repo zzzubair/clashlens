@@ -1,3 +1,4 @@
+import { renderStaticRoute } from "../fixtures/static-route";
 vi.mock("../../app/server/public-origin.server", () => ({
   getPublicOrigin: () => mocks.getPublicOrigin(),
 }));
@@ -15,13 +16,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+
+import { createStaticHandler } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -87,14 +83,7 @@ async function render(path: string) {
   ]);
   const context = await handler.query(new Request(`${ORIGIN}${path}`));
   if (context instanceof Response) throw new Error("unexpected response");
-  const html = renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  ).replaceAll("<!-- -->", "");
-  return { html, status: context.statusCode };
+  return { html: renderStaticRoute(handler, context), status: context.statusCode };
 }
 
 function signIn(identity: typeof OWNER | null) {

@@ -1,12 +1,13 @@
+import { usePythonApi } from "../fixtures/python-api";
 import {
   EMPTY_SUMMARY_FACTS,
   RAW_DAY_FACTS,
   RAW_PLAYER_FACTS,
   RAW_SUMMARY_FACTS,
 } from "../fixtures/player-route-data";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const fetchMock = usePythonApi();
 
 function seasonPayload() {
   return {
@@ -124,27 +125,6 @@ function seasonsPayload() {
 }
 
 describe("historical player-season client boundary", () => {
-  const savedEnvironment = {
-    NODE_ENV: process.env.NODE_ENV,
-    CLASHLENS_PYTHON_API_URL: process.env.CLASHLENS_PYTHON_API_URL,
-    CLASHLENS_PYTHON_HMAC_SECRET_B64: process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64,
-    CLASHLENS_PYTHON_HMAC_SECRET_FILE: process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE,
-  };
-
-  beforeEach(() => {
-    vi.resetModules();
-    process.env.CLASHLENS_PYTHON_API_URL = "http://python-fixture.test/";
-    delete process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE;
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    for (const [name, value] of Object.entries(savedEnvironment)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
-
   it.each([
     [true, "eligible", "tracking"],
     [false, "ineligible", "not_in_legend"],
@@ -197,12 +177,9 @@ describe("historical player-season client boundary", () => {
                     }
                   : payload,
               ),
-              { status: 200 },
             ),
         ),
       );
-      process.env.NODE_ENV = "test";
-      process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
       expect(
         (await (await import("../../app/services/players.server")).getPlayer("#2PP"))
           .trackingState,
@@ -218,17 +195,9 @@ describe("historical player-season client boundary", () => {
   );
 
   it("maps summarized seasons and one compact season without battle drilldown", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(seasonsPayload()), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(seasonPayload()), { status: 200 }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(seasonsPayload())))
+      .mockResolvedValueOnce(new Response(JSON.stringify(seasonPayload())));
 
     const seasons = await (
       await import("../../app/services/players.server")
@@ -298,12 +267,7 @@ describe("historical player-season client boundary", () => {
         },
       ],
     };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload)));
     const summary = await (
       await import("../../app/services/players.server")
     ).getPlayerSeason("#2PP", "1785714000");
@@ -342,14 +306,7 @@ describe("historical player-season client boundary", () => {
 
   it("keeps official history separate when tracked day detail is unavailable", async () => {
     const payload = officialSeasonPayload();
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 })),
-    );
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload)));
 
     const summary = await (
       await import("../../app/services/players.server")
@@ -365,15 +322,13 @@ describe("historical player-season client boundary", () => {
   });
 
   it("rejects missing star totals, invented official stars, and bad adjustments", async () => {
-    const fetchMock = vi
-      .fn()
+    fetchMock
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             ...seasonPayload(),
             attack_stars_unknown: undefined,
           }),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
@@ -383,7 +338,6 @@ describe("historical player-season client boundary", () => {
               attack_stars: { "0": null, "1": null, "2": null, "3": 1 },
             }),
           ),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
@@ -394,12 +348,8 @@ describe("historical player-season client boundary", () => {
               { ...seasonPayload().daily_entries[0], adjustment_total: "15" },
             ],
           }),
-          { status: 200 },
         ),
       );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/players.server")).getPlayerSeason(
         "#2PP",
@@ -421,11 +371,8 @@ describe("historical player-season client boundary", () => {
   });
 
   it("rejects malformed seasons, oversized days, bad EOD states and ranks, and embedded battles", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ seasons: [{}] }), { status: 200 }),
-      )
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [{}] })))
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -435,7 +382,6 @@ describe("historical player-season client boundary", () => {
               () => seasonPayload().daily_entries[0],
             ),
           }),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
@@ -444,7 +390,6 @@ describe("historical player-season client boundary", () => {
             ...seasonPayload(),
             daily_entries: [{ ...seasonPayload().daily_entries[0], battles: [] }],
           }),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
@@ -453,7 +398,6 @@ describe("historical player-season client boundary", () => {
             ...seasonPayload(),
             daily_entries: [{ ...seasonPayload().daily_entries[0], eod_state: "final" }],
           }),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
@@ -462,13 +406,11 @@ describe("historical player-season client boundary", () => {
             ...seasonPayload(),
             daily_entries: [{ ...seasonPayload().daily_entries[0], reset_rank: 0 }],
           }),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify(officialSeasonPayload({ season_end: "not a timestamp" })),
-          { status: 200 },
         ),
       )
       .mockResolvedValueOnce(
@@ -486,12 +428,8 @@ describe("historical player-season client boundary", () => {
               },
             ],
           }),
-          { status: 200 },
         ),
       );
-    vi.stubGlobal("fetch", fetchMock);
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/players.server")).getPlayerSeasons("#2PP"),
     ).rejects.toMatchObject({

@@ -1,16 +1,11 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 vi.mock("../../app/services/python-transport.server", () => ({
   requestJson: mocks.requestJson,
 }));
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import {
-  createMemoryRouter,
-  createStaticHandler,
-  RouterProvider,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+import { createMemoryRouter, createStaticHandler, RouterProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -89,13 +84,7 @@ async function renderPage(search = ""): Promise<string> {
     { path, Component: AlertsRoute, loader: alertsLoader as never },
   ]);
   const context = await handler.query(new Request(`${ORIGIN}${path}${search}`));
-  if (context instanceof Response) throw new Error("unexpected route response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-    }),
-  )
+  return renderRouteMarkup(handler, context, true)
     .replace(/<script[\s\S]*?<\/script>/g, "")
     .replace(/<!-- -->/g, "");
 }

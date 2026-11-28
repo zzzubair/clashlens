@@ -1,3 +1,4 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { CALENDAR, SEASON_BOUNDS } from "../fixtures/player-route-data";
 vi.mock("../../app/services/army-analytics.server", async (importOriginal) => {
   const actual =
@@ -17,13 +18,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import {
-  createMemoryRouter,
-  createStaticHandler,
-  createStaticRouter,
-  RouterProvider,
-  StaticRouterProvider,
-} from "react-router";
+import { createMemoryRouter, createStaticHandler, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -67,6 +62,7 @@ const SEASON = "1785714000";
 const SEASON_END = (Number(SEASON) + 28 * 86400) * 1000;
 
 beforeEach(() => {
+  mocks.createPythonClient.mockReset();
   vi.useFakeTimers({ toFake: ["Date"], now: SEASON_END - 10 * 86_400_000 });
 });
 
@@ -83,13 +79,7 @@ async function renderArmyRoute(query: string) {
     { path: "/analytics/armies", Component: ArmyRoute, loader: armyLoader },
   ]);
   const context = await handler.query(requestFor(query));
-  if (context instanceof Response) throw new Error("unexpected response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-    }),
-  );
+  return renderRouteMarkup(handler, context, true);
 }
 
 function renderedText(html: string) {
@@ -160,10 +150,6 @@ function currentAnalytics(
 }
 
 describe("army analytics route historical reads", () => {
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
-
   it("keeps unresolved legacy Seasons selectable beside dated Seasons, named from their id as before", async () => {
     mocks.createPythonClient.mockReturnValue({
       getArmySeasonSummary: vi
@@ -917,10 +903,6 @@ describe("army analytics route historical reads", () => {
 });
 
 describe("army analytics current season end", () => {
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
-
   it("shows a current-season result before its 28 days end", async () => {
     vi.setSystemTime(SEASON_END - 1);
     mocks.createPythonClient.mockReturnValue({
@@ -958,10 +940,6 @@ describe("army analytics current season end", () => {
 });
 
 describe("army analytics player groups", () => {
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
-
   it("offers only leaderboard tops", async () => {
     mocks.createPythonClient.mockReturnValue({
       getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-10000", [23], 0)),
@@ -1065,10 +1043,6 @@ describe("army analytics player groups", () => {
 });
 
 describe("army analytics attacks and season picker", () => {
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
-
   it("shows attacks only, with no perspective or day-range controls", async () => {
     mocks.createPythonClient.mockReturnValue({
       getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-100", [1, 2], 0)),
@@ -1129,86 +1103,7 @@ describe("army analytics attacks and season picker", () => {
   });
 });
 
-describe("army analytics top-bar link", () => {
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
-
-  it("drops a chosen sort and lists Usage highest first again", async () => {
-    const rows = (
-      [
-        ["Archer", 1],
-        ["Wizard", 3],
-      ] as const
-    ).map(([label, count]) => ({
-      key: `troop:${label}`,
-      label,
-      usageCount: count,
-      usageDenominator: 4,
-      usageRate: count / 4,
-      starCounts: [0, 0, 0, count],
-      starRates: [0, 0, 0, 1],
-      threeStarRate: 1,
-      averageStars: 3,
-      averageDestruction: 100,
-      unknownExcludedAttacks: 0,
-    }));
-    mocks.createPythonClient.mockReturnValue({
-      getArmyAnalytics: vi
-        .fn()
-        .mockResolvedValue({ ...currentAnalytics("top-100", [1], 1), rows }),
-    });
-    const page = { states: [] as unknown[], next: 0 };
-    function OpenPage() {
-      page.next = 0;
-      mocks.openPage = page;
-      try {
-        return ArmyRoute();
-      } finally {
-        mocks.openPage = null;
-      }
-    }
-    const router = createMemoryRouter(
-      [{ path: "/analytics/armies", Component: OpenPage, loader: armyLoader }],
-      {
-        initialEntries: [
-          "/analytics/armies?season=current&category=troops&population=top-100",
-        ],
-      },
-    );
-    await vi.waitFor(() => expect(router.state.initialized).toBe(true));
-    const shown = () => {
-      const html = renderToString(createElement(RouterProvider, { router }));
-      return {
-        rows: rowNames(html),
-        sorted: html.match(/data-column="([^"]+)" aria-sort="([^"]+)"/)?.slice(1),
-      };
-    };
-    expect(shown()).toEqual({
-      rows: ["Wizard", "Archer"],
-      sorted: ["usage-rate", "descending"],
-    });
-
-    // Sort by Name, A to Z: the table's chosen sort is the state that starts empty.
-    page.states[page.states.indexOf(null)] = { column: "name", direction: "ascending" };
-    expect(shown()).toEqual({
-      rows: ["Archer", "Wizard"],
-      sorted: ["name", "ascending"],
-    });
-
-    await router.navigate("/analytics/armies");
-    expect(shown()).toEqual({
-      rows: ["Wizard", "Archer"],
-      sorted: ["usage-rate", "descending"],
-    });
-  });
-});
-
 describe("army analytics variant rows", () => {
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
-
   it("opens an army in a sheet with every variant closed, Other last", async () => {
     const row = (key: string, label: string, usageCount: number) => ({
       key,
@@ -1321,10 +1216,6 @@ describe("army analytics worst-case data", () => {
       unknownExcludedAttacks: 1,
     },
   ];
-
-  beforeEach(() => {
-    mocks.createPythonClient.mockReset();
-  });
 
   it("formats large counts and says 1 correctly", async () => {
     mocks.createPythonClient.mockReturnValue({

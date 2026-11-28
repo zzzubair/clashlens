@@ -1,12 +1,7 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  data,
-  StaticRouterProvider,
-  useRouteError,
-} from "react-router";
+
+import { createStaticHandler, data, useRouteError } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const errorEvents = vi.hoisted(() => vi.fn());
@@ -41,14 +36,7 @@ async function renderFailure(path: string, status: number, payload: unknown = nu
     },
   ]);
   const context = await handler.query(new Request(`https://clashlens.example${path}`));
-  if (context instanceof Response) throw new Error("unexpected response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  );
+  return renderRouteMarkup(handler, context);
 }
 
 it("offers to reload the same page when a signed-in page fails to load", async () => {

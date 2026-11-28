@@ -1,15 +1,12 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 vi.mock("../../app/services/python-transport.server", () => ({
   requestJson: mocks.requestJson,
 }));
 import { createElement } from "react";
 import { CALENDAR } from "../fixtures/player-route-data";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+
+import { createStaticHandler } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -77,14 +74,7 @@ const OFFENSE = {
 async function render(element: ReturnType<typeof createElement>, markup = false) {
   const handler = createStaticHandler([{ path: "/", Component: () => element }]);
   const context = await handler.query(new Request(`${ORIGIN}/`));
-  if (context instanceof Response) throw new Error("unexpected response");
-  const html = renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  );
+  const html = renderRouteMarkup(handler, context);
   if (markup) return html;
   return html
     .replace(/<[^>]+>/g, " ")

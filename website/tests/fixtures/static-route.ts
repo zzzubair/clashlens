@@ -6,21 +6,36 @@ import {
   type createStaticHandler,
 } from "react-router";
 
-export function renderStaticRoute(
-  handler: ReturnType<typeof createStaticHandler>,
-  context: Awaited<ReturnType<ReturnType<typeof createStaticHandler>["query"]>>,
+type RouteHandler = ReturnType<typeof createStaticHandler>;
+type RouteContext = Awaited<ReturnType<RouteHandler["query"]>>;
+
+export function renderRouteMarkup(
+  handler: RouteHandler,
+  context: RouteContext,
+  hydrate = false,
 ) {
   if (context instanceof Response) throw new Error("unexpected response");
   return renderToString(
     createElement(StaticRouterProvider, {
       router: createStaticRouter(handler.dataRoutes, context),
       context,
-      hydrate: false,
+      hydrate,
     }),
-  ).replaceAll("<!-- -->", "");
+  );
 }
 
-export function unwrap<T>(result: unknown): { data: T; status: number } {
-  const wrapped = result as { data: T; init: { status?: number } | null };
-  return { data: wrapped.data, status: wrapped.init?.status ?? 200 };
+export function renderStaticRoute(handler: RouteHandler, context: RouteContext) {
+  return renderRouteMarkup(handler, context).replaceAll("<!-- -->", "");
+}
+
+export function unwrap<T>(result: unknown) {
+  const wrapped = result as {
+    data: T;
+    init: { status?: number; headers?: Record<string, string> } | null;
+  };
+  return {
+    data: wrapped.data,
+    status: wrapped.init?.status ?? 200,
+    headers: wrapped.init?.headers ?? {},
+  };
 }

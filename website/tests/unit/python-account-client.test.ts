@@ -1,21 +1,15 @@
+import { usePythonApi } from "../fixtures/python-api";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import { CALENDAR } from "../fixtures/player-route-data";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const fetchMock = usePythonApi();
 const IDEMPOTENCY_KEY = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 const SUBJECT_B64URL = Buffer.from(IDENTITY.providerSubject, "utf8").toString(
   "base64url",
 );
 const GROUP_ID = "6c1e3f8a-2a44-4b7d-9c0e-1f2a3b4c5d6e";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
 
 function decodeBody(request: RequestInit): string {
   return new TextDecoder().decode(request.body as Uint8Array);
@@ -27,49 +21,23 @@ async function importClient() {
 }
 
 describe("server-only Python account client", () => {
-  const savedEnvironment = {
-    NODE_ENV: process.env.NODE_ENV,
-    CLASHLENS_PYTHON_API_URL: process.env.CLASHLENS_PYTHON_API_URL,
-    CLASHLENS_PYTHON_HMAC_SECRET_B64: process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64,
-    CLASHLENS_PYTHON_HMAC_SECRET_FILE: process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE,
-  };
-
-  beforeEach(() => {
-    vi.resetModules();
-    process.env.CLASHLENS_PYTHON_API_URL = "http://python-fixture.test/";
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
-    delete process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE;
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    for (const [name, value] of Object.entries(savedEnvironment)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
-
   it("returns public profile search results without provider or private account data", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        jsonResponse({
-          query: "nova",
-          known_only: true,
-          results: [],
-          users: [
-            {
-              username: "nova88",
-              display_name: "Nova",
-              linked_player_count: 2,
-              provider_subject: "private-subject",
-              preferences: { timezone: "UTC" },
-              saved_tags: ["#2PP"],
-            },
-          ],
-        }),
-      ),
+    fetchMock.mockResolvedValue(
+      Response.json({
+        query: "nova",
+        known_only: true,
+        results: [],
+        users: [
+          {
+            username: "nova88",
+            display_name: "Nova",
+            linked_player_count: 2,
+            provider_subject: "private-subject",
+            preferences: { timezone: "UTC" },
+            saved_tags: ["#2PP"],
+          },
+        ],
+      }),
     );
     const result = await (
       await import("../../app/services/players.server")
@@ -82,18 +50,15 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects malformed public profile search results", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        jsonResponse({
-          query: "nova",
-          known_only: true,
-          results: [],
-          users: [
-            { username: "../private", display_name: "Nova", linked_player_count: -1 },
-          ],
-        }),
-      ),
+    fetchMock.mockResolvedValue(
+      Response.json({
+        query: "nova",
+        known_only: true,
+        results: [],
+        users: [
+          { username: "../private", display_name: "Nova", linked_player_count: -1 },
+        ],
+      }),
     );
     await expect(
       (await import("../../app/services/players.server")).searchPlayers("nova"),
@@ -101,13 +66,8 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects search responses without public profile results", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse({ query: "nova", known_only: true, results: [] }),
-        ),
+    fetchMock.mockResolvedValue(
+      Response.json({ query: "nova", known_only: true, results: [] }),
     );
     await expect(
       (await import("../../app/services/players.server")).searchPlayers("nova"),
@@ -115,18 +75,17 @@ describe("server-only Python account client", () => {
   });
 
   it("creates an account with the exact body, Google identity, and idempotency request ID", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse(
+    fetchMock.mockResolvedValue(
+      Response.json(
         {
           username: "nova88",
           display_name: "Nova",
           preferences: {},
           providers: ["google"],
         },
-        201,
+        { status: 201 },
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(
@@ -152,8 +111,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects invalid account names before contacting the service", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(
@@ -166,8 +123,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects a non-canonical idempotency UUID before signing or fetch", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(
@@ -180,10 +135,9 @@ describe("server-only Python account client", () => {
   });
 
   it("propagates safe Python conflicts without echoing secrets", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ error: "username_unavailable" }, 409));
-    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(
+      Response.json({ error: "username_unavailable" }, { status: 409 }),
+    );
     const client = await importClient();
 
     await expect(
@@ -198,11 +152,9 @@ describe("server-only Python account client", () => {
       preferences: { theme: "dark" },
       providers: ["google"],
     };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(account))
-      .mockResolvedValueOnce(jsonResponse({ ...account, display_name: "Nova Star" }));
-    vi.stubGlobal("fetch", fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(Response.json(account))
+      .mockResolvedValueOnce(Response.json({ ...account, display_name: "Nova Star" }));
     const client = await importClient();
 
     await expect(client.getAccount()).resolves.toEqual({
@@ -258,8 +210,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects oversized preferences before contacting the service", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(
@@ -276,10 +226,9 @@ describe("server-only Python account client", () => {
   });
 
   it("lists, creates, updates, and deletes groups with exact payloads", async () => {
-    const fetchMock = vi
-      .fn()
+    fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({
+        Response.json({
           calendar: CALENDAR,
           limits: DOMAIN.groups,
           season: "1791176400",
@@ -295,13 +244,15 @@ describe("server-only Python account client", () => {
         }),
       )
       .mockResolvedValueOnce(
-        jsonResponse({ group_id: GROUP_ID, name: "Favorites", tags: [] }, 201),
+        Response.json(
+          { group_id: GROUP_ID, name: "Favorites", tags: [] },
+          { status: 201 },
+        ),
       )
       .mockResolvedValueOnce(
-        jsonResponse({ group_id: GROUP_ID, name: "Favorites", tags: ["#2PP"] }),
+        Response.json({ group_id: GROUP_ID, name: "Favorites", tags: ["#2PP"] }),
       )
-      .mockResolvedValueOnce(jsonResponse({ deleted: true, group_id: GROUP_ID }));
-    vi.stubGlobal("fetch", fetchMock);
+      .mockResolvedValueOnce(Response.json({ deleted: true, group_id: GROUP_ID }));
     const client = await importClient();
 
     await expect(client.listGroups()).resolves.toEqual({
@@ -358,8 +309,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects non-canonical group IDs and invalid group input locally", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(client.deleteGroup("not-a-uuid", IDEMPOTENCY_KEY)).rejects.toMatchObject(
@@ -376,16 +325,14 @@ describe("server-only Python account client", () => {
 
   it("adds and removes one group player and checks a tag through the player lookup", async () => {
     const added = { tag: "#2PP", name: "Nova", trophies: 5400, state: "tracking" };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ group_id: GROUP_ID, ...added }))
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ group_id: GROUP_ID, ...added }))
       .mockResolvedValueOnce(
-        jsonResponse({ group_id: GROUP_ID, tag: "#2PP", removed: true }),
+        Response.json({ group_id: GROUP_ID, tag: "#2PP", removed: true }),
       )
-      .mockResolvedValueOnce(jsonResponse({ tag: "#2QQ", state: "unknown" }))
-      .mockResolvedValueOnce(jsonResponse({ tag: "#2QQ", state: "checking" }))
-      .mockResolvedValueOnce(jsonResponse({ tag: "#2QQ", state: "not_found" }));
-    vi.stubGlobal("fetch", fetchMock);
+      .mockResolvedValueOnce(Response.json({ tag: "#2QQ", state: "unknown" }))
+      .mockResolvedValueOnce(Response.json({ tag: "#2QQ", state: "checking" }))
+      .mockResolvedValueOnce(Response.json({ tag: "#2QQ", state: "not_found" }));
     const players = await import("../../app/services/group-players.server");
 
     await expect(
@@ -417,8 +364,8 @@ describe("server-only Python account client", () => {
   });
 
   it("reads the account summary", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({
+    fetchMock.mockResolvedValue(
+      Response.json({
         username: "nova88",
         display_name: "Nova",
         verified_players: [{ tag: "#2PP", name: "Nova" }],
@@ -426,7 +373,6 @@ describe("server-only Python account client", () => {
         next_default_player: null,
       }),
     );
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(client.getAccountSummary()).resolves.toEqual({
@@ -439,15 +385,14 @@ describe("server-only Python account client", () => {
   });
 
   it("reads a public user anonymously with no provider identity", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({
+    fetchMock.mockResolvedValue(
+      Response.json({
         username: "nova88",
         display_name: "Nova",
         verified_players: [],
         calendar: CALENDAR,
       }),
     );
-    vi.stubGlobal("fetch", fetchMock);
 
     await expect(
       (await import("../../app/services/public-user.server")).getPublicUser("Nova88"),
@@ -465,9 +410,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects an invalid public username before contacting the service", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-
     await expect(
       (await import("../../app/services/public-user.server")).getPublicUser("X!"),
     ).rejects.toMatchObject({
@@ -478,22 +420,22 @@ describe("server-only Python account client", () => {
   });
 
   it("verifies a player token with the exact token body and maps outcomes", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ status: "linked", tag: "#2PP" }))
-      .mockResolvedValueOnce(jsonResponse({ status: "in_progress" }, 202))
-      .mockResolvedValueOnce(jsonResponse({ status: "invalid_token", tag: "#2PP" }, 401))
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ status: "linked", tag: "#2PP" }))
+      .mockResolvedValueOnce(Response.json({ status: "in_progress" }, { status: 202 }))
       .mockResolvedValueOnce(
-        jsonResponse(
+        Response.json({ status: "invalid_token", tag: "#2PP" }, { status: 401 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
           {
             status: "support_required",
             tag: "#2PP",
             verification_request_id: IDEMPOTENCY_KEY,
           },
-          409,
+          { status: 409 },
         ),
       );
-    vi.stubGlobal("fetch", fetchMock);
     const client = await importClient();
 
     await expect(
@@ -523,14 +465,19 @@ describe("server-only Python account client", () => {
   });
 
   it("throws for protocol-level verification errors but maps outcome statuses", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ error: "service_unavailable" }, 503))
+    fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({ status: "verification_unavailable", tag: "#2PP" }, 503),
+        Response.json({ error: "service_unavailable" }, { status: 503 }),
       )
-      .mockResolvedValueOnce(jsonResponse({ error: "invalid_request" }, 422));
-    vi.stubGlobal("fetch", fetchMock);
+      .mockResolvedValueOnce(
+        Response.json(
+          { status: "verification_unavailable", tag: "#2PP" },
+          { status: 503 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ error: "invalid_request" }, { status: 422 }),
+      );
     const client = await importClient();
 
     await expect(
@@ -546,10 +493,9 @@ describe("server-only Python account client", () => {
 
   it("never leaks the verification token in thrown errors", async () => {
     const secretToken = "supersecret-token-9876543210";
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ error: "invalid_request" }, 422));
-    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValue(
+      Response.json({ error: "invalid_request" }, { status: 422 }),
+    );
     const client = await importClient();
 
     const oversized = "x".repeat(513);
@@ -574,12 +520,10 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects malformed account payloads as safe 502 errors", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ username: "nova88" }))
-      .mockResolvedValueOnce(jsonResponse({ groups: [{ group_id: "not-a-group" }] }))
-      .mockResolvedValueOnce(jsonResponse({ status: "linked" }));
-    vi.stubGlobal("fetch", fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ username: "nova88" }))
+      .mockResolvedValueOnce(Response.json({ groups: [{ group_id: "not-a-group" }] }))
+      .mockResolvedValueOnce(Response.json({ status: "linked" }));
     const client = await importClient();
 
     await expect(client.getAccount()).rejects.toMatchObject({
@@ -596,20 +540,20 @@ describe("server-only Python account client", () => {
   });
 
   it("unlinks a player, or names the crews its owner hands over first", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ unlinked: "#2PP" }))
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ unlinked: "#2PP" }))
       .mockResolvedValueOnce(
-        jsonResponse(
+        Response.json(
           {
             error: "owner_must_hand_over",
             crews: [{ crew_id: GROUP_ID, name: "Night Owls" }],
           },
-          409,
+          { status: 409 },
         ),
       )
-      .mockResolvedValueOnce(jsonResponse({ error: "player_not_verified" }, 404));
-    vi.stubGlobal("fetch", fetchMock);
+      .mockResolvedValueOnce(
+        Response.json({ error: "player_not_verified" }, { status: 404 }),
+      );
     const { unlinkPlayer } = await import("../../app/services/unlink-player.server");
 
     await expect(unlinkPlayer(IDENTITY, "#2PP", IDEMPOTENCY_KEY)).resolves.toEqual([]);
@@ -629,8 +573,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects account operations without a Google identity", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
     const { createPythonClient } = await import("../../app/services/python.server");
 
     await expect(createPythonClient().getAccount()).rejects.toMatchObject({

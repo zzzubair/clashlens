@@ -1,3 +1,4 @@
+import { renderRouteMarkup } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 import { CALENDAR } from "../fixtures/player-route-data";
 vi.mock("../../app/services/python-transport.server", () => ({
@@ -37,14 +38,11 @@ vi.mock("../../app/services/public-user.server", async (importOriginal) => {
  * player, read only. The Python service decides who the owner is; these
  * tests stand in for its answer and prove what the website does with it.
  */
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
+
 import {
   createRequestHandler,
   createStaticHandler,
-  createStaticRouter,
   RouterContextProvider,
-  StaticRouterProvider,
   type ServerBuild,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -758,14 +756,7 @@ async function page(data: DashboardLoaderData, url = `${ORIGIN}/`) {
     { path: "/", loader: () => data, Component: DashboardRoute },
   ]);
   const context = await handler.query(new Request(url));
-  if (context instanceof Response) throw new Error("unexpected response");
-  return renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  );
+  return renderRouteMarkup(handler, context);
 }
 
 const text = (html: string) =>
