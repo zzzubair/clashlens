@@ -8,12 +8,12 @@ from pathlib import Path
 
 import psycopg
 from domain_test_support import (
+    SelectedJobProcessor,
     store_observation,
 )
 
 from clashlens.archive import S3ArchiveReader
 from clashlens.db import Database
-from clashlens.worker import ObservationProcessor
 
 PROFILE_FIXTURE = Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json"
 
@@ -42,9 +42,9 @@ def _battle_log(*, empty: bool = False) -> bytes:
 
 def _processor(
     connection_info: str, archive_server
-) -> tuple[Database, ObservationProcessor]:
+) -> tuple[Database, SelectedJobProcessor]:
     database = Database(connection_info)
-    return database, ObservationProcessor(
+    return database, SelectedJobProcessor(
         database,
         S3ArchiveReader(
             endpoint=archive_server[0],

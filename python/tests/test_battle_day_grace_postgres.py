@@ -17,11 +17,12 @@ from domain_test_support import (
     _processor,
     _seed_battle_anchor,
     domain_database,
+    enqueue_reconciliation,
     store_observation,
 )
 from psycopg.types.json import Jsonb
 
-from clashlens import battle, battle_day_repair, domain, reconciliation_db, republish
+from clashlens import battle, battle_day_repair, domain, republish
 from clashlens.db import DEFAULT_PARSER_VERSION
 from clashlens.domain import RANKED_DAY_DURATION, ranked_day_for
 from clashlens.job_contracts import (
@@ -243,7 +244,7 @@ def test_saved_boundary_battles_move_to_the_day_before_and_days_republish(
                     " WHERE deduplication_key LIKE 'reconcile:first-log:%'"
                 )
             for day in (DAY, NEXT):
-                job_id = reconciliation_db.enqueue_reconciliation(
+                job_id = enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day, now=day, request_key="old"
                 )
                 assert processor.process_job(job_id, owner="old") is not None
@@ -373,7 +374,7 @@ def test_saved_boundary_battles_move_to_the_day_before_and_days_republish(
                 observed_at=NEXT + timedelta(hours=10),
             )
             assert _v_battle(connection_info)[2] != moved_report
-            job_id = reconciliation_db.enqueue_reconciliation(
+            job_id = enqueue_reconciliation(
                 database, player_tag=TAG, day_start=DAY, now=DAY, request_key="fix"
             )
             assert processor.process_job(job_id, owner="fix") is not None
@@ -403,7 +404,7 @@ def test_new_reports_count_on_the_day_before_without_a_repair(
                 [_row(False, NEXT - timedelta(seconds=118), TAG)],
             )
             for day in (DAY, NEXT):
-                job_id = reconciliation_db.enqueue_reconciliation(
+                job_id = enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day, now=day, request_key="new"
                 )
                 assert processor.process_job(job_id, owner="new") is not None
@@ -473,7 +474,7 @@ def test_a_battle_with_reports_from_two_days_stays_where_it_is(
                 ).fetchone() == (1, 2)
             # The 05:01 attack still counts on the day before, though its
             # battle stays saved under the next day.
-            job_id = reconciliation_db.enqueue_reconciliation(
+            job_id = enqueue_reconciliation(
                 database, player_tag=TAG, day_start=DAY, now=DAY, request_key="kept"
             )
             assert processor.process_job(job_id, owner="kept") is not None
@@ -498,7 +499,7 @@ def test_a_day_of_eight_attacks_and_defenses_publishes_its_net(
                     _row(False, DAY + timedelta(hours=hour, minutes=30), _opponent(10 + hour))
                 )
             _save(connection_info, archive_server, processor, TAG, rows)
-            job_id = reconciliation_db.enqueue_reconciliation(
+            job_id = enqueue_reconciliation(
                 database, player_tag=TAG, day_start=DAY, now=DAY, request_key="net"
             )
             assert processor.process_job(job_id, owner="net") is not None

@@ -9,7 +9,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import psycopg
-from domain_test_support import legend_i_week, store_observation, text
+from domain_test_support import (
+    SelectedJobProcessor,
+    legend_i_week,
+    store_observation,
+    text,
+)
 
 from clashlens import battle_day_repair, boundary, boundary_battles, boundary_members
 from clashlens.analytics import latest_trophy_changes
@@ -19,7 +24,6 @@ from clashlens.catalog import CATALOG_VERSION
 from clashlens.db import Database
 from clashlens.db_rows import text_value
 from clashlens.domain import RANKED_DAY_DURATION, ranked_day_for, season_is_current
-from clashlens.worker import ObservationProcessor
 
 BOUNDARY = datetime(2026, 8, 5, 5, tzinfo=UTC)
 
@@ -946,7 +950,7 @@ def _build_board(connection_info: str, database: Database, generation_id: int) -
                 ),
             ),
         ).fetchone()[0]
-    result = ObservationProcessor(database, None).process_job(job_id, owner="board")
+    result = SelectedJobProcessor(database, None).process_job(job_id, owner="board")
     assert result is not None and result.outcome == "processed", database.scalar(
         "SELECT failure_detail FROM python_processing_jobs"
     )

@@ -7,6 +7,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from domain_test_support import (
+    SelectedJobProcessor,
     enable_direct_army_fixture,
 )
 
@@ -16,7 +17,6 @@ from clashlens.army_analytics import (
     ArmyAnalyticsSelection,
 )
 from clashlens.db import Database
-from clashlens.worker import ObservationProcessor
 
 DAY_START = datetime(2026, 8, 4, 5, tzinfo=UTC)
 
@@ -39,7 +39,7 @@ DEFENDER_CODE = "u1x51"
 def _processor(connection_info: str, archive_server, monkeypatch):
     database = Database(connection_info)
     enable_direct_army_fixture(database, monkeypatch)
-    processor = ObservationProcessor(
+    processor = SelectedJobProcessor(
         database,
         S3ArchiveReader(
             endpoint=archive_server[0],

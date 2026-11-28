@@ -27,6 +27,7 @@ from army_analytics_publication_postgres_support import (
 )
 from domain_test_support import (
     domain_database,
+    requeue_completed_job,
     store_observation,
     text,
 )
@@ -1041,7 +1042,7 @@ def test_perspective_disagreement_changes_fact_input_and_version(
                     WHERE work_type = 'build_army_analytics' ORDER BY id DESC LIMIT 1
                     """
                 ).fetchone()[0])
-            database.requeue_completed_job(prior_job)
+            requeue_completed_job(database, prior_job)
             processor.process_job(prior_job, owner="redisagree")
             with database.pool.connection() as connection:
                 after = connection.execute(

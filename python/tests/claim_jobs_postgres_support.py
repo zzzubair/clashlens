@@ -8,15 +8,12 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import psycopg
-from domain_test_support import apply_migration
+from domain_test_support import SelectedJobProcessor, apply_migration
 from psycopg.conninfo import make_conninfo
 
 from clashlens.archive import S3ArchiveReader
 from clashlens.db import (
     Database,
-)
-from clashlens.worker import (
-    ObservationProcessor,
 )
 
 PARSER_VERSION = "supercell-source-parser-v1"
@@ -177,8 +174,8 @@ def _insert_job(
     return int(row[0])
 
 
-def _processor(database: Database, archive_server) -> ObservationProcessor:
-    return ObservationProcessor(
+def _processor(database: Database, archive_server) -> SelectedJobProcessor:
+    return SelectedJobProcessor(
         database,
         S3ArchiveReader(
             endpoint=archive_server[0],

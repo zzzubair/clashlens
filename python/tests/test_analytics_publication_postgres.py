@@ -5,7 +5,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
-from domain_test_support import _processor, domain_database, store_observation, text
+from domain_test_support import (
+    _processor,
+    domain_database,
+    requeue_completed_job,
+    store_observation,
+    text,
+)
 from psycopg.types.json import Jsonb
 from snapshot_publication_postgres_support import (
     _process_profile,
@@ -400,7 +406,7 @@ def test_canonical_analytics_keeps_owned_perspectives_and_raw_evidence(
                 database.scalar("SELECT count(*) FROM analytics_breakdowns"),
                 database.scalar("SELECT count(*) FROM python_processing_jobs"),
             )
-            database.requeue_completed_job(snapshot_job_id)
+            requeue_completed_job(database, snapshot_job_id)
             snapshot_replay = processor.process_job(
                 snapshot_job_id,
                 owner="canonical-snapshot-replay",
@@ -408,7 +414,7 @@ def test_canonical_analytics_keeps_owned_perspectives_and_raw_evidence(
             assert (
                 snapshot_replay is not None and snapshot_replay.outcome == "processed"
             )
-            database.requeue_completed_job(analytics_job_id)
+            requeue_completed_job(database, analytics_job_id)
             analytics_replay = processor.process_job(
                 analytics_job_id,
                 owner="canonical-analytics-replay",

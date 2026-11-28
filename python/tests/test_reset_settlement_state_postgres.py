@@ -17,6 +17,7 @@ import pytest
 from domain_test_support import (
     as_api_role,
     domain_database,
+    enqueue_reconciliation,
     record_seasons_to,
     store_observation,
 )
@@ -96,7 +97,7 @@ def test_reset_start_needs_a_profile_naming_the_resets_season(
         # The opening day is otherwise reconciled when its battles arrive.
         database, processor = _processor(connection_info, archive_server)
         try:
-            job = reconciliation_db.enqueue_reconciliation(
+            job = enqueue_reconciliation(
                 database, player_tag=TAG, day_start=boundary, now=boundary,
                 request_key="opening",
             )
@@ -164,7 +165,7 @@ def test_rejected_reset_profile_gives_no_start(
         database, processor = _processor(connection_info, archive_server)
         try:
             for day_start in (boundary - timedelta(days=1), boundary):
-                job = reconciliation_db.enqueue_reconciliation(
+                job = enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
                     now=boundary, request_key=day_start.isoformat(),
                 )
@@ -234,7 +235,7 @@ def test_reset_profile_read_after_the_first_battle_gives_no_start(
         database, processor = _processor(connection_info, archive_server)
         try:
             for day_start in (boundary - timedelta(days=1), boundary):
-                job = reconciliation_db.enqueue_reconciliation(
+                job = enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
                     now=boundary + timedelta(hours=1),
                     request_key=day_start.isoformat(),
@@ -287,7 +288,7 @@ def test_legend_ii_reset_profile_is_current_but_gives_no_start(
         database, processor = _processor(connection_info, archive_server)
         try:
             for day_start in (DAY_END - timedelta(days=1), DAY_END):
-                job = reconciliation_db.enqueue_reconciliation(
+                job = enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
                     now=DAY_END + timedelta(hours=1),
                     request_key=day_start.isoformat(),
@@ -343,7 +344,7 @@ def test_season_opening_reading_of_the_old_season_starts_day_1_at_5000(
         _process(connection_info, archive_server, jobs)
         database, processor = _processor(connection_info, archive_server)
         try:
-            job = reconciliation_db.enqueue_reconciliation(
+            job = enqueue_reconciliation(
                 database, player_tag=TAG, day_start=boundary,
                 now=boundary + timedelta(days=1), request_key="day-1",
             )
@@ -448,7 +449,7 @@ def test_season_rule_starts_day_1_at_5000_once_a_new_season_profile_exists(
         database, processor = _processor(connection_info, archive_server)
         try:
             for day_start in (boundary - timedelta(days=1), boundary):
-                job = reconciliation_db.enqueue_reconciliation(
+                job = enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start,
                     now=boundary + login, request_key=f"{day_start.isoformat()}-late",
                 )
@@ -772,7 +773,7 @@ def test_official_total_ends_a_last_day_whose_season_end_reset_was_never_read(
                                 profile=_season_profile(5000, NEW_SEASON), log=None)
         # Queued by the day's battle log while the day is live; this one is past.
         database, _ = _processor(connection_info, archive_server)
-        jobs.append(reconciliation_db.enqueue_reconciliation(
+        jobs.append(enqueue_reconciliation(
             database, player_tag=TAG, day_start=last_day, now=boundary, request_key="live"))
         database.close()
         _process(connection_info, archive_server, jobs)
@@ -1025,7 +1026,7 @@ def test_day_1_is_judged_with_the_official_total_of_the_season_before(
         _process(connection_info, archive_server, jobs)
         database, processor = _processor(connection_info, archive_server)
         try:
-            job = reconciliation_db.enqueue_reconciliation(
+            job = enqueue_reconciliation(
                 database, player_tag=TAG, day_start=boundary, now=boundary,
                 request_key="opening",
             )

@@ -13,7 +13,6 @@ from clashlens.job_contracts import (
 )
 
 
-@pytest.mark.parametrize("entry", ["process_once", "process_job"])
 @pytest.mark.parametrize("lose_lease", [False, True])
 @pytest.mark.parametrize("libc", ["glibc", "missing_library", "missing_symbol"])
 @pytest.mark.parametrize(
@@ -26,7 +25,7 @@ from clashlens.job_contracts import (
     ],
 )
 def test_builds_release_freed_memory_without_changing_claimed_jobs(
-    monkeypatch, entry, lose_lease, libc, work_type, module, completion
+    monkeypatch, lose_lease, libc, work_type, module, completion
 ) -> None:
     claim = SimpleNamespace(
         job_id=17,
@@ -74,9 +73,8 @@ def test_builds_release_freed_memory_without_changing_claimed_jobs(
     monkeypatch.setattr(module, completion, complete)
     monkeypatch.setattr(worker.ctypes, "CDLL", load_library)
     processor = worker.ObservationProcessor(database, archive=object())
-    kwargs = {"job_id": claim.job_id} if entry == "process_job" else {}
 
-    result = getattr(processor, entry)(owner="memory-test", **kwargs)
+    result = processor.process_once(owner="memory-test")
 
     assert result == worker.ProcessResult(
         claim.job_id, "lease_lost" if lose_lease else "processed"

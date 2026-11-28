@@ -28,7 +28,6 @@ from clashlens import (
     api_players,
     battle_ingestion,
     boundary,
-    ingestion,
     season_anchors,
 )
 from clashlens.api_db import ApiDatabase
@@ -38,6 +37,24 @@ PROFILE_FIXTURE = Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.
 BATTLE_FIXTURE = Path(__file__).parents[1] / "testdata" / "legend_i_battle_log_v1.json"
 RANKING_FIXTURE = Path(__file__).parents[1] / "testdata" / "global_top_200_v1.json"
 NOW = datetime(2026, 8, 6, 6, tzinfo=UTC)
+
+
+def _saved_profile(database):
+    with database.pool.connection() as connection:
+        return connection.execute(
+            """
+            SELECT
+                p.normalized_tag, p.active, p.eligibility_state,
+                v.name, v.trophies, v.league_tier_id, v.league_tier_name,
+                COALESCE(p.current_observed_at, v.observed_at),
+                v.endpoint_version, v.schema_version,
+                v.parser_version, v.source_http_status
+            FROM players AS p
+            JOIN player_profile_versions AS v ON v.id = p.current_profile_version_id
+            WHERE p.normalized_tag = %s
+            """,
+            ("#2PP",),
+        ).fetchone()
 
 
 def test_snapshot_manifest_uses_owning_ranking_version_observed_at(
@@ -136,7 +153,7 @@ def test_one_observation_replays_under_both_parser_versions_without_domain_chang
         try:
             first = processor.process_job(initial_job_id, owner="dedup-parser-v2")
             assert first is not None and first.outcome == "processed"
-            public_result = ingestion.get_player(database, "#2PP")
+            public_result = _saved_profile(database)
             with psycopg.connect(connection_info) as connection:
                 replay_v1_job_id = _replay_job(
                     connection, observation_id, "supercell-source-parser-v1"
@@ -152,7 +169,7 @@ def test_one_observation_replays_under_both_parser_versions_without_domain_chang
                 replay = processor.process_job(job_id, owner=owner)
                 assert replay is not None and replay.outcome == "processed"
 
-            assert ingestion.get_player(database, "#2PP") == public_result
+            assert _saved_profile(database) == public_result
             with psycopg.connect(connection_info) as connection:
                 payloads = connection.execute(
                     """
@@ -896,7 +913,7 @@ def test_history_cleanup_keeps_reports_latest_profiles_and_unfinished_work(
                     (pending_job,),
                 ).fetchone()[0] == pending_observation
                 assert prune_completed_history(connection, apply=True)["deleted_collection_jobs"] == 0
-            assert ingestion.get_player(database, "#2PP") is not None
+            assert _saved_profile(database) is not None
         finally:
             database.close()
 

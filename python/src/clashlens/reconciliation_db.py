@@ -44,7 +44,7 @@ from .job_contracts import (
     PROCESSING_VERSION,
     PYTHON_BACKFILL_PRIORITY,
 )
-from .profile import LEGEND_I_TIER_ID, normalize_player_tag
+from .profile import LEGEND_I_TIER_ID
 from .reconciliation import (
     RECONCILIATION_RULE_VERSION,
     BattleContribution,
@@ -1360,60 +1360,3 @@ def _enqueue_day_end_reconciliation(
             PYTHON_BACKFILL_PRIORITY,
         ),
     )
-
-
-def enqueue_reconciliation(
-    database: Database,
-    *,
-    player_tag: str,
-    day_start: datetime,
-    now: datetime,
-    request_key: str,
-) -> int:
-    del now  # Production jobs use the worker's current time at claim.
-    normalized_tag = normalize_player_tag(player_tag)
-    ranked_day = ranked_day_for(day_start)
-    ranked_day_start = ranked_day.start.astimezone(UTC)
-    ranked_day_start_text = ranked_day_start.strftime("%Y-%m-%dT%H:%M:%SZ")
-    deduplication_key = (
-        f"reconcile:{normalized_tag}:{ranked_day_start_text}:{request_key}"
-    )
-    with database.pool.connection() as connection:
-        player = connection.execute(
-            "SELECT id FROM players WHERE normalized_tag = %s",
-            (normalized_tag,),
-        ).fetchone()
-        if player is None:
-            raise ValueError(f"unknown reconciliation player {normalized_tag}")
-        player_id = int(player[0])
-        row = connection.execute(
-            """
-            INSERT INTO python_processing_jobs_worker (
-                observation_id, work_type, deduplication_key, input_json,
-                state, due_at, parser_version, processing_version,
-                domain_rule_version, analytics_rule_version
-            ) VALUES (
-                NULL, 'reconcile_ranked_day', %s, %s,
-                'pending', clock_timestamp(), %s, %s, %s, %s
-            )
-            ON CONFLICT (deduplication_key) DO UPDATE SET
-                deduplication_key = EXCLUDED.deduplication_key
-            RETURNING id
-            """,
-            (
-                deduplication_key,
-                Jsonb(
-                    {
-                        "player_id": player_id,
-                        "ranked_day_start": ranked_day_start_text,
-                    }
-                ),
-                DEFAULT_PARSER_VERSION,
-                PROCESSING_VERSION,
-                DOMAIN_RULE_VERSION,
-                ANALYTICS_RULE_VERSION,
-            ),
-        ).fetchone()
-        connection.commit()
-        assert row is not None
-        return int(row[0])

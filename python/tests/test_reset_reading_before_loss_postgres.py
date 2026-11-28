@@ -15,7 +15,12 @@ from datetime import timedelta
 
 import psycopg
 import pytest
-from domain_test_support import domain_database, repair_season, store_observation
+from domain_test_support import (
+    domain_database,
+    enqueue_reconciliation,
+    repair_season,
+    store_observation,
+)
 from first_battle_log_postgres_support import LOSS, WIN, _log, _queued_priorities
 from reconciliation_postgres_support import _profile
 from reset_reading_before_loss_postgres_support import (
@@ -522,7 +527,7 @@ def test_reading_during_a_battle_log_gap_cannot_contradict_the_day(
         _process(connection_info, archive_server, jobs)
         database = Database(connection_info)
         try:
-            jobs = [reconciliation_db.enqueue_reconciliation(
+            jobs = [enqueue_reconciliation(
                 database, player_tag=TAG, day_start=DAY_B, now=DAY_D,
                 request_key="after-gap",
             )]
@@ -717,7 +722,7 @@ def test_monday_charge_read_before_the_raise_starts_no_next_day(
         for day_start in (day_z, DAY_A):
             database = Database(connection_info)
             try:
-                jobs = [reconciliation_db.enqueue_reconciliation(
+                jobs = [enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start, now=DAY_C,
                     request_key="settle",
                 )]

@@ -533,40 +533,6 @@ def complete_rankings(
             )
 
 
-def get_player(database: Database, normalized_tag: str) -> dict[str, Any] | None:
-    with database.pool.connection() as connection:
-        row = connection.execute(
-            """
-            SELECT
-                p.normalized_tag, p.active, p.eligibility_state,
-                v.name, v.trophies, v.league_tier_id, v.league_tier_name,
-                COALESCE(p.current_observed_at, v.observed_at),
-                v.endpoint_version, v.schema_version,
-                v.parser_version, v.source_http_status
-            FROM players AS p
-            JOIN player_profile_versions AS v ON v.id = p.current_profile_version_id
-            WHERE p.normalized_tag = %s
-            """,
-            (normalized_tag,),
-        ).fetchone()
-        if row is None:
-            return None
-        return {
-            "normalized_tag": text_value(row[0]),
-            "active": row[1],
-            "eligibility_state": text_value(row[2]),
-            "name": text_value(row[3]),
-            "trophies": row[4],
-            "league_tier_id": row[5],
-            "league_tier_name": text_value(row[6]),
-            "observed_at": row[7],
-            "endpoint_version": text_value(row[8]),
-            "schema_version": text_value(row[9]),
-            "parser_version": text_value(row[10]),
-            "source_http_status": row[11],
-        }
-
-
 def _profile_semantic_projection(profile: ParsedProfile) -> dict[str, Any]:
     clan = profile.profile_json.get("clan")
     clan_name = clan.get("name") if isinstance(clan, dict) else None

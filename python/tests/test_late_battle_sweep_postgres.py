@@ -20,6 +20,7 @@ from domain_test_support import (
     _seed_battle_anchor,
     _WorkerRoleDatabase,
     domain_database,
+    enqueue_reconciliation,
     store_observation,
 )
 from late_battle_sweep_postgres_support import (
@@ -62,7 +63,7 @@ def _on_time_defense() -> dict:
 def _publish(database, processor, day: datetime) -> None:
     _process(
         processor,
-        reconciliation_db.enqueue_reconciliation(
+        enqueue_reconciliation(
             database,
             player_tag=TAG,
             day_start=day,
@@ -545,7 +546,7 @@ def test_later_day_is_retried_after_an_existing_job_fixes_only_the_first_day(
             # Today's saved Live result is retried like an ended day.
             boundary = next_day if next_day_is_today else DAY + timedelta(days=2)
             _finish_reset_sweep(connection_info, boundary)
-            existing_job = reconciliation_db.enqueue_reconciliation(
+            existing_job = enqueue_reconciliation(
                 database,
                 player_tag=TAG,
                 day_start=DAY,
@@ -697,7 +698,7 @@ def test_other_players_day_is_corrected_when_a_late_report_changes_agreement(
             for tag in (TAG, OPPONENT):
                 _process(
                     processor,
-                    reconciliation_db.enqueue_reconciliation(
+                    enqueue_reconciliation(
                         database,
                         player_tag=tag,
                         day_start=DAY,
@@ -777,7 +778,7 @@ def test_agreement_restored_by_a_later_report_makes_the_first_result_current_aga
             for day in (DAY, next_day):
                 _process(
                     processor,
-                    reconciliation_db.enqueue_reconciliation(
+                    enqueue_reconciliation(
                         database,
                         player_tag=OPPONENT,
                         day_start=day,
@@ -912,7 +913,7 @@ def test_indexed_selection_picks_the_same_player_days_as_before(
             _publish(database, processor, DAY + timedelta(days=1))
             _process(
                 processor,
-                reconciliation_db.enqueue_reconciliation(
+                enqueue_reconciliation(
                     database,
                     player_tag=OPPONENT,
                     day_start=DAY,
@@ -1061,7 +1062,7 @@ def test_daily_job_on_a_busy_lock_retries_without_using_an_attempt(
             )
             _finish_reset_sweep(connection_info, DAY + timedelta(days=1))
             before = _published(connection_info, DAY)
-            job_id = reconciliation_db.enqueue_reconciliation(
+            job_id = enqueue_reconciliation(
                 database,
                 player_tag=TAG,
                 day_start=DAY,

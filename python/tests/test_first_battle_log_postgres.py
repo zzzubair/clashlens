@@ -16,6 +16,7 @@ import psycopg
 import pytest
 from domain_test_support import (
     domain_database,
+    enqueue_reconciliation,
     record_seasons_to,
     repair_season,
     store_observation,
@@ -564,7 +565,7 @@ def test_day_after_a_reading_before_the_loss_takes_the_loss_off_once(
         for day_start in (DAY_1, DAY_2):
             database = Database(connection_info)
             try:
-                jobs = [reconciliation_db.enqueue_reconciliation(
+                jobs = [enqueue_reconciliation(
                     database, player_tag=TAG, day_start=day_start, now=day_3,
                     request_key="after-reading",
                 )]
@@ -606,7 +607,7 @@ def test_day_with_no_defense_and_no_end_reading_starts_nothing(
         # No later Reset saves Day 3, so calculate it once it has ended.
         database = Database(connection_info)
         try:
-            jobs = [reconciliation_db.enqueue_reconciliation(
+            jobs = [enqueue_reconciliation(
                 database, player_tag=TAG, day_start=day_3,
                 now=day_3 + timedelta(days=1), request_key="day-3",
             )]

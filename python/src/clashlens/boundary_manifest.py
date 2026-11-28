@@ -332,44 +332,6 @@ def manifest_digest(contents: Mapping[str, Any]) -> str:
     ).hexdigest()
 
 
-def manifest_contents(connection: Any, manifest_id: int) -> tuple[str, dict[str, Any]]:
-    """A manifest's stored digest and the contents it covers, rebuilt from
-    whatever it and its base store, for checking one against the other."""
-    row = connection.execute(
-        """
-        SELECT manifest.digest, generation.generation, manifest.artifact_kind,
-               manifest.rule_versions, base.rule_versions -> 'season_inputs'
-        FROM boundary_publication_manifests AS manifest
-        JOIN boundary_publication_generations AS generation
-          ON generation.id = manifest.generation_id
-        LEFT JOIN boundary_publication_manifests AS base
-          ON base.id = manifest.base_manifest_id
-        WHERE manifest.id = %s
-        """,
-        (manifest_id,),
-    ).fetchone()
-    rule_versions = dict(row[3])
-    changes = rule_versions.pop("season_input_changes", None)
-    if changes is not None:
-        rule_versions["season_inputs"] = {
-            key: _apply_list_changes(row[4][key], change)
-            for key, change in changes.items()
-        }
-    rows = connection.execute(
-        """
-        SELECT input_identity FROM boundary_publication_manifest_entries(%s)
-        ORDER BY ordinal
-        """,
-        (manifest_id,),
-    ).fetchall()
-    return text_value(row[0]), {
-        "generation": int(row[1]),
-        "artifact_kind": text_value(row[2]),
-        "rule_versions": rule_versions,
-        "rows": [identity for (identity,) in rows],
-    }
-
-
 def _row_columns(manifest_rows: list[dict[str, Any]]) -> list[list[Any]]:
     """The stored columns of each row, in order."""
     return [

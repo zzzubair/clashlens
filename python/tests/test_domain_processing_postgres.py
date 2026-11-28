@@ -22,6 +22,7 @@ from domain_test_support import (
     _WorkerRoleDatabase,
     decide_leagues,
     domain_database,
+    requeue_completed_job,
     store_observation,
     text,
 )
@@ -104,7 +105,7 @@ def test_reset_baseline_evidence_is_created_from_one_compact_work_and_is_version
             ]
             assert reconciliation_count == 1
 
-            database.requeue_completed_job(battle_job_id)
+            requeue_completed_job(database, battle_job_id)
             replay = processor.process_job(battle_job_id, owner="reset-battle-replay")
             assert replay is not None and replay.outcome == "processed"
             with database.pool.connection() as connection:

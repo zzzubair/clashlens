@@ -9,6 +9,7 @@ import pytest
 from domain_test_support import (
     _processor,
     domain_database,
+    requeue_completed_job,
     seed_battles,
     store_observation,
     text,
@@ -445,7 +446,7 @@ def test_snapshot_orders_with_stable_hash_and_persists_temporal_provenance(
             assert by_tag["#2PP"][11] == 1
             assert by_tag["#2PP"][13] == boundary - timedelta(minutes=2)
 
-            database.requeue_completed_job(snapshot_job_id)
+            requeue_completed_job(database, snapshot_job_id)
             replay = processor.process_job(snapshot_job_id, owner="snapshot-replay")
             assert replay is not None and replay.outcome == "processed"
             with database.pool.connection() as connection:
@@ -468,7 +469,7 @@ def test_snapshot_orders_with_stable_hash_and_persists_temporal_provenance(
                 trophies=9000,
                 observed_at=boundary + timedelta(hours=2),
             )
-            database.requeue_completed_job(snapshot_job_id)
+            requeue_completed_job(database, snapshot_job_id)
             post_boundary = processor.process_job(
                 snapshot_job_id, owner="snapshot-post-boundary-replay"
             )
@@ -493,7 +494,7 @@ def test_snapshot_orders_with_stable_hash_and_persists_temporal_provenance(
                 trophies=6500,
                 observed_at=boundary - timedelta(seconds=1),
             )
-            database.requeue_completed_job(snapshot_job_id)
+            requeue_completed_job(database, snapshot_job_id)
             corrected_snapshot_id, corrected_analytics_job_id = (
                 _process_snapshot_and_analytics(
                     connection_info,
@@ -760,7 +761,7 @@ def test_snapshot_quality_counts_and_a_replacement_published_whole(
                 trophies=6101,
                 observed_at=boundary - timedelta(seconds=30),
             )
-            database.requeue_completed_job(snapshot_job_id)
+            requeue_completed_job(database, snapshot_job_id)
             _prepare_snapshot_correction(
                 connection_info,
                 database,

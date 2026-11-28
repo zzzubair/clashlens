@@ -922,35 +922,6 @@ class Database:
                 if attempt.rowcount != 1:
                     raise LeaseLost("processing attempt lease could not be renewed")
 
-    def requeue_completed_job(self, job_id: int) -> None:
-        with self.pool.connection() as connection:
-            connection.execute(
-                """
-                UPDATE python_processing_jobs_worker
-                SET state = 'pending', due_at = clock_timestamp(), outcome = NULL,
-                    failure_category = NULL, failure_detail = NULL,
-                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
-                    completed_at = NULL, updated_at = clock_timestamp()
-                WHERE id = %s AND state = 'complete'
-                """,
-                (job_id,),
-            )
-            connection.commit()
-
-    def expire_lease(self, job_id: int) -> None:
-        with self.pool.connection() as connection:
-            connection.execute(
-                """
-                UPDATE python_processing_jobs_worker
-                SET lease_expires_at = clock_timestamp() - interval '1 second'
-                WHERE id = %s AND state = 'leased'
-                """,
-                (job_id,),
-            )
-            connection.commit()
-
-
-
 @contextmanager
 def lock_wait(connection: Any, wait: str | None) -> Iterator[None]:
     """Limit lock waits inside the block, then restore the caller's limit.
