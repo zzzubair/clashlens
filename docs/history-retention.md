@@ -676,5 +676,4 @@ The migration itself deletes nothing. Rebuilding an eligible nonfinalized season
 replaces its old outcome arrays and deletes obsolete combination/clan-castle
 summary categories. Already finalized legacy data is not silently rewritten or
 reconstructed. A summary exceeding the 512 KiB retained category limit aborts
-materialization and prevents retirement. See [issue-126-validation.md](issue-126-validation.md)
-for behavioral evidence and storage measurements.
+materialization and prevents retirement.

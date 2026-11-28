@@ -29,7 +29,7 @@ domain/logins, full feature checks, invited testing and #131 handover.
 
 Current commands below describe implemented behavior. The old bootstrap command
 caps at 20,000 tags and rejects duplicate input and later new imports. Launch
-lists will use the [verified manual operator procedure](manual-list-import-validation.md),
+lists will use the [manual operator procedure](go-live.md),
 which preserves existing identities and queues checks through existing functions.
 No reusable import feature is needed. Live import remains pending. Weekly
 scheduling and reuse are implemented behind a

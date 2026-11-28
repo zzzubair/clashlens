@@ -1,8 +1,7 @@
 # Start tracking from supplied lists
 
 Runbook for the Wednesday September 30, 2026 tracking launch. Follow
-[the launch issue](https://github.com/zzzubair/clashlens/issues/140) and the
-[manual-import verification](manual-list-import-validation.md). These are
+[the launch issue](https://github.com/zzzubair/clashlens/issues/140). These are
 commands for an approved future operation, not permission to change production.
 
 Use one operator session on rogue. Keep lists and receipts outside Git. Never

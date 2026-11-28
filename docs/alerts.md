@@ -360,8 +360,7 @@ check; the service times out after four minutes. This local checker cannot notif
 Discord while the host, user service manager or network is unavailable, when
 its disk is full, or after an out-of-band stop of `clashlens.target`. The
 [outside check](deployment.md#outside-availability-check) covers an unreachable website.
-A real test alert was delivered and Zubair confirmed channel visibility; see
-[the delivery evidence](discord-alert-validation.md#owner-requested-live-delivery-test).
+Zubair confirmed delivery of a real test alert on September 27, 2026.
 Real recovery delivery, channel privacy and reboot behaviour still require a
 separately approved rehearsal.
 Capacity budgets remain deferred under #140.

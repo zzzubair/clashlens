@@ -17,8 +17,7 @@ into view, adding up to 5 players from the next or previous page when the row
 sits at a page edge. The page is located again when
 opened, so movement since the search cannot strand the player on an old page.
 Search uses the same ordering and not-found exclusions as the board. It never
-starts tracking an unknown player. [Validation and screenshots](../docs/find-my-rank-validation.md)
-include measurements at 13,000 players.
+starts tracking an unknown player.
 
 The Rankings board shows 50 players a page. A signed-in Clasher also gets a
 Jump to me button, which opens the page holding their lead linked player: the
@@ -168,7 +167,7 @@ reads Not published yet until the game publishes it, and trophies.
 
 The box adds no stored data; the
 [saved-history limits](../docs/history-retention.md) still apply. The calculations
-are in [`battle-statistics.ts`](app/lib/battle-statistics.ts).
+are in the [Python player statistics](../python/src/clashlens/api_player_season_facts.py).
 
 The separate Older history table, closed until the visitor opens it, shows
 saved finishes from January 2025 up to the Season that ended on 7 September

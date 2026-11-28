@@ -49,7 +49,7 @@ deletion still require their specific approvals.
 
 | Area | Agreed behavior and implementation gap | Supporting detail |
 | --- | --- | --- |
-| Collection and discovery | Keep every confirmed real tag regardless of Town Hall or league. Automatically track eligible Legend I players, without a Start tracking button or public-lookup login. Manual list imports are locally verified using existing database/eligibility functions; no reusable import feature is required for launch. Production discovers untracked battle opponents and Top-200 players, keeping each one due a check until answered with at most 500 waiting checks at once, and re-checks listed Legend II, then Legend III, players for promotion each Monday from 06:00 UTC ([collector polling](collector-polling.md)). Clan players arrive only through lab list imports, which use the same due state; production clan fetching is a follow-up. | [#125](https://github.com/zzzubair/clashlens/issues/125), [manual verification](manual-list-import-validation.md) |
+| Collection and discovery | Keep every confirmed real tag regardless of Town Hall or league. Automatically track eligible Legend I players, without a Start tracking button or public-lookup login. Manual list imports are locally verified using existing database/eligibility functions; no reusable import feature is required for launch. Production discovers untracked battle opponents and Top-200 players, keeping each one due a check until answered with at most 500 waiting checks at once, and re-checks listed Legend II, then Legend III, players for promotion each Monday from 06:00 UTC ([collector polling](collector-polling.md)). Clan players arrive only through lab list imports, which use the same due state; production clan fetching is a follow-up. | [#125](https://github.com/zzzubair/clashlens/issues/125), [import procedure](go-live.md) |
 | Clan discovery | Fetch a clan on first encounter and its member list daily. Reuse identities across lists, opponents, user input and clans. Size automatic growth before enabling it; a permanent newcomer waiting list is not the chosen product. | #125, [#128](https://github.com/zzzubair/clashlens/issues/128) |
 | Search and player pages | Name search includes currently tracked players or players with recorded history. Other known tags remain directly accessible with an eligibility explanation and any history, without a full current profile. Automatic first lookup and these search/page rules are implemented in source; see [website behavior and checks](../website/README.md). Production rollout remains separate. | #125, [#127](https://github.com/zzzubair/clashlens/issues/127) |
 | Accuracy, Reset and rankings | Preserve evidence, honest missing/partial results, one battle across duplicate reports, 05:00 UTC Legend days and 28-day seasons. Public rank is among Clash Lens tracked players. A full real Legend day at 12,500 active players, plus weekly known-player checks, is still unproven. | [Domain contract](domain.md), #128 |
@@ -76,7 +76,7 @@ The revised manual commands and their verification limits belong in
 - `bootstrap-population` in `python/src/clashlens/bootstrap.py` accepts at most
   20,000 tags, rejects duplicates within the input and refuses a later new
   import. Zubair chose manual operator imports using the existing database and
-  eligibility functions. [Verification](manual-list-import-validation.md) passed
+  eligibility functions. Local verification passed
   at 22,157 synthetic tags, including overlaps and interruptions. The old
   command remains unchanged; no reusable import feature is needed for launch.
 - [Local development](../README.md#local-development) owns fake-player sizes,
@@ -126,40 +126,6 @@ digests identify the exact bytes inspected; they are SHA-256 file fingerprints.
 - This was a file-content check only. No tags were imported into Clash Lens,
   and real-player existence or current Legend I eligibility was not checked.
   Source lists and combined tag contents are not stored in this repository.
-
-The later [manual-import verification](manual-list-import-validation.md) used
-synthetic players, not these real tags. It proved the operator procedure and
-existing eligibility processing locally; live import and capacity are pending.
-
-## Evidence and status corrections
-
-- #120 provider choice and #121 storage wiring are closed. #126 was delivered
-  by #135 and remains closed. Its unit/quantity format and unknown-ID recovery
-  evidence are in [issue-126-validation.md](issue-126-validation.md); the newly
-  agreed history requirements are #139. Old requests for retained destruction
-  and relationships are not proof those fields were delivered.
-- #136 fixed usernames. #137 merged as `8107609` and its PR records preview
-  deployment on September 25, with main production unchanged. The saved army
-  capture is still September 22 data; it does not grow daily. Preview has five
-  existing Python-file differences from main, so it is not an exact assembled
-  main release. See [website/README.md](../website/README.md) and the PR evidence.
-- #137 records remaining mobile army-breakdown overflow, heavy-view stalls and
-  untested physical devices/Safari/Firefox. These belong in #127/#130 checks;
-  no general scrolling improvement or production-load proof is claimed.
-- The September 25 source review found #132 findings 4 and 15 no longer present:
-  Refresh uses the configured-origin helper and `player.currentDay!` assertions
-  are absent. The other findings need scoped follow-up, not automatic severity
-  acceptance. `dev` is 1,553 lines, the domain-processing database test 1,668,
-  and the Python-client website test 1,516; report rather than grow those files.
-- Earlier read-only production observation at September 25 17:33 UTC found zero
-  active players, a 15,292,095-byte database and 22 successful change-log uploads
-  with zero recorded failures. The backup timer was active, with three listed
-  backups. This proves neither a seven-day restore nor full-load readiness.
-- The initial documentation checkpoint inspected source/docs/GitHub without
-  runtime work. Later manual-import verification ran isolated database checks
-  and 21 existing tests; see the linked evidence. No real API collection, live
-  import, restore drill or deployment was run. Earlier validation documents
-  retain their original dates, revisions and limitations.
 
 ## Open decisions and inputs
 

@@ -18,7 +18,7 @@ only eligible Legend I players. New public tag lookups need no Start tracking
 button. Clan discovery adds first-seen and daily member-list checks, but does
 not block starting from supplied lists.
 
-Launch lists will use [verified manual operator imports](manual-list-import-validation.md)
+Launch lists will use [manual operator imports](go-live.md)
 through existing database/eligibility functions. No reusable import feature is
 required. The legacy `bootstrap-population` command caps input at 20,000,
 rejects duplicate lines and refuses a later new import; it remains unchanged.
