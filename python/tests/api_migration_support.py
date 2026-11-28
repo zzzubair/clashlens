@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 from domain_test_support import apply_migration
 from psycopg.conninfo import make_conninfo
+
+from clashlens.api_db import ApiDatabase
 
 ROOT = Path(__file__).parents[2]
 
@@ -35,50 +37,20 @@ def migrated_production_database(
     connection_info = make_conninfo(database_url, options=f"-c search_path={schema}")
     try:
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            connection.execute(
-                (ROOT / "deploy/migrations/0001_collector.sql").read_text(
-                    encoding="utf-8"
-                )
-            )
-            migration_0002 = (
-                ROOT / "deploy/migrations/0002_python_layer.sql"
-            ).read_text(encoding="utf-8")
-            connection.execute(migration_0002)
-            # The production migration is the only authoritative 0002 path and
-            # must be safe to apply again.
-            connection.execute(migration_0002)
+            migrations_dir = ROOT / "deploy/migrations"
+            names = ["0001_collector.sql", "0002_python_layer.sql"]
+            # Reapplying the production 0002 must be safe.
+            names.append("0002_python_layer.sql")
             if include_migration_0003:
-                connection.execute(
-                    (ROOT / "deploy/migrations/0003_regular_poll_dedup.sql").read_text(
-                        encoding="utf-8"
-                    )
-                )
+                names.append("0003_regular_poll_dedup.sql")
                 if include_migration_0004:
-                    connection.execute(
-                        (
-                            ROOT / "deploy/migrations/0004_source_parser_v2.sql"
-                        ).read_text(encoding="utf-8")
-                    )
-                    connection.execute(
-                        (ROOT / "deploy/migrations/0005_army_decoding.sql").read_text(
-                            encoding="utf-8"
-                        )
-                    )
-                    connection.execute(
-                        (
-                            ROOT / "deploy/migrations/0006_provider_identities.sql"
-                        ).read_text(encoding="utf-8")
-                    )
-                    connection.execute(
-                        (
-                            ROOT / "deploy/migrations/0007_player_discovery.sql"
-                        ).read_text(encoding="utf-8")
-                    )
-                    connection.execute(
-                        (
-                            ROOT / "deploy/migrations/0008_public_army_analytics.sql"
-                        ).read_text(encoding="utf-8")
-                    )
+                    names.extend((
+                        "0004_source_parser_v2.sql", "0005_army_decoding.sql",
+                        "0006_provider_identities.sql", "0007_player_discovery.sql",
+                        "0008_public_army_analytics.sql",
+                    ))
+            for name in names:
+                connection.execute((migrations_dir / name).read_text(encoding="utf-8"))
             if include_compact_collector:
                 migrations = sorted((ROOT / "deploy/migrations").glob("*.sql"))
                 for migration in migrations:
@@ -91,3 +63,10 @@ def migrated_production_database(
     finally:
         with psycopg.connect(database_url, autocommit=True) as admin:
             admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+@contextmanager
+def migrated_api(database_url: str, **pool_sizes: int) -> Iterator[tuple[ApiDatabase, str]]:
+    with migrated_production_database(database_url, include_compact_collector=True) as info:
+        with closing(ApiDatabase(info, **pool_sizes)) as database:
+            yield database, info
