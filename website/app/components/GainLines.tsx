@@ -3,7 +3,7 @@ import type { DayResult } from "../lib/group-comparison";
 import { utcDate, dayRange } from "../lib/date-format";
 
 /** One player's line: who, and the days the table's gain counts. */
-export interface GainLine {
+interface GainLine {
   tag: string;
   name: string;
   you: boolean;

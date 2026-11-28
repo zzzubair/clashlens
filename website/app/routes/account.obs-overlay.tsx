@@ -29,14 +29,13 @@ export function meta() {
   return [{ title: "Stream overlay · Clash Lens" }];
 }
 
-export interface ObsOverlayLoaderData {
+interface ObsOverlayLoaderData {
   overlay: OverlayAccount | null;
   /** The site's public address, for the overlay's link. */
   origin: string;
   error: WebsiteErrorResponse | null;
 }
 
-/** GET /account/obs-overlay — set up the OBS overlay and copy its private link. */
 export async function loader({
   request,
 }: Route.LoaderArgs): Promise<ObsOverlayLoaderData> {
@@ -308,7 +307,7 @@ const SAVE_STATUS: Record<SaveStatus, { text: string; ok: boolean }> = {
  * and the old link may already be retired (trying again returns the current
  * link). Null before any new link is asked for.
  */
-export type LinkStatus = "made" | "unconfirmed" | null;
+type LinkStatus = "made" | "unconfirmed" | null;
 
 const LINK_STATUS: Record<"made" | "unconfirmed", { text: string; ok: boolean }> = {
   made: {
@@ -373,7 +372,7 @@ export async function runAutosave(
  * scale when it began. `OverlaySetup`'s `drag` is it, or null with no press;
  * a pointer down sets it and a pointer up or cancel clears it.
  */
-export type PointerDrag = {
+type PointerDrag = {
   sx: number;
   sy: number;
   start: Place;
@@ -382,7 +381,7 @@ export type PointerDrag = {
 };
 
 /** The snap lines drawn while Shift is held, or null for none. */
-export type Guides = { v: number | null; h: number | null };
+type Guides = { v: number | null; h: number | null };
 
 /** A press at (`sx`, `sy`) on `place`, on `dir` if an edge or corner. */
 export function startDrag(
@@ -484,7 +483,7 @@ export function releaseDrag(): { drag: null; guides: Guides } {
  * change or draw sends again. The frame loads once per page, so coming back
  * to the page starts `waiting` again.
  */
-export type PreviewLink =
+type PreviewLink =
   { kind: "waiting" } | { kind: "shown"; fit: { text: string; warn: boolean } };
 
 /** One message from the preview: the handshake, a new layout, or neither. */

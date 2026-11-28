@@ -18,7 +18,7 @@ import { useNavigation, useRevalidator } from "react-router";
  * `asked` and is retried once a minute; a slip while `asked` asks again at
  * once. `useSeasonReread` owns it, one per page; a reload starts `settled`.
  */
-export type ClockTrust = "settled" | "slipped" | "asked";
+type ClockTrust = "settled" | "slipped" | "asked";
 
 type Clock = {
   loadedAt?: string;

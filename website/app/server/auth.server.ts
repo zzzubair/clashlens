@@ -34,7 +34,7 @@ export interface OAuthTransaction {
   expiresAt: number;
 }
 
-export type OAuthCallbackErrorCode =
+type OAuthCallbackErrorCode =
   "expired" | "provider_error" | "invalid_state" | "invalid_callback" | "invalid_claims";
 
 export class OAuthCallbackError extends Error {

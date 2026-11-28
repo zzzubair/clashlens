@@ -36,7 +36,7 @@ const PROVIDER_LABELS: Record<Provider, string> = {
   discord: "Discord",
 };
 
-export interface SettingsLoaderData {
+interface SettingsLoaderData {
   username: string;
   displayName: string;
   providers: string[];
@@ -54,7 +54,7 @@ export interface Saved {
   failed: boolean;
 }
 
-export interface SettingsActionData {
+interface SettingsActionData {
   idempotencyKey: string;
   displayName: string;
   displayNameError: string | null;

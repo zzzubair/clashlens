@@ -26,7 +26,7 @@ interface GroupChoice {
   member: boolean;
 }
 
-export interface AddToGroupLoaderData {
+interface AddToGroupLoaderData {
   /** The player to add, or null when the address holds no readable tag. */
   limits: import("../lib/account-contracts").GroupLimits | null;
   tag: string | null;
@@ -36,7 +36,7 @@ export interface AddToGroupLoaderData {
   error: WebsiteErrorResponse | null;
 }
 
-export interface AddToGroupActionData {
+interface AddToGroupActionData {
   notice: string | null;
   /** The group the player just joined, for its link. */
   addedTo: string | null;

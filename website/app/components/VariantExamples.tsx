@@ -10,7 +10,7 @@ import { ArmyPortraits } from "./ArmyPortraits";
  * closing it drops what loaded. `loading` until the answer, then `ready`, or
  * `failed`, which says to close and open the variant to try again.
  */
-export type VariantExamplesRead =
+type VariantExamplesRead =
   | { phase: "loading" }
   | { phase: "failed" }
   | { phase: "ready"; examples: ArmyVariantExamples };

@@ -21,7 +21,7 @@ import { type LoginIdentity } from "./auth.server";
 /** The owner's own Discord switches for the viewed player. */
 export type OwnerFollow = { attack: boolean; daySummary: boolean };
 
-export type ViewAsAccess =
+type ViewAsAccess =
   | { owner: false }
   | {
       owner: true;

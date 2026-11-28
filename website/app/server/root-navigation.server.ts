@@ -14,7 +14,7 @@ import { getWebsiteConfig } from "./config.server";
 
 export const NAVIGATION_ACCOUNT_TIMEOUT_MS = 250;
 
-export interface RootNavigationData {
+interface RootNavigationData {
   loggedIn: boolean;
   accountLabel: string | null;
   accountUsername: string | null;

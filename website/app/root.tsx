@@ -146,8 +146,6 @@ function useBarePage(): boolean {
   return useMatches().some((match) => (match.handle as BareHandle | undefined)?.bare);
 }
 
-// The files of the @font-face rules in brand.css: Archivo for words, and
-// Big Shoulders Display for titles and the scoreboard numbers.
 const FONT_FILES = [
   "/fonts/archivo-latin.woff2",
   "/fonts/big-shoulders-display-latin.woff2",
@@ -279,7 +277,6 @@ function useReplayGrowOnOpen() {
   }, []);
 }
 
-// The pages a tap most often opens: the tabs and a player.
 const TAB_ROUTES = [
   "routes/dashboard",
   "routes/tracked-leaderboard",

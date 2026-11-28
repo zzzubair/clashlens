@@ -77,7 +77,7 @@ export async function createCrew(
   return mapped(mapCreatedCrew(payload));
 }
 
-export async function getCrew(identity: LoginIdentity, crewId: string): Promise<Crew> {
+async function getCrew(identity: LoginIdentity, crewId: string): Promise<Crew> {
   requireCrewId(crewId);
   const payload = await requestJson<unknown>(`/v1/account/crews/${crewId}`, {
     method: "GET",
@@ -90,7 +90,7 @@ export async function getCrew(identity: LoginIdentity, crewId: string): Promise<
 }
 
 /** What anyone sees of a crew; `identity` is the viewer's, if signed in. */
-export async function viewCrew(
+async function viewCrew(
   identity: LoginIdentity | undefined,
   crewId: string,
 ): Promise<CrewView> {
@@ -119,7 +119,7 @@ export async function getPlayerCrews(tag: string): Promise<PlayerCrew[]> {
 }
 
 /** The crew's six boards for one period; anyone can read them. */
-export async function getCrewBoards(
+async function getCrewBoards(
   identity: LoginIdentity | undefined,
   crewId: string,
   period: CrewPeriod,
@@ -359,7 +359,7 @@ export async function linkedAccounts(identity: LoginIdentity): Promise<LinkedAcc
   }));
 }
 
-export type CheckedJoin<T> =
+type CheckedJoin<T> =
   { ok: true; value: T } | { ok: false; cause: unknown; unfinished: boolean };
 
 /**
@@ -415,7 +415,7 @@ function mapped<T>(value: T | null): T {
   return value;
 }
 
-export type CrewPage =
+type CrewPage =
   | { crew: CrewView; boards: CrewBoards; error: null }
   | { crew: null; boards: null; error: WebsiteErrorResponse };
 
@@ -442,7 +442,7 @@ export async function loadCrewPage(
   }
 }
 
-export type LoadedCrew =
+type LoadedCrew =
   | { crew: Crew; accounts: LinkedAccount[]; error: null }
   | { crew: null; accounts: []; error: WebsiteErrorResponse };
 
@@ -510,7 +510,7 @@ export function crewErrorCode(cause: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-export interface CrewActionData {
+interface CrewActionData {
   intent: string;
   /** The key the page's forms send next: the same one until a final answer. */
   idempotencyKey: string;
@@ -519,7 +519,7 @@ export interface CrewActionData {
   invite: InviteLink | null;
 }
 
-export interface CrewForm {
+interface CrewForm {
   identity: LoginIdentity;
   crewId: string;
   intent: string;

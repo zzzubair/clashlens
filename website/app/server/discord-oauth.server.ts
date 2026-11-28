@@ -21,10 +21,10 @@ import { isProviderSubject, OAuthCallbackError, type OAuthIntent } from "./auth.
 
 import type { WebsiteConfig } from "./config.server";
 
-export const DISCORD_CALLBACK_PATH = "/auth/discord/callback";
+const DISCORD_CALLBACK_PATH = "/auth/discord/callback";
 
 /** Fixed Discord path layout under the configured API base origin. */
-export function discordEndpoints(apiBase: URL): {
+function discordEndpoints(apiBase: URL): {
   authorization: string;
   token: string;
   usersMe: string;
@@ -38,14 +38,14 @@ export function discordEndpoints(apiBase: URL): {
 /** Discord snowflake IDs are 17–20 digit numeric strings. */
 const DISCORD_ID_PATTERN = /^[0-9]{17,20}$/;
 
-export interface DiscordServiceDeps {
+interface DiscordServiceDeps {
   fetchJson?: (
     url: string,
     init: RequestInit,
   ) => Promise<{ status: number; json: unknown }>;
 }
 
-export interface DiscordOidcService {
+interface DiscordOidcService {
   authorizationUrl(transaction: {
     state: string;
     codeChallenge: string;

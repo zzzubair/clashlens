@@ -284,7 +284,7 @@ export function leftDayGroup(event: {
   return !group?.contains(event.relatedTarget as Node | null);
 }
 
-export const STEP_SIZE = { minWidth: "2.75rem", minHeight: "2.75rem" };
+const STEP_SIZE = { minWidth: "2.75rem", minHeight: "2.75rem" };
 
 /** Thumb-sized Earlier and Later buttons that move a chart's readout one day. */
 export function DaySteps({

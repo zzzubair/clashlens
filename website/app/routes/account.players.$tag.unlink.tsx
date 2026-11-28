@@ -19,7 +19,7 @@ export function meta() {
   return [{ title: "Unlink player · Clash Lens" }];
 }
 
-export interface UnlinkPlayerLoaderData {
+interface UnlinkPlayerLoaderData {
   player: VerifiedPlayer;
   /** The player /stats uses instead when this default player is unlinked. */
   nextDefault: VerifiedPlayer | null;

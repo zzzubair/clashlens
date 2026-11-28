@@ -21,8 +21,6 @@ const count = (value: number | null) =>
   value === null ? "Unknown" : value.toLocaleString("en-GB");
 // Words such as "Not published yet" take a smaller size than numbers.
 const words = (value: string) => (/[a-z]/i.test(value) ? "summary-words" : undefined);
-export const per = (total: number | null, by: number | null) =>
-  total === null || !by ? null : total / by;
 const share = (stars: Array<number | null>, star: number) => {
   const known = stars.reduce<number>((sum, each) => sum + (each ?? 0), 0);
   return {

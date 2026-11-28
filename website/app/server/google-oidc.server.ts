@@ -37,7 +37,7 @@ import {
 
 import type { WebsiteConfig } from "./config.server";
 
-export interface OidcDiscovery {
+interface OidcDiscovery {
   (
     issuerUrl: URL,
     clientId: string,
@@ -45,21 +45,21 @@ export interface OidcDiscovery {
   ): Promise<unknown>;
 }
 
-export interface OidcAuthorizationUrlBuilder {
+interface OidcAuthorizationUrlBuilder {
   (config: unknown, parameters: Record<string, string>): URL;
 }
 
-export interface OidcGrantChecks {
+interface OidcGrantChecks {
   expectedState: string;
   expectedNonce: string;
   pkceCodeVerifier: string;
 }
 
-export interface OidcTokenResult {
+interface OidcTokenResult {
   claims(): unknown;
 }
 
-export interface OidcGrant {
+interface OidcGrant {
   (config: unknown, currentUrl: URL, checks: OidcGrantChecks): Promise<OidcTokenResult>;
 }
 
@@ -69,7 +69,7 @@ export interface OidcServiceDeps {
   authorizationCodeGrant?: OidcGrant;
 }
 
-export interface OidcService {
+interface OidcService {
   authorizationUrl(transaction: OAuthTransaction): URL;
   validateCallback(
     callbackParams: Record<string, string>,

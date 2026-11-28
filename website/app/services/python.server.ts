@@ -69,17 +69,17 @@ export interface PythonClient {
   ): Promise<VerificationResult>;
 }
 
-export interface PythonClientOptions {
+interface PythonClientOptions {
   accountReadTimeoutMs?: number;
 }
 
-export interface AccountNameInput {
+interface AccountNameInput {
   username: string;
   displayName: string;
 }
 
 /** Players join a group one at a time (services/group-players.server.ts). */
-export interface GroupInput {
+interface GroupInput {
   name: string;
 }
 

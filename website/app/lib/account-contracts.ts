@@ -40,7 +40,7 @@ export interface PrivateGroup {
   tags: string[];
 }
 
-export type GroupPlayerState =
+type GroupPlayerState =
   | "tracking"
   | "checking"
   | "not_found"

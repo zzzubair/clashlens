@@ -29,7 +29,7 @@ const MAX_COOKIE_PAIRS = 64;
 const MAX_COOKIE_NAME_BYTES = 128;
 const MAX_COOKIE_VALUE_BYTES = 4096;
 
-export interface FormLimits {
+interface FormLimits {
   maxFields: number;
   maxFieldNameBytes: number;
   maxFieldValueBytes: number;
@@ -253,12 +253,12 @@ export function parseCallbackParams(search: string): Record<string, string> | nu
   return result;
 }
 
-export interface AccountNameFieldErrors {
+interface AccountNameFieldErrors {
   username?: string;
   displayName?: string;
 }
 
-export interface AccountNameValidation {
+interface AccountNameValidation {
   username: string | null;
   displayName: string | null;
   fieldErrors: AccountNameFieldErrors;
@@ -296,7 +296,7 @@ export function validateAccountNames(values: {
   return { username, displayName, fieldErrors };
 }
 
-export type AccountNameErrorOutcome =
+type AccountNameErrorOutcome =
   | { kind: "account_exists" }
   | { kind: "account_not_found" }
   | { kind: "field"; fieldErrors: AccountNameFieldErrors; status: number }

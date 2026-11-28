@@ -16,7 +16,7 @@ import { requestJson } from "./python-transport.server";
 const PUBLIC_USER_DAYS_TIMEOUT_MS = 4_000;
 
 /** One saved Legend day of a linked player this Season, as its card draws it. */
-export interface LinkedSeasonDay {
+interface LinkedSeasonDay {
   kind: "played" | "shield" | "missing";
   /** The Season day number, 1 to 28. */
   day: number;

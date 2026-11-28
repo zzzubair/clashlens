@@ -28,7 +28,7 @@ import { timeFormatter } from "../lib/clock-format";
  * Events: picking a day, the pause ending, and the read's answer. The
  * dashboard owns the days, as its follow-up reads build the card again.
  */
-export type BasesDayRead = "today" | "unread" | "asking" | "read" | "failed";
+type BasesDayRead = "today" | "unread" | "asking" | "read" | "failed";
 
 export function basesDayRead<Bases>(
   day: number | null,
@@ -66,7 +66,7 @@ export interface BasesResponse {
   bases: PastBases | null;
 }
 
-export function basesPath(tag: string, day: number): string {
+function basesPath(tag: string, day: number): string {
   return `/resources/players/${encodeURIComponent(tag)}/bases?day=${day}`;
 }
 

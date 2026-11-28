@@ -21,7 +21,7 @@ import {
 } from "../lib/player-tag";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 
-export interface SearchLoaderData {
+interface SearchLoaderData {
   search: SearchResponse | null;
   query: string;
   error: WebsiteErrorResponse | null;

@@ -729,7 +729,6 @@ export function Dashboard({
   // Cards read again after a save, and cards waiting for that read.
   const [cardData, dispatchCards] = useReducer(cardRefreshStep, CARDS_FROM_LOAD);
   const { stale } = cardData;
-  // The cards' load and the settings they now follow.
   const readWith = useRef({ data, settings });
   // A functional update rather than useReducer, so an event that changes
   // nothing, as most drag moves do, skips the render.

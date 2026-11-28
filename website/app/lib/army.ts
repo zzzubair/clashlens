@@ -12,7 +12,7 @@ export interface ArmyUnit {
   count: number;
 }
 
-export interface ArmyHero {
+interface ArmyHero {
   id: string;
   pet: string | null;
   equipment: string[];

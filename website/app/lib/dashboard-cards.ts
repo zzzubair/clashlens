@@ -83,7 +83,7 @@ export interface GoalData {
   history: (number | null)[];
 }
 
-export interface CutoffLine {
+interface CutoffLine {
   top: number;
   trophies: number | null;
 }
@@ -145,7 +145,7 @@ export interface GroupWatchData {
   rows: GroupRow[];
 }
 
-export interface DayWindow {
+interface DayWindow {
   first: number;
   last: number;
   /** Days the window spans; fewer than asked early in the Season. */
@@ -161,7 +161,7 @@ interface FormTotals {
   held: number | null;
 }
 
-export interface RecentForm {
+interface RecentForm {
   window: DayWindow;
   /**
    * Days with a known trophy change; the total covers only these, and the
@@ -174,7 +174,7 @@ export interface RecentForm {
   before: FormTotals | null;
 }
 
-export interface OffenseConsistency {
+interface OffenseConsistency {
   window: DayWindow;
   attacks: number;
   /** Attack slots in the window, counting 8 a day with every attack recorded. */
@@ -269,7 +269,7 @@ export function around<T>(rows: T[], index: number, before: number, after: numbe
 }
 
 /** The data each built card is drawn from. A card added later adds its entry here. */
-export interface LegendDayData {
+interface LegendDayData {
   calendar: import("./contracts").Calendar | null;
   player: LinkedPlayerCard;
   /** Null when the player page could not be read. */
@@ -283,7 +283,7 @@ export interface LegendDayData {
   projected: number | null;
 }
 
-export interface BasesData {
+interface BasesData {
   /** Today's Legend day of the Season; null when unknown, which hides the day button. */
   dayNumber: number | null;
   /** Null until the player's battles for today are saved. */

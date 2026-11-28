@@ -7,7 +7,7 @@ import "../blog.css";
 
 export const handle: BackHandle = { back: { to: "/blog", label: "Blog" } };
 
-export interface BlogPostLoaderData {
+interface BlogPostLoaderData {
   post: BlogPost;
   origin: string;
 }

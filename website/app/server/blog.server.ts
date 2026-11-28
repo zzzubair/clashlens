@@ -211,7 +211,7 @@ export function loadBlogPosts(
   );
 }
 
-export interface BlogFolder {
+interface BlogFolder {
   /** Every post, drafts included, newest first. */
   posts: BlogPost[];
   /** File names in media/ that may be served. */

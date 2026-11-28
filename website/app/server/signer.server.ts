@@ -21,7 +21,7 @@ export interface SigningInput {
   providerSubjectB64Url: string;
 }
 
-export interface ProofHeaders {
+interface ProofHeaders {
   "X-ClashLens-Proof-Version": string;
   "X-ClashLens-Caller": string;
   "X-ClashLens-Key-Id": string;
@@ -33,7 +33,7 @@ export interface ProofHeaders {
   "X-ClashLens-Signature": string;
 }
 
-export interface ProofRequestOptions {
+interface ProofRequestOptions {
   key: Buffer;
   caller: string;
   keyId: string;
@@ -92,7 +92,7 @@ export function loadSecretFile(path: string): Buffer {
   return decodeSecretValue(readFileSync(path, "utf8"));
 }
 
-export function encodeText(value: string): string {
+function encodeText(value: string): string {
   return Buffer.from(value, "utf8").toString("base64url");
 }
 

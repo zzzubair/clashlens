@@ -15,9 +15,9 @@ import type { IconName } from "../components/DashboardIcon";
 export const VIEW_AS_PARAM = "view_as";
 
 /** Small = 1 of the 3 columns, Medium = 2, Large = the full row. */
-export type CardSize = "s" | "m" | "l";
+type CardSize = "s" | "m" | "l";
 
-export interface CardDefinition {
+interface CardDefinition {
   title: string;
   size: CardSize;
   /** The one line shown in "+ Add a card". */
@@ -160,7 +160,7 @@ export const CUTOFF_LINES = [
 ] as const;
 export const CUTOFF_PICKS = 7;
 export const DEFAULT_CUTOFFS: readonly number[] = [10, 50, 100, 200, 500, 1000, 5000];
-export const DEFAULT_GOAL = 200;
+const DEFAULT_GOAL = 200;
 /** The Goal can be any rank from 1 to 10,000, the owner's chosen range. */
 export const MAX_GOAL = 10_000;
 

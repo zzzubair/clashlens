@@ -9,10 +9,10 @@ const DAY_MS = 86_400_000;
  * outside Legend I, a day the weekly league record has not decided, or a day
  * still ahead.
  */
-export type SeasonDayKind = "legend" | "waiting" | "outside" | "unrecorded" | "ahead";
+type SeasonDayKind = "legend" | "waiting" | "outside" | "unrecorded" | "ahead";
 
 /** One unbroken stretch of Legend I weeks, by Season day number. */
-export interface SeasonRun {
+interface SeasonRun {
   first: number;
   /** The run's last day so far: today while it goes on. */
   last: number;
@@ -74,7 +74,7 @@ export function runLines(shape: SeasonShape<unknown>): string[] {
 }
 
 /** A stretch of the log with no Legend I battles: outside Legend I, or before sign-up. */
-export interface LogGap {
+interface LogGap {
   kind: "outside" | "waiting";
   first: number;
   last: number;
