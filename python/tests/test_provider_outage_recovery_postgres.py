@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -139,19 +139,21 @@ def _work(connection_info: str) -> tuple[str, int | None, int | None]:
         ).fetchone()
 
 
+def _start_reset_collector(info, boundary, origin, tmp_path):
+    database, sweep_id = _reset_work(info, boundary)
+    spool = Spool(tmp_path / "spool", max_body_bytes=4096)
+    return database, sweep_id, _collector(origin, database, spool)
+
+
 def test_reset_outage_stays_retryable_and_collects_once_the_api_returns(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
     ):
-        database, sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
+        database, sweep_id, collector = _start_reset_collector(connection_info, boundary, origin, tmp_path)
 
         assert _collect_reset(collector, database) == "retrying"
         assert _work(connection_info)[0] == "waiting_retry"
@@ -175,10 +177,7 @@ def test_reset_given_up_without_any_response_still_settles_its_publication(
         domain_database(database_url) as connection_info,
         _provider() as origin,
     ):
-        database, _sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
+        database, _sweep_id, collector = _start_reset_collector(connection_info, boundary, origin, tmp_path)
 
         assert _collect_reset(collector, database) == "failed"
         assert _work(connection_info) == ("failed", None, None)
@@ -186,12 +185,9 @@ def test_reset_given_up_without_any_response_still_settles_its_publication(
         # A worker (re)start revisits the failed work: no processing job
         # exists, yet the Reset records failed evidence and its publication
         # stops waiting for this player, even with one database connection.
-        worker = Database(connection_info, max_size=1)
-        try:
+        with closing(Database(connection_info, max_size=1)) as worker:
             boundary_publication.reevaluate_boundary_publications(worker)
             boundary_publication.reevaluate_boundary_publications(worker)
-        finally:
-            worker.close()
         with psycopg.connect(connection_info) as connection:
             evidence = connection.execute(
                 "SELECT state, failure_reasons FROM reset_baseline_evidence"
@@ -216,8 +212,7 @@ def test_reset_given_up_without_any_response_still_settles_its_publication(
 def test_reset_recovery_reaches_later_work_past_rows_waiting_on_processing(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
@@ -249,12 +244,9 @@ def test_reset_recovery_reaches_later_work_past_rows_waiting_on_processing(
                 == "failed"
             )
 
-        worker = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as worker:
             for _ in range(2):
                 reset_baselines.settle_failed_reset_work(worker, max_works=1)
-        finally:
-            worker.close()
         with psycopg.connect(connection_info) as connection:
             states = dict(
                 connection.execute(
@@ -267,16 +259,12 @@ def test_reset_recovery_reaches_later_work_past_rows_waiting_on_processing(
 def test_reset_retry_keeps_the_profile_that_already_answered(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
     ):
-        database, _sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
+        database, _sweep_id, collector = _start_reset_collector(connection_info, boundary, origin, tmp_path)
         _Provider.mode = "battle_log_unavailable"
 
         assert _collect_reset(collector, database) == "retrying"
@@ -296,16 +284,12 @@ def test_reset_retry_keeps_the_profile_that_already_answered(
 def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
     ):
-        database, _sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
+        database, _sweep_id, collector = _start_reset_collector(connection_info, boundary, origin, tmp_path)
         _Provider.mode = "profile_unavailable"
 
         assert _collect_reset(collector, database) == "retrying"
@@ -331,16 +315,12 @@ def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
 def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
     ):
-        database, _sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
+        database, _sweep_id, collector = _start_reset_collector(connection_info, boundary, origin, tmp_path)
         _Provider.mode = "profile_unavailable"
         assert _collect_reset(collector, database) == "retrying"
         early_battle_log = _work(connection_info)[2]
@@ -370,8 +350,7 @@ def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
 def test_reset_server_error_is_not_final_while_the_collector_retries(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
@@ -382,8 +361,7 @@ def test_reset_server_error_is_not_final_while_the_collector_retries(
         _Provider.mode = "unavailable"
 
         assert _collect_reset(collector, database) == "retrying"
-        worker = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as worker:
             reader = SpoolFirstReader(
                 SimpleNamespace(max_body_bytes=4096),
                 spool_root=str(spool.root),
@@ -393,8 +371,6 @@ def test_reset_server_error_is_not_final_while_the_collector_retries(
             results = ObservationProcessor(worker, reader).process_until_idle(
                 owner="outage-worker", max_jobs=10
             )
-        finally:
-            worker.close()
         assert {result.outcome for result in results} == {"classified"}
         with psycopg.connect(connection_info) as connection:
             evidence = connection.execute(
@@ -450,11 +426,8 @@ def test_collection_resumes_after_an_outage_with_the_newest_response_first(
         assert asyncio.run(run())[0] == "recorded"
         assert not outage.active
 
-        worker = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as worker:
             first = worker.newest_job_plan(limit=10)[0]
-        finally:
-            worker.close()
         with psycopg.connect(connection_info) as connection:
             status = connection.execute(
                 "SELECT observation.http_status FROM python_processing_jobs AS job"
@@ -470,16 +443,12 @@ def test_collection_resumes_after_an_outage_with_the_newest_response_first(
 def test_reset_failing_while_the_api_answers_settles_after_three_retries(
     database_url: str, tmp_path
 ) -> None:
-    now = datetime.now(UTC)
-    boundary = _latest_reset(now)
+    boundary = _latest_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
         _provider() as origin,
     ):
-        database, _sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
+        database, _sweep_id, collector = _start_reset_collector(connection_info, boundary, origin, tmp_path)
 
         async def collect() -> str:
             (intent,) = _reset_intents(database)
@@ -503,11 +472,8 @@ def test_reset_failing_while_the_api_answers_settles_after_three_retries(
 
         # The day can publish without this player, and ordinary collection
         # resumes instead of waiting for the Legend day to end.
-        worker = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as worker:
             boundary_publication.reevaluate_boundary_publications(worker)
-        finally:
-            worker.close()
         with psycopg.connect(connection_info) as connection:
             assert connection.execute(
                 "SELECT state FROM reset_baseline_evidence"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import timedelta
 
 from domain_test_support import as_api_role
@@ -13,8 +14,7 @@ from clashlens.api_db import ApiDatabase
 
 
 def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=True):
-    api = ApiDatabase(as_api_role(story.connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(story.connection_info))) as api:
         app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
                          clock=lambda: NOW_SECONDS, now=lambda: now)
         query = [*([f"goal_rank={goal_rank}"] if goal_rank is not None else []),
@@ -42,8 +42,6 @@ def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=Tr
             before = {key: value for key, value in shown.items() if key != "heatmap_kind"}
             print(f"heatmap_kind bytes per day: +{size(shown) - size(before)}")
         return result
-    finally:
-        api.close()
 
 
 def day_at(page, start):
@@ -112,8 +110,7 @@ def assert_season_end_facts(story, tag, last, reset):
         "battle_end": 5320, "reset_kind": None, "reset_amount": 0, "next_start": 5000,
     }
     assert story.saved_day(tag, last)["end"] == 5320
-    api = ApiDatabase(as_api_role(story.connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(story.connection_info))) as api:
         from clashlens.api_players import get_player_season_summary
 
         summary = get_player_season_summary(api, tag, str(int((reset - timedelta(days=28)).timestamp())))
@@ -132,5 +129,3 @@ def assert_season_end_facts(story, tag, last, reset):
         }
         assert summary["daily_entries"]
         assert all("presentation" in entry for entry in summary["daily_entries"])
-    finally:
-        api.close()

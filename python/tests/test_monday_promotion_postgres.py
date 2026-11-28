@@ -13,6 +13,7 @@ read after the loss lost exactly that. See docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -170,11 +171,8 @@ def _read_late(connection_info: str, archive_server, monkeypatch) -> Story:
 
 def _rebuilds(connection_info: str, *, queue: bool) -> list[dict[str, object]]:
     """The Season repair's board check (``republish-current-season --boards``)."""
-    database = Database(connection_info)
-    try:
+    with closing(Database(connection_info)) as database:
         return queue_board_rebuilds(database, str(int(SEASON.timestamp())), queue=queue)["boards"]
-    finally:
-        database.close()
 
 
 def test_players_read_only_after_the_next_reset_rank_by_their_complete_day(

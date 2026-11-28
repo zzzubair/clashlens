@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -61,12 +62,9 @@ def test_concurrent_anonymous_lookups_schedule_one_immediate_interactive_first_c
                     "SELECT kind, lane, due_at <= clock_timestamp(), league_history_status FROM collector_work"
                 ).fetchone()
                 assert row == ("initial_collection", "interactive", True, "pending")
-            collector = CollectorDatabase(info)
-            try:
+            with closing(CollectorDatabase(info)) as collector:
                 assert len(collector.pending_intents(10, interactive=True)) == 1
                 assert collector.pending_intents(10, interactive=False) == []
-            finally:
-                collector.close()
         finally:
             database.close()
 
@@ -256,8 +254,7 @@ def test_name_results_only_include_active_or_historical_players(database_url):
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             for tag in ("#2PP", "#8PY", "#2PY"):
                 seed_profile(database, tag, 6000)
             with database.pool.connection() as connection:
@@ -286,16 +283,13 @@ def test_name_results_only_include_active_or_historical_players(database_url):
             )
             assert submit(database, "#2PY")["state"] == "not_in_legend"
             assert database.scalar("SELECT count(*) FROM collector_work") == 3
-        finally:
-            database.close()
 
 
 def test_name_search_preserves_history_membership_order_and_limit(database_url):
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             tags = (
                 "#2PP",
                 "#2PY",
@@ -385,8 +379,6 @@ def test_name_search_preserves_history_membership_order_and_limit(database_url):
                     ) == results
             finally:
                 reader.close()
-        finally:
-            database.close()
 
 
 def test_header_search_holds_names_and_refreshes_them_in_the_background(
@@ -395,8 +387,7 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             seed_profile(database, "#2PP", 6000)
             reads = []
             read = api_players._read_known_players
@@ -476,16 +467,13 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
                 blocker.execute("LOCK TABLE players IN ACCESS EXCLUSIVE MODE")
                 with pytest.raises(psycopg.errors.LockNotAvailable):
                     found("Player", tomorrow)
-        finally:
-            database.close()
 
 
 def test_name_search_lower_cases_greek_capitals_as_the_database_does(database_url):
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             seed_profile(database, "#2PP", 6000)
             seed_profile(database, "#2PY", 6100)
             with database.pool.connection() as connection:
@@ -503,8 +491,6 @@ def test_name_search_lower_cases_greek_capitals_as_the_database_does(database_ur
                     ("#2PP", "ΝΙΚΟΣ"),
                     ("#2PY", "ΝΙΚΟΣ ΠΑΠΑΣ"),
                 ]
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("query", ["%", "_", "\\", "東京"])
@@ -514,8 +500,7 @@ def test_name_search_matches_literal_substrings_and_ignores_old_names(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             seed_profile(database, "#2PP", 6000)
             seed_profile(database, "#2PY", 6100)
             with database.pool.connection() as connection:
@@ -551,8 +536,6 @@ def test_name_search_matches_literal_substrings_and_ignores_old_names(
                 database, query, now=NOW, freshness_seconds=900,
                 names=api_players.KnownPlayerNames(),
             ) == results
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize(
@@ -693,11 +676,8 @@ def _claim(info) -> list:
     claim_at = datetime(2020, 9, 11, 4, tzinfo=UTC)
     with psycopg.connect(info) as connection:
         connection.execute("UPDATE players SET next_due_at = %s", (claim_at,))
-    collector = CollectorDatabase(info)
-    try:
+    with closing(CollectorDatabase(info)) as collector:
         return collector.claim_due_players(10, now=claim_at)
-    finally:
-        collector.close()
 
 
 def test_season_zero_player_at_5000_has_a_page_and_ranks_until_a_legend_battle(

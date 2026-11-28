@@ -9,6 +9,7 @@ alert and Legend day summary a linked account gets. See docs/testing.md."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from datetime import timedelta
 from uuid import uuid4
 
@@ -245,8 +246,7 @@ def test_the_owners_switches_stay_while_the_link_moves_between_other_accounts(si
         enabled = connection.execute(
             "SELECT enabled_at FROM discord_attack_alerts WHERE account_id = %s", (owner,)
         ).fetchone()
-    admin = ApiDatabase(connection_info)
-    try:
+    with closing(ApiDatabase(connection_info)) as admin:
         # Moved to the third account, which turns its own alerts on, then back.
         _verify(admin, third, FOLLOWED)
         assert _switch(api, third, FOLLOWED, True) == 200
@@ -257,8 +257,6 @@ def test_the_owners_switches_stay_while_the_link_moves_between_other_accounts(si
             connection.execute(
                 "DELETE FROM verified_player_links WHERE player_id = %s", (followed,)
             )
-    finally:
-        admin.close()
     gone = _rows(connection_info)
     for table in ("discord_attack_alerts", "discord_day_summary_on"):
         # Each move forgets only the switches of the account it leaves.
@@ -279,16 +277,13 @@ def test_removing_the_owner_drops_the_pin_and_follows_and_the_bot_sends_nothing(
     client, connection_info, api, accounts = site
     owner, other = accounts["owner"], accounts["other"]
     followed, unlinked = _player(connection_info, FOLLOWED), _player(connection_info, UNLINKED)
-    admin = ApiDatabase(connection_info)
-    try:
+    with closing(ApiDatabase(connection_info)) as admin:
         # The owner also links a player of their own, whose switch stays.
         with psycopg.connect(connection_info, autocommit=True) as connection:
             mine = connection.execute(
                 "INSERT INTO players (normalized_tag, active) VALUES ('#9QQ', true) RETURNING id"
             ).fetchone()[0]
         _verify(admin, owner, "#9QQ")
-    finally:
-        admin.close()
     assert _switch(api, owner, "#9QQ", True) == 200
     _record_owner(connection_info, owner)
     assert _post(client, OWNER, "/v1/account/view-as/pin", {"tag": FOLLOWED}).status_code == 200

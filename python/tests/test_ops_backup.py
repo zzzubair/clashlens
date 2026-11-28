@@ -208,9 +208,13 @@ def backup_row(number, days, *, duration_hours=0, delta_of=None, start_lsn=0):
     }
 
 
+def _run_command(command, *, env=None, timeout=15):
+    return subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+
+
 def run_ops(runtime, rows, *args, upload_exit=0, current_lsn="", **extra_env):
     env, _ = runtime
-    return subprocess.run(
+    return _run_command(
         ["bash", str(OPS), *args],
         env=dict(
             env,
@@ -219,10 +223,7 @@ def run_ops(runtime, rows, *args, upload_exit=0, current_lsn="", **extra_env):
             CURRENT_LSN=current_lsn,
             **extra_env,
         ),
-        capture_output=True,
-        text=True,
         timeout=OPS_TIMEOUT,
-        check=False,
     )
 
 
@@ -251,7 +252,7 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
                 "CLASHLENS_DISCORD_CLIENT_ID=12345678901234567\n"
                 "CLASHLENS_DISCORD_CLIENT_SECRET_FILE=/run/secrets/discord\n"
             )
-    result = subprocess.run(
+    result = _run_command(
         [
             "bash",
             "-c",
@@ -263,10 +264,6 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
             mode_config,
             TEST_MODE=mode,
         ),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     environment = dict(
@@ -296,7 +293,7 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
     podman = tmp_path / "podman"
     podman.write_text(FAKE_SECRET_STORE)
     podman.chmod(0o700)
-    result = subprocess.run(
+    result = _run_command(
         [
             "bash",
             "-c",
@@ -307,10 +304,6 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
         env=dict(
             mode_config, TEST_MODE=mode, PODMAN_BIN=str(podman), SECRET_STORE=str(store)
         ),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert "fixture-" not in result.stdout + result.stderr
@@ -358,13 +351,9 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
 def test_production_refuses_unsafe_key_settings(mode_config, setting, message):
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write(setting + "\n")
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG, "key-setting-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode != 0
     assert message in result.stderr
@@ -378,13 +367,9 @@ def test_production_accepts_nine_regular_keys(mode_config):
         (secrets / f"clashlens-{label}").chmod(0o600)
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write("CLASHLENS_REGULAR_API_KEY_NAMES=" + ",".join(names) + "\n")
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG + 'echo "$REGULAR_KEY_NAMES"', "nine-keys-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == ",".join(names)
@@ -396,20 +381,16 @@ def test_production_refuses_memory_below_the_database_cache(
 ):
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write(f"CLASHLENS_POSTGRES_MEMORY={memory}\n")
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG + "validate_runtime_values\n", "memory-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert (result.returncode == 0) is accepted, result.stderr
     assert ("database cache" in result.stderr) is not accepted
 
 
 def render_units(tmp_path, mode_config, mode):
-    result = subprocess.run(
+    result = _run_command(
         [
             "bash",
             "-c",
@@ -422,10 +403,6 @@ render_units
             str(OPS),
         ],
         env=dict(mode_config, TEST_MODE=mode),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     return tmp_path / "config"
@@ -561,7 +538,7 @@ def test_existing_network_with_another_subnet_is_refused(
         '#!/usr/bin/env bash\n[[ "$2" == exists ]] || printf "%s\\n" "$TEST_SUBNETS"\n'
     )
     podman.chmod(0o700)
-    result = subprocess.run(
+    result = _run_command(
         [
             "bash",
             "-c",
@@ -572,10 +549,6 @@ def test_existing_network_with_another_subnet_is_refused(
         env=dict(
             mode_config, PODMAN_BIN=str(podman), TEST_SUBNETS=subnets, TEST_MODE="production"
         ),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert (result.returncode == 0) is accepted, result.stderr
     if not accepted:
@@ -599,13 +572,9 @@ def test_startup_refuses_database_without_password_rules(
         '#!/usr/bin/env bash\n[[ " $* " == *" psql "* ]] && printf "%s\\n" "$TEST_HBA_FILE"\nexit 0\n'
     )
     podman.chmod(0o700)
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG + "wait_postgres\n", "hba-guard-test", str(OPS)],
         env=dict(mode_config, PODMAN_BIN=str(podman), TEST_HBA_FILE=hba_file, TEST_MODE=mode),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert (result.returncode == 0) is accepted, result.stderr
     if not accepted:
@@ -644,7 +613,7 @@ def test_up_refuses_stale_proxy_before_changing_services(
     if proxy_ip is not None:
         with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
             config.write(f"CLASHLENS_TRUSTED_PROXY_IP={proxy_ip}\n")
-    result = subprocess.run(
+    result = _run_command(
         [
             "bash",
             "-c",
@@ -660,10 +629,6 @@ up_stack
             str(OPS),
         ],
         env=dict(mode_config, TEST_MODE=mode),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     accepted = accepted or mode == "fixture"
     assert (result.returncode == 0) is accepted, result.stderr
@@ -732,9 +697,8 @@ def test_backups_pack_with_zstd_and_take_one_delta_per_full(tmp_path):
     credentials.write_text(f"AWS_ACCESS_KEY_ID={'a' * 32}\nAWS_SECRET_ACCESS_KEY={'b' * 64}\n")
     credentials.chmod(0o600)
     script = 'source "$1" help >/dev/null; CONFIG[CLASHLENS_BACKUP_CREDENTIAL_FILE]=$2; backup_config_json'
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", script, "walg-config-test", str(OPS), str(credentials)],
-        capture_output=True, text=True, timeout=15, check=False,
     )
     assert result.returncode == 0, result.stderr
     config = json.loads(result.stdout)
@@ -898,13 +862,10 @@ def test_changed_checkout_is_rejected_before_remote_activity(runtime, tmp_path):
     shutil.copy2(OPS.with_name("ops-keep-running.sh"), checkout)
     copied_ops.write_bytes(copied_ops.read_bytes() + b"\n")
 
-    result = subprocess.run(
+    result = _run_command(
         ["bash", str(copied_ops), "backup-status"],
         env=dict(env, BACKUPS=json.dumps([backup_row(1, 1)])),
-        capture_output=True,
-        text=True,
         timeout=OPS_TIMEOUT,
-        check=False,
     )
 
     assert result.returncode != 0
@@ -954,13 +915,10 @@ def test_backup_accepts_unchanged_release_across_locales(runtime, tmp_path):
     for language in ("C", english):
         activity = Path(env["REMOTE_ACTIVITY"])
         activity.unlink(missing_ok=True)
-        result = subprocess.run(
+        result = _run_command(
             ["bash", str(checkout / "ops"), "backup", "--wait-for-lock"],
             env=dict(env, LC_ALL=language),
-            capture_output=True,
-            text=True,
             timeout=OPS_TIMEOUT,
-            check=False,
         )
         assert result.returncode == 0, result.stderr
         assert "Base backup uploaded" in result.stdout
@@ -968,13 +926,10 @@ def test_backup_accepts_unchanged_release_across_locales(runtime, tmp_path):
 
     (checkout / "website" / "A").write_text("changed after deployment")
     activity.unlink()
-    result = subprocess.run(
+    result = _run_command(
         ["bash", str(checkout / "ops"), "backup", "--wait-for-lock"],
         env=dict(env, LC_ALL=english),
-        capture_output=True,
-        text=True,
         timeout=OPS_TIMEOUT,
-        check=False,
     )
     assert result.returncode != 0
     assert "release inputs changed after deployment" in result.stderr
@@ -998,13 +953,9 @@ def test_raw_cleanup_database_secret_uses_its_own_role(tmp_path, mode_config):
     podman = tmp_path / "podman"
     podman.write_text(FAKE_SECRET_STORE)
     podman.chmod(0o700)
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG + "prepare_secrets\n", "cleanup-secret-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production", PODMAN_BIN=str(podman), SECRET_STORE=str(store)),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert (store / "clashlens-archive-operator-database-url").read_text() == (
@@ -1015,13 +966,9 @@ def test_raw_cleanup_database_secret_uses_its_own_role(tmp_path, mode_config):
 
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write("CLASHLENS_ARCHIVE_RETENTION_DB_PASSWORD=short\n")
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG, "cleanup-secret-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode != 0
     assert "CLASHLENS_ARCHIVE_RETENTION_DB_PASSWORD must be 32-128" in result.stderr
@@ -1048,7 +995,7 @@ def test_raw_cleanup_timer_is_installed_only_when_deletion_is_on(tmp_path, mode_
     for name in ("service", "timer"):
         (units / f"clashlens-archive-retention.{name}").write_text("# Managed by Clash Lens ./ops.\n")
     _raw_cleanup_config(mode_config, tmp_path, setting)
-    result = subprocess.run(
+    result = _run_command(
         [
             "bash",
             "-c",
@@ -1058,10 +1005,6 @@ def test_raw_cleanup_timer_is_installed_only_when_deletion_is_on(tmp_path, mode_
             str(OPS),
         ],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     target = _systemd_unit(units / "clashlens.target")
@@ -1103,9 +1046,9 @@ def test_scheduled_raw_cleanup_deletes_and_never_waits_for_operations(
     with lock_path.open("w") as lock:
         # A deployment or backup holding the operation lock does not delay cleanup.
         fcntl.flock(lock, fcntl.LOCK_EX)
-        scheduled = subprocess.run(
+        scheduled = _run_command(
             ["bash", str(OPS), "archive-prune", "--scheduled"],
-            env=env, capture_output=True, text=True, timeout=OPS_TIMEOUT, check=False,
+            env=env, timeout=OPS_TIMEOUT,
         )
     assert (scheduled.returncode == 0) is deletes, scheduled.stderr
     if deletes:
@@ -1115,15 +1058,15 @@ def test_scheduled_raw_cleanup_deletes_and_never_waits_for_operations(
         assert "clashlens-archive-operator-secret-key" in command
     else:
         assert not runs.exists()
-        preview = subprocess.run(
+        preview = _run_command(
             ["bash", str(OPS), "archive-prune"],
-            env=env, capture_output=True, text=True, timeout=OPS_TIMEOUT, check=False,
+            env=env, timeout=OPS_TIMEOUT,
         )
         assert preview.returncode == 0, preview.stderr
         assert not runs.read_text().rstrip().endswith("--apply")
-    manual = subprocess.run(
+    manual = _run_command(
         ["bash", str(OPS), "archive-prune", "--apply"],
-        env=env, capture_output=True, text=True, timeout=OPS_TIMEOUT, check=False,
+        env=env, timeout=OPS_TIMEOUT,
     )
     assert (manual.returncode == 0) is deletes, manual.stderr
 
@@ -1163,13 +1106,9 @@ def test_cleanup_and_bot_roles_get_a_fresh_login_only_in_production(tmp_path, mo
     podman.chmod(0o700)
     passwords = []
     for _ in range(2):
-        result = subprocess.run(
+        result = _run_command(
             ["bash", "-c", MODE_CONFIG + "prepare_secrets\nconfigure_database\n", "role-test", str(OPS)],
             env=dict(mode_config, TEST_MODE=mode, PODMAN_BIN=str(podman), SECRET_STORE=str(store)),
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
         )
         assert result.returncode == 0, result.stderr
         for name, role in (
@@ -1195,9 +1134,9 @@ def test_finished_job_cleanup_runs_one_batch_as_its_own_role_without_waiting(run
     with (tmp_path / "state" / "clashlens" / "ops.lock").open("w") as lock:
         # A deployment or backup holding the operation lock does not delay cleanup.
         fcntl.flock(lock, fcntl.LOCK_EX)
-        result = subprocess.run(
+        result = _run_command(
             ["bash", str(OPS), "history-prune"],
-            env=env, capture_output=True, text=True, timeout=OPS_TIMEOUT, check=False,
+            env=env, timeout=OPS_TIMEOUT,
         )
     assert result.returncode == 0, result.stderr
     command = runs.read_text()
@@ -1225,13 +1164,9 @@ def test_blog_folder_is_mounted_read_only_only_when_configured(
     ).read_text()
     volumes = [line for line in website.splitlines() if line.startswith("Volume=")]
     assert volumes == ([] if blog_dir is None else [f"Volume={blog_dir}:/blog:ro,z"])
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG + "write_environment\n", "blog-env-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     environment = (tmp_path / "state" / "clashlens" / "env" / "website.env").read_text()
@@ -1249,13 +1184,9 @@ def test_blog_folder_must_be_a_plain_path(tmp_path, mode_config):
             "CLASHLENS_BLOG_DIR=/home/clashlens/../clashlens-blog\n"
             "CLASHLENS_BLOG_OWNER=google:owner-1\n"
         )
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG, "blog-dir-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode != 0
     assert "must be a normalized absolute path" in result.stderr
@@ -1273,14 +1204,10 @@ def test_release_fingerprint_leaves_no_listing_behind(tmp_path):
         (tools / name).chmod(0o700)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", 'source "$1" help >/dev/null; ROOT=$2; source_fingerprint >/dev/null',
          "fingerprint-test", str(OPS), str(source)],
         env=dict(os.environ, TMPDIR=str(scratch), PATH=f"{tools}:{os.environ['PATH']}"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode != 0
     assert list(scratch.iterdir()) == []
@@ -1294,13 +1221,9 @@ def test_visitor_counting_token_reaches_only_the_website_and_only_when_set(
     if configured:
         with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
             config.write("\n".join(settings) + "\n")
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG + "write_environment\n", "posthog-env-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert result.returncode == 0, result.stderr
     expected = {"website.env": settings if configured else [], "api.env": []}
@@ -1349,15 +1272,11 @@ def test_discord_bot_token_becomes_a_secret_only_when_the_bot_is_on(tmp_path, mo
     podman.chmod(0o700)
 
     def prepare():
-        return subprocess.run(
+        return _run_command(
             ["bash", "-c", MODE_CONFIG + "prepare_secrets\n", "bot-secret-test", str(OPS)],
             env=dict(
                 mode_config, TEST_MODE="production", PODMAN_BIN=str(podman), SECRET_STORE=str(store)
             ),
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
         )
 
     assert prepare().returncode == 0
@@ -1365,13 +1284,9 @@ def test_discord_bot_token_becomes_a_secret_only_when_the_bot_is_on(tmp_path, mo
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write("CLASHLENS_DISCORD_BOT=on\n")
     # Turned on without a token file, startup stops before changing anything.
-    missing = subprocess.run(
+    missing = _run_command(
         ["bash", "-c", MODE_CONFIG + "validate_production_secret_files\n", "bot-secret-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
     )
     assert missing.returncode != 0
     assert "clashlens-discord-bot.token" in missing.stderr
@@ -1416,10 +1331,10 @@ prepare_secrets
 RELEASE=([POSTGRES_IMAGE]=postgres [COLLECTOR_IMAGE]=collector [PYTHON_IMAGE]=python [WEBSITE_IMAGE]=website)
 render_units
 """
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", script, "backup-key-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production", PODMAN_BIN=str(podman), SECRET_STORE=str(store)),
-        capture_output=True, text=True, timeout=OPS_TIMEOUT, check=False,
+        timeout=OPS_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     config = json.loads((store / "clashlens-walg-config").read_text())
@@ -1452,10 +1367,9 @@ def test_backups_refuse_to_start_without_a_usable_public_key(tmp_path, mode_conf
         key_file.write_text(PGP_PUBLIC_KEY + (private if key == "with-private" else ""))
         key_file.chmod(0o600)
     turn_on_backups(tmp_path, mode_config, prefix, key_file if key else None)
-    result = subprocess.run(
+    result = _run_command(
         ["bash", "-c", MODE_CONFIG, "backup-key-test", str(OPS)],
         env=dict(mode_config, TEST_MODE="production"),
-        capture_output=True, text=True, timeout=15, check=False,
     )
     assert result.returncode != 0
     assert message in result.stderr

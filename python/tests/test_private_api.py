@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 from itertools import islice, product
@@ -21,6 +22,7 @@ from private_api_support import (
     TS_PREVIOUS,
     json_body,
     signed_headers,
+    signed_request,
 )
 
 from clashlens import api_accounts, api_analytics, api_verification
@@ -35,8 +37,7 @@ def test_live_leaderboard_freshness_uses_ten_minutes(database_url: str) -> None:
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             seed_profile(database, "#2PP", 6000)
             with database.pool.connection() as connection:
                 observed_at = connection.execute(
@@ -53,7 +54,7 @@ def test_live_leaderboard_freshness_uses_ten_minutes(database_url: str) -> None:
             with TestClient(app) as client:
                 for seconds in (599, 600, 600.5, 720, 900):
                     current = observed_at + timedelta(seconds=seconds)
-                    response = client.get(target, headers=signed_headers(target))
+                    response = signed_request(client, "GET", target)
                     assert response.status_code == 200
                     board = response.json()
                     stale = seconds > 600
@@ -63,8 +64,6 @@ def test_live_leaderboard_freshness_uses_ten_minutes(database_url: str) -> None:
                     assert entry["freshness"] == ("stale" if stale else "fresh")
                     assert board["source_observations"]["stale_count"] == int(stale)
                     assert board["provenance"]["freshness"] == entry["freshness"]
-        finally:
-            database.close()
 
 
 @dataclass
@@ -86,8 +85,7 @@ def test_player_season_routes_publish_only_public_history_fields(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             seed_profile(database, "#2PP", 6000)
             # League history names the Season starting 1781499600 by its end.
             seed_league_history(database, "#2PP", "1783918800")
@@ -99,15 +97,9 @@ def test_player_season_routes_publish_only_public_history_fields(
             )
             with TestClient(app) as client:
                 list_target = "/v1/players/%232PP/seasons"
-                list_response = client.get(
-                    list_target, headers=signed_headers(list_target)
-                )
+                list_response = signed_request(client, "GET", list_target)
                 detail_target = "/v1/players/%232PP/seasons/1781499600"
-                detail_response = client.get(
-                    detail_target, headers=signed_headers(detail_target)
-                )
-        finally:
-            database.close()
+                detail_response = signed_request(client, "GET", detail_target)
 
     assert list_response.status_code == 200
     assert detail_response.status_code == 200
@@ -156,45 +148,19 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
 
         with TestClient(app) as client:
             player_target = "/v1/players/%232PP"
-            player = client.get(
-                player_target,
-                headers=signed_headers(player_target, key_id="previous"),
-            )
-            discord_player = client.get(
-                player_target,
-                headers=signed_headers(player_target, caller="discord-bot"),
-            )
+            player = signed_request(client, "GET", player_target, key_id="previous")
+            discord_player = signed_request(client, "GET", player_target, caller="discord-bot")
             search_target = "/v1/players/search?q=Player"
-            search = client.get(
-                search_target,
-                headers=signed_headers(search_target),
-            )
-            discord_search = client.get(
-                search_target,
-                headers=signed_headers(search_target, caller="discord-bot"),
-            )
+            search = signed_request(client, "GET", search_target)
+            discord_search = signed_request(client, "GET", search_target, caller="discord-bot")
             leaderboard_target = "/v1/leaderboards/live?limit=100"
-            leaderboard = client.get(
-                leaderboard_target,
-                headers=signed_headers(leaderboard_target),
-            )
+            leaderboard = signed_request(client, "GET", leaderboard_target)
             public_user_target = "/v1/users/missinguser"
-            public_user = client.get(
-                public_user_target,
-                headers=signed_headers(public_user_target),
-            )
-            anonymous_account = client.get(
-                "/v1/account",
-                headers=signed_headers("/v1/account"),
-            )
-            discord_identity = client.get(
-                player_target,
-                headers=signed_headers(
-                    player_target,
-                    caller="discord-bot",
-                    provider="discord",
-                    subject="123",
-                ),
+            public_user = signed_request(client, "GET", public_user_target)
+            anonymous_account = signed_request(client, "GET", "/v1/account")
+            discord_identity = signed_request(
+                client, "GET", player_target, caller="discord-bot", provider="discord",
+                subject="123",
             )
 
             assert player.status_code == 200
@@ -237,27 +203,13 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
             discord_data = json_body(
                 {"username": "DiscordOwner", "display_name": "Discord Owner"}
             )
-            discord_create = client.post(
-                create_target,
-                content=discord_data,
-                headers=signed_headers(
-                    create_target,
-                    method="POST",
-                    body=discord_data,
-                    provider="discord",
-                    subject="discord-api-owner",
-                ),
+            discord_create = signed_request(
+                client, "POST", create_target, body=discord_data, provider="discord",
+                subject="discord-api-owner",
             )
-            created = client.post(
-                create_target,
-                content=create_data,
-                headers=signed_headers(
-                    create_target,
-                    method="POST",
-                    body=create_data,
-                    provider="google",
-                    subject="google-api-owner",
-                ),
+            created = signed_request(
+                client, "POST", create_target, body=create_data, provider="google",
+                subject="google-api-owner",
             )
             # Phase 1 login providers are exactly Google and Discord; either
             # identity may create an independent Clash Lens account.
@@ -271,35 +223,20 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
             assert created.status_code == 201
             assert created.json()["username"] == "apiowner"
 
-            account = client.get(
-                create_target,
-                headers=signed_headers(
-                    create_target,
-                    provider="google",
-                    subject="google-api-owner",
-                ),
+            account = signed_request(
+                client, "GET", create_target, provider="google",
+                subject="google-api-owner",
             )
             assert account.status_code == 200
 
             group_data = json_body({"name": "Main", "tags": ["#2PP"]})
-            group = client.post(
-                "/v1/account/groups",
-                content=group_data,
-                headers=signed_headers(
-                    "/v1/account/groups",
-                    method="POST",
-                    body=group_data,
-                    provider="google",
-                    subject="google-api-owner",
-                ),
+            group = signed_request(
+                client, "POST", "/v1/account/groups", body=group_data, provider="google",
+                subject="google-api-owner",
             )
-            summary = client.get(
-                "/v1/account/summary",
-                headers=signed_headers(
-                    "/v1/account/summary",
-                    provider="google",
-                    subject="google-api-owner",
-                ),
+            summary = signed_request(
+                client, "GET", "/v1/account/summary", provider="google",
+                subject="google-api-owner",
             )
             assert group.status_code == 201
             assert summary.status_code == 200
@@ -307,30 +244,14 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
             token_request_id = str(uuid4())
             verify_target = "/v1/players/%232PP/verifytoken"
             first_token_body = json_body({"token": "one-time-secret"})
-            verified = client.post(
-                verify_target,
-                content=first_token_body,
-                headers=signed_headers(
-                    verify_target,
-                    method="POST",
-                    body=first_token_body,
-                    provider="google",
-                    subject="google-api-owner",
-                    request_id=token_request_id,
-                ),
+            verified = signed_request(
+                client, "POST", verify_target, body=first_token_body, provider="google",
+                subject="google-api-owner", request_id=token_request_id,
             )
             replay_body = b"not-json-different-new-secret"
-            replay = client.post(
-                verify_target,
-                content=replay_body,
-                headers=signed_headers(
-                    verify_target,
-                    method="POST",
-                    body=replay_body,
-                    provider="google",
-                    subject="google-api-owner",
-                    request_id=token_request_id,
-                ),
+            replay = signed_request(
+                client, "POST", verify_target, body=replay_body, provider="google",
+                subject="google-api-owner", request_id=token_request_id,
             )
             assert verified.status_code == 200
             assert verified.json() == {"status": "linked", "tag": "#2PP"}
@@ -340,17 +261,9 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
             assert database.scalar("SELECT count(*) FROM shared_api_permits") == 1
 
             changed_target = "/v1/players/%238PY/verifytoken"
-            changed_binding = client.post(
-                changed_target,
-                content=b"not-json-changed-binding-secret",
-                headers=signed_headers(
-                    changed_target,
-                    method="POST",
-                    body=b"not-json-changed-binding-secret",
-                    provider="google",
-                    subject="google-api-owner",
-                    request_id=token_request_id,
-                ),
+            changed_binding = signed_request(
+                client, "POST", changed_target, body=b"not-json-changed-binding-secret",
+                provider="google", subject="google-api-owner", request_id=token_request_id,
             )
             assert changed_binding.status_code == 409
             assert changed_binding.json() == {"error": "request_id_conflict"}
@@ -359,33 +272,17 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
 
             invalid_body = json_body({"token": "must-not-leak", "extra": True})
             invalid_request_id = str(uuid4())
-            invalid = client.post(
-                verify_target,
-                content=invalid_body,
-                headers=signed_headers(
-                    verify_target,
-                    method="POST",
-                    body=invalid_body,
-                    provider="google",
-                    subject="google-api-owner",
-                    request_id=invalid_request_id,
-                ),
+            invalid = signed_request(
+                client, "POST", verify_target, body=invalid_body, provider="google",
+                subject="google-api-owner", request_id=invalid_request_id,
             )
             assert invalid.status_code == 422
             assert invalid.json() == {"error": "invalid_request"}
             assert "must-not-leak" not in invalid.text
             invalid_retry_body = json_body({"token": "must-not-call-source"})
-            invalid_retry = client.post(
-                verify_target,
-                content=invalid_retry_body,
-                headers=signed_headers(
-                    verify_target,
-                    method="POST",
-                    body=invalid_retry_body,
-                    provider="google",
-                    subject="google-api-owner",
-                    request_id=invalid_request_id,
-                ),
+            invalid_retry = signed_request(
+                client, "POST", verify_target, body=invalid_retry_body, provider="google",
+                subject="google-api-owner", request_id=invalid_request_id,
             )
             assert invalid_retry.status_code == 422
             assert invalid_retry.json() == {"error": "invalid_request"}
@@ -423,17 +320,9 @@ def test_caller_operation_matrix_google_beta_and_complete_private_operations(
                 )
                 connection.commit()
             crashed_body = json_body({"token": "crashed-source-secret"})
-            crashed_reuse = client.post(
-                verify_target,
-                content=crashed_body,
-                headers=signed_headers(
-                    verify_target,
-                    method="POST",
-                    body=crashed_body,
-                    provider="google",
-                    subject="google-api-owner",
-                    request_id=crashed_request_id,
-                ),
+            crashed_reuse = signed_request(
+                client, "POST", verify_target, body=crashed_body, provider="google",
+                subject="google-api-owner", request_id=crashed_request_id,
             )
             assert crashed_reuse.status_code == 503
             assert crashed_reuse.json() == {
@@ -507,16 +396,9 @@ def test_linked_elsewhere_requires_one_bounded_support_candidate(
                     (first_body, "google-first-owner"),
                     (second_body, "google-second-owner"),
                 ):
-                    response = client.post(
-                        create_target,
-                        content=body,
-                        headers=signed_headers(
-                            create_target,
-                            method="POST",
-                            body=body,
-                            provider="google",
-                            subject=subject,
-                        ),
+                    response = signed_request(
+                        client, "POST", create_target, body=body, provider="google",
+                        subject=subject,
                     )
                     assert response.status_code == 201
                 first = api_accounts.resolve_account(
@@ -528,16 +410,9 @@ def test_linked_elsewhere_requires_one_bounded_support_candidate(
                 assert first is not None and second is not None
                 verify_target = "/v1/players/%232PP/verifytoken"
                 first_token = json_body({"token": "first-owner-secret"})
-                first_verified = client.post(
-                    verify_target,
-                    content=first_token,
-                    headers=signed_headers(
-                        verify_target,
-                        method="POST",
-                        body=first_token,
-                        provider="google",
-                        subject="google-first-owner",
-                    ),
+                first_verified = signed_request(
+                    client, "POST", verify_target, body=first_token, provider="google",
+                    subject="google-first-owner",
                 )
                 assert first_verified.json() == {"status": "linked", "tag": "#2PP"}
                 with database.pool.connection() as connection:
@@ -547,16 +422,9 @@ def test_linked_elsewhere_requires_one_bounded_support_candidate(
                     )
                     connection.commit()
                 second_token = json_body({"token": "second-owner-secret"})
-                second_verified = client.post(
-                    verify_target,
-                    content=second_token,
-                    headers=signed_headers(
-                        verify_target,
-                        method="POST",
-                        body=second_token,
-                        provider="google",
-                        subject="google-second-owner",
-                    ),
+                second_verified = signed_request(
+                    client, "POST", verify_target, body=second_token, provider="google",
+                    subject="google-second-owner",
                 )
 
                 assert second_verified.status_code == 409
@@ -667,13 +535,13 @@ def test_signed_army_analytics_http_contract_preserves_auth_and_error_details(
         with TestClient(app) as client:
             unauthorized = client.get(target)
             assert unauthorized.status_code == 401
-            success = client.get(target, headers=signed_headers(target))
+            success = signed_request(client, "GET", target)
             assert success.status_code == 200
             assert success.json() == payload
             # Opening a variant asks for its examples: Revenge Thrower is
             # variant 3 of type 3, and 0 is a type's Other.
             examples = f"{target}&category=army-types&type_id=3&variant_id=3"
-            assert client.get(examples, headers=signed_headers(examples)).status_code == 200
+            assert signed_request(client, "GET", examples).status_code == 200
             assert requested == [None, (3, 3)]
             for invalid_target in (
                 "/v1/analytics/armies",
@@ -682,9 +550,7 @@ def test_signed_army_analytics_http_contract_preserves_auth_and_error_details(
                 f"{target}&category=army-types&type_id=999&variant_id=0",
                 f"{target}&category=troops&type_id=3&variant_id=3",
             ):
-                invalid = client.get(
-                    invalid_target, headers=signed_headers(invalid_target)
-                )
+                invalid = signed_request(client, "GET", invalid_target)
                 assert invalid.status_code == 422
 
             monkeypatch.setattr(
@@ -694,7 +560,7 @@ def test_signed_army_analytics_http_contract_preserves_auth_and_error_details(
                     ArmyAnalyticsUnavailable([2, 4])
                 ),
             )
-            unavailable = client.get(target, headers=signed_headers(target))
+            unavailable = signed_request(client, "GET", target)
             assert unavailable.status_code == 404
             assert unavailable.json()["affected_days"] == [2, 4]
 
@@ -705,10 +571,7 @@ def test_signed_army_analytics_http_contract_preserves_auth_and_error_details(
                     CurrentSeasonEmpty("2026-07")
                 ),
             )
-            empty = client.get(
-                "/v1/analytics/armies?season=current",
-                headers=signed_headers("/v1/analytics/armies?season=current"),
-            )
+            empty = signed_request(client, "GET", "/v1/analytics/armies?season=current")
             assert empty.status_code == 404
             assert empty.json() == {
                 "error": "no_completed_legend_days",
@@ -732,7 +595,7 @@ def test_signed_army_analytics_http_contract_preserves_auth_and_error_details(
                 monkeypatch.setattr(
                     api_analytics, "get_army_analytics", cancelled(setting)
                 )
-                timed_out = client.get(target, headers=signed_headers(target))
+                timed_out = signed_request(client, "GET", target)
                 assert timed_out.status_code == 503, setting
                 assert timed_out.json() == {"error": "timeout"}, setting
 
@@ -756,7 +619,7 @@ def test_public_player_read_p95_is_below_200_milliseconds(
         with TestClient(app) as client:
             for _index in range(100):
                 started = perf_counter()
-                response = client.get(target, headers=signed_headers(target))
+                response = signed_request(client, "GET", target)
                 durations.append((perf_counter() - started) * 1000)
                 assert response.status_code == 200
         p95 = sorted(durations)[94]
@@ -783,12 +646,12 @@ def test_leaderboard_rejects_misaligned_selectors_and_missing_pages(
                     "/v1/leaderboards/frozen?official_season_id=2026-08",
                 ):
                     assert (
-                        client.get(target, headers=signed_headers(target)).status_code
+                        signed_request(client, "GET", target).status_code
                         == 422
                     )
                 missing = "/v1/leaderboards/live?limit=100&offset=100"
                 assert (
-                    client.get(missing, headers=signed_headers(missing)).status_code
+                    signed_request(client, "GET", missing).status_code
                     == 404
                 )
         finally:
@@ -800,16 +663,17 @@ def test_account_metadata_matches_database_and_http_acceptance(database_url: str
 
     contract = json.loads((Path(__file__).parents[2] / "testdata/w6-domain-contract.json").read_text())
     with migrated_production_database(database_url, include_compact_collector=True) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             create_owner(database)
             app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
                              clock=lambda: NOW_SECONDS, now=lambda: NOW)
             with TestClient(app) as client:
                 def call(target, value=None, method="GET"):
                     body = b"" if value is None else json_body(value)
-                    return client.request(method, target, content=body, headers=signed_headers(
-                        target, method=method, body=body, provider="google", subject="group-owner-subject"))
+                    return signed_request(
+                        client, method, target, body=body, provider="google",
+                        subject="group-owner-subject",
+                    )
 
                 listing = call("/v1/account/groups").json()
                 assert listing["groups"] == []
@@ -843,12 +707,10 @@ def test_account_metadata_matches_database_and_http_acceptance(database_url: str
                 assert settings["numeric_max"] == 4000
                 linked = call(f"/v1/overlays/{overlay['link']}").json()
                 assert linked["settings_contract"] == settings
-                board = client.get("/v1/leaderboards/live", headers=signed_headers("/v1/leaderboards/live")).json()
+                board = signed_request(client, "GET", "/v1/leaderboards/live").json()
                 assert board["entries"] == []
                 assert board["focus_neighbors"] == 5
                 assert board["calendar"] == listing["calendar"]
-        finally:
-            database.close()
 
 
 def test_unusable_account_settings_are_refused_or_dropped_not_failed(
@@ -857,17 +719,17 @@ def test_unusable_account_settings_are_refused_or_dropped_not_failed(
     from api_db_organization_support import create_owner
 
     with migrated_production_database(database_url, include_compact_collector=True) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             create_owner(database)
             app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
                              clock=lambda: NOW_SECONDS, now=lambda: NOW)
             with TestClient(app, raise_server_exceptions=False) as client:
                 def call(target, value=None, method="GET"):
                     body = b"" if value is None else json_body(value)
-                    return client.request(method, target, content=body, headers=signed_headers(
-                        target, method=method, body=body, provider="google",
-                        subject="group-owner-subject"))
+                    return signed_request(
+                        client, method, target, body=body, provider="google",
+                        subject="group-owner-subject",
+                    )
 
                 assert call("/v1/account/obs-overlay").status_code == 200
                 # A digit outside ASCII is dropped like any other unknown value.
@@ -889,23 +751,20 @@ def test_unusable_account_settings_are_refused_or_dropped_not_failed(
                 kept = call("/v1/account", {**account, "preferences": {"goal": 1.5}}, "PATCH")
                 assert kept.status_code == 200, kept.text
                 assert kept.json()["preferences"] == {"goal": 1.5}
-        finally:
-            database.close()
 
 
 def test_a_repeated_overlay_save_gets_the_first_answer(database_url: str) -> None:
     from api_db_organization_support import create_owner
 
     with migrated_production_database(database_url, include_compact_collector=True) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             create_owner(database)
             app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
                              clock=lambda: NOW_SECONDS, now=lambda: NOW)
             with TestClient(app) as client:
                 target = "/v1/account/obs-overlay"
                 identity = {"provider": "google", "subject": "group-owner-subject"}
-                assert client.get(target, headers=signed_headers(target, **identity)).status_code == 200
+                assert signed_request(client, "GET", target, **identity).status_code == 200
                 request_id = str(uuid4())
                 body = json_body({"settings": {"h": "66"}})
                 headers = signed_headers(
@@ -916,25 +775,22 @@ def test_a_repeated_overlay_save_gets_the_first_answer(database_url: str) -> Non
                 assert client.post(target, content=body, headers=headers).json() == first.json()
                 # The same request ID with other settings changes nothing.
                 other = json_body({"settings": {"h": "70"}})
-                reused = client.post(target, content=other, headers=signed_headers(
-                    target, method="POST", body=other, request_id=request_id, **identity))
+                reused = signed_request(
+                    client, "POST", target, body=other, request_id=request_id, **identity,
+                )
                 assert (reused.status_code, reused.json()) == (
                     409, {"error": "request_id_conflict"})
-                saved = client.get(target, headers=signed_headers(target, **identity)).json()
+                saved = signed_request(client, "GET", target, **identity).json()
                 assert (saved["version"], saved["settings"]) == (2, {"h": "66"})
                 # The largest set of settings the body allows is still answered.
                 full = json_body({"settings": {f"{n:02}" + "é" * 62: "é" * 64 for n in range(20)}})
-                assert client.post(target, content=full, headers=signed_headers(
-                    target, method="POST", body=full, **identity)).status_code == 200
-        finally:
-            database.close()
+                assert signed_request(client, "POST", target, body=full, **identity).status_code == 200
 
 
 def test_refresh_display_states_are_served_without_changing_raw_status(database_url: str) -> None:
     contract = json.loads((Path(__file__).parents[2] / "testdata/w6-domain-contract.json").read_text())
     with migrated_production_database(database_url, include_compact_collector=True) as info:
-        database = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as database:
             seed_profile(database, "#2PP", 5300)
             app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
                              clock=lambda: NOW_SECONDS, now=lambda: NOW)
@@ -955,17 +811,15 @@ def test_refresh_display_states_are_served_without_changing_raw_status(database_
                 for raw in ("pending", "waiting_retry", "complete", "failed", "cancelled"):
                     with database.pool.connection() as connection:
                         connection.execute("UPDATE collector_work SET status = %s, completed_at = CASE WHEN %s = 'complete' THEN clock_timestamp() ELSE NULL END", (raw, raw))
-                    response = client.get(target, headers=signed_headers(target))
+                    response = signed_request(client, "GET", target)
                     assert response.status_code == 200, response.text
                     assert response.json() == {**refresh, "status": raw, "display_state": contract["refresh"][raw]}
                 player = "/v1/players/%232PP"
-                assert client.get(player, headers=signed_headers(player)).json()["tag"] == refresh["tag"]
+                assert signed_request(client, "GET", player).json()["tag"] == refresh["tag"]
                 missing = f"/v1/refreshes/{uuid4()}"
-                assert client.get(missing, headers=signed_headers(missing)).status_code == 404
+                assert signed_request(client, "GET", missing).status_code == 404
                 malformed = "/v1/refreshes/not-a-uuid"
-                assert client.get(malformed, headers=signed_headers(malformed)).status_code == 422
-        finally:
-            database.close()
+                assert signed_request(client, "GET", malformed).status_code == 422
 
     for raw, display in contract["refresh"].items():
         assert api_accounts.refresh_display_state(raw) == display

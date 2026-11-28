@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -250,15 +251,12 @@ def test_a_mid_season_monday_moves_players_between_leagues(
                 ([DROPPED, PROMOTED, STEADY_1],)).fetchall())
             left = left_legend_i(connection, list(ids.values()),
                                  tuesday + timedelta(hours=14))
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             with api.pool.connection() as page_connection:
                 pages = {tag: read_player_page(page_connection, tag, now=tuesday + timedelta(hours=14),
                                               freshness_seconds=900)
                          for tag in (DROPPED, PROMOTED, STEADY_1)}
             summary = get_player_season_summary(api, DROPPED, season_id)
-        finally:
-            api.close()
 
     def days(tag: str, since: datetime, until: datetime) -> dict[datetime, dict[str, object]]:
         return {start: row for start, row in public[tag].items() if since <= start < until}
@@ -396,8 +394,7 @@ def _saved_again(connection_info: str, tag: str, body: bytes, at: datetime) -> i
             """,
             (tag, player_id, tag, digest, digest, last_at, last_id, last_at),
         )
-    database = CollectorDatabase(connection_info)
-    try:
+    with closing(CollectorDatabase(connection_info)) as database:
         saved = database.record_response(replace(
             _handoff(occurrence_key=f"{tag}-again", response_hash=digest,
                      player_id=player_id, tag=tag, completed_at=at),
@@ -407,8 +404,6 @@ def _saved_again(connection_info: str, tag: str, body: bytes, at: datetime) -> i
         assert claim is not None and claim.response_hash == digest
         complete_upload(database, claim, archive_reference=f"s3://evidence/sha256/"
                         f"{digest[:2]}/{digest}", archive_instance_id="fixture-instance")
-    finally:
-        database.close()
     return saved.observation_id
 
 
@@ -678,12 +673,9 @@ def test_players_back_in_legend_i_at_a_monday_reset_start_at_5000_and_rank(
                    IDLE_UP: story.saved_day(IDLE_UP, monday)}
         boards = {at: (story.served_board(at), _left_off(connection_info, at))
                   for at in (monday, tuesday, back_tuesday)}
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             rebuilds = queue_board_rebuilds(
                 database, str(int(SEASON.timestamp())), queue=False)["boards"]
-        finally:
-            database.close()
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []

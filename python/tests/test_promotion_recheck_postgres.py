@@ -8,7 +8,7 @@ import json
 import threading
 import time
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -117,15 +117,12 @@ def _check(
     attempted: set[str] | None = None,
     rate: float = 1000.0,
 ):
-    database = CollectorDatabase(connection_info)
-    try:
+    with closing(CollectorDatabase(connection_info)) as database:
         collector = _two_key_collector(origin, database, tmp_path)
         admit = promotion_recheck.Admission(collector, rate, clock=lambda: now)
         return asyncio.run(
             promotion_recheck.check_batch(collector, admit, set() if attempted is None else attempted)
         )
-    finally:
-        database.close()
 
 
 def _admit(connection_info: str) -> None:
@@ -168,14 +165,11 @@ def test_monday_recheck_queues_promoted_players_and_refreshes_the_list(
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
         _seed(connection_info)
         now = MONDAY + timedelta(minutes=70)
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             # Legend II first; players checked since 06:00 wait.
             assert promotion_recheck.due_tags(database, now, []) == [
                 "#2QQ", "#8QQ", "#9QQ", "#CQQ",
             ]
-        finally:
-            database.close()
         assert _check(origin, connection_info, tmp_path, now) == Counter(
             asked=4, promoted=1, listed=1, removed=2, failed=0, queued=1
         )

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import product
 from typing import Any
 
@@ -23,8 +23,7 @@ def test_profile_shows_each_linked_players_trophies_rank_league_and_today(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             account_id = create_owner(database)
             for tag, trophies in [
                 ("#2PP", 5300), ("#8PY", 5400), ("#9PY", 5200), ("#LQ2", 5500),
@@ -284,8 +283,6 @@ def test_profile_shows_each_linked_players_trophies_rank_league_and_today(
                 ("#YQ2", "not_in_legend", None),
             ]
             assert asked == []
-        finally:
-            database.close()
 
 
 def test_profile_without_linked_players_does_not_read_the_live_board(
@@ -294,8 +291,7 @@ def test_profile_without_linked_players_does_not_read_the_live_board(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             account_id = create_owner(database)
             # A copy the shared board read now would stay current.
             cache = api_leaderboard.LiveBoardCache(clock=lambda: 0.0)
@@ -326,8 +322,6 @@ def test_profile_without_linked_players_does_not_read_the_live_board(
             assert linked["players"][0]["days"] == []
             assert linked["players"][0]["heatmap_day_numbers"] == []
             assert linked["players"][0]["heatmap_day_kinds"] == ""
-        finally:
-            database.close()
 
 
 def test_profile_days_read_every_linked_player_at_once_up_to_the_cards_limit(
@@ -340,8 +334,7 @@ def test_profile_days_read_every_linked_player_at_once_up_to_the_cards_limit(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             account_id = create_owner(database)
             seed_profile(database, "#2PP", 5300)
             link_player(database, account_id, "#2PP")
@@ -388,8 +381,6 @@ def test_profile_days_read_every_linked_player_at_once_up_to_the_cards_limit(
             counted = _CountedReads(database)
             days = api_accounts.get_public_user_days(counted, "groupowner", now=NOW)
             assert api_accounts.get_public_user_days(database, "nobody", now=NOW) is None
-        finally:
-            database.close()
 
     assert days is not None
     print(f"public user days: players={len(days['players'])}, bytes={len(json.dumps(days, separators=(',', ':')).encode())}, statements={counted.reads}")

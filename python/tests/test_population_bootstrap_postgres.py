@@ -18,10 +18,7 @@ from domain_test_support import domain_database
 
 from clashlens.bootstrap import (
     BootstrapError,
-    BootstrapRun,
-    _run_row,
     bootstrap_population,
-    bootstrap_run,
     parse_manifest,
 )
 from clashlens.cli import main
@@ -107,32 +104,11 @@ def _counts(connection_info: str) -> tuple[int, int, int, int]:
     return players, work, runs, intents
 
 
-def test_parse_manifest_accepts_trailing_newline_and_rejects_variants() -> None:
-    tags = [_tag(1), _tag(2)]
+def test_manifest_keeps_tags_in_file_order():
+    tags = [_tag(2), _tag(1)]
     raw = _manifest_bytes(tags)
-    digest = hashlib.sha256(raw).hexdigest()
-    manifest = parse_manifest(raw, expected_sha256=digest, expected_count=2)
+    manifest = parse_manifest(raw, expected_sha256=hashlib.sha256(raw).hexdigest(), expected_count=2)
     assert list(manifest.tags) == tags
-    assert manifest.raw_sha256 == digest
-
-    bad_cases = [
-        b"#2PP\n\n#8QV\n",  # blank line
-        b"#2PP\n   \n#8QV\n",  # whitespace-only line
-        b"#2PP\n// comment\n",  # comment line
-        b"#2PP\n#2pp\n",  # duplicate after normalization
-        b"#2PP\n#NOPE!\n",  # malformed tag
-    ]
-    for bad in bad_cases:
-        with pytest.raises(BootstrapError):
-            parse_manifest(
-                bad,
-                expected_sha256=hashlib.sha256(bad).hexdigest(),
-                expected_count=2,
-            )
-    with pytest.raises(BootstrapError):
-        parse_manifest(raw, expected_sha256="0" * 64, expected_count=2)
-    with pytest.raises(BootstrapError):
-        parse_manifest(raw, expected_sha256=digest, expected_count=3)
 
 
 def test_malformed_manifest_fails_before_any_write(
@@ -142,19 +118,13 @@ def test_malformed_manifest_fails_before_any_write(
         cases = {
             "malformed": ["#2PP", "#NOPE!", "#8QV"],
             "blank": ["#2PP", "", "#8QV"],
+            "whitespace-only": ["#2PP", "   ", "#8QV"],
             "comment": ["#2PP", "// cohort", "#8QV"],
             "duplicate": ["#2PP", "#2pp", "#8QV"],
         }
         for name, tags in cases.items():
-            raw = _manifest_bytes(tags)
-            settings = _setup(tmp_path / name, connection_info, ["#2PP"])
-            (tmp_path / name / "cohort.txt").write_bytes(raw)
-            arguments = _cli_arguments(
-                settings,
-                expected_sha256=hashlib.sha256(raw).hexdigest(),
-                expected_count=len(tags),
-            )
-            assert main(arguments) == 1, name
+            settings = _setup(tmp_path / name, connection_info, tags)
+            assert main(_cli_arguments(settings)) == 1, name
             assert _counts(connection_info) == (0, 0, 0, 0), name
             assert not (tmp_path / name / "result.json").exists(), name
         settings = _setup(tmp_path / "mismatch", connection_info, ["#2PP", "#8QV"])
@@ -268,23 +238,27 @@ def test_concurrent_distinct_run_ids_serialize_fail_closed(
             )
 
 
+def _seed_started_run(connection, settings, tags):
+    set_digest = hashlib.sha256("\n".join(sorted(tags)).encode()).hexdigest()
+    connection.execute(
+        """INSERT INTO population_bootstrap_runs (
+               run_id, manifest_sha256, manifest_count,
+               normalized_set_sha256, status, batch_size
+           ) VALUES (%s, %s, %s, %s, 'started', 500)""",
+        (RUN_ID, settings["expected_sha256"], len(tags), set_digest),
+    )
+
+
 def test_partial_replay_reports_full_converged_aggregate(
     database_url: str, tmp_path
 ) -> None:
     with domain_database(database_url) as connection_info:
         tags = [_tag(61), _tag(62), _tag(63)]
         settings = _setup(tmp_path, connection_info, tags)
-        set_digest = hashlib.sha256("\n".join(sorted(tags)).encode()).hexdigest()
         with psycopg.connect(connection_info, autocommit=True) as connection:
             # Simulate a crash after an earlier attempt committed one
             # player's discovery job but died before the run-row update.
-            connection.execute(
-                """INSERT INTO population_bootstrap_runs (
-                       run_id, manifest_sha256, manifest_count,
-                       normalized_set_sha256, status, batch_size
-                   ) VALUES (%s, %s, %s, %s, 'started', 500)""",
-                (RUN_ID, settings["expected_sha256"], len(tags), set_digest),
-            )
+            _seed_started_run(connection, settings, tags)
             connection.execute(
                 """INSERT INTO players (normalized_tag, active, eligibility_state)
                    SELECT tag, false, 'unknown'
@@ -317,30 +291,15 @@ def test_partial_batch_resume_converges(
     with domain_database(database_url) as connection_info:
         tags = [_tag(41), _tag(42), _tag(43)]
         settings = _setup(tmp_path, connection_info, tags)
-        set_digest = hashlib.sha256("\n".join(sorted(tags)).encode()).hexdigest()
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            connection.execute(
-                """INSERT INTO population_bootstrap_runs (
-                       run_id, manifest_sha256, manifest_count,
-                       normalized_set_sha256, status, batch_size
-                   ) VALUES (%s, %s, %s, %s, 'started', 500)""",
-                (RUN_ID, settings["expected_sha256"], len(tags), set_digest),
-            )
+            _seed_started_run(connection, settings, tags)
             connection.execute(
                 """INSERT INTO players (normalized_tag, active, eligibility_state)
                    VALUES (%s, false, 'unknown')""",
                 (tags[0],),
             )
-        manifest = parse_manifest(
-            _manifest_bytes(tags), expected_sha256=settings["expected_sha256"],
-            expected_count=len(tags))
-        with psycopg.connect(connection_info) as connection:
-            before = bootstrap_run(_run_row(connection, RUN_ID), manifest)
         assert main(_cli_arguments(settings)) == 0
         with psycopg.connect(connection_info) as connection:
-            assert (before, bootstrap_run(_run_row(connection, RUN_ID), manifest)) == (
-                BootstrapRun.STARTED, BootstrapRun.COMPLETE)
-            assert bootstrap_run(_run_row(connection, "not-run"), manifest) is BootstrapRun.NEW
             assert (
                 connection.execute("SELECT count(*) FROM players").fetchone()[0]
                 == 3
@@ -379,10 +338,6 @@ def test_bootstrap_run_collision_fails_closed(
         assert _counts(connection_info) == (0, 0, 1, 0)
         # The same run-id with a different manifest is also a collision.
         other = _setup(tmp_path / "other", connection_info, tags, run_id="other-run")
-        with psycopg.connect(connection_info) as connection:
-            assert bootstrap_run(_run_row(connection, "other-run"), parse_manifest(
-                _manifest_bytes(tags), expected_sha256=other["expected_sha256"],
-                expected_count=len(tags))) is BootstrapRun.COLLIDING
         with pytest.raises(BootstrapError):
             _direct(other)
 

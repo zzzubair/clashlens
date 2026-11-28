@@ -73,5 +73,10 @@ def signed_headers(
     }
 
 
+def signed_request(client, method, target, *, body=b"", **identity):
+    headers = signed_headers(target, method=method, body=body, **identity)
+    return client.request(method, target, content=body, headers=headers)
+
+
 def json_body(value: object) -> bytes:
     return json.dumps(value, separators=(",", ":")).encode()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -124,13 +125,10 @@ def test_daily_board_lookup_reads_one_input_row_per_board(
             return execute(connection, query, params, **kwargs)
 
         monkeypatch.setattr(psycopg.Connection, "execute", record)
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             frozen = api_leaderboard.get_frozen_leaderboard(
                 api, limit=10, official_season_id="2026-09", season_day_number=1
             )
-        finally:
-            api.close()
         monkeypatch.undo()
         assert len(locators) == 1
         query, params = locators[0]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -18,7 +19,17 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from clashlens import api_leaderboard, api_players
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
-from clashlens.collector_db import CollectorDatabase
+from clashlens.collector_db import CollectorDatabase, ResponseHandoff
+
+
+def _profile_response(key, player_id, tag, started, completed):
+    return ResponseHandoff(
+        occurrence_key=key, scope="player", identity_key=tag, endpoint="profile",
+        player_id=player_id, normalized_tag=tag, request_started_at=started,
+        response_completed_at=completed, http_status=200, response_hash="a" * 64,
+        content_fingerprint="b" * 64, byte_size=4, spool_key="sha256/aa/" + "a" * 64,
+        collector_version="test", key_label="regular-a", evidence_headers={},
+    )
 
 
 def test_collector_exports_population_check_ages_with_missing_history(database_url):
@@ -126,8 +137,7 @@ def test_collector_check_age_not_found_membership(
                     )
                     not_found = now + timedelta(seconds=not_found_seconds)
                 seed_check(connection, "#P", checked_endpoint, at, not_found=not_found)
-        database = CollectorDatabase(info)
-        try:
+        with closing(CollectorDatabase(info)) as database:
             measured = database.health_metrics()
             assert measured["active_players"] == 1
             assert measured["check_age_sample_players"] == int(visible)
@@ -143,14 +153,11 @@ def test_collector_check_age_not_found_membership(
                     )
                 else:
                     assert f"check_age_{name}_seconds" not in measured
-        finally:
-            database.close()
 
 
 def test_empty_collector_omits_unknown_percentiles(database_url):
     with domain_database(database_url) as info:
-        database = CollectorDatabase(info)
-        try:
+        with closing(CollectorDatabase(info)) as database:
             for populated in (False, True):
                 if populated:
                     with psycopg.connect(info) as connection:
@@ -179,8 +186,6 @@ def test_empty_collector_omits_unknown_percentiles(database_url):
                 metrics[f"check_age_{name}_seconds"] == 0
                 for name in ("p50", "p95", "max")
             )
-        finally:
-            database.close()
 
 
 def test_operator_freshness_matches_live_membership_and_600_second_boundary(
@@ -188,8 +193,7 @@ def test_operator_freshness_matches_live_membership_and_600_second_boundary(
 ):
     now = datetime.fromtimestamp(NOW, UTC)
     with domain_database(database_url) as info:
-        owner = ApiDatabase(info)
-        try:
+        with closing(ApiDatabase(info)) as owner:
             ages = [0, 100, 200, 300, 600, 600.5, 900]
             for index, age in enumerate(ages):
                 seed_profile(
@@ -219,8 +223,7 @@ def test_operator_freshness_matches_live_membership_and_600_second_boundary(
                 connection.execute(
                     "INSERT INTO players (normalized_tag, active) VALUES ('#NOPROFILE', true)"
                 )
-            database = ApiDatabase(as_api_role(info))
-            try:
+            with closing(ApiDatabase(as_api_role(info))) as database:
                 board = api_leaderboard.get_live_leaderboard(database, limit=1, now=now)
                 with TestClient(
                     create_app(
@@ -247,16 +250,11 @@ def test_operator_freshness_matches_live_membership_and_600_second_boundary(
                 }
                 assert measured["entries"] == 7
                 assert measured["older_than_10_minutes"] == 1
-            finally:
-                database.close()
-        finally:
-            owner.close()
 
 
 def test_empty_leaderboard_reports_no_samples(database_url):
     with domain_database(database_url) as info:
-        database = ApiDatabase(as_api_role(info))
-        try:
+        with closing(ApiDatabase(as_api_role(info))) as database:
             metrics = api_leaderboard.live_freshness_metrics(
                 database, now=datetime.now(UTC)
             )
@@ -265,15 +263,13 @@ def test_empty_leaderboard_reports_no_samples(database_url):
             assert all(
                 metrics[f"age_{name}_seconds"] is None for name in ("p50", "p95", "max")
             )
-        finally:
-            database.close()
 
 
 def test_finished_player_checked_every_8_minutes_stays_fresh(database_url):
     from itertools import pairwise
 
     from clashlens.battle_log_schedule import FINISHED_RECHECK
-    from clashlens.collector_db import REVISIT_INTERVAL, ResponseHandoff
+    from clashlens.collector_db import REVISIT_INTERVAL
 
     start = datetime.fromtimestamp(NOW, UTC)
     with domain_database(database_url) as info:
@@ -294,23 +290,9 @@ def test_finished_player_checked_every_8_minutes_stays_fresh(database_url):
             def check(tag: str, at: datetime) -> None:
                 # The collector saves an unchanged profile, as on every check.
                 collector.record_response(
-                    ResponseHandoff(
-                        occurrence_key=f"{tag}-{at.isoformat()}",
-                        scope="player",
-                        identity_key=tag,
-                        endpoint="profile",
-                        player_id=ids[tag],
-                        normalized_tag=tag,
-                        request_started_at=at - timedelta(seconds=1),
-                        response_completed_at=at,
-                        http_status=200,
-                        response_hash="a" * 64,
-                        content_fingerprint="b" * 64,
-                        byte_size=4,
-                        spool_key="sha256/aa/" + "a" * 64,
-                        collector_version="test",
-                        key_label="regular-a",
-                        evidence_headers={},
+                    _profile_response(
+                        f"{tag}-{at.isoformat()}", ids[tag], tag,
+                        at - timedelta(seconds=1), at,
                     )
                 )
 
@@ -348,7 +330,6 @@ def test_finished_player_checked_every_8_minutes_stays_fresh(database_url):
 def test_unchanged_success_advances_check_age_but_failure_does_not(database_url):
     from dataclasses import replace
 
-    from clashlens.collector_db import ResponseHandoff
 
     with domain_database(database_url) as info:
         with psycopg.connect(info) as connection:
@@ -357,23 +338,9 @@ def test_unchanged_success_advances_check_age_but_failure_does_not(database_url)
             ).fetchone()[0]
         database = CollectorDatabase(info)
         now = datetime.now(UTC)
-        original = ResponseHandoff(
-            occurrence_key="initial-profile",
-            scope="player",
-            identity_key="#2PP",
-            endpoint="profile",
-            player_id=player_id,
-            normalized_tag="#2PP",
-            request_started_at=now - timedelta(seconds=121),
-            response_completed_at=now - timedelta(seconds=120),
-            http_status=200,
-            response_hash="a" * 64,
-            content_fingerprint="b" * 64,
-            byte_size=4,
-            spool_key="sha256/aa/" + "a" * 64,
-            collector_version="test",
-            key_label="regular-a",
-            evidence_headers={},
+        original = _profile_response(
+            "initial-profile", player_id, "#2PP", now - timedelta(seconds=121),
+            now - timedelta(seconds=120),
         )
         try:
             for endpoint in ("profile", "battle_log"):
@@ -454,7 +421,6 @@ def test_unchanged_success_advances_check_age_but_failure_does_not(database_url)
 def test_update_status_reports_delayed_collection_and_processing(database_url):
     from dataclasses import replace
 
-    from clashlens.collector_db import ResponseHandoff
 
     now = datetime.fromtimestamp(NOW, UTC)
     with domain_database(database_url) as info:
@@ -464,23 +430,9 @@ def test_update_status_reports_delayed_collection_and_processing(database_url):
             ).fetchone()[0]
         collector = CollectorDatabase(info)
         database = ApiDatabase(as_api_role(info))
-        original = ResponseHandoff(
-            occurrence_key="old-profile",
-            scope="player",
-            identity_key="#2PP",
-            endpoint="profile",
-            player_id=player_id,
-            normalized_tag="#2PP",
-            request_started_at=now - timedelta(minutes=21),
-            response_completed_at=now - timedelta(minutes=20),
-            http_status=200,
-            response_hash="a" * 64,
-            content_fingerprint="b" * 64,
-            byte_size=4,
-            spool_key="sha256/aa/" + "a" * 64,
-            collector_version="test",
-            key_label="regular-a",
-            evidence_headers={},
+        original = _profile_response(
+            "old-profile", player_id, "#2PP", now - timedelta(minutes=21),
+            now - timedelta(minutes=20),
         )
 
         client = TestClient(
