@@ -14,15 +14,16 @@ from army_analytics_publication_postgres_support import (
     _publish_day,
     _row,
     _selection,
+    _store_attack,
 )
 from army_analytics_publication_seasons_postgres_support import (
     _insert_confirmed_anchor,
     _seed_frozen_snapshot_at,
 )
+from army_ingestion_postgres_support import store_battle_rows
 from domain_test_support import (
     as_api_role,
     domain_database,
-    store_observation,
     text,
 )
 
@@ -39,11 +40,7 @@ def test_current_season_clipped_below_start_day_is_unavailable(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="clip-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "clip-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
         api_reader = api_analytics.ArmyAnalyticsReader(api.pool)
@@ -71,11 +68,7 @@ def test_current_season_without_completed_days_names_previous_season(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="empty-current-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "empty-current-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
         api_reader = api_analytics.ArmyAnalyticsReader(api.pool)
@@ -115,11 +108,7 @@ def test_current_season_reads_latest_finished_days_it_has(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="withheld-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "withheld-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
         api_reader = api_analytics.ArmyAnalyticsReader(api.pool)
@@ -208,15 +197,11 @@ def test_streak_evidence_reports_exclusions_and_shielded_member_days(
         day2_start = DAY_START + timedelta(days=1)
         ts1 = DAY_START + timedelta(hours=1)
         ts2 = day2_start + timedelta(hours=1)
-        _, j1 = store_observation(
-            ci, archive_server, occurrence_key="streak-ev-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts1, 3, 100)]}).encode(),
-            observed_at=ts1 + timedelta(minutes=1), normalized_tag="#2PP",
-        )
-        _, j2 = store_observation(
-            ci, archive_server, occurrence_key="streak-ev-a2", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#9PP", FIXTURE_CODE, ts2, 2, 60)]}).encode(),
-            observed_at=ts2 + timedelta(minutes=1), normalized_tag="#2PP",
+        j1 = _store_attack(ci, archive_server, "streak-ev-a1", ts1)
+        _, j2 = store_battle_rows(
+            ci, archive_server, "streak-ev-a2",
+            [_row(True, "#9PP", FIXTURE_CODE, ts2, 2, 60)],
+            observed_at=ts2 + timedelta(minutes=1),
         )
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(as_api_role(ci))
@@ -387,10 +372,10 @@ def test_missing_trophy_change_makes_subsequent_unknown_for_new_and_existing_row
         ]
         jobs = []
         for key, (opp, ts) in enumerate(rows):
-            _, job = store_observation(
-                ci, archive_server, occurrence_key=f"missing-trophy-a{key}", endpoint="battle_log",
-                body=json.dumps({"items": [_row(True, opp, FIXTURE_CODE, ts, 2, 60)]}).encode(),
-                observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
+            _, job = store_battle_rows(
+                ci, archive_server, f"missing-trophy-a{key}",
+                [_row(True, opp, FIXTURE_CODE, ts, 2, 60)],
+                observed_at=ts + timedelta(minutes=1),
             )
             jobs.append(job)
         database, processor = _processor(ci, archive_server, monkeypatch)

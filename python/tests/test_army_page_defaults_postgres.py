@@ -7,7 +7,6 @@ Legend day of the current season.
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from threading import Timer
 
@@ -27,7 +26,8 @@ from army_analytics_publication_seasons_postgres_support import (
     _insert_confirmed_anchor,
     _seed_frozen_snapshot_at,
 )
-from domain_test_support import domain_database, store_observation, text
+from army_ingestion_postgres_support import store_battle_rows
+from domain_test_support import domain_database, text
 from fastapi.testclient import TestClient
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 
@@ -45,10 +45,10 @@ def test_page_request_reads_attacks_from_every_finished_day(
         day_one = DAY_START + timedelta(hours=1)
         day_two = DAY_START + timedelta(days=1, hours=1)
         jobs = [
-            store_observation(
-                ci, archive_server, occurrence_key=key, endpoint="battle_log",
-                body=json.dumps({"items": [row]}).encode(),
-                observed_at=ts + timedelta(minutes=1), normalized_tag=tag,
+            store_battle_rows(
+                ci, archive_server, key,
+                [row],
+                observed_at=ts + timedelta(minutes=1), tag=tag,
             )[1]
             for key, row, ts, tag in (
                 ("page-a1", _row(True, "#8PP", FIXTURE_CODE, day_one, 3, 100), day_one, "#2PP"),

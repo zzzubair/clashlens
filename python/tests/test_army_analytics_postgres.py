@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import psycopg
 import pytest
 from army_analytics_publication_postgres_support import _army_job, _processor
+from army_ingestion_postgres_support import store_battle_rows
 from domain_test_support import (
     _processor as _real_processor,
 )
@@ -364,14 +365,10 @@ def _store_battles(connection_info: str, archive_server) -> list[int]:
     )
     jobs = []
     for index, (reporting_tag, row) in enumerate(rows):
-        _observation, job = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key=f"army-analytics-{index}",
-            endpoint="battle_log",
-            body=json.dumps({"items": [row]}).encode(),
-            observed_at=DAY_START + timedelta(hours=index + 1, minutes=1),
-            normalized_tag=reporting_tag,
+        _observation, job = store_battle_rows(
+            connection_info, archive_server, f"army-analytics-{index}",
+            [row],
+            observed_at=DAY_START + timedelta(hours=index + 1, minutes=1), tag=reporting_tag,
         )
         jobs.append(job)
     return jobs
@@ -445,14 +442,10 @@ def _build_fact_population(
                 )
                 for index in range(count)
             ]
-            _observation, battle_job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key=f"army-set-based-{count}",
-                endpoint="battle_log",
-                body=json.dumps({"items": rows}).encode(),
+            _observation, battle_job = store_battle_rows(
+                connection_info, archive_server, f"army-set-based-{count}",
+                rows,
                 observed_at=DAY_START + timedelta(hours=6),
-                normalized_tag="#2PP",
             )
             assert processor.process_job(
                 battle_job, owner=f"set-based-{count}"
@@ -639,26 +632,18 @@ def test_frozen_build_counts_a_decode_saved_under_an_older_catalog(
         )
         database, processor = _real_processor(connection_info, archive_server)
         try:
-            _observation, battle_job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="army-older-catalog",
-                endpoint="battle_log",
-                body=json.dumps(
-                    {
-                        "items": [
-                            _battle_row(
-                                opponent="#8PP",
-                                offset_hours=1,
-                                code=FIXTURE_CODE,
-                                stars=3,
-                                destruction=100,
-                            )
-                        ]
-                    }
-                ).encode(),
+            _observation, battle_job = store_battle_rows(
+                connection_info, archive_server, "army-older-catalog",
+                [
+                    _battle_row(
+                        opponent="#8PP",
+                        offset_hours=1,
+                        code=FIXTURE_CODE,
+                        stars=3,
+                        destruction=100,
+                    )
+                ],
                 observed_at=DAY_START + timedelta(hours=2),
-                normalized_tag="#2PP",
             )
             assert (
                 processor.process_job(battle_job, owner="older-catalog").outcome
@@ -747,26 +732,18 @@ def test_battle_moved_to_the_next_day_is_counted_once_in_the_season(
         )
         database, processor = _real_processor(connection_info, archive_server)
         try:
-            _observation, battle_job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="army-moved-battle",
-                endpoint="battle_log",
-                body=json.dumps(
-                    {
-                        "items": [
-                            _battle_row(
-                                opponent="#8PP",
-                                offset_hours=1,
-                                code=FIXTURE_CODE,
-                                stars=3,
-                                destruction=100,
-                            )
-                        ]
-                    }
-                ).encode(),
+            _observation, battle_job = store_battle_rows(
+                connection_info, archive_server, "army-moved-battle",
+                [
+                    _battle_row(
+                        opponent="#8PP",
+                        offset_hours=1,
+                        code=FIXTURE_CODE,
+                        stars=3,
+                        destruction=100,
+                    )
+                ],
                 observed_at=DAY_START + timedelta(hours=2),
-                normalized_tag="#2PP",
             )
             assert processor.process_job(battle_job, owner="moved").outcome in {
                 "processed",
@@ -915,14 +892,10 @@ def test_a_corrected_battle_queues_a_new_army_build_and_keeps_one_army(
                 stars=3,
                 destruction=100,
             )
-            _observation, correction_job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="army-analytics-correction",
-                endpoint="battle_log",
-                body=json.dumps({"items": [corrected]}).encode(),
+            _observation, correction_job = store_battle_rows(
+                connection_info, archive_server, "army-analytics-correction",
+                [corrected],
                 observed_at=DAY_START + timedelta(hours=5),
-                normalized_tag="#2PP",
             )
             assert (
                 processor.process_job(correction_job, owner="correction").outcome
@@ -1024,14 +997,10 @@ def test_api_role_reads_current_season_army_analytics(
                 stars=3,
                 destruction=100,
             )
-            _battle_observation, battle_job = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="army-api-role-battle",
-                endpoint="battle_log",
-                body=json.dumps({"items": [battle]}).encode(),
+            _battle_observation, battle_job = store_battle_rows(
+                connection_info, archive_server, "army-api-role-battle",
+                [battle],
                 observed_at=DAY_START + timedelta(hours=2),
-                normalized_tag="#2PP",
             )
             assert (
                 processor.process_job(battle_job, owner="api-role-battle").outcome

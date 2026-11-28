@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import psycopg
 import pytest
+from army_ingestion_postgres_support import store_battle_rows
 from bookkeeping_storage_postgres_support import (
     _visible,
 )
@@ -185,10 +186,9 @@ def test_retiring_a_battle_keeps_the_rest_of_each_listed_fetch(
         database, processor = _processor(connection_info, archive_server)
         try:
             for index, fetch in enumerate(fetches):
-                _observation, job = store_observation(
-                    connection_info, archive_server,
-                    occurrence_key=f"retire-fetch-{index}", endpoint="battle_log",
-                    body=json.dumps({"items": fetch}).encode(), normalized_tag="#2PP",
+                _observation, job = store_battle_rows(
+                    connection_info, archive_server, f"retire-fetch-{index}",
+                    fetch,
                     observed_at=DAY_START + timedelta(hours=8, minutes=index),
                 )
                 assert processor.process_job(job, owner="retire").outcome == "processed"

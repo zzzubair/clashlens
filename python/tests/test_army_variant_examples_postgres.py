@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 
 from army_analytics_publication_postgres_support import (
@@ -14,8 +13,9 @@ from army_analytics_publication_postgres_support import (
     _selection,
 )
 from army_analytics_publication_seasons_postgres_support import _seed_frozen_snapshot_at
+from army_ingestion_postgres_support import store_battle_rows
 from army_types_postgres_support import NOON
-from domain_test_support import as_api_role, domain_database, store_observation, text
+from domain_test_support import as_api_role, domain_database, text
 
 from clashlens import api_analytics, army_rank_bands, army_types
 from clashlens.api_db import ApiDatabase
@@ -45,13 +45,13 @@ def test_variant_examples_from_saved_battles_to_the_armies_page(
                  "#CPP", "#UPP", "#VPP"]
     times = [DAY_START + timedelta(hours=hour) for hour in range(1, len(codes) + 1)]
     with domain_database(database_url) as ci:
-        job = store_observation(
-            ci, archive_server, occurrence_key="log", endpoint="battle_log",
-            body=json.dumps({"items": [
+        job = store_battle_rows(
+            ci, archive_server, "log",
+            [
                 _row(True, opponent, code, ts, 2, 80)
                 for opponent, code, ts in zip(opponents, codes, times, strict=True)
-            ]}).encode(),
-            observed_at=times[-1] + timedelta(minutes=1), normalized_tag="#2PP",
+            ],
+            observed_at=times[-1] + timedelta(minutes=1),
         )[1]
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(as_api_role(ci))
@@ -246,13 +246,13 @@ def test_copy_army_code_comes_from_the_examples_newest_attacks(
         jobs = []
         for attacker, rows in logs.items():
             times = [DAY_START + timedelta(hours=hour) for hour in range(1, len(rows) + 1)]
-            jobs.append((attacker, times, store_observation(
-                ci, archive_server, occurrence_key=f"log-{attacker}", endpoint="battle_log",
-                body=json.dumps({"items": [
+            jobs.append((attacker, times, store_battle_rows(
+                ci, archive_server, f"log-{attacker}",
+                [
                     _row(True, opponent, code, ts, 2, 80)
                     for (opponent, code), ts in zip(rows, times, strict=True)
-                ]}).encode(),
-                observed_at=times[-1] + timedelta(minutes=1), normalized_tag=attacker,
+                ],
+                observed_at=times[-1] + timedelta(minutes=1), tag=attacker,
             )[1]))
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(as_api_role(ci))
