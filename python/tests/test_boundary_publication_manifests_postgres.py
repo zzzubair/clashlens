@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -31,6 +32,23 @@ from clashlens import (
 from clashlens.db import Database
 
 BOUNDARY = datetime(2026, 8, 5, 5, tzinfo=UTC)
+
+
+@contextmanager
+def _publication_worker(database_url, archive_server):
+    with domain_database(database_url) as info:
+        database, processor = _processor(info, archive_server)
+        with closing(database):
+            yield info, database, processor
+
+
+def _frozen_army_member(connection, army_input):
+    [(frozen,)] = connection.execute(
+        "SELECT input_identity FROM boundary_publication_manifest_rows"
+        " WHERE manifest_id = %s",
+        (army_input["manifest_id"],),
+    ).fetchall()
+    return frozen
 
 
 def _seed_player(connection, tag: str, version: int) -> tuple[int, int]:
@@ -303,59 +321,55 @@ def test_army_rows_keep_the_day_evidence_out_of_the_frozen_row(
 ) -> None:
     # Army rows used to copy the day's whole evidence (~46 KB a row) that no
     # reader used; input_hash already pins it in ranked_day_versions.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            with database.pool.connection() as connection:
-                [(generation_id, digest)] = connection.execute(
-                    "SELECT generation_id, digest FROM boundary_publication_manifests"
-                    " WHERE id = %s",
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            [(generation_id, digest)] = connection.execute(
+                "SELECT generation_id, digest FROM boundary_publication_manifests"
+                " WHERE id = %s",
+                (army_input["manifest_id"],),
+            ).fetchall()
+            rows = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT input_identity FROM boundary_publication_manifest_rows"
+                    " WHERE manifest_id = %s ORDER BY ordinal",
                     (army_input["manifest_id"],),
                 ).fetchall()
-                rows = [
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT input_identity FROM boundary_publication_manifest_rows"
-                        " WHERE manifest_id = %s ORDER BY ordinal",
-                        (army_input["manifest_id"],),
-                    ).fetchall()
-                ]
-                [frozen] = rows
-                evidence, input_hash = connection.execute(
-                    "SELECT input_evidence, input_hash FROM ranked_day_versions"
-                    " WHERE id = %s",
-                    (frozen["ranked_day_version_id"],),
-                ).fetchone()
-                assert evidence["coverage_observations"]
-                assert "input_evidence" not in frozen
-                assert "coverage_evidence" not in frozen
-                assert frozen["input_hash"] == text(input_hash)
-                assert frozen["start_baseline_id"] and frozen["end_baseline_id"]
-                assert frozen["battle_ids"] and frozen["decode_ids"]
-                assert frozen["evidence_ids"] and frozen["daily_log_id"]
-                # A retry reuses the frozen manifest as stored.
-                assert boundary._freeze_boundary_manifest(
-                    connection,
-                    generation_id=generation_id,
-                    artifact_kind="army",
-                ) == (army_input["manifest_id"], digest)
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT battle_id, evidence_id, decode_id"
-                    " FROM army_analytics_battle_facts WHERE is_current"
-                ).fetchall() == [
-                    (
-                        frozen["battle_ids"][0],
-                        frozen["evidence_ids"][0],
-                        frozen["decode_ids"][0],
-                    )
-                ]
-        finally:
-            database.close()
+            ]
+            [frozen] = rows
+            evidence, input_hash = connection.execute(
+                "SELECT input_evidence, input_hash FROM ranked_day_versions"
+                " WHERE id = %s",
+                (frozen["ranked_day_version_id"],),
+            ).fetchone()
+            assert evidence["coverage_observations"]
+            assert "input_evidence" not in frozen
+            assert "coverage_evidence" not in frozen
+            assert frozen["input_hash"] == text(input_hash)
+            assert frozen["start_baseline_id"] and frozen["end_baseline_id"]
+            assert frozen["battle_ids"] and frozen["decode_ids"]
+            assert frozen["evidence_ids"] and frozen["daily_log_id"]
+            # A retry reuses the frozen manifest as stored.
+            assert boundary._freeze_boundary_manifest(
+                connection,
+                generation_id=generation_id,
+                artifact_kind="army",
+            ) == (army_input["manifest_id"], digest)
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT battle_id, evidence_id, decode_id"
+                " FROM army_analytics_battle_facts WHERE is_current"
+            ).fetchall() == [
+                (
+                    frozen["battle_ids"][0],
+                    frozen["evidence_ids"][0],
+                    frozen["decode_ids"][0],
+                )
+            ]
 
 
 def test_freezing_a_seasons_army_inputs_holds_no_copy_of_them(
@@ -396,26 +410,22 @@ def test_freezing_a_seasons_army_inputs_holds_no_copy_of_them(
 
     monkeypatch.setattr(boundary_manifest, "_season_inputs", long_season)
     monkeypatch.setattr(boundary_manifest, "_freeze", measured)
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            with database.pool.connection() as connection:
-                sealed, stored = connection.execute(
-                    "SELECT rows_sealed, length(rule_versions::text)"
-                    " FROM boundary_publication_manifests WHERE id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchone()
-            assert sealed and stored > 3_000_000
-            # The inputs' JSON is about 3.5 MB: saving it holds about 36 MB,
-            # and the old seal held about 230 MB more.
-            assert set(growth) == {"snapshot", "army"}
-            assert max(growth.values()) < 96_000, growth
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-        finally:
-            database.close()
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            sealed, stored = connection.execute(
+                "SELECT rows_sealed, length(rule_versions::text)"
+                " FROM boundary_publication_manifests WHERE id = %s",
+                (army_input["manifest_id"],),
+            ).fetchone()
+        assert sealed and stored > 3_000_000
+        # The inputs' JSON is about 3.5 MB: saving it holds about 36 MB,
+        # and the old seal held about 230 MB more.
+        assert set(growth) == {"snapshot", "army"}
+        assert max(growth.values()) < 96_000, growth
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
 
 
 def test_army_correction_during_publication_keeps_each_frozen_battle(
@@ -425,82 +435,73 @@ def test_army_correction_during_publication_keeps_each_frozen_battle(
     monkeypatch.setattr(past_reset_pacing, "NEWEST_RESET_CORRECTION_INTERVAL", timedelta(0))
     # A changed army code for an already-known battle arrives after the
     # army inputs are frozen and before the army build finishes.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            _process_changed_army(
-                connection_info,
-                archive_server,
-                processor,
-                key="changed-after-freeze",
-                code="u3x0-2x1",
-            )
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        _process_changed_army(
+            connection_info,
+            archive_server,
+            processor,
+            key="changed-after-freeze",
+            code="u3x0-2x1",
+        )
 
-            def current_fact() -> tuple:
-                with database.pool.connection() as connection:
-                    return connection.execute(
-                        "SELECT battle_id, evidence_id, decode_id"
-                        " FROM army_analytics_battle_facts WHERE is_current"
-                    ).fetchall()
-
+        def current_fact() -> tuple:
             with database.pool.connection() as connection:
-                [frozen] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
+                return connection.execute(
+                    "SELECT battle_id, evidence_id, decode_id"
+                    " FROM army_analytics_battle_facts WHERE is_current"
                 ).fetchall()
-                frozen = frozen[0]
-                assert connection.execute(
-                    "SELECT evidence_id FROM battle_perspectives"
-                ).fetchone()[0] not in frozen["evidence_ids"]
-                # A frozen battle whose evidence is not in the manifest fails
-                # the build instead of disappearing from a completed day.
-                with pytest.raises(ValueError, match="frozen army evidence missing"):
-                    army_ingestion._build_army_facts(
-                        database,
-                        connection,
-                        DAY_START.isoformat(),
-                        member_ids=[frozen["player_id"]],
-                        ranked_version_ids=[frozen["ranked_day_version_id"]],
-                        decode_ids=frozen["decode_ids"],
-                        evidence_ids=[],
-                        daily_log_ids=[frozen["daily_log_id"]],
-                        battle_ids=frozen["battle_ids"],
-                    )
-                connection.rollback()
 
-            # The original publication finishes with its frozen battle and
-            # decode, then the queued correction publishes the changed decode.
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            assert current_fact() == [
-                (
-                    frozen["battle_ids"][0],
-                    frozen["evidence_ids"][0],
-                    frozen["decode_ids"][0],
+        with database.pool.connection() as connection:
+            frozen = _frozen_army_member(connection, army_input)
+            assert connection.execute(
+                "SELECT evidence_id FROM battle_perspectives"
+            ).fetchone()[0] not in frozen["evidence_ids"]
+            # A frozen battle whose evidence is not in the manifest fails
+            # the build instead of disappearing from a completed day.
+            with pytest.raises(ValueError, match="frozen army evidence missing"):
+                army_ingestion._build_army_facts(
+                    database,
+                    connection,
+                    DAY_START.isoformat(),
+                    member_ids=[frozen["player_id"]],
+                    ranked_version_ids=[frozen["ranked_day_version_id"]],
+                    decode_ids=frozen["decode_ids"],
+                    evidence_ids=[],
+                    daily_log_ids=[frozen["daily_log_id"]],
+                    battle_ids=frozen["battle_ids"],
                 )
-            ]
-            boundary_publication.reevaluate_boundary_publications(processor.database)
-            [(correction_job, correction_input)] = jobs("build_army_analytics")
-            assert correction_input["generation"] == army_input["generation"] + 1
-            assert (
-                processor.process_job(correction_job, owner="correction").outcome
-                == "processed"
+            connection.rollback()
+
+        # The original publication finishes with its frozen battle and
+        # decode, then the queued correction publishes the changed decode.
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        assert current_fact() == [
+            (
+                frozen["battle_ids"][0],
+                frozen["evidence_ids"][0],
+                frozen["decode_ids"][0],
             )
-            [(battle_id, evidence_id, decode_id)] = current_fact()
-            assert battle_id == frozen["battle_ids"][0]
-            assert evidence_id not in frozen["evidence_ids"]
-            assert decode_id not in frozen["decode_ids"]
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT count(*) FROM army_analytics_completed_days"
-                    " WHERE ranked_day_start = %s",
-                    (DAY_START,),
-                ).fetchone()[0] == 1
-        finally:
-            database.close()
+        ]
+        boundary_publication.reevaluate_boundary_publications(processor.database)
+        [(correction_job, correction_input)] = jobs("build_army_analytics")
+        assert correction_input["generation"] == army_input["generation"] + 1
+        assert (
+            processor.process_job(correction_job, owner="correction").outcome
+            == "processed"
+        )
+        [(battle_id, evidence_id, decode_id)] = current_fact()
+        assert battle_id == frozen["battle_ids"][0]
+        assert evidence_id not in frozen["evidence_ids"]
+        assert decode_id not in frozen["decode_ids"]
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT count(*) FROM army_analytics_completed_days"
+                " WHERE ranked_day_start = %s",
+                (DAY_START,),
+            ).fetchone()[0] == 1
 
 
 def test_army_build_leaves_the_generation_unlocked_until_it_publishes(
@@ -509,75 +510,71 @@ def test_army_build_leaves_the_generation_unlocked_until_it_publishes(
     # The snapshot and analytics builds lock the generation row. A day's army
     # build used to hold that lock for its whole run, so a Reset publication's
     # two builds ran one after the other.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, army_job, _input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            real_build = army_ingestion._build_army_facts
-            locked_during_build = []
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, army_job, _input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        real_build = army_ingestion._build_army_facts
+        locked_during_build = []
 
-            def probe_then_build(*args, **kwargs):
-                with psycopg.connect(connection_info) as other:
-                    try:
-                        other.execute(
-                            "SELECT id FROM boundary_publication_generations"
-                            " WHERE boundary_at = %s FOR UPDATE NOWAIT",
-                            (DAY_END,),
-                        ).fetchall()
-                        locked_during_build.append(False)
-                    except psycopg.errors.LockNotAvailable:
-                        locked_during_build.append(True)
-                return real_build(*args, **kwargs)
+        def probe_then_build(*args, **kwargs):
+            with psycopg.connect(connection_info) as other:
+                try:
+                    other.execute(
+                        "SELECT id FROM boundary_publication_generations"
+                        " WHERE boundary_at = %s FOR UPDATE NOWAIT",
+                        (DAY_END,),
+                    ).fetchall()
+                    locked_during_build.append(False)
+                except psycopg.errors.LockNotAvailable:
+                    locked_during_build.append(True)
+            return real_build(*args, **kwargs)
 
-            monkeypatch.setattr(army_ingestion, "_build_army_facts", probe_then_build)
-            # One manifest row per page also reads past the last full page.
-            monkeypatch.setattr(army_ingestion, "ARMY_FACT_PLAYER_BATCH", 1)
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            assert locked_during_build == [False]
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT army_state FROM boundary_publication_generations"
-                    " WHERE boundary_at = %s",
-                    (DAY_END,),
-                ).fetchone()[0] == "published"
-                facts = connection.execute(
-                    "SELECT battle_id, lens, input_hash FROM army_analytics_battle_facts"
-                    " WHERE ranked_day_start = %s AND is_current ORDER BY battle_id, lens",
-                    (DAY_START,),
-                ).fetchall()
-                assert len(facts) == 1
-                # The day's hash keeps its earlier definition, so a rebuilt
-                # day with unchanged facts keeps its published identity.
-                assert connection.execute(
-                    "SELECT fact_input_hash FROM army_analytics_completed_days"
-                    " WHERE ranked_day_start = %s",
-                    (DAY_START,),
-                ).fetchone()[0] == hashlib.sha256(
-                    json.dumps(
-                        [[int(row[0]), text(row[1]), text(row[2])] for row in facts],
-                        separators=(",", ":"),
-                    ).encode()
-                ).hexdigest()
-                # The fact keeps no copy of its army; reads get the decode's.
-                armies = "home_troops, spells, siege, cc_troops, heroes, unresolved_components"
-                assert connection.execute(
-                    f"SELECT {armies} FROM army_analytics_battle_facts"
-                ).fetchone() == (None,) * 6
-                read = connection.execute(
-                    f"SELECT decode_id, {armies} FROM army_analytics_battle_facts_with_armies"
+        monkeypatch.setattr(army_ingestion, "_build_army_facts", probe_then_build)
+        # One manifest row per page also reads past the last full page.
+        monkeypatch.setattr(army_ingestion, "ARMY_FACT_PLAYER_BATCH", 1)
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        assert locked_during_build == [False]
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT army_state FROM boundary_publication_generations"
+                " WHERE boundary_at = %s",
+                (DAY_END,),
+            ).fetchone()[0] == "published"
+            facts = connection.execute(
+                "SELECT battle_id, lens, input_hash FROM army_analytics_battle_facts"
+                " WHERE ranked_day_start = %s AND is_current ORDER BY battle_id, lens",
+                (DAY_START,),
+            ).fetchall()
+            assert len(facts) == 1
+            # The day's hash keeps its earlier definition, so a rebuilt
+            # day with unchanged facts keeps its published identity.
+            assert connection.execute(
+                "SELECT fact_input_hash FROM army_analytics_completed_days"
+                " WHERE ranked_day_start = %s",
+                (DAY_START,),
+            ).fetchone()[0] == hashlib.sha256(
+                json.dumps(
+                    [[int(row[0]), text(row[1]), text(row[2])] for row in facts],
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+            # The fact keeps no copy of its army; reads get the decode's.
+            armies = "home_troops, spells, siege, cc_troops, heroes, unresolved_components"
+            assert connection.execute(
+                f"SELECT {armies} FROM army_analytics_battle_facts"
+            ).fetchone() == (None,) * 6
+            read = connection.execute(
+                f"SELECT decode_id, {armies} FROM army_analytics_battle_facts_with_armies"
+            ).fetchone()
+            assert read[0] is not None
+            assert read[1:] == tuple(
+                value if value is not None else []
+                for value in connection.execute(
+                    f"SELECT {armies} FROM battle_army_decodes WHERE id = %s",
+                    (read[0],),
                 ).fetchone()
-                assert read[0] is not None
-                assert read[1:] == tuple(
-                    value if value is not None else []
-                    for value in connection.execute(
-                        f"SELECT {armies} FROM battle_army_decodes WHERE id = %s",
-                        (read[0],),
-                    ).fetchone()
-                )
-        finally:
-            database.close()
+            )
 
 
 def test_changed_armies_check_only_their_players_frozen_army_inputs(
@@ -587,61 +584,57 @@ def test_changed_armies_check_only_their_players_frozen_army_inputs(
     # that Reset's lock, whether its army build needs a correction. Reading
     # the whole frozen list (13,000 players, 110 MB on production) per job
     # ran the worker out of memory and made all its lanes take turns.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, _army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            check = boundary_publication._boundary_army_manifest_needs_correction
-            checked: list[list[int] | None] = []
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, _army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        check = boundary_publication._boundary_army_manifest_needs_correction
+        checked: list[list[int] | None] = []
 
-            def spy(connection, *, manifest_id, player_ids):
-                checked.append(player_ids)
-                return check(
-                    connection,
-                    manifest_id=manifest_id,
-                    player_ids=player_ids,
-                )
-
-            monkeypatch.setattr(
-                boundary_publication, "_boundary_army_manifest_needs_correction", spy
+        def spy(connection, *, manifest_id, player_ids):
+            checked.append(player_ids)
+            return check(
+                connection,
+                manifest_id=manifest_id,
+                player_ids=player_ids,
             )
-            for key, code in (("first", "u3x0-2x1"), ("second", "u4x0-1x1")):
-                _process_changed_army(
-                    connection_info, archive_server, processor, key=key, code=code
-                )
-            with database.pool.connection() as connection:
-                battle_players = sorted(
-                    int(value)
-                    for value in connection.execute(
-                        "SELECT attacker_player_id, defender_player_id"
-                        " FROM legend_battles"
-                    ).fetchone()
-                )
-                # Each job read only its battle's two players.
-                assert checked == [battle_players, battle_players]
-                # One correction carries one army marker, however many jobs
-                # found the change.
-                assert connection.execute(
-                    "SELECT clashlens_correction_inputs(correction)"
-                    " FROM boundary_publication_corrections AS correction"
-                    " WHERE state IN ('queued', 'pending_inputs')"
-                ).fetchall() == [([{"kind": "decode"}],)]
-                # A player outside the changed battle reads nothing, though
-                # the Reset's frozen army is now out of date.
-                assert check(
-                    connection,
-                    manifest_id=army_input["manifest_id"],
-                    player_ids=battle_players,
-                )
-                assert not check(
-                    connection,
-                    manifest_id=army_input["manifest_id"],
-                    player_ids=[max(battle_players) + 1000],
-                )
-        finally:
-            database.close()
+
+        monkeypatch.setattr(
+            boundary_publication, "_boundary_army_manifest_needs_correction", spy
+        )
+        for key, code in (("first", "u3x0-2x1"), ("second", "u4x0-1x1")):
+            _process_changed_army(
+                connection_info, archive_server, processor, key=key, code=code
+            )
+        with database.pool.connection() as connection:
+            battle_players = sorted(
+                int(value)
+                for value in connection.execute(
+                    "SELECT attacker_player_id, defender_player_id"
+                    " FROM legend_battles"
+                ).fetchone()
+            )
+            # Each job read only its battle's two players.
+            assert checked == [battle_players, battle_players]
+            # One correction carries one army marker, however many jobs
+            # found the change.
+            assert connection.execute(
+                "SELECT clashlens_correction_inputs(correction)"
+                " FROM boundary_publication_corrections AS correction"
+                " WHERE state IN ('queued', 'pending_inputs')"
+            ).fetchall() == [([{"kind": "decode"}],)]
+            # A player outside the changed battle reads nothing, though
+            # the Reset's frozen army is now out of date.
+            assert check(
+                connection,
+                manifest_id=army_input["manifest_id"],
+                player_ids=battle_players,
+            )
+            assert not check(
+                connection,
+                manifest_id=army_input["manifest_id"],
+                player_ids=[max(battle_players) + 1000],
+            )
 
 
 def _resave_report(database: Database) -> None:
@@ -685,48 +678,44 @@ def test_a_resaved_unchanged_army_queues_no_army_correction(
     # A re-saved, byte-identical battle report gives an unchanged army a new
     # reading id. Comparing ids queued an army correction for each of 4,161
     # such readings in one night, the next one seconds after the last froze.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            jobs, army_job, _army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        jobs, army_job, _army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
 
-            def state() -> tuple[list, int]:
-                with database.pool.connection() as connection:
-                    return (
-                        connection.execute(
-                            "SELECT id FROM battle_army_decodes WHERE is_active"
-                        ).fetchall(),
-                        connection.execute(
-                            "SELECT count(*) FROM boundary_publication_corrections"
-                        ).fetchone()[0],
-                    )
-
-            frozen, _none = state()
-            _resave_report(database)
-            resaved, corrections = state()
-            assert resaved != frozen and corrections == 0
-            # Published, then re-saved again: still nothing to correct.
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            _resave_report(database)
-            again, corrections = state()
-            assert again != resaved and corrections == 0
-            assert jobs("build_army_analytics") == []
-            # A different army is still corrected.
-            _process_changed_army(
-                connection_info,
-                archive_server,
-                processor,
-                key="changed",
-                code="u3x0-2x1",
-            )
+        def state() -> tuple[list, int]:
             with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT affected_artifacts FROM boundary_publication_corrections"
-                ).fetchall() == [(["army"],)]
-        finally:
-            database.close()
+                return (
+                    connection.execute(
+                        "SELECT id FROM battle_army_decodes WHERE is_active"
+                    ).fetchall(),
+                    connection.execute(
+                        "SELECT count(*) FROM boundary_publication_corrections"
+                    ).fetchone()[0],
+                )
+
+        frozen, _none = state()
+        _resave_report(database)
+        resaved, corrections = state()
+        assert resaved != frozen and corrections == 0
+        # Published, then re-saved again: still nothing to correct.
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        _resave_report(database)
+        again, corrections = state()
+        assert again != resaved and corrections == 0
+        assert jobs("build_army_analytics") == []
+        # A different army is still corrected.
+        _process_changed_army(
+            connection_info,
+            archive_server,
+            processor,
+            key="changed",
+            code="u3x0-2x1",
+        )
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT affected_artifacts FROM boundary_publication_corrections"
+            ).fetchall() == [(["army"],)]
 
 
 def _resave_army(
@@ -815,43 +804,35 @@ def test_army_correction_compares_every_frozen_side_by_contents(
         )
 
     monkeypatch.setattr(boundary, "_freeze_boundary_manifest", opponent_then_freeze)
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, _army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            with database.pool.connection() as connection:
-                [(frozen,)] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-                assert len(frozen["decode_ids"]) == 2
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, _army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            frozen = _frozen_army_member(connection, army_input)
+            assert len(frozen["decode_ids"]) == 2
 
-                def needs_correction() -> bool:
-                    return boundary_publication._boundary_army_manifest_needs_correction(
-                        connection,
-                        manifest_id=army_input["manifest_id"],
-                        player_ids=[frozen["player_id"]],
-                    )
-
-                assert not needs_correction()
-                _resave_army(connection, "defender")
-                _resave_army(connection, "attacker")
-                assert not needs_correction()
-                _resave_army(connection, "defender", code_suffix=None)
-                assert needs_correction()
-                connection.execute(
-                    "UPDATE battle_army_decodes SET is_active = true"
-                    " WHERE id = (SELECT max(id) FROM battle_army_decodes"
-                    "             WHERE perspective = 'defender')"
+            def needs_correction() -> bool:
+                return boundary_publication._boundary_army_manifest_needs_correction(
+                    connection,
+                    manifest_id=army_input["manifest_id"],
+                    player_ids=[frozen["player_id"]],
                 )
-                assert not needs_correction()
-                _resave_army(connection, "defender", code_suffix="-changed")
-                assert needs_correction()
-        finally:
-            database.close()
+
+            assert not needs_correction()
+            _resave_army(connection, "defender")
+            _resave_army(connection, "attacker")
+            assert not needs_correction()
+            _resave_army(connection, "defender", code_suffix=None)
+            assert needs_correction()
+            connection.execute(
+                "UPDATE battle_army_decodes SET is_active = true"
+                " WHERE id = (SELECT max(id) FROM battle_army_decodes"
+                "             WHERE perspective = 'defender')"
+            )
+            assert not needs_correction()
+            _resave_army(connection, "defender", code_suffix="-changed")
+            assert needs_correction()
 
 
 def test_army_correction_follows_a_battle_moved_after_the_freeze(
@@ -859,39 +840,31 @@ def test_army_correction_follows_a_battle_moved_after_the_freeze(
 ) -> None:
     # A side moved after freezing is compared where it is now: the same army
     # there asks for nothing, a different one asks for a correction.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, _army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            with database.pool.connection() as connection:
-                [(frozen,)] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-                [old] = frozen["battle_ids"]
-                target = _merge_into_day_before(connection, old)
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, _army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            frozen = _frozen_army_member(connection, army_input)
+            [old] = frozen["battle_ids"]
+            target = _merge_into_day_before(connection, old)
 
-                def needs_correction() -> bool:
-                    return boundary_publication._boundary_army_manifest_needs_correction(
-                        connection,
-                        manifest_id=army_input["manifest_id"],
-                        player_ids=[frozen["player_id"]],
-                    )
+            def needs_correction() -> bool:
+                return boundary_publication._boundary_army_manifest_needs_correction(
+                    connection,
+                    manifest_id=army_input["manifest_id"],
+                    player_ids=[frozen["player_id"]],
+                )
 
-                _resave_army(connection, "attacker")
-                assert connection.execute(
-                    "SELECT battle_id FROM battle_army_decodes"
-                    " WHERE is_active AND NOT id = ANY(%s::bigint[])",
-                    (frozen["decode_ids"],),
-                ).fetchall() == [(target,)]
-                assert not needs_correction()
-                _resave_army(connection, "attacker", code_suffix="-changed")
-                assert needs_correction()
-        finally:
-            database.close()
+            _resave_army(connection, "attacker")
+            assert connection.execute(
+                "SELECT battle_id FROM battle_army_decodes"
+                " WHERE is_active AND NOT id = ANY(%s::bigint[])",
+                (frozen["decode_ids"],),
+            ).fetchall() == [(target,)]
+            assert not needs_correction()
+            _resave_army(connection, "attacker", code_suffix="-changed")
+            assert needs_correction()
 
 
 def _merge_into_day_before(connection, old: int) -> int:
@@ -943,67 +916,59 @@ def test_frozen_army_build_follows_a_battle_merged_after_the_freeze(
     # Migration 0057 moved a frozen report into the day before's battle row
     # and deleted the old row; the Reset's army build then failed with
     # "frozen army evidence missing" on every retry.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            frozen = _frozen_army_member(connection, army_input)
+            [old] = frozen["battle_ids"]
+            target = _merge_into_day_before(connection, old)
+            # 0057 moved an older report of the frozen side; the frozen
+            # one is still read, never mixed with it.
+            connection.execute(
+                """
+                WITH older AS (
+                    INSERT INTO battle_evidence (
+                        battle_id, source_row_id, observation_id,
+                        reporting_player_id, perspective, battle_timestamp,
+                        stars, destruction_percentage, army_share_code,
+                        reporter_trophies, opponent_trophies, attacker_gain,
+                        defender_loss, trophy_rule_version,
+                        source_observed_at, parser_version
+                    )
+                    SELECT battle_id, source_row_id, observation_id,
+                           reporting_player_id, perspective,
+                           battle_timestamp, stars, destruction_percentage,
+                           army_share_code, reporter_trophies,
+                           opponent_trophies, attacker_gain, defender_loss,
+                           trophy_rule_version,
+                           source_observed_at - interval '1 hour',
+                           parser_version || '-older'
+                    FROM battle_evidence WHERE id = %s
+                    RETURNING id, perspective
+                )
+                UPDATE battle_day_repairs AS repair SET evidence_id = older.id
+                FROM older WHERE repair.perspective = older.perspective
+                """,
+                (frozen["evidence_ids"][0],),
             )
-            with database.pool.connection() as connection:
-                [(frozen,)] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-                [old] = frozen["battle_ids"]
-                target = _merge_into_day_before(connection, old)
-                # 0057 moved an older report of the frozen side; the frozen
-                # one is still read, never mixed with it.
-                connection.execute(
-                    """
-                    WITH older AS (
-                        INSERT INTO battle_evidence (
-                            battle_id, source_row_id, observation_id,
-                            reporting_player_id, perspective, battle_timestamp,
-                            stars, destruction_percentage, army_share_code,
-                            reporter_trophies, opponent_trophies, attacker_gain,
-                            defender_loss, trophy_rule_version,
-                            source_observed_at, parser_version
-                        )
-                        SELECT battle_id, source_row_id, observation_id,
-                               reporting_player_id, perspective,
-                               battle_timestamp, stars, destruction_percentage,
-                               army_share_code, reporter_trophies,
-                               opponent_trophies, attacker_gain, defender_loss,
-                               trophy_rule_version,
-                               source_observed_at - interval '1 hour',
-                               parser_version || '-older'
-                        FROM battle_evidence WHERE id = %s
-                        RETURNING id, perspective
-                    )
-                    UPDATE battle_day_repairs AS repair SET evidence_id = older.id
-                    FROM older WHERE repair.perspective = older.perspective
-                    """,
-                    (frozen["evidence_ids"][0],),
+            # The moved decode is still the frozen one: no correction.
+            assert (
+                not boundary_publication._boundary_army_manifest_needs_correction(
+                    connection,
+                    manifest_id=army_input["manifest_id"],
+                    player_ids=[frozen["player_id"]],
                 )
-                # The moved decode is still the frozen one: no correction.
-                assert (
-                    not boundary_publication._boundary_army_manifest_needs_correction(
-                        connection,
-                        manifest_id=army_input["manifest_id"],
-                        player_ids=[frozen["player_id"]],
-                    )
-                )
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT battle_id, evidence_id, decode_id"
-                    " FROM army_analytics_battle_facts WHERE is_current"
-                ).fetchall() == [
-                    (target, frozen["evidence_ids"][0], frozen["decode_ids"][0])
-                ]
-        finally:
-            database.close()
+            )
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT battle_id, evidence_id, decode_id"
+                " FROM army_analytics_battle_facts WHERE is_current"
+            ).fetchall() == [
+                (target, frozen["evidence_ids"][0], frozen["decode_ids"][0])
+            ]
 
 
 def test_army_frozen_after_a_merge_reads_the_moved_report(
@@ -1074,63 +1039,55 @@ def test_army_frozen_after_a_merge_reads_the_moved_report(
         )
 
     monkeypatch.setattr(boundary, "_freeze_boundary_manifest", merge_then_freeze)
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            [(old, target)] = moves
-            with database.pool.connection() as connection:
-                [(frozen,)] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-                [(moved_report,)] = connection.execute(
-                    "SELECT evidence_id FROM battle_day_repairs"
-                    " WHERE perspective = 'attacker'"
-                ).fetchall()
-                [(moved_decode,)] = connection.execute(
-                    "SELECT id FROM battle_army_decodes"
-                    " WHERE battle_id = %s AND perspective = 'attacker'"
-                    " AND is_active",
-                    (target,),
-                ).fetchall()
-                # The moved side's report and decode are frozen where they are.
-                assert (
-                    frozen["battle_ids"],
-                    frozen["evidence_ids"],
-                    frozen["decode_ids"],
-                ) == ([old], [moved_report], [moved_decode])
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT battle_id, evidence_id, decode_id"
-                    " FROM army_analytics_battle_facts WHERE is_current"
-                ).fetchall() == [(target, moved_report, moved_decode)]
-                # A side with no recorded move still fails clearly.
-                connection.execute("DELETE FROM battle_day_repairs")
-                with pytest.raises(
-                    ValueError,
-                    match=f"frozen army evidence missing for battle {old} ",
-                ):
-                    army_ingestion._build_army_fact_batch(
-                        connection,
-                        DAY_START,
-                        connection.execute(
-                            "SELECT ranked_day_version_id, player_id, battles,"
-                            " official_season_id, season_day_number, NULL"
-                            " FROM api_player_daily_logs WHERE id = %s",
-                            (frozen["daily_log_id"],),
-                        ).fetchall(),
-                        battle_ids=[old],
-                        decode_ids=[],
-                        evidence_ids=[],
-                        active_keys=set(),
-                    )
-        finally:
-            database.close()
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        [(old, target)] = moves
+        with database.pool.connection() as connection:
+            frozen = _frozen_army_member(connection, army_input)
+            [(moved_report,)] = connection.execute(
+                "SELECT evidence_id FROM battle_day_repairs"
+                " WHERE perspective = 'attacker'"
+            ).fetchall()
+            [(moved_decode,)] = connection.execute(
+                "SELECT id FROM battle_army_decodes"
+                " WHERE battle_id = %s AND perspective = 'attacker'"
+                " AND is_active",
+                (target,),
+            ).fetchall()
+            # The moved side's report and decode are frozen where they are.
+            assert (
+                frozen["battle_ids"],
+                frozen["evidence_ids"],
+                frozen["decode_ids"],
+            ) == ([old], [moved_report], [moved_decode])
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT battle_id, evidence_id, decode_id"
+                " FROM army_analytics_battle_facts WHERE is_current"
+            ).fetchall() == [(target, moved_report, moved_decode)]
+            # A side with no recorded move still fails clearly.
+            connection.execute("DELETE FROM battle_day_repairs")
+            with pytest.raises(
+                ValueError,
+                match=f"frozen army evidence missing for battle {old} ",
+            ):
+                army_ingestion._build_army_fact_batch(
+                    connection,
+                    DAY_START,
+                    connection.execute(
+                        "SELECT ranked_day_version_id, player_id, battles,"
+                        " official_season_id, season_day_number, NULL"
+                        " FROM api_player_daily_logs WHERE id = %s",
+                        (frozen["daily_log_id"],),
+                    ).fetchall(),
+                    battle_ids=[old],
+                    decode_ids=[],
+                    evidence_ids=[],
+                    active_keys=set(),
+                )
 
 
 def test_frozen_army_build_keeps_a_report_still_on_its_battle(
@@ -1138,61 +1095,53 @@ def test_frozen_army_build_keeps_a_report_still_on_its_battle(
 ) -> None:
     # 0057 moved another report of this side to the day before, but the
     # frozen report is still saved on the frozen battle: it is read there.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            frozen = _frozen_army_member(connection, army_input)
+            [battle] = frozen["battle_ids"]
+            connection.execute(
+                """
+                WITH target AS (
+                    INSERT INTO legend_battles
+                        (ranked_day_start, attacker_player_id, defender_player_id)
+                    SELECT ranked_day_start - interval '1 day',
+                           attacker_player_id, defender_player_id
+                    FROM legend_battles WHERE id = %s
+                    RETURNING id, ranked_day_start
+                )
+                INSERT INTO battle_day_repairs (
+                    from_battle_id, to_battle_id, perspective, evidence_id,
+                    attacker_player_id, defender_player_id, from_day, to_day
+                )
+                SELECT battle.id, target.id, evidence.perspective,
+                       -evidence.id, battle.attacker_player_id,
+                       battle.defender_player_id, battle.ranked_day_start,
+                       target.ranked_day_start
+                FROM legend_battles AS battle
+                JOIN battle_evidence AS evidence ON evidence.id = %s
+                CROSS JOIN target
+                WHERE battle.id = %s
+                """,
+                (battle, frozen["evidence_ids"][0], battle),
             )
-            with database.pool.connection() as connection:
-                [(frozen,)] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-                [battle] = frozen["battle_ids"]
-                connection.execute(
-                    """
-                    WITH target AS (
-                        INSERT INTO legend_battles
-                            (ranked_day_start, attacker_player_id, defender_player_id)
-                        SELECT ranked_day_start - interval '1 day',
-                               attacker_player_id, defender_player_id
-                        FROM legend_battles WHERE id = %s
-                        RETURNING id, ranked_day_start
-                    )
-                    INSERT INTO battle_day_repairs (
-                        from_battle_id, to_battle_id, perspective, evidence_id,
-                        attacker_player_id, defender_player_id, from_day, to_day
-                    )
-                    SELECT battle.id, target.id, evidence.perspective,
-                           -evidence.id, battle.attacker_player_id,
-                           battle.defender_player_id, battle.ranked_day_start,
-                           target.ranked_day_start
-                    FROM legend_battles AS battle
-                    JOIN battle_evidence AS evidence ON evidence.id = %s
-                    CROSS JOIN target
-                    WHERE battle.id = %s
-                    """,
-                    (battle, frozen["evidence_ids"][0], battle),
+            assert (
+                not boundary_publication._boundary_army_manifest_needs_correction(
+                    connection,
+                    manifest_id=army_input["manifest_id"],
+                    player_ids=[frozen["player_id"]],
                 )
-                assert (
-                    not boundary_publication._boundary_army_manifest_needs_correction(
-                        connection,
-                        manifest_id=army_input["manifest_id"],
-                        player_ids=[frozen["player_id"]],
-                    )
-                )
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT battle_id, evidence_id, decode_id"
-                    " FROM army_analytics_battle_facts WHERE is_current"
-                ).fetchall() == [
-                    (battle, frozen["evidence_ids"][0], frozen["decode_ids"][0])
-                ]
-        finally:
-            database.close()
+            )
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT battle_id, evidence_id, decode_id"
+                " FROM army_analytics_battle_facts WHERE is_current"
+            ).fetchall() == [
+                (battle, frozen["evidence_ids"][0], frozen["decode_ids"][0])
+            ]
 
 
 def test_army_readiness_counts_a_battle_merged_after_its_day(
@@ -1201,41 +1150,37 @@ def test_army_readiness_counts_a_battle_merged_after_its_day(
     # 0057 merged battles a saved day listed into the day before's rows and
     # deleted them; counting decodes by the old ids kept those players' army
     # readiness pending, so the Reset's next army build never started.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            _jobs, _army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
-            )
-            with database.pool.connection() as connection:
-                [(player, version, frozen)] = connection.execute(
-                    "SELECT player_id, ranked_day_version_id, input_identity"
-                    " FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-                [old] = frozen["battle_ids"]
-                target = _merge_into_day_before(connection, old)
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        _jobs, _army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            [(player, version, frozen)] = connection.execute(
+                "SELECT player_id, ranked_day_version_id, input_identity"
+                " FROM boundary_publication_manifest_rows"
+                " WHERE manifest_id = %s",
+                (army_input["manifest_id"],),
+            ).fetchall()
+            [old] = frozen["battle_ids"]
+            target = _merge_into_day_before(connection, old)
 
-                def readiness() -> str:
-                    return boundary_members.army_status(
-                        database,
-                        connection,
-                        player_id=player,
-                        ranked_day_version_id=version,
-                        snapshot_status="complete",
-                    )
-
-                assert readiness() == "complete"
-                # It still waits for the moved battle's own decode.
-                connection.execute(
-                    "UPDATE battle_army_decodes SET is_active = false"
-                    " WHERE battle_id = %s",
-                    (target,),
+            def readiness() -> str:
+                return boundary_members.army_status(
+                    database,
+                    connection,
+                    player_id=player,
+                    ranked_day_version_id=version,
+                    snapshot_status="complete",
                 )
-                assert readiness() == "pending"
-        finally:
-            database.close()
+
+            assert readiness() == "complete"
+            # It still waits for the moved battle's own decode.
+            connection.execute(
+                "UPDATE battle_army_decodes SET is_active = false"
+                " WHERE battle_id = %s",
+                (target,),
+            )
+            assert readiness() == "pending"
 
 
 def test_reevaluation_recovers_armies_saved_pending_after_a_merge(
@@ -1247,42 +1192,34 @@ def test_reevaluation_recovers_armies_saved_pending_after_a_merge(
     monkeypatch.setattr(
         boundary_members, "army_status", lambda *_args, **_kwargs: "pending"
     )
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            jobs = _reconcile_day(connection_info, archive_server, processor)
-            assert jobs("build_army_analytics") == []
-            with database.pool.connection() as connection:
-                [(old,)] = connection.execute("SELECT id FROM legend_battles").fetchall()
-                target = _merge_into_day_before(connection, old)
-            monkeypatch.undo()
-            _publish_board(connection_info, processor, jobs)
-            boundary_publication.reevaluate_boundary_publications(database)
-            [(army_job, army_input)] = jobs("build_army_analytics")
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT member.army_status"
-                    " FROM boundary_publication_generation_members AS member"
-                    " JOIN boundary_publication_manifests AS manifest"
-                    "   ON manifest.generation_id = member.generation_id"
-                    " WHERE manifest.id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall() == [("complete",)]
-                [(frozen,)] = connection.execute(
-                    "SELECT input_identity FROM boundary_publication_manifest_rows"
-                    " WHERE manifest_id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall()
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT battle_id, evidence_id, decode_id"
-                    " FROM army_analytics_battle_facts WHERE is_current"
-                ).fetchall() == [
-                    (target, frozen["evidence_ids"][0], frozen["decode_ids"][0])
-                ]
-        finally:
-            database.close()
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        jobs = _reconcile_day(connection_info, archive_server, processor)
+        assert jobs("build_army_analytics") == []
+        with database.pool.connection() as connection:
+            [(old,)] = connection.execute("SELECT id FROM legend_battles").fetchall()
+            target = _merge_into_day_before(connection, old)
+        monkeypatch.undo()
+        _publish_board(connection_info, processor, jobs)
+        boundary_publication.reevaluate_boundary_publications(database)
+        [(army_job, army_input)] = jobs("build_army_analytics")
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT member.army_status"
+                " FROM boundary_publication_generation_members AS member"
+                " JOIN boundary_publication_manifests AS manifest"
+                "   ON manifest.generation_id = member.generation_id"
+                " WHERE manifest.id = %s",
+                (army_input["manifest_id"],),
+            ).fetchall() == [("complete",)]
+            frozen = _frozen_army_member(connection, army_input)
+        assert processor.process_job(army_job, owner="army").outcome == "processed"
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT battle_id, evidence_id, decode_id"
+                " FROM army_analytics_battle_facts WHERE is_current"
+            ).fetchall() == [
+                (target, frozen["evidence_ids"][0], frozen["decode_ids"][0])
+            ]
 
 
 def test_army_build_that_gave_up_on_pending_members_runs_once_they_settle(
@@ -1291,41 +1228,37 @@ def test_army_build_that_gave_up_on_pending_members_runs_once_they_settle(
     # A member left army-pending on a board whose army was ready, though its
     # day's log was complete and decoded, was never checked again: the
     # board's army build failed on it and the board stayed unbuilt.
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            jobs, army_job, army_input = _freeze_army_inputs(
-                connection_info, archive_server, processor
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        jobs, army_job, army_input = _freeze_army_inputs(
+            connection_info, archive_server, processor
+        )
+        with database.pool.connection() as connection:
+            connection.execute(
+                "UPDATE boundary_publication_generation_members"
+                " SET army_status = 'pending'"
             )
-            with database.pool.connection() as connection:
-                connection.execute(
-                    "UPDATE boundary_publication_generation_members"
-                    " SET army_status = 'pending'"
-                )
-                connection.execute(
-                    "UPDATE python_processing_jobs SET max_attempts = 1 WHERE id = %s",
-                    (army_job,),
-                )
-            assert processor.process_job(army_job, owner="army").outcome == "failed"
-            boundary_publication.reevaluate_boundary_publications(database)
-            [(retry_job, retry_input)] = jobs("build_army_analytics")
-            assert retry_input == army_input
-            assert processor.process_job(retry_job, owner="retry").outcome == "processed"
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT army_state FROM boundary_publication_generations"
-                    " WHERE boundary_at = %s",
-                    (DAY_END,),
-                ).fetchone() == ("published",)
-                # The build that gave up stays failed; it is not run again.
-                assert connection.execute(
-                    "SELECT status FROM python_processing_jobs WHERE id = %s",
-                    (army_job,),
-                ).fetchone() == ("failed",)
-            boundary_publication.reevaluate_boundary_publications(database)
-            assert jobs("build_army_analytics") == []
-        finally:
-            database.close()
+            connection.execute(
+                "UPDATE python_processing_jobs SET max_attempts = 1 WHERE id = %s",
+                (army_job,),
+            )
+        assert processor.process_job(army_job, owner="army").outcome == "failed"
+        boundary_publication.reevaluate_boundary_publications(database)
+        [(retry_job, retry_input)] = jobs("build_army_analytics")
+        assert retry_input == army_input
+        assert processor.process_job(retry_job, owner="retry").outcome == "processed"
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT army_state FROM boundary_publication_generations"
+                " WHERE boundary_at = %s",
+                (DAY_END,),
+            ).fetchone() == ("published",)
+            # The build that gave up stays failed; it is not run again.
+            assert connection.execute(
+                "SELECT status FROM python_processing_jobs WHERE id = %s",
+                (army_job,),
+            ).fetchone() == ("failed",)
+        boundary_publication.reevaluate_boundary_publications(database)
+        assert jobs("build_army_analytics") == []
 
 
 def test_reevaluation_settles_members_left_pending_on_an_older_reset(
@@ -1337,28 +1270,24 @@ def test_reevaluation_settles_members_left_pending_on_an_older_reset(
     monkeypatch.setattr(
         boundary_members, "army_status", lambda *_args, **_kwargs: "pending"
     )
-    with domain_database(database_url) as connection_info:
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            jobs = _reconcile_day(connection_info, archive_server, processor)
-            assert jobs("build_army_analytics") == []
-            monkeypatch.undo()
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT count(*) FROM battle_day_repairs"
-                ).fetchone() == (0,)
-            _publish_board(connection_info, processor, jobs)
-            boundary_publication.reevaluate_boundary_publications(database)
-            [(army_job, army_input)] = jobs("build_army_analytics")
-            with database.pool.connection() as connection:
-                assert connection.execute(
-                    "SELECT member.army_status"
-                    " FROM boundary_publication_generation_members AS member"
-                    " JOIN boundary_publication_manifests AS manifest"
-                    "   ON manifest.generation_id = member.generation_id"
-                    " WHERE manifest.id = %s",
-                    (army_input["manifest_id"],),
-                ).fetchall() == [("complete",)]
-            assert processor.process_job(army_job, owner="army").outcome == "processed"
-        finally:
-            database.close()
+    with _publication_worker(database_url, archive_server) as (connection_info, database, processor):
+        jobs = _reconcile_day(connection_info, archive_server, processor)
+        assert jobs("build_army_analytics") == []
+        monkeypatch.undo()
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT count(*) FROM battle_day_repairs"
+            ).fetchone() == (0,)
+        _publish_board(connection_info, processor, jobs)
+        boundary_publication.reevaluate_boundary_publications(database)
+        [(army_job, army_input)] = jobs("build_army_analytics")
+        with database.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT member.army_status"
+                " FROM boundary_publication_generation_members AS member"
+                " JOIN boundary_publication_manifests AS manifest"
+                "   ON manifest.generation_id = member.generation_id"
+                " WHERE manifest.id = %s",
+                (army_input["manifest_id"],),
+            ).fetchall() == [("complete",)]
+        assert processor.process_job(army_job, owner="army").outcome == "processed"

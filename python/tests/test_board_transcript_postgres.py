@@ -47,6 +47,45 @@ from clashlens.domain_repair import season_repair
 A, B, NEW = "#2PP", "#8PP", "#2QQ"
 SEASON_ID = str(int(SEASON.timestamp()))
 
+PUBLISHED_VERSION = (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1)
+REBUILD_JOBS = [
+    ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
+    ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
+    ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
+    ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
+    ('build_analytics:snapshot:#:v2:input:h2', 'complete'),
+    ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m4', 'complete'),
+]
+REBUILD_IDENTITIES = [
+    ('analytics', 1, 'snapshot@1:m1'),
+    ('army', 1, 'army@1:m2'),
+    ('analytics', 2, 'snapshot@2:m3'),
+    ('army', 2, 'army@2:m4'),
+]
+FIRST_PUBLICATION = {
+    "versions": [PUBLISHED_VERSION],
+    "rebuilds": [],
+}
+REBUILT_VERSIONS = [
+    PUBLISHED_VERSION,
+    (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
+]
+ARMY_REBUILD_VERSIONS = [
+    PUBLISHED_VERSION,
+    (2, 'published', 'published', 'finalized', ['army'], 1, 'snapshot@1:m1', 'army@2:m3', 1, 2),
+]
+ARMY_REBUILD_IDENTITIES = [
+    ('analytics', 1, 'snapshot@1:m1'),
+    ('army', 1, 'army@1:m2'),
+    ('army', 2, 'army@2:m3'),
+]
+ARMY_REBUILD_JOBS = [
+    ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
+    ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
+    ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
+    ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
+]
+
 
 def _at(hour: int, minute: int = 0) -> datetime:
     """A time on the morning the stories' Legend day ends."""
@@ -110,23 +149,13 @@ def test_a_day_saved_again_after_the_freeze_rebuilds_at_the_hourly_pace(
         unfinished = story.unfinished_jobs()
     assert unfinished == []
     assert seen == {
-        "first": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
+        "first": FIRST_PUBLICATION,
         "saved again": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['army', 'snapshot'], [], 1, None, 1)],
         },
         "an hour later": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
-            ],
+            "versions": REBUILT_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 1),
                 (1, 'terminal', 'partial', 'partial', 1),
@@ -144,21 +173,9 @@ def test_a_day_saved_again_after_the_freeze_rebuilds_at_the_hourly_pace(
                 ('army@2:m4', '#2PP', 3, 'Partial', ['u1x0-2x1', 'u1x0-2x1']),
                 ('army@2:m4', '#8PP', 2, 'Complete', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('analytics', 2, 'snapshot@2:m3'),
-                ('army', 2, 'army@2:m4'),
-            ],
+            "identities": REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-                ('build_analytics:snapshot:#:v2:input:h2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m4', 'complete'),
-            ],
+            "jobs": REBUILD_JOBS,
         },
         "board": {"#8PP": 5141, "#2PP": 5140},
     }
@@ -188,23 +205,16 @@ def test_a_late_reset_reading_on_a_frozen_board_rebuilds_at_the_hourly_pace(
         unfinished = story.unfinished_jobs()
     assert unfinished == []
     assert seen == {
-        "first": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
+        "first": FIRST_PUBLICATION,
         "B before": "Partial",
         "B after": "Complete",
         "arrived": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['snapshot'], [], 1, None, 1)],
         },
         "an hour later": {
             "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
+                PUBLISHED_VERSION,
                 (2, 'published', 'published', 'finalized', ['snapshot'], 1, 'snapshot@2:m3', 'army@1:m2', 2, 1),
             ],
             "members": [
@@ -261,23 +271,13 @@ def test_a_new_player_joins_at_the_hourly_rebuild(
         unfinished = story.unfinished_jobs()
     assert unfinished == []
     assert seen == {
-        "first": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
+        "first": FIRST_PUBLICATION,
         "NEW saved": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['army', 'snapshot'], [], 1, None, 1)],
         },
         "an hour later": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
-            ],
+            "versions": REBUILT_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 1),
                 (2, 'terminal', 'complete', 'complete', 1),
@@ -292,21 +292,9 @@ def test_a_new_player_joins_at_the_hourly_rebuild(
                 ('army@2:m4', '#2PP', 2, 'Complete', ['u1x0-2x1']),
                 ('army@2:m4', '#2QQ', 1, 'Partial', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('analytics', 2, 'snapshot@2:m3'),
-                ('army', 2, 'army@2:m4'),
-            ],
+            "identities": REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-                ('build_analytics:snapshot:#:v2:input:h2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m4', 'complete'),
-            ],
+            "jobs": REBUILD_JOBS,
         },
         "board": {"#2QQ": 5142, "#2PP": 5140},
     }
@@ -360,10 +348,7 @@ def test_the_0530_and_0600_board_deadlines(
             "rebuilds": [],
         },
         "05:30 cut": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
-            ],
+            "versions": REBUILT_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 2),
                 (1, 'unavailable', 'unavailable', 'unavailable', 1),
@@ -385,27 +370,12 @@ def test_the_0530_and_0600_board_deadlines(
                 ('army@2:m4', '#8PP', 2, 'Partial', []),
                 ('army@2:m4', '#2QQ', 2, 'Complete', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('analytics', 2, 'snapshot@2:m3'),
-                ('army', 2, 'army@2:m4'),
-            ],
+            "identities": REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-                ('build_analytics:snapshot:#:v2:input:h2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m4', 'complete'),
-            ],
+            "jobs": REBUILD_JOBS,
         },
         "05:30 back": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
-            ],
+            "versions": REBUILT_VERSIONS,
             "rebuilds": [
                 ('finalized', ['army', 'snapshot'], ['arrival'], 1, 2, 1),
                 ('queued', ['army', 'snapshot'], [], 2, None, 1),
@@ -424,9 +394,7 @@ def test_the_0530_and_0600_board_deadlines(
             "jobs": [],
         },
         "06:00 cut": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "members": [
                 (1, 'terminal', 'complete', 'complete', 1),
                 (1, 'unavailable', 'unavailable', 'unavailable', 2),
@@ -532,23 +500,13 @@ def test_a_player_leaving_legend_i_is_rebuilt_off_the_board(
         unfinished = story.unfinished_jobs()
     assert unfinished == []
     assert seen == {
-        "first": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
+        "first": FIRST_PUBLICATION,
         "B below": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['army', 'snapshot'], [], 1, None, 0)],
         },
         "an hour later": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
-            ],
+            "versions": REBUILT_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 2),
                 (2, 'terminal', 'complete', 'complete', 1),
@@ -562,21 +520,9 @@ def test_a_player_leaving_legend_i_is_rebuilt_off_the_board(
                 ('snapshot@2:m3', '#2PP', 2, 'Complete', [5140, -10, 'eligible']),
                 ('army@2:m4', '#2PP', 2, 'Complete', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('analytics', 2, 'snapshot@2:m3'),
-                ('army', 2, 'army@2:m4'),
-            ],
+            "identities": REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-                ('build_analytics:snapshot:#:v2:input:h2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m4', 'complete'),
-            ],
+            "jobs": REBUILD_JOBS,
         },
         "board": {"#2PP": 5140},
     }
@@ -607,23 +553,13 @@ def test_an_army_decode_change_after_the_army_froze(
         unfinished = story.unfinished_jobs()
     assert unfinished == []
     assert seen == {
-        "first": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
+        "first": FIRST_PUBLICATION,
         "read again": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['army'], ['decode'], 1, None, 1)],
         },
         "an hour later": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army'], 1, 'snapshot@1:m1', 'army@2:m3', 1, 2),
-            ],
+            "versions": ARMY_REBUILD_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 2),
                 (2, 'terminal', 'complete', 'complete', 2),
@@ -637,18 +573,9 @@ def test_an_army_decode_change_after_the_army_froze(
                 ('army@2:m3', '#2PP', 3, 'Complete', ['u1x0-2x1', 'u1x58']),
                 ('army@2:m3', '#8PP', 2, 'Complete', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('army', 2, 'army@2:m3'),
-            ],
+            "identities": ARMY_REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-            ],
+            "jobs": ARMY_REBUILD_JOBS,
         },
     }
 
@@ -713,14 +640,12 @@ def test_the_army_correction_listing_during_an_army_only_rebuild(
             },
         ],
         "after queueing": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['army'], ['operator'], 1, None, 0)],
         },
         "rebuilding": {
             "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
+                PUBLISHED_VERSION,
                 (2, 'published', 'ready', 'active', ['army'], 1, 'snapshot@1:m1', 'army@2:m3', 1, None),
             ],
             "rebuilds": [('active', ['army'], ['operator'], 1, 2, 0)],
@@ -734,10 +659,7 @@ def test_the_army_correction_listing_during_an_army_only_rebuild(
             },
         ],
         "rebuilt": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army'], 1, 'snapshot@1:m1', 'army@2:m3', 1, 2),
-            ],
+            "versions": ARMY_REBUILD_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 2),
                 (2, 'terminal', 'complete', 'complete', 2),
@@ -751,18 +673,9 @@ def test_the_army_correction_listing_during_an_army_only_rebuild(
                 ('army@2:m3', '#2PP', 2, 'Complete', ['u1x0-2x1', 'u9x132-4x7']),
                 ('army@2:m3', '#8PP', 2, 'Complete', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('army', 2, 'army@2:m3'),
-            ],
+            "identities": ARMY_REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-            ],
+            "jobs": ARMY_REBUILD_JOBS,
         },
         "listed when rebuilt": [
             {
@@ -801,18 +714,8 @@ def test_an_operator_rebuild_of_the_seasons_last_board(
         unfinished = story.unfinished_jobs()
     assert unfinished == []
     assert seen == {
-        "first": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
-        "an hour after the 404": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
-            "rebuilds": [],
-        },
+        "first": FIRST_PUBLICATION,
+        "an hour after the 404": FIRST_PUBLICATION,
         "report": {
             "season_id": "1791176400",
             "queue": True,
@@ -830,16 +733,11 @@ def test_an_operator_rebuild_of_the_seasons_last_board(
             ],
         },
         "queued": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-            ],
+            "versions": [PUBLISHED_VERSION],
             "rebuilds": [('queued', ['army', 'snapshot'], [], 1, None, 0)],
         },
         "an hour later": {
-            "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
-            ],
+            "versions": REBUILT_VERSIONS,
             "members": [
                 (1, 'terminal', 'complete', 'complete', 2),
                 (2, 'terminal', 'complete', 'complete', 2),
@@ -855,21 +753,9 @@ def test_an_operator_rebuild_of_the_seasons_last_board(
                 ('army@2:m4', '#2PP', 2, 'Complete', ['u1x0-2x1']),
                 ('army@2:m4', '#8PP', 2, 'Complete', ['u1x0-2x1']),
             ],
-            "identities": [
-                ('analytics', 1, 'snapshot@1:m1'),
-                ('army', 1, 'army@1:m2'),
-                ('analytics', 2, 'snapshot@2:m3'),
-                ('army', 2, 'army@2:m4'),
-            ],
+            "identities": REBUILD_IDENTITIES,
             "events": [(1, None), (2, 1)],
-            "jobs": [
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m1', 'complete'),
-                ('build_analytics:snapshot:#:v1:input:h1', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:1:manifest:m2', 'complete'),
-                ('build_snapshot:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m3', 'complete'),
-                ('build_analytics:snapshot:#:v2:input:h2', 'complete'),
-                ('build_army_analytics:boundary:2026-10-07T05:00:00Z:gen:2:manifest:m4', 'complete'),
-            ],
+            "jobs": REBUILD_JOBS,
         },
         "board": {"#2PP": 5140},
     }
@@ -929,18 +815,8 @@ def test_a_season_repair_rebuilds_the_boards_it_changes(
     assert unfinished == []
     assert seen == {
         "before": [
-            {
-                "versions": [
-                    (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                ],
-                "rebuilds": [],
-            },
-            {
-                "versions": [
-                    (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                ],
-                "rebuilds": [],
-            },
+            FIRST_PUBLICATION,
+            FIRST_PUBLICATION,
         ],
         "phases": ["days", "done"],
         "receipt": {
@@ -954,9 +830,7 @@ def test_a_season_repair_rebuilds_the_boards_it_changes(
         },
         "after": [
             {
-                "versions": [
-                    (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
-                ],
+                "versions": [PUBLISHED_VERSION],
                 "members": [(1, 'terminal', 'inconsistent', 'partial', 2)],
                 "rebuilds": [],
                 "frozen": [
@@ -1067,7 +941,7 @@ def test_a_new_player_saved_while_a_rebuild_waits_on_its_freeze(
         ("build_snapshot", "failed", "freeze_timed_out")]
     assert seen["timed out"] == {
         "versions": [
-            (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
+            PUBLISHED_VERSION,
             (2, 'ready', 'ready', 'active', ['army', 'snapshot'], 1, None, None, None, None),
         ],
         "rebuilds": [('active', ['army', 'snapshot'], [], 1, 2, 1)],
@@ -1083,7 +957,7 @@ def test_a_new_player_saved_while_a_rebuild_waits_on_its_freeze(
                 if row[0].startswith(f"snapshot@{newest[0]}:")} == {A, B}
         assert seen["NEW saved"] == {
             "versions": [
-                (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
+                PUBLISHED_VERSION,
                 (2, 'ready', 'ready', 'active', ['army', 'snapshot'], 1, None, None, None, None),
             ],
             "members": [
