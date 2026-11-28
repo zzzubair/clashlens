@@ -1,11 +1,6 @@
+import { renderPlayerRoute, playerRouteData } from "../fixtures/player-route";
 import { UNKNOWN_END, VERIFIED, logFacts } from "../fixtures/player-route-data";
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NEWER_PROFILE,
@@ -56,11 +51,10 @@ vi.mock("../../app/services/player-lookup.server", () => ({
   startPlayerLookup: mocks.startPlayerLookup,
 }));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return { ...actual, createPythonClient: mocks.createPythonClient };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
 import type {
   HistoricalSeasonSummary,
@@ -70,41 +64,18 @@ import type {
 } from "../../app/lib/contracts";
 import { playerLookupView } from "../../app/lib/player-lookup-text";
 import { isRefreshStatusPayload } from "../../app/lib/validation";
-import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
+import { loader as playerLoader } from "../../app/routes/player";
 import { createClientAddressContext } from "../../app/server/client-address.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
-async function renderRoute(
-  data: Awaited<ReturnType<typeof playerLoader>>,
-  search = "?season=missing",
-) {
-  const handler = createStaticHandler([
-    { path: "/players/:tag", Component: PlayerRoute, loader: () => data },
-  ]);
-  const context = await handler.query(
-    new Request(`https://clashlens.example/players/%232PP${search}`),
-  );
-  if (context instanceof Response) throw new Error("unexpected route response");
-  const router = createStaticRouter(handler.dataRoutes, context);
-  return renderToString(createElement(StaticRouterProvider, { router, context }));
-}
-
 function renderSeason(historical: HistoricalSeasonSummary) {
-  return renderRoute(
-    {
-      requestedTag: TAG,
-      player: null,
-      error: null,
-      refreshStatus: null,
-      refreshError: null,
-      noJsIdempotencyKey: "test-idempotency-key",
+  return renderPlayerRoute(
+    playerRouteData({
       lookup: null,
-      lookupError: null,
       seasons: SEASONS,
       selectedSeason: SEASON,
       historical,
-      historicalError: null,
-    },
+    }),
     `?season=${SEASON}`,
   );
 }
@@ -112,6 +83,10 @@ function renderSeason(historical: HistoricalSeasonSummary) {
 function requestFor(season: string | null) {
   const target = season === null ? "/players/%232PP" : `/players/%232PP?season=${season}`;
   return new Request(`https://clashlens.example${target}`);
+}
+
+function loadPlayer(request = requestFor(null)) {
+  return playerLoader({ request, params: { tag: TAG } } as never);
 }
 
 describe("player route historical independence", () => {
@@ -129,10 +104,7 @@ describe("player route historical independence", () => {
       getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
       getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
     });
-    const data = await playerLoader({
-      request: requestFor(SEASON),
-      params: { tag: "#2PP" },
-    } as never);
+    const data = await loadPlayer(requestFor(SEASON));
     expect(data.player).toBeNull();
     expect(data.error).not.toBeNull();
     expect(data.selectedSeason).toBe(SEASON);
@@ -157,10 +129,7 @@ describe("player route historical independence", () => {
       getRefreshStatus: vi.fn(() => delayed(REFRESH_STATUS)),
     });
 
-    const loading = playerLoader({
-      request: new Request(`${requestFor(SEASON).url}&refresh=work_1`),
-      params: { tag: TAG },
-    } as never);
+    const loading = loadPlayer(new Request(`${requestFor(SEASON).url}&refresh=work_1`));
     try {
       await vi.waitFor(() => expect(started).toBe(4));
     } finally {
@@ -180,10 +149,9 @@ describe("player route historical independence", () => {
       getPlayerSeason: vi.fn().mockRejectedValue(new PythonApiError(404, {})),
       getRefreshStatus: vi.fn().mockRejectedValue(new PythonApiError(503, {})),
     });
-    const data = await playerLoader({
-      request: new Request(`${requestFor(SEASON).url}&refresh=work_1`),
-      params: { tag: TAG },
-    } as never);
+    const data = await loadPlayer(
+      new Request(`${requestFor(SEASON).url}&refresh=work_1`),
+    );
     expect(data.player?.tag).toBe(TAG);
     expect(data.error).toBeNull();
     expect(data.seasons).toEqual([]);
@@ -197,10 +165,9 @@ describe("player route historical independence", () => {
     mocks.createPythonClient.mockImplementation(() => {
       throw new Error("backend configuration unavailable");
     });
-    const data = await playerLoader({
-      request: new Request(`${requestFor(SEASON).url}&refresh=work_1`),
-      params: { tag: TAG },
-    } as never);
+    const data = await loadPlayer(
+      new Request(`${requestFor(SEASON).url}&refresh=work_1`),
+    );
     expect(data.player).toBeNull();
     expect(data.error).not.toBeNull();
     expect(data.seasons).toEqual([]);
@@ -218,10 +185,7 @@ describe("player route historical independence", () => {
         .fn()
         .mockRejectedValue(new PythonApiError(404, { error: "season_not_found" })),
     });
-    const data = await playerLoader({
-      request: requestFor("no-such-season"),
-      params: { tag: "#2PP" },
-    } as never);
+    const data = await loadPlayer(requestFor("no-such-season"));
     expect(data.player).toBeNull();
     expect(data.historical).toBeNull();
     expect(data.historicalError).not.toBeNull();
@@ -233,11 +197,8 @@ describe("player route historical independence", () => {
       getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
       getPlayerSeason: vi.fn(),
     });
-    const data = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute({ ...data, selectedSeason: null });
+    const data = await loadPlayer();
+    const html = await renderPlayerRoute({ ...data, selectedSeason: null });
     expect(html).toContain(`<option value="${SEASON}"`);
   });
 
@@ -306,29 +267,20 @@ describe("player route historical independence", () => {
         uncertainty: [],
       };
     });
-    const html = await renderRoute({
-      requestedTag: TAG,
-      player: {
-        ...PLAYER,
-        currentDay: days[27],
-        recentDays: days,
-        seasonDays: days,
-        ...logFacts(
-          days,
-          days.map((day) => day.dayNumber!),
-        ),
-      },
-      error: null,
-      refreshStatus: null,
-      refreshError: null,
-      noJsIdempotencyKey: "test-idempotency-key",
-      lookup: { tag: TAG, state: "tracking" },
-      lookupError: null,
-      seasons: [],
-      selectedSeason: null,
-      historical: null,
-      historicalError: null,
-    });
+    const html = await renderPlayerRoute(
+      playerRouteData({
+        player: {
+          ...PLAYER,
+          currentDay: days[27],
+          recentDays: days,
+          seasonDays: days,
+          ...logFacts(
+            days,
+            days.map((day) => day.dayNumber!),
+          ),
+        },
+      }),
+    );
     expect(html.match(/<details class="log-day/g)).toHaveLength(28);
     expect(html.match(/class="battle-row /g)).toHaveLength(448);
     expect(html.match(/>Show army</g)).toHaveLength(448);
@@ -356,26 +308,15 @@ describe("player route historical independence", () => {
       },
       completeness: { state: "partial", reason: "attack_count_exceeds_eight" },
     };
-    const html = await renderRoute(
-      {
-        requestedTag: TAG,
+    const html = await renderPlayerRoute(
+      playerRouteData({
         player: {
           ...PLAYER,
           recentDays: [day],
           seasonDays: [day],
           ...logFacts([day], [day.dayNumber!]),
         },
-        error: null,
-        refreshStatus: null,
-        refreshError: null,
-        noJsIdempotencyKey: "test-idempotency-key",
-        lookup: { tag: TAG, state: "tracking" },
-        lookupError: null,
-        seasons: [],
-        selectedSeason: null,
-        historical: null,
-        historicalError: null,
-      },
+      }),
       "",
     );
     expect(html.match(/class="battle-row /g)).toHaveLength(9);
@@ -396,10 +337,7 @@ describe("player route historical independence", () => {
         getPlayerSeasons: vi.fn().mockResolvedValue([]),
         getPlayerSeason,
       });
-      const data = await playerLoader({
-        request: new Request(requestFor(null).url + suffix),
-        params: { tag: "#2PP" },
-      } as never);
+      const data = await loadPlayer(new Request(requestFor(null).url + suffix));
       expect(data.selectedSeason).toBeNull();
       expect(data.historical).toBeNull();
       expect(data.historicalError).toBeNull();
@@ -431,7 +369,7 @@ describe("automatic tag lookup", () => {
     } as never);
     expect(result.lookup?.state).toBe("checking");
     expect(mocks.startPlayerLookup).toHaveBeenCalledExactlyOnceWith("198.51.100.9", TAG);
-    const html = await renderRoute(result);
+    const html = await renderPlayerRoute(result);
     expect(html).toContain("Checking this tag");
     expect(html).toContain("Check progress");
   });
@@ -445,11 +383,8 @@ describe("automatic tag lookup", () => {
     "shows %s honestly and preserves saved seasons without another lookup",
     async (state, message) => {
       mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state });
-      const result = await playerLoader({
-        request: requestFor(SEASON),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
+      const result = await loadPlayer(requestFor(SEASON));
+      const html = await renderPlayerRoute(result);
       expect(html).toContain(message);
       const visible = html.split("<script")[0];
       expect(visible).not.toContain("The requested player data is not available.");
@@ -466,7 +401,7 @@ describe("automatic tag lookup", () => {
       request: new Request("https://clashlens.example/players/not-a-tag"),
       params: { tag: "not-a-tag" },
     } as never);
-    const html = await renderRoute(result);
+    const html = await renderPlayerRoute(result);
     expect(html).toContain("The submitted player tag is not valid.");
     expect(html).toContain("Check the tag and try again.");
   });
@@ -483,12 +418,7 @@ describe("automatic tag lookup", () => {
     });
     const profile = { name: "Sloothy", clan: null, trophies: 152, league };
     mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state, profile });
-    const html = await renderRoute(
-      await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never),
-    );
+    const html = await renderPlayerRoute(await loadPlayer());
     expect(html).toContain("<h1><bdi>Sloothy</bdi></h1>");
     expect(html).toContain(note);
     expect(html).not.toMatch(/Season summary|This Season|Current trophies|refresh-form/);
@@ -509,11 +439,8 @@ describe("automatic tag lookup", () => {
         getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
       });
       mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
-      const result = await playerLoader({
-        request: requestFor(season),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
+      const result = await loadPlayer(requestFor(season));
+      const html = await renderPlayerRoute(result);
       expect(html).toContain(result.lookupError!.error.message);
       expect(html).toContain("could not confirm they are in Legend I");
       expect(html).toContain('<select name="season"');
@@ -542,13 +469,12 @@ describe("automatic tag lookup", () => {
           .mockResolvedValue({ ...REFRESH_STATUS, player: departed }),
       });
       mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-      const result = await playerLoader({
-        request: new Request(
+      const result = await loadPlayer(
+        new Request(
           `${requestFor(null).url}${source === "refresh" ? "?refresh=work_1" : ""}`,
         ),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
+      );
+      const html = await renderPlayerRoute(result);
       expect(html).toContain(
         "Now tracking in Legend I. The first results are being prepared.",
       );
@@ -565,11 +491,8 @@ describe("automatic tag lookup", () => {
       getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
     });
     mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
+    const result = await loadPlayer();
+    const html = await renderPlayerRoute(result);
     expect(html).toContain("Current trophies");
     expect(html).toContain("player-refresh-form");
     expect(html).toContain(result.lookupError!.error.message);
@@ -591,11 +514,8 @@ describe("automatic tag lookup", () => {
         getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
         getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
       });
-      const result = await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never);
-      const html = (await renderRoute(result)).replaceAll("<!-- -->", "");
+      const result = await loadPlayer();
+      const html = (await renderPlayerRoute(result)).replaceAll("<!-- -->", "");
       const count = /<strong class="player-trophy-count[^"]*">(.*?)<\/strong>/.exec(html);
       expect(count?.[1]).toContain(
         pending ? "Waiting for this player&#x27;s Season reset" : "6,400",
@@ -628,11 +548,8 @@ describe("automatic tag lookup", () => {
       if (lookupFailed)
         mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
       else mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-      const result = await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
+      const result = await loadPlayer();
+      const html = await renderPlayerRoute(result);
       expect(html).toContain("Saved Legend history");
       expect(html).toContain("?day=2026-09-07#battle-saved-attack");
       expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
@@ -658,11 +575,8 @@ describe("automatic tag lookup", () => {
       getPlayerSeasons: vi.fn().mockResolvedValue([]),
     });
     mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
+    const result = await loadPlayer();
+    const html = await renderPlayerRoute(result);
     expect(html).toContain("Current trophies");
     expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
     expect(result.player?.season).toBeNull();
@@ -686,11 +600,8 @@ describe("automatic tag lookup", () => {
         getPlayer: vi.fn().mockResolvedValue(player),
         getPlayerSeasons: vi.fn().mockResolvedValue([]),
       });
-      const result = await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never);
-      const html = (await renderRoute(result)).split("<script>")[0];
+      const result = await loadPlayer();
+      const html = (await renderPlayerRoute(result)).split("<script>")[0];
       return html.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, "");
     };
     // One short age; the exact times open on a tap, an old one with its date.
@@ -726,11 +637,10 @@ describe("automatic tag lookup", () => {
       getRefreshStatus: vi.fn().mockResolvedValue(REFRESH_STATUS),
     });
     mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-    const result = await playerLoader({
-      request: new Request(`${requestFor(null).url}?refresh=work_1`),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
+    const result = await loadPlayer(
+      new Request(`${requestFor(null).url}?refresh=work_1`),
+    );
+    const html = await renderPlayerRoute(result);
     expect(html).toContain("Current trophies");
     expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
   });
@@ -809,13 +719,14 @@ describe("automatic tag lookup", () => {
       if (lookupFailed)
         mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
       else mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-      const result = await playerLoader({
-        request: new Request(
+      const result = await loadPlayer(
+        new Request(
           `${requestFor(null).url}${response === "refresh" ? "?refresh=work_1" : ""}`,
         ),
-        params: { tag: TAG },
-      } as never);
-      const markup = (await renderRoute(result, "?day=2026-09-07")).split("<script>")[0];
+      );
+      const markup = (await renderPlayerRoute(result, "?day=2026-09-07")).split(
+        "<script>",
+      )[0];
       expect(markup.match(/id="battle-saved-attack"/g)).toHaveLength(1);
       expect(markup.match(/id="battle-confirmed-attack"/g)).toHaveLength(1);
       expect(markup).toContain("?day=2026-09-07#battle-saved-attack");
@@ -864,11 +775,8 @@ describe("automatic tag lookup", () => {
   ])("shows %s correctly after the polling timeout", async (state, message) => {
     mocks.lookupTimedOut = true;
     mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
+    const result = await loadPlayer();
+    const html = await renderPlayerRoute(result);
     expect(html).toContain(message);
     if (state !== "checking" && state !== "tracking") {
       expect(html).not.toContain("It may still be running");
@@ -884,11 +792,8 @@ describe("automatic tag lookup", () => {
       reason: "no_legend_battles",
       profile: { name: "Season Clasher", clan: "Synthetic Clan", trophies: 5000 },
     });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
+    const result = await loadPlayer();
+    const html = await renderPlayerRoute(result);
     expect(html).toContain(
       "Season Clasher is in Legend League but hasn&#x27;t played a Legend League battle this Season.",
     );
@@ -917,11 +822,8 @@ describe("automatic tag lookup", () => {
       reason: "no_legend_battles",
       profile: { name: "Nova", clan: "Example", trophies: 5000 },
     });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result, "");
+    const result = await loadPlayer();
+    const html = await renderPlayerRoute(result, "");
     expect(html).toContain(
       "Nova is in Legend League but hasn&#x27;t played a Legend League battle this Season.",
     );
@@ -1046,11 +948,8 @@ describe("automatic tag lookup", () => {
     ["pending", "The first results are being prepared."],
   ])("explains a tracked player with reason %s", async (reason, message) => {
     mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking", reason });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
+    const result = await loadPlayer();
+    const html = await renderPlayerRoute(result);
     expect(html).toContain(message);
     expect(html).not.toContain("5,000");
   });
@@ -1060,12 +959,9 @@ describe("automatic tag lookup", () => {
     mocks.startPlayerLookup.mockRejectedValue(
       new PythonApiError(429, { error: "rate_limited" }),
     );
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
+    const result = await loadPlayer();
     expect(result.lookup?.state).toBe("unknown");
     expect(result.lookupError?.error.code).toBe("rate_limited");
-    expect(await renderRoute(result)).toContain("Waiting to check");
+    expect(await renderPlayerRoute(result)).toContain("Waiting to check");
   });
 });

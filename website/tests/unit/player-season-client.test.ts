@@ -321,154 +321,59 @@ describe("historical player-season client boundary", () => {
     });
   });
 
-  it("rejects missing star totals, invented official stars, and bad adjustments", async () => {
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...seasonPayload(),
-            attack_stars_unknown: undefined,
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify(
-            officialSeasonPayload({
-              attack_stars: { "0": null, "1": null, "2": null, "3": 1 },
-            }),
-          ),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...seasonPayload(),
-            daily_entries: [
-              { ...seasonPayload().daily_entries[0], adjustment_total: "15" },
-            ],
-          }),
-        ),
-      );
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-  });
-
-  it("rejects malformed seasons, oversized days, bad EOD states and ranks, and embedded battles", async () => {
-    fetchMock
-      .mockResolvedValueOnce(new Response(JSON.stringify({ seasons: [{}] })))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...seasonPayload(),
-            daily_entries: Array.from(
-              { length: 29 },
-              () => seasonPayload().daily_entries[0],
-            ),
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...seasonPayload(),
-            daily_entries: [{ ...seasonPayload().daily_entries[0], battles: [] }],
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...seasonPayload(),
-            daily_entries: [{ ...seasonPayload().daily_entries[0], eod_state: "final" }],
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ...seasonPayload(),
-            daily_entries: [{ ...seasonPayload().daily_entries[0], reset_rank: 0 }],
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify(officialSeasonPayload({ season_end: "not a timestamp" })),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            tag: "#2PP",
-            seasons: [
-              {
-                ...seasonsPayload().seasons[0],
-                season_start: "not a timestamp",
-                source: "official_league_history",
-                days_observed: 0,
-                days_missing: 28,
-                official_history: officialSeasonPayload().official_history,
-              },
-            ],
-          }),
-        ),
-      );
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeasons("#2PP"),
-    ).rejects.toMatchObject({
+  const season = seasonPayload();
+  const day = season.daily_entries[0];
+  it.each([
+    ["missing star totals", { ...season, attack_stars_unknown: undefined }],
+    [
+      "invented official stars",
+      officialSeasonPayload({
+        attack_stars: { "0": null, "1": null, "2": null, "3": 1 },
+      }),
+    ],
+    [
+      "non-numeric adjustment",
+      { ...season, daily_entries: [{ ...day, adjustment_total: "15" }] },
+    ],
+    [
+      "more than 28 days",
+      { ...season, daily_entries: Array.from({ length: 29 }, () => day) },
+    ],
+    ["embedded battles", { ...season, daily_entries: [{ ...day, battles: [] }] }],
+    ["unknown EOD state", { ...season, daily_entries: [{ ...day, eod_state: "final" }] }],
+    ["invalid Reset rank", { ...season, daily_entries: [{ ...day, reset_rank: 0 }] }],
+    ["invalid official end", officialSeasonPayload({ season_end: "not a timestamp" })],
+  ] as const)("rejects a Season with %s", async (_reason, reply) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(reply)));
+    const { getPlayerSeason } = await import("../../app/services/players.server");
+    await expect(getPlayerSeason("#2PP", "1785714000")).rejects.toMatchObject({
       status: 502,
       payload: { error: "malformed" },
     });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeason(
-        "#2PP",
-        "1785714000",
-      ),
-    ).rejects.toMatchObject({ status: 502, payload: { error: "malformed" } });
-    await expect(
-      (await import("../../app/services/players.server")).getPlayerSeasons("#2PP"),
-    ).rejects.toMatchObject({
+  });
+
+  it.each([
+    ["missing Season fields", { seasons: [{}] }],
+    [
+      "invalid official start",
+      {
+        tag: "#2PP",
+        seasons: [
+          {
+            ...seasonsPayload().seasons[0],
+            season_start: "not a timestamp",
+            source: "official_league_history",
+            days_observed: 0,
+            days_missing: 28,
+            official_history: officialSeasonPayload().official_history,
+          },
+        ],
+      },
+    ],
+  ] as const)("rejects a Season list with %s", async (_reason, reply) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(reply)));
+    const { getPlayerSeasons } = await import("../../app/services/players.server");
+    await expect(getPlayerSeasons("#2PP")).rejects.toMatchObject({
       status: 502,
       payload: { error: "malformed" },
     });

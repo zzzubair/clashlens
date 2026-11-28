@@ -58,22 +58,20 @@ vi.mock("../../app/server/login-session.server", () => ({
   revokeLogin: mocks.revokeLogin,
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
-vi.mock("../../app/server/google-oidc.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/server/google-oidc.server")>();
-  return { ...actual, createGoogleOidcService: mocks.createGoogleOidcService };
-});
+vi.mock(import("../../app/server/google-oidc.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createGoogleOidcService: mocks.createGoogleOidcService,
+}));
 
-vi.mock("../../app/services/python.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/python.server")>();
-  return { ...actual, createPythonClient: mocks.createPythonClient };
-});
+vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createPythonClient: mocks.createPythonClient,
+}));
 
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 const ORIGIN = "https://clashlens.example";
@@ -533,6 +531,14 @@ describe("auth.google start loader", () => {
     mocks.createGoogleOidcService.mockResolvedValue(service.service);
   });
 
+  function readTransaction(cookie: string) {
+    return parseOAuthTransactionCookieValue(
+      cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")),
+      testConfig().loginSecret,
+      Math.floor(Date.now() / 1000),
+    );
+  }
+
   it("sets only the OAuth transaction cookie and redirects to the provider's sign-in address", async () => {
     const response = await googleStartLoader({
       request: new Request(`${ORIGIN}/auth/google?returnPath=%2Faccount%2Fprofile`),
@@ -548,16 +554,7 @@ describe("auth.google start loader", () => {
     expect(setCookies[0]).toContain("Secure");
     expect(setCookies[0]).not.toContain(LOGIN_COOKIE_NAME);
 
-    const cookieValue = setCookies[0].slice(
-      setCookies[0].indexOf("=") + 1,
-      setCookies[0].indexOf(";"),
-    );
-    const config = testConfig();
-    const transaction = parseOAuthTransactionCookieValue(
-      cookieValue,
-      config.loginSecret,
-      Math.floor(Date.now() / 1000),
-    );
+    const transaction = readTransaction(setCookies[0]);
     expect(transaction).not.toBeNull();
     expect(transaction?.returnPath).toBe("/account/profile");
     // The address is built for the transaction in the cookie; its exact
@@ -574,11 +571,7 @@ describe("auth.google start loader", () => {
         request: new Request(`${ORIGIN}/auth/google?returnPath=%2Fcrews${query}`),
       } as never)) as Response;
       const cookie = response.headers.getSetCookie()[0];
-      return parseOAuthTransactionCookieValue(
-        cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")),
-        testConfig().loginSecret,
-        Math.floor(Date.now() / 1000),
-      )?.intent;
+      return readTransaction(cookie)?.intent;
     };
     expect(await intentOf("&signup=1")).toBe("signup");
     expect(await intentOf("&signup=yes")).toBe("login");
@@ -590,15 +583,7 @@ describe("auth.google start loader", () => {
       request: new Request(`${ORIGIN}/auth/google?intent=unlink`),
     } as never);
     const setCookie = (response as Response).headers.getSetCookie()[0];
-    const cookieValue = setCookie.slice(
-      setCookie.indexOf("=") + 1,
-      setCookie.indexOf(";"),
-    );
-    const transaction = parseOAuthTransactionCookieValue(
-      cookieValue,
-      testConfig().loginSecret,
-      Math.floor(Date.now() / 1000),
-    );
+    const transaction = readTransaction(setCookie);
     expect(transaction?.intent).toBe("login");
     expect(transaction?.sessionBinding).toBeUndefined();
     expect(
@@ -620,11 +605,7 @@ describe("auth.google start loader", () => {
         ),
       } as never);
       const cookie = (response as Response).headers.getSetCookie()[0]!;
-      const transaction = parseOAuthTransactionCookieValue(
-        cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")),
-        testConfig().loginSecret,
-        Math.floor(Date.now() / 1000),
-      );
+      const transaction = readTransaction(cookie);
       expect(transaction?.returnPath).toBe("/leaderboards/tracked?day=12");
     },
   );
@@ -645,15 +626,7 @@ describe("auth.google start loader", () => {
           request: new Request(`${ORIGIN}/auth/${provider}${query}`),
         } as never);
         const setCookies = (response as Response).headers.getSetCookie();
-        const cookieValue = setCookies[0].slice(
-          setCookies[0].indexOf("=") + 1,
-          setCookies[0].indexOf(";"),
-        );
-        const transaction = parseOAuthTransactionCookieValue(
-          cookieValue,
-          testConfig().loginSecret,
-          Math.floor(Date.now() / 1000),
-        );
+        const transaction = readTransaction(setCookies[0]);
         expect(transaction?.returnPath).toBe("/account");
       }
     },

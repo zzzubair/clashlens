@@ -1,3 +1,4 @@
+import { renderPlayerRoute, playerRouteData } from "../fixtures/player-route";
 import cases from "../../../testdata/w6-presentation-parity.json";
 import { mapDisplayEnd } from "../../app/services/player-facts.server";
 const clock = vi.hoisted(() => ({ now: 0 }));
@@ -14,15 +15,9 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import {
-  createStaticHandler,
-  createStaticRouter,
-  StaticRouterProvider,
-} from "react-router";
 
 import type { PlayerPage, RankedDaySummary } from "../../app/lib/contracts";
 import { TodaySlots } from "../../app/components/LegendLog";
-import PlayerRoute from "../../app/routes/player";
 
 const TAG = "#2PP";
 const WAITING = [
@@ -123,32 +118,10 @@ function page(
       ...warnings,
     ],
   } satisfies PlayerPage;
-  const data = {
-    requestedTag: TAG,
-    player,
-    error: null,
-    refreshStatus: null,
-    refreshError: null,
-    noJsIdempotencyKey: "test-idempotency-key",
-    lookup: { tag: TAG, state: "tracking" },
-    lookupError: null,
-    seasons: [],
-    selectedSeason: null,
-    historical: null,
-    historicalError: null,
-  };
-  const handler = createStaticHandler([
-    { path: "/players/:tag", Component: PlayerRoute, loader: () => data },
-  ]);
-  return handler
-    .query(new Request("https://clashlens.example/players/%232PP"))
-    .then((context) => {
-      if (context instanceof Response) throw new Error("unexpected route response");
-      const router = createStaticRouter(handler.dataRoutes, context);
-      return renderToString(createElement(StaticRouterProvider, { router, context }))
-        .split("<script>")[0]
-        .replaceAll("<!-- -->", "");
-    });
+  const data = playerRouteData({ player });
+  return renderPlayerRoute(data, "").then((html) =>
+    html.split("<script>")[0].replaceAll("<!-- -->", ""),
+  );
 }
 
 const note = (html: string) =>

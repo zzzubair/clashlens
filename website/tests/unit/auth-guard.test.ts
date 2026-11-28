@@ -10,10 +10,10 @@ vi.mock("../../app/server/login-session.server", () => ({
   isLoginRevoked: mocks.isLoginRevoked,
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
 import {
   LOGIN_COOKIE_LIFETIME_SECONDS,

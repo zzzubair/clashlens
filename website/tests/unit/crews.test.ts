@@ -16,19 +16,19 @@ const mocks = vi.hoisted(() => ({
   checkPlayerTag: vi.fn(),
 }));
 
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
+vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWebsiteConfig: mocks.getWebsiteConfig,
+}));
 
 vi.mock("../../app/server/auth-guard.server", () => ({
   requireLogin: mocks.requireLogin,
 }));
 
-vi.mock("../../app/server/actions.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
-  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
-});
+vi.mock(import("../../app/server/actions.server"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readLoginIdentity: mocks.readLoginIdentity,
+}));
 
 vi.mock("../../app/services/group-players.server", () => ({
   checkPlayerTag: mocks.checkPlayerTag,

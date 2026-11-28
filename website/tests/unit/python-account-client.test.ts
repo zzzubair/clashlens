@@ -583,7 +583,6 @@ describe("server-only Python account client", () => {
   });
 
   it("rejects an unbounded provider identity at client creation", async () => {
-    vi.stubGlobal("fetch", vi.fn());
     const { createPythonClient } = await import("../../app/services/python.server");
     expect(() =>
       createPythonClient({ provider: "google", providerSubject: "bad subject" }),

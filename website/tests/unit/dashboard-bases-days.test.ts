@@ -1,30 +1,15 @@
 import { renderRouteMarkup } from "../fixtures/static-route";
-import { loginConfig } from "../fixtures/login-config";
+import {
+  requestJson,
+  readLoginIdentity,
+  signedInResource,
+} from "../fixtures/dashboard-resource";
 import { PythonApiError } from "../../app/services/python-response.server";
 import { RAW_DAY_FACTS } from "../fixtures/player-route-data";
-vi.mock("../../app/services/python-transport.server", () => ({
-  requestJson: mocks.requestJson,
-}));
 import { createElement } from "react";
 
 import { createStaticHandler } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const mocks = vi.hoisted(() => ({
-  getWebsiteConfig: vi.fn(),
-  readLoginIdentity: vi.fn(),
-  requestJson: vi.fn(),
-}));
-
-vi.mock("../../app/server/config.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
-  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
-});
-
-vi.mock("../../app/server/actions.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
-  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
-});
+import { describe, expect, it, vi } from "vitest";
 
 import { OpponentsCard, type BasesDay } from "../../app/components/OpponentsCard";
 import { loader } from "../../app/routes/player-bases";
@@ -67,15 +52,11 @@ async function render(element: ReturnType<typeof createElement>) {
   return renderRouteMarkup(handler, context);
 }
 
-beforeEach(() => {
-  mocks.requestJson.mockReset();
-});
-
 describe("Bases you attacked on earlier Legend days", () => {
   it("reads an earlier day's bases with that day's comparisons", async () => {
-    mocks.requestJson.mockResolvedValueOnce(DAY_3);
+    requestJson.mockResolvedValueOnce(DAY_3);
     const read = await getPlayerBases(TAG, 3);
-    expect(mocks.requestJson).toHaveBeenCalledWith("/v1/players/%232PP/bases?day=3", {
+    expect(requestJson).toHaveBeenCalledWith("/v1/players/%232PP/bases?day=3", {
       method: "GET",
       timeoutMs: 15_000,
     });
@@ -88,9 +69,9 @@ describe("Bases you attacked on earlier Legend days", () => {
     });
 
     // A day without the player's battles saved, and a reply for another day.
-    mocks.requestJson.mockResolvedValueOnce({ ...DAY_3, opponents: null });
+    requestJson.mockResolvedValueOnce({ ...DAY_3, opponents: null });
     expect(await getPlayerBases(TAG, 3)).toEqual({ dayNumber: 3, rows: null });
-    mocks.requestJson.mockResolvedValueOnce(DAY_3);
+    requestJson.mockResolvedValueOnce(DAY_3);
     await expect(getPlayerBases(TAG, 4)).rejects.toMatchObject({ status: 502 });
   });
 
@@ -116,7 +97,7 @@ describe("Bases you attacked on earlier Legend days", () => {
   });
 
   it("shows the earlier day the dashboard keeps above the card", async () => {
-    mocks.requestJson.mockResolvedValueOnce(DAY_3);
+    requestJson.mockResolvedValueOnce(DAY_3);
     const day3 = await getPlayerBases(TAG, 3);
     const card = (read: BasesDay["read"]) =>
       render(
@@ -141,66 +122,37 @@ describe("Bases you attacked on earlier Legend days", () => {
 });
 
 describe("earlier day read", () => {
-  const args = (path: string) =>
-    ({
-      request: new Request(`${ORIGIN}${path}`),
-      params: { tag: decodeURIComponent(path.split("/")[3]) },
-      context: {},
-    }) as unknown as Parameters<typeof loader>[0];
-  const status = async (path: string) => {
-    try {
-      const result = (await loader(args(path))) as {
-        data: unknown;
-        init: { status?: number };
-      };
-      return { status: result.init?.status ?? 200, data: result.data };
-    } catch (thrown) {
-      return { status: (thrown as { init: { status: number } }).init.status, data: null };
-    }
-  };
-
-  beforeEach(() => {
-    vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "true");
-    mocks.getWebsiteConfig.mockReturnValue(loginConfig(ORIGIN));
-    mocks.readLoginIdentity.mockResolvedValue({
-      provider: "google",
-      providerSubject: "11223344556677889900",
-    });
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
+  const readResource = signedInResource(loader, "bases");
 
   it("loads the chosen day for a signed-in user while the dashboard is on", async () => {
-    mocks.requestJson.mockResolvedValueOnce(DAY_3);
-    const result = await status("/resources/players/%232PP/bases?day=3");
+    requestJson.mockResolvedValueOnce(DAY_3);
+    const result = await readResource("day=3");
     expect(result.status).toBe(200);
     expect(result.data).toMatchObject({
       bases: { dayNumber: 3, rows: [{ tag: "#8PP" }] },
     });
 
-    mocks.requestJson.mockRejectedValueOnce(new Error("down"));
-    expect((await status("/resources/players/%232PP/bases?day=3")).data).toEqual({
+    requestJson.mockRejectedValueOnce(new Error("down"));
+    expect((await readResource("day=3")).data).toEqual({
       bases: null,
     });
 
     for (const query of ["day=0", "day=2.5", ""])
-      expect((await status(`/resources/players/%232PP/bases?${query}`)).status).toBe(400);
+      expect((await readResource(query)).status).toBe(400);
 
-    mocks.requestJson.mockRejectedValueOnce(
+    requestJson.mockRejectedValueOnce(
       new PythonApiError(422, { detail: "Day outside the supplied Season" }),
     );
-    expect((await status("/resources/players/%232PP/bases?day=29")).status).toBe(400);
-    expect(mocks.requestJson).toHaveBeenLastCalledWith(
+    expect((await readResource("day=29")).status).toBe(400);
+    expect(requestJson).toHaveBeenLastCalledWith(
       "/v1/players/%232PP/bases?day=29",
       expect.objectContaining({ method: "GET" }),
     );
 
-    mocks.readLoginIdentity.mockResolvedValueOnce(null);
-    expect((await status("/resources/players/%232PP/bases?day=3")).status).toBe(401);
+    readLoginIdentity.mockResolvedValueOnce(null);
+    expect((await readResource("day=3")).status).toBe(401);
 
     vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "");
-    expect((await status("/resources/players/%232PP/bases?day=3")).status).toBe(404);
+    expect((await readResource("day=3")).status).toBe(404);
   });
 });

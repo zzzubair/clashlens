@@ -25,10 +25,6 @@ const ENV_KEYS = [
   "CLASHLENS_GOOGLE_ISSUER_URL",
 ] as const;
 
-const savedEnvironment = Object.fromEntries(
-  ENV_KEYS.map((key) => [key, process.env[key]]),
-);
-
 let tempDirectory: string | undefined;
 
 function writeTempFile(name: string, content: string): string {
@@ -46,32 +42,29 @@ async function loadConfig() {
   return loadWebsiteConfig();
 }
 
+beforeEach(() => {
+  vi.resetModules();
+  for (const key of ENV_KEYS) vi.stubEnv(key, undefined);
+  process.env.NODE_ENV = "test";
+  process.env.CLASHLENS_PUBLIC_ORIGIN = "http://127.0.0.1:3000";
+  process.env.CLASHLENS_LOGIN_ENABLED = "true";
+  process.env.CLASHLENS_GOOGLE_CLIENT_ID = CLIENT_ID;
+  process.env.CLASHLENS_GOOGLE_CLIENT_SECRET = CLIENT_SECRET;
+  process.env.CLASHLENS_DISCORD_CLIENT_ID = DISCORD_CLIENT_ID;
+  process.env.CLASHLENS_DISCORD_CLIENT_SECRET = DISCORD_CLIENT_SECRET;
+  process.env.CLASHLENS_LOGIN_SECRET_B64 = TEST_SECRET;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+afterAll(() => {
+  if (tempDirectory !== undefined) rmSync(tempDirectory, { recursive: true });
+});
+
 describe("server-only website login configuration", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    for (const key of ENV_KEYS) delete process.env[key];
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PUBLIC_ORIGIN = "http://127.0.0.1:3000";
-    process.env.CLASHLENS_LOGIN_ENABLED = "true";
-    process.env.CLASHLENS_GOOGLE_CLIENT_ID = CLIENT_ID;
-    process.env.CLASHLENS_GOOGLE_CLIENT_SECRET = CLIENT_SECRET;
-    process.env.CLASHLENS_DISCORD_CLIENT_ID = DISCORD_CLIENT_ID;
-    process.env.CLASHLENS_DISCORD_CLIENT_SECRET = DISCORD_CLIENT_SECRET;
-    process.env.CLASHLENS_LOGIN_SECRET_B64 = TEST_SECRET;
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    for (const [key, value] of Object.entries(savedEnvironment)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  afterAll(() => {
-    if (tempDirectory !== undefined) rmSync(tempDirectory, { recursive: true });
-  });
-
   it("keeps the canonical origin available when enabled login credentials are invalid", async () => {
     delete process.env.CLASHLENS_GOOGLE_CLIENT_SECRET;
     const { getPublicOrigin } = await import("../../app/server/public-origin.server");
@@ -226,26 +219,6 @@ describe("server-only website login configuration", () => {
 });
 
 describe("server-only website login configuration (Discord)", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    for (const key of ENV_KEYS) delete process.env[key];
-    process.env.NODE_ENV = "test";
-    process.env.CLASHLENS_PUBLIC_ORIGIN = "http://127.0.0.1:3000";
-    process.env.CLASHLENS_LOGIN_ENABLED = "true";
-    process.env.CLASHLENS_GOOGLE_CLIENT_ID = CLIENT_ID;
-    process.env.CLASHLENS_GOOGLE_CLIENT_SECRET = CLIENT_SECRET;
-    process.env.CLASHLENS_DISCORD_CLIENT_ID = DISCORD_CLIENT_ID;
-    process.env.CLASHLENS_DISCORD_CLIENT_SECRET = DISCORD_CLIENT_SECRET;
-    process.env.CLASHLENS_LOGIN_SECRET_B64 = TEST_SECRET;
-  });
-
-  afterEach(() => {
-    for (const [key, value] of Object.entries(savedEnvironment)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
   it("rejects a malformed Discord client ID", async () => {
     process.env.CLASHLENS_DISCORD_CLIENT_ID = "not-numeric";
     await expect(loadConfig()).rejects.toThrow(/Discord client ID/);

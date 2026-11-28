@@ -1029,6 +1029,23 @@ describe("server-only Python client response boundary", () => {
 });
 
 describe("Python's refresh display state", () => {
+  const key = "7c4d7f3a-4ff1-4fdd-889e-2284debc622d";
+  async function requestWithState(status: string, displayState: string | undefined) {
+    fetchMock.mockResolvedValue(
+      Response.json(
+        {
+          refresh_id: key,
+          tag: "#2PP",
+          status,
+          display_state: displayState,
+          outcome: "saved",
+        },
+        { status: 202 },
+      ),
+    );
+    const { requestRefresh } = await import("../../app/services/players.server");
+    return requestRefresh("#2PP", key);
+  }
   it.each([
     ["pending", "queued"],
     ["leased", "running"],
@@ -1037,43 +1054,15 @@ describe("Python's refresh display state", () => {
     ["failed", "failed"],
     ["cancelled", "failed"],
   ])("reads %s as the supplied %s", async (status, state) => {
-    const key = "7c4d7f3a-4ff1-4fdd-889e-2284debc622d";
-    fetchMock.mockResolvedValue(
-      Response.json(
-        {
-          refresh_id: key,
-          tag: "#2PP",
-          status,
-          display_state: state,
-          outcome: "saved",
-        },
-        { status: 202 },
-      ),
-    );
-    const result = await (
-      await import("../../app/services/players.server")
-    ).requestRefresh("#2PP", key);
+    const result = await requestWithState(status, state);
     expect(result.state).toBe(state);
   });
   it.each([undefined, "invented"])(
     "rejects missing or unknown display state %s",
     async (state) => {
-      const key = "7c4d7f3a-4ff1-4fdd-889e-2284debc622d";
-      fetchMock.mockResolvedValue(
-        Response.json(
-          {
-            refresh_id: key,
-            tag: "#2PP",
-            status: "pending",
-            display_state: state,
-            outcome: "saved",
-          },
-          { status: 202 },
-        ),
-      );
-      await expect(
-        (await import("../../app/services/players.server")).requestRefresh("#2PP", key),
-      ).rejects.toMatchObject({ status: 502 });
+      await expect(requestWithState("pending", state)).rejects.toMatchObject({
+        status: 502,
+      });
     },
   );
 });

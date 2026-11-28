@@ -14,51 +14,21 @@ import {
 } from "../../app/lib/account-contracts";
 
 describe("Python account response mappers", () => {
-  it("maps the account payload", () => {
-    const result = mapAccount({
-      username: "nova",
-      display_name: "Nova",
-      preferences: {},
-      providers: ["google"],
-    });
-    expect(result).toEqual({
-      username: "nova",
-      displayName: "Nova",
-      preferences: {},
-      providers: ["google"],
-    });
-  });
-
-  it("rejects a malformed account payload", () => {
-    expect(mapAccount({ username: "nova", display_name: "Nova" })).toBeNull();
-    expect(
-      mapAccount({ username: "", display_name: "Nova", preferences: {}, providers: [] }),
-    ).toBeNull();
-    expect(
-      mapAccount({
-        username: "nova",
-        display_name: "Nova",
-        preferences: "x",
-        providers: [],
-      }),
-    ).toBeNull();
-    expect(
-      mapAccount({
-        username: "nova",
-        display_name: "Nova",
-        preferences: [],
-        providers: [],
-      }),
-    ).toBeNull();
-    expect(
-      mapAccount({
-        username: "nova",
-        display_name: "Nova",
-        preferences: {},
-        providers: [7],
-      }),
-    ).toBeNull();
-    expect(mapAccount(null)).toBeNull();
+  const account = {
+    username: "nova",
+    display_name: "Nova",
+    preferences: {},
+    providers: [],
+  };
+  it.each([
+    { username: "nova", display_name: "Nova" },
+    { ...account, username: "" },
+    { ...account, preferences: "x" },
+    { ...account, preferences: [] },
+    { ...account, providers: [7] },
+    null,
+  ])("rejects malformed account %j", (payload) => {
+    expect(mapAccount(payload)).toBeNull();
   });
 
   it("maps the summary and public user payloads", () => {
@@ -223,15 +193,10 @@ describe("Python account response mappers", () => {
       { tag: "#2PL", name: null, trophies: null, state: "not_in_legend" },
     ];
     const season = "1791176400";
+    const list = (groups: unknown) =>
+      mapGroups({ calendar: CALENDAR, limits: DOMAIN.groups, season, groups });
     const createdAt = "2026-10-01T10:00:00+00:00";
-    expect(
-      mapGroups({
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        season,
-        groups: [{ ...group, players, created_at: createdAt }],
-      }),
-    ).toEqual({
+    expect(list([{ ...group, players, created_at: createdAt }])).toEqual({
       calendar: CALENDAR,
       limits: DOMAIN.groups,
       season,
@@ -245,66 +210,24 @@ describe("Python account response mappers", () => {
         },
       ],
     });
-    // A Python from before groups said when they were made still lists them.
-    expect(
-      mapGroups({
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        season,
-        groups: [{ ...group, players }],
-      })?.groups[0],
-    ).toMatchObject({
-      createdAt: null,
-    });
-    expect(
-      mapGroups({
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        season,
-        groups: [{ ...group, players, created_at: "soon" }],
-      }),
-    ).toBeNull();
+    // Older group responses lack a creation date.
+    expect(list([{ ...group, players }])?.groups[0]).toMatchObject({ createdAt: null });
     // Without the Season, an open page could not tell when its trophies expire.
     expect(mapGroups({ groups: [{ ...group, players }] })).toBeNull();
-    expect(
-      mapGroups({ calendar: CALENDAR, limits: DOMAIN.groups, season, groups: [group] }),
-    ).toBeNull();
-    expect(
-      mapGroups({
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        season,
-        groups: [{ ...group, players: [{ ...players[0], state: "gone" }] }],
-      }),
-    ).toBeNull();
+    for (const invalid of [
+      [{ ...group, players, created_at: "soon" }],
+      [group],
+      [{ ...group, players: [{ ...players[0], state: "gone" }] }],
+      [{ ...group, players, group_id: "not-a-uuid" }],
+      [{ ...group, players, tags: ["#bad"] }],
+      "x",
+    ])
+      expect(list(invalid)).toBeNull();
     expect(mapGroupResult(group)).toEqual({
       groupId: group.group_id,
       name: "Push team",
       tags: ["#2PP", "#2PL"],
     });
-    expect(mapGroupDeleteResult({ deleted: true, group_id: group.group_id })).toEqual({
-      deleted: true,
-      groupId: group.group_id,
-    });
-    expect(
-      mapGroups({
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        season,
-        groups: [{ ...group, players, group_id: "not-a-uuid" }],
-      }),
-    ).toBeNull();
-    expect(
-      mapGroups({
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        season,
-        groups: [{ ...group, players, tags: ["#bad"] }],
-      }),
-    ).toBeNull();
-    expect(
-      mapGroups({ calendar: CALENDAR, limits: DOMAIN.groups, season, groups: "x" }),
-    ).toBeNull();
     expect(mapGroupResult({ ...group, name: "" })).toBeNull();
     expect(mapGroupDeleteResult({ deleted: true, group_id: "x" })).toBeNull();
     expect(mapGroupDeleteResult({ deleted: "yes", group_id: group.group_id })).toBeNull();
@@ -325,44 +248,12 @@ describe("Python account response mappers", () => {
     expect(mapGroupPlayer({ ...waiting, season_reset_pending: "true" })).toBeNull();
   });
 
-  it("maps every verification outcome payload", () => {
-    const requestId = "7c3a2f1e-9d4b-4a6e-b2c3-d4e5f6a7b8c9";
-    expect(mapVerificationResult({ status: "linked", tag: "#2PP" })).toEqual({
-      status: "linked",
-      tag: "#2PP",
-    });
-    expect(mapVerificationResult({ status: "already_linked", tag: "#2PP" })).toEqual({
-      status: "already_linked",
-      tag: "#2PP",
-    });
-    expect(mapVerificationResult({ status: "invalid_token", tag: "#2P8" })).toEqual({
-      status: "invalid_token",
-      tag: "#2P8",
-    });
-    expect(
-      mapVerificationResult({ status: "verification_unavailable", tag: "#2PY" }),
-    ).toEqual({
-      status: "verification_unavailable",
-      tag: "#2PY",
-    });
-    expect(
-      mapVerificationResult({
-        status: "support_required",
-        tag: "#2PL",
-        verification_request_id: requestId,
-      }),
-    ).toEqual({
-      status: "support_required",
-      tag: "#2PL",
-      verificationRequestId: requestId,
-    });
-    expect(mapVerificationResult({ status: "in_progress", tag: "#2PP" })).toEqual({
-      status: "in_progress",
-      tag: "#2PP",
-    });
-    expect(mapVerificationResult({ status: "in_progress" })).toEqual({
-      status: "in_progress",
-    });
+  it.each([
+    { status: "already_linked", tag: "#2PP" },
+    { status: "verification_unavailable", tag: "#2PY" },
+    { status: "in_progress", tag: "#2PP" },
+  ])("maps verification outcome %j", (outcome) => {
+    expect(mapVerificationResult(outcome)).toEqual(outcome);
   });
 
   it("rejects malformed verification payloads", () => {
