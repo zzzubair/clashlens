@@ -30,6 +30,21 @@ from clashlens.collector_uploads import UploadClaim, WriteMayLand
 from clashlens.uploader import Uploader, UploaderProcess, UploaderProcessState
 
 
+class _ReadyArchive:
+    instance_config = None
+    bucket = "evidence"
+
+    @staticmethod
+    def check_marker_health() -> str:
+        return "ready"
+
+    @staticmethod
+    def write_immutable(
+        _body: bytes, digest: str, *, generation: str | None = None
+    ) -> str:
+        return f"s3://evidence/sha256/{digest[:2]}/{digest}"
+
+
 def _uploader(spool: _Spool, store: _Store, archive: object) -> Uploader:
     return Uploader(
         database=store, spool=spool, archive=archive, archive_instance_id="fixture"
@@ -66,13 +81,7 @@ def test_one_bad_archive_object_does_not_stop_other_uploads(
         ),
     )
 
-    class Archive:
-        instance_config = None
-
-        @staticmethod
-        def check_marker_health() -> str:
-            return "ready"
-
+    class Archive(_ReadyArchive):
         @staticmethod
         def write_immutable(
             _body: bytes, _digest: str, *, generation: str | None = None
@@ -191,20 +200,7 @@ def test_background_uploader_surfaces_unexpected_failure_without_hanging(
         lambda _database, *args, **kwargs: lose_lease(*args, **kwargs),
     )
 
-    class Archive:
-        instance_config = None
-
-        @staticmethod
-        def check_marker_health() -> str:
-            return "ready"
-
-        @staticmethod
-        def write_immutable(
-            _body: bytes, response_hash: str, *, generation: str | None = None
-        ) -> str:
-            return f"s3://evidence/sha256/{response_hash[:2]}/{response_hash}"
-
-    uploader = _uploader(spool, store, Archive())
+    uploader = _uploader(spool, store, _ReadyArchive())
 
     async def run_uploader() -> None:
         with pytest.raises(RuntimeError, match="upload lease lost"):
@@ -216,188 +212,52 @@ def test_background_uploader_surfaces_unexpected_failure_without_hanging(
     assert store.referenced == {digest}
 
 
-def test_slow_upload_renews_its_lease_until_completion(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.parametrize("lose_lease, write_fails", [
+    (False, False), (True, False), (True, True),
+], ids=["renewed", "lost-during-write", "lost-before-write-error"])
+def test_upload_renews_while_writing_and_only_finishes_its_own_claim(
+    monkeypatch, lose_lease, write_fails,
+):
     spool = _Spool()
-    spool.verify = lambda _digest, _size: b"body"  # type: ignore[attr-defined]
-    store = _Store(spool)
-    claim = UploadClaim(
-        "a" * 64,
-        "one",
-        4,
-        "uploader",
-        "token",
-        datetime.now(UTC),
-        1,
-    )
-    renewals = 0
-    renewed_during_write = threading.Event()
-    completed: list[str] = []
-
-    monkeypatch.setattr(uploader_module, "RENEW_INTERVAL", 0.01)
+    spool.verify = lambda _digest, _size: b"body"
+    claim = UploadClaim("a" * 64, "one", 4, "uploader", "token", datetime.now(UTC), 1)
+    calls = _one_claim(monkeypatch, claim)
+    completed = []
     monkeypatch.setattr(
-        uploader_module.collector_uploads,
-        "claim_upload",
-        lambda _database, **_kwargs: claim,
-    )
-
-    def renew(_database: object, _claim: UploadClaim, **_kwargs: object) -> None:
-        nonlocal renewals
-        renewals += 1
-        if renewals >= 2:
-            renewed_during_write.set()
-
-    monkeypatch.setattr(uploader_module.collector_uploads, "renew_upload", renew)
-    monkeypatch.setattr(
-        uploader_module.collector_uploads,
-        "complete_upload",
+        uploader_module.collector_uploads, "complete_upload",
         lambda _database, seen, **_kwargs: completed.append(seen.response_hash),
     )
-
-    class Archive:
-        instance_config = None
-
-        @staticmethod
-        def check_marker_health() -> str:
-            return "ready"
-
-        @staticmethod
-        def write_immutable(
-            _body: bytes, digest: str, *, generation: str | None = None
-        ) -> str:
-            assert renewed_during_write.wait(timeout=1)
-            return f"archive/{digest}"
-
-    uploader = _uploader(spool, store, Archive())
-
-    assert asyncio.run(uploader.upload_once(owner="uploader")) is True
-    # Renewed in the background while the write ran. No renewal is added
-    # before or after the write while most of the lease is left.
-    assert renewals >= 2
-    assert completed == ["a" * 64]
-
-
-def test_lost_renewal_finishes_immutable_write_without_committing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    spool = _Spool()
-    spool.verify = lambda _digest, _size: b"body"  # type: ignore[attr-defined]
-    store = _Store(spool)
-    claim = UploadClaim(
-        "a" * 64,
-        "one",
-        4,
-        "uploader",
-        "token",
-        datetime.now(UTC),
-        1,
-    )
+    renewed = threading.Event()
     renewals = 0
-    lease_lost = threading.Event()
-    completed: list[str] = []
 
-    monkeypatch.setattr(uploader_module, "RENEW_INTERVAL", 0.01)
-    monkeypatch.setattr(
-        uploader_module.collector_uploads,
-        "claim_upload",
-        lambda _database, **_kwargs: claim,
-    )
-
-    def renew(_database: object, _claim: UploadClaim, **_kwargs: object) -> None:
+    def renew(*_args, **_kwargs):
         nonlocal renewals
         renewals += 1
-        if renewals >= 2:
-            lease_lost.set()
-            raise uploader_module.collector_uploads.UploadLeaseLost(
-                "upload lease lost"
-            )
-
-    monkeypatch.setattr(uploader_module.collector_uploads, "renew_upload", renew)
-    monkeypatch.setattr(
-        uploader_module.collector_uploads,
-        "complete_upload",
-        lambda _database, seen, **_kwargs: completed.append(seen.response_hash),
-    )
-
-    class Archive:
-        instance_config = None
-
-        @staticmethod
-        def check_marker_health() -> str:
-            return "ready"
-
-        @staticmethod
-        def write_immutable(
-            _body: bytes, digest: str, *, generation: str | None = None
-        ) -> str:
-            assert lease_lost.wait(timeout=1)
-            return f"archive/{digest}"
-
-    uploader = _uploader(spool, store, Archive())
-
-    assert asyncio.run(uploader.upload_once(owner="uploader")) is True
-    assert uploader.outcomes["upload_lease_lost"] == 1
-    assert completed == []
-
-
-def test_archive_failure_after_lost_renewal_does_not_fail_stale_claim(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    spool = _Spool()
-    spool.verify = lambda _digest, _size: b"body"  # type: ignore[attr-defined]
-    store = _Store(spool)
-    claim = UploadClaim(
-        "a" * 64,
-        "one",
-        4,
-        "uploader",
-        "token",
-        datetime.now(UTC),
-        1,
-    )
-    lease_lost = threading.Event()
-    failed: list[str] = []
+        if renewals >= 2 or write_fails:
+            renewed.set()
+            if lose_lease:
+                raise uploader_module.collector_uploads.UploadLeaseLost("upload lease lost")
 
     monkeypatch.setattr(uploader_module, "RENEW_INTERVAL", 0.01)
-    monkeypatch.setattr(
-        uploader_module.collector_uploads,
-        "claim_upload",
-        lambda _database, **_kwargs: claim,
-    )
+    monkeypatch.setattr(uploader_module.collector_uploads, "renew_upload", renew)
 
-    def lose_renewal(_database: object, _claim: UploadClaim, **_kwargs: object) -> None:
-        lease_lost.set()
-        raise uploader_module.collector_uploads.UploadLeaseLost("upload lease lost")
-
-    monkeypatch.setattr(
-        uploader_module.collector_uploads, "renew_upload", lose_renewal
-    )
-    monkeypatch.setattr(
-        uploader_module.collector_uploads,
-        "fail_upload",
-        lambda _database, seen, **_kwargs: failed.append(seen.response_hash),
-    )
-
-    class Archive:
-        instance_config = None
-
+    class SlowArchive(_ReadyArchive):
         @staticmethod
-        def check_marker_health() -> str:
-            return "ready"
+        def write_immutable(_body, digest, *, generation=None):
+            assert renewed.wait(timeout=1)
+            if write_fails:
+                raise ArchiveReadError("archive_unavailable", "write timed out", retryable=True)
+            return f"archive/{digest}"
 
-        @staticmethod
-        def write_immutable(
-            _body: bytes, _digest: str, *, generation: str | None = None
-        ) -> str:
-            assert lease_lost.wait(timeout=1)
-            raise ArchiveReadError("archive_unavailable", "write timed out", retryable=True)
-
-    uploader = _uploader(spool, store, Archive())
-
+    uploader = _uploader(spool, _Store(spool), SlowArchive())
     assert asyncio.run(uploader.upload_once(owner="uploader")) is True
-    assert uploader.outcomes["upload_lease_lost"] == 1
-    assert failed == []
+    if lose_lease:
+        assert uploader.outcomes["upload_lease_lost"] == 1
+        assert completed == []
+        assert not any(call.startswith("fail:") for call in calls)
+    else:
+        assert renewals >= 2
+        assert completed == [claim.response_hash]
 
 
 def test_upload_spool_io_failure_pauses_and_preserves_the_claim(
@@ -491,13 +351,7 @@ def test_uploads_use_at_most_four_database_connections(
         uploader_module.collector_uploads, "complete_upload", complete_upload
     )
 
-    class Archive:
-        instance_config = None
-
-        @staticmethod
-        def check_marker_health() -> str:
-            return "ready"
-
+    class Archive(_ReadyArchive):
         @staticmethod
         def write_immutable(
             _body: bytes, digest: str, *, generation: str | None = None
@@ -610,21 +464,6 @@ def test_spool_failure_keeps_database_slots_until_cancelled_renewals_finish(
     assert uploader.outcomes["spool_io_failure"] == 4
     assert queued_claim_started.is_set()
     assert peak == 4
-
-
-class _ReadyArchive:
-    instance_config = None
-    bucket = "evidence"
-
-    @staticmethod
-    def check_marker_health() -> str:
-        return "ready"
-
-    @staticmethod
-    def write_immutable(
-        _body: bytes, digest: str, *, generation: str | None = None
-    ) -> str:
-        return f"s3://evidence/sha256/{digest[:2]}/{digest}"
 
 
 def _one_claim(monkeypatch: pytest.MonkeyPatch, claim: UploadClaim) -> list[str]:

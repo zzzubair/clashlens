@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
 import reconciliation_support as test_reconciliation
 
 from clashlens.domain import allocate_trophies, ranked_day_for
@@ -306,13 +307,16 @@ def test_a_confirm_only_reading_never_settles_that_a_possible_loss_missed() -> N
     assert (charged.outcome, charged.loss, charged.exact) == ("verified", 304, True)
 
 
-def test_a_reading_after_an_opponent_only_battle_never_settles_that_a_possible_loss_missed() -> None:
-    # A zero-defense day ends at 6,000 before a possible 320 charge. The
-    # opponent reports a new-day attack at 05:10 that the player's own log
-    # lacks; the 05:20 profile may show it, so its 6,000 proves no charge missed.
-    result = verdict(Reading(at(20), 6000), loss=(320,), certain=False, end=6000,
-                     unknown_from=at(10))
-
+@pytest.mark.parametrize("trophies,loss,certain,unknown_minute,day", [
+    (6000, 320, False, 10, DAY_BATTLES),
+    (5960, 40, False, 10, DAY_BATTLES),
+    (5990, 10, True, 8, ()),
+], ids=["possible-loss-missing", "possible-loss-shown", "calculated-loss-shown"])
+def test_reading_after_an_opponent_only_battle_cannot_settle_a_loss(
+    trophies, loss, certain, unknown_minute, day
+):
+    result = verdict(Reading(at(20), trophies), loss=(loss,), certain=certain,
+                     end=6000, day=day, unknown_from=at(unknown_minute))
     assert result.outcome == "unverified"
 
 
@@ -455,15 +459,6 @@ def test_a_loss_every_reading_of_it_shows_landed_never_un_lands() -> None:
         day_effects=attack,
     )[0]
     assert found is not None and (found.reading.trophies, found.residual) == (6110, 80)
-
-
-def test_a_reading_after_an_opponent_only_battle_never_shows_a_possible_charge() -> None:
-    # The day may be charged 40. An opponent reports a new-day 40-trophy
-    # defense the player's log lacks; the 05:20 profile's 5,960 may be that.
-    result = verdict(Reading(at(20), 5960), loss=(40,), certain=False, end=6000,
-                     unknown_from=at(10))
-
-    assert result.outcome == "unverified"
 
 
 def test_a_monday_reading_before_the_loss_shows_the_day_before_unraised() -> None:
@@ -864,16 +859,6 @@ def test_a_reading_judged_by_what_the_days_readings_left_possible_can_prove_the_
 
     assert (result.state, result.confidence, result.automatic_defense_loss) == (
         "Complete", "exact", 40)
-
-
-def test_a_reading_after_an_opponent_only_battle_never_shows_a_calculated_loss() -> None:
-    # The day ends at 6,000 before a calculated 10 loss. The opponent reports
-    # a new-day 10-trophy defense at 05:08 the player's logs lack; 05:20 reads
-    # 5,990, which may be that defense rather than the loss.
-    result = verdict(Reading(at(20), 5990), loss=(10,), end=6000, day=(),
-                     unknown_from=at(8))
-
-    assert result.outcome == "unverified"
 
 
 def test_a_season_zero_reading_is_read_with_what_the_days_readings_left_possible() -> None:

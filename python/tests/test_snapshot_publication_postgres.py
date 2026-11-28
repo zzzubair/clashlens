@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -173,8 +174,7 @@ def _publish_snapshot_population(
             return original_execute(cursor, *args, **kwargs)
 
         monkeypatch.setattr(psycopg.Cursor, "execute", counted_execute)
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             before_pg = _snapshot_insert_calls(connection_info)
             before_app = calls[0]
             snapshots._publish_snapshot_kind(database,
@@ -189,8 +189,6 @@ def _publish_snapshot_population(
                 ordering_rule_version=SNAPSHOT_ORDERING_RULE_VERSION,
             )
             connection.commit()
-        finally:
-            database.close()
         after_pg = _snapshot_insert_calls(connection_info)
         return (
             calls[0] - before_app,
@@ -621,11 +619,8 @@ def test_daily_board_orders_equal_trophies_by_latest_trophy_change(
                         (boundary,),
                     ).fetchall()
                 )
-            api = ApiDatabase(connection_info)
-            try:
+            with closing(ApiDatabase(connection_info)) as api:
                 board = api_leaderboard.get_frozen_leaderboard(api, limit=10, now=boundary)
-            finally:
-                api.close()
         finally:
             database.close()
     assert board is not None
@@ -786,11 +781,8 @@ def test_snapshot_quality_counts_and_a_replacement_published_whole(
             assert text(candidates[0][1]) == "superseded"
             assert text(candidates[1][1]) == "published"
             assert candidates[1][2] == old_snapshot[0]
-            api = ApiDatabase(connection_info)
-            try:
+            with closing(ApiDatabase(connection_info)) as api:
                 frozen = api_leaderboard.get_frozen_leaderboard(api, limit=10)
-            finally:
-                api.close()
             assert frozen is not None
             assert frozen["boundary_at"] == boundary.isoformat()
             assert frozen["version"] == old_snapshot[2] + 1

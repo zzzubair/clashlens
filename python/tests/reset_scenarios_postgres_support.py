@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import psycopg
 from domain_test_support import as_api_role, store_observation, text
-from reconciliation_postgres_support import BATTLE_FIXTURE, PROFILE_FIXTURE, _processor
+from reconciliation_postgres_support import (
+    BATTLE_FIXTURE,
+    PROFILE_FIXTURE,
+    _running_processor,
+)
 
 from clashlens import (
     api_analytics,
@@ -325,8 +330,7 @@ class Story:
         order, until nothing is left to do. A job sent to wait (a retry or a
         dependency) is made due again, as time passing would, for at most 20
         rounds."""
-        database, processor = _processor(self.connection_info, self.archive_server)
-        try:
+        with _running_processor(self.connection_info, self.archive_server) as (database, processor):
             for _ in range(20):
                 if self.decides:
                     league_decider.decide_due(database)
@@ -345,16 +349,13 @@ class Story:
                         "SELECT count(*) FROM league_week_dirty").fetchone()[0]
                 if not processed and not waiting and not undecided:
                     return
-        finally:
-            database.close()
 
     def run_round(self, *, skip: tuple[str, ...] = ()) -> None:
         """Run the worker without letting time pass: the publication check
         and every job due now, except those of a work type in ``skip``, until
         nothing is left. A job sent to wait stays waiting."""
         kinds = tuple(kind for kind in SUPPORTED_WORK_TYPES if kind not in skip)
-        database, processor = _processor(self.connection_info, self.archive_server)
-        try:
+        with _running_processor(self.connection_info, self.archive_server) as (database, processor):
             for _ in range(20):
                 if self.decides:
                     league_decider.decide_due(database)
@@ -365,21 +366,16 @@ class Story:
                 boundary_publication.reevaluate_boundary_publications(database)
                 if not processed:
                     return
-        finally:
-            database.close()
 
     def run_jobs(self, *job_ids: int) -> list[tuple[str, str | None]]:
         """Process exactly these jobs, in order: each one's outcome and its
         reason, such as ("retrying", "database_lock_busy")."""
-        database, processor = _processor(self.connection_info, self.archive_server)
-        try:
+        with _running_processor(self.connection_info, self.archive_server) as (_database, processor):
             return [
                 (result.outcome, result.category) if result else None
                 for result in (processor.process_job(job_id, owner=f"story-{job_id}")
                                for job_id in job_ids)
             ]
-        finally:
-            database.close()
 
     def jobs(self, work_type: str) -> list[int]:
         """The IDs of the pending jobs of ``work_type``, oldest first."""
@@ -457,12 +453,9 @@ class Story:
             season = SEASON if ended >= SEASON else PREVIOUS_SEASON
             selector = {"official_season_id": str(int(season.timestamp())),
                         "season_day_number": (ended - season).days + 1}
-        api = ApiDatabase(as_api_role(self.connection_info))
-        try:
+        with closing(ApiDatabase(as_api_role(self.connection_info))) as api:
             return api_leaderboard.get_frozen_leaderboard(
                 api, limit=100, offset=offset, **selector)
-        finally:
-            api.close()
 
     def count_armies(self, at: datetime) -> None:
         """The worker's army counts at ``at``, as its maintenance timer runs
@@ -472,23 +465,17 @@ class Story:
         day's defenses a minute; a story does not wait."""
         self.monkeypatch.setattr(army_types, "DEFENSE_PACE_SECONDS", 0)
         self.monkeypatch.setattr(army_types, "_defense_at", float("-inf"))
-        database = Database(self.connection_info)
-        try:
+        with closing(Database(self.connection_info)) as database:
             for _ in range(10):
                 army_rank_bands.refresh_rank_band_totals(database)
                 army_types.refresh_army_types(database, now=at)
-        finally:
-            database.close()
 
     def served_armies(self, tag: str, at: datetime) -> dict[str, object] | None:
         """The player's Armies on defense card the API serves at ``at``, for
         the Legend day before, read as the data service."""
-        api = ApiDatabase(as_api_role(self.connection_info))
-        try:
+        with closing(ApiDatabase(as_api_role(self.connection_info))) as api:
             return api_dashboard.get_player_armies(
                 api, api_dashboard.ArmyDays(), tag, lens="defense", days=1, now=at)
-        finally:
-            api.close()
 
     def served_army_types(self, at: datetime) -> dict[str, object] | None:
         """The Armies view the API serves at ``at`` for the current Season's

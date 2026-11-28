@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 import psycopg
 import pytest
 from domain_test_support import domain_database
-from reconciliation_postgres_support import _processor
+from reconciliation_postgres_support import _processor, _running_processor
 from reset_scenarios_postgres_support import (
     SEASON,
     Story,
@@ -134,8 +134,7 @@ def test_reset_day_results_go_first_and_rechecks_wait_for_the_board(
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *TAGS)
         _at_the_reset(story, monkeypatch, clock)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             queue_refresh.queue_recheck(database, "story", day(3), spread=timedelta(0))
             capsys.readouterr()
             _lane(processor, RESPONSE_WORK_TYPES)
@@ -146,8 +145,6 @@ def test_reset_day_results_go_first_and_rechecks_wait_for_the_board(
                     break
             published = _published(connection_info)
             after_board = _lane(processor, DERIVED_WITHOUT_BUILDS)
-        finally:
-            database.close()
         windows = _windows(capsys)
 
     days = _days(before_board)
@@ -173,8 +170,7 @@ def test_a_stuck_board_holds_live_results_and_rechecks_only_until_0545(
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *TAGS)
         _at_the_reset(story, monkeypatch, clock)
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             queue_refresh.queue_recheck(database, "story", day(3), spread=timedelta(0))
             capsys.readouterr()
             _lane(processor, RESPONSE_WORK_TYPES)
@@ -182,8 +178,6 @@ def test_a_stuck_board_holds_live_results_and_rechecks_only_until_0545(
             clock[0] = RESET + background_pacing.RESET_FIRST_CAP
             after_cap = _lane(processor, DERIVED_WITHOUT_BUILDS)
             published = _published(connection_info)
-        finally:
-            database.close()
         windows = _windows(capsys)
 
     assert _days(before_cap) == [db.PYTHON_RESET_PRIORITY] * 2

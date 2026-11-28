@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 from domain_test_support import (
@@ -11,8 +11,8 @@ from domain_test_support import (
 )
 from reconciliation_postgres_support import (
     DAY_END,
-    _processor,
     _profile,
+    _running_processor,
 )
 
 from clashlens import (
@@ -83,8 +83,7 @@ def _reset_work(connection_info, archive_server, boundary, *, profile=None,
 
 
 def _process(connection_info, archive_server, jobs) -> None:
-    database, processor = _processor(connection_info, archive_server)
-    try:
+    with _running_processor(connection_info, archive_server) as (database, processor):
         for job_id in jobs:
             assert processor.process_job(job_id, owner=f"job-{job_id}") is not None
         if not jobs:
@@ -102,8 +101,6 @@ def _process(connection_info, archive_server, jobs) -> None:
                     continue
                 return
             processor.process_job(int(pending[0]), owner="reconcile")
-    finally:
-        database.close()
 
 
 def _season_profile(trophies: int, season_id: int) -> bytes:
@@ -114,3 +111,9 @@ def _season_profile(trophies: int, season_id: int) -> bytes:
 
 
 OLD_SEASON, NEW_SEASON = 1783918800, 1786338000  # Seasons around August 10.
+
+
+def _one_win_eight_defenses(day):
+    return [(day + timedelta(hours=1), True)] + [
+        (day + timedelta(hours=hour), False) for hour in range(2, 10)
+    ]

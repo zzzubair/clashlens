@@ -11,6 +11,7 @@ frozen Daily board, then read the live board.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import timedelta
 
 import psycopg
@@ -32,7 +33,7 @@ from first_battle_log_postgres_support import (
 )
 from frozen_board_locator_postgres_support import _rows_read
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from reconciliation_postgres_support import _processor, _profile
+from reconciliation_postgres_support import _profile, _running_processor
 from snapshot_publication_postgres_support import _process_snapshot_and_analytics
 
 from clashlens import (
@@ -106,8 +107,7 @@ def _sweep(connection_info, archive_server, boundary, readings) -> list[int]:
 def _run(connection_info, archive_server, jobs) -> None:
     """Process the saved responses, let the weekly league record decide, as
     it does within seconds of the newest, then every queued day and board."""
-    database, processor = _processor(connection_info, archive_server)
-    try:
+    with _running_processor(connection_info, archive_server) as (database, processor):
         for job in jobs:
             assert processor.process_job(job, owner=f"job-{job}") is not None
         with database.pool.connection() as connection:
@@ -134,8 +134,6 @@ def _run(connection_info, archive_server, jobs) -> None:
                 )
             else:
                 processor.process_job(int(pending[0]), owner="day")
-    finally:
-        database.close()
 
 
 def _live(connection, now):
@@ -239,8 +237,7 @@ def test_unplayed_players_rank_at_5000_until_their_first_battle(
                 """
             ).fetchall()
             live = _live(connection, DAY_4 + timedelta(hours=1))
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             with api.pool.connection() as page_connection:
                 pages = {
                     tag: read_player_page(
@@ -248,8 +245,6 @@ def test_unplayed_players_rank_at_5000_until_their_first_battle(
                     )
                     for tag in (UNPLAYED, STARTER)
                 }
-        finally:
-            api.close()
 
     # No Reset reading was rejected.
     assert rejected == []
@@ -339,11 +334,8 @@ def test_the_season_repair_brings_days_and_boards_saved_before_the_rule(
 
         _, queued = repair_season(connection_info, season)
         _run(connection_info, archive_server, [])
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             boards = domain_repair.season_repair(database, season, "queue", max_jobs=100)
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             days = _days(connection)
             corrections = connection.execute(
@@ -390,12 +382,9 @@ def test_a_newer_season_zero_profile_replaces_an_accepted_one_at_5000(
                 """,
                 (DAY_3,),
             ).fetchone()
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             with api.pool.connection() as page_connection:
                 page = read_player_page(page_connection, UNPLAYED, now=now, freshness_seconds=900)
-        finally:
-            api.close()
 
     assert "reason" not in lookup
     assert (page["name"], page["trophies"]) == ("Renamed", 5000)
@@ -473,12 +462,9 @@ def test_a_malformed_season_at_5000_stays_rejected(
             ).fetchone()[0]
             live = _live(connection, now)
             boards = _boards(connection)
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             with api.pool.connection() as page_connection:
                 page = read_player_page(page_connection, UNPLAYED, now=now, freshness_seconds=900)
-        finally:
-            api.close()
 
     assert rejected == 2
     assert [row[0] for row in live.rows] == [ORDINARY]

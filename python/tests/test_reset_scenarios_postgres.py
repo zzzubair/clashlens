@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -800,8 +800,7 @@ def test_reset_at_full_size(database_url: str, archive_server, monkeypatch) -> N
 def _assert_served_calendars(story: Story, tag: str, indexes: tuple[int, ...]) -> None:
     cases = json.loads((Path(__file__).parents[2] / "testdata/w6-domain-contract.json").read_text())["calendars"]
     now = datetime.fromisoformat(cases[indexes[0]]["as_of"])
-    api = ApiDatabase(as_api_role(story.connection_info))
-    try:
+    with closing(ApiDatabase(as_api_role(story.connection_info))) as api:
         app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
                          clock=lambda: NOW_SECONDS, now=lambda: now, dashboard_enabled=True)
         with TestClient(app) as client:
@@ -829,8 +828,6 @@ def _assert_served_calendars(story: Story, tag: str, indexes: tuple[int, ...]) -
                 payload = response.json()
                 if response.status_code == 200 or payload["error"] == "no_completed_legend_days":
                     assert payload["calendar"] == expected
-    finally:
-        api.close()
 
 
 def test_calendar_does_not_claim_an_unknown_player_season(
@@ -851,15 +848,12 @@ def test_calendar_does_not_claim_an_unknown_player_season(
                           endpoint="profile", body=json.dumps(payload).encode(),
                           observed_at=day(2), normalized_tag="#8PY")
         story.run_worker()
-        api = ApiDatabase(as_api_role(info))
-        try:
+        with closing(ApiDatabase(as_api_role(info))) as api:
             with api.pool.connection() as connection:
                 response = read_player_page(connection, "#8PY", now=day(2), freshness_seconds=900)
             assert response["screen_ready"]["season"] is None
             assert response["screen_ready"]["calendar"]["day_number"] == 2
             assert response["screen_ready"]["calendar"]["season_id"] == "1791176400"
-        finally:
-            api.close()
 
 
 def test_collection_cutoff_keeps_both_origins_and_next_reset_board(
@@ -935,12 +929,9 @@ def test_readings_after_the_game_renamed_the_legend_tiers(
         player.renamed = True
         story.read(STEADY, renamed_at, 5100, season)
         story.run_worker()
-        api = ApiDatabase(as_api_role(info))
-        try:
+        with closing(ApiDatabase(as_api_role(info))) as api:
             live = api_leaderboard.get_live_leaderboard(
                 api, limit=1, now=renamed_at + timedelta(minutes=5))
-        finally:
-            api.close()
         story.reset(tuesday, {STEADY: (5100, season)})
         story.reset(wednesday, {STEADY: (5100, season)})
         story.wait(timedelta(hours=1))
@@ -1013,8 +1004,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         noon = monday + timedelta(hours=7)
         story.count_armies(noon)
         army_types_view = story.served_army_types(noon)
-        api = ApiDatabase(as_api_role(info))
-        try:
+        with closing(ApiDatabase(as_api_role(info))) as api:
             unit_usage = api_analytics.get_army_analytics(
                 api_analytics.ArmyAnalyticsReader(api.pool), ArmyAnalyticsSelection.parse(
                     lens="offense", season="current", start_day=1, end_day=28,
@@ -1022,8 +1012,6 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
                 ), now=noon)
             with api.pool.connection() as connection:
                 page = read_player_page(connection, STEADY, now=noon, freshness_seconds=900)
-        finally:
-            api.close()
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []

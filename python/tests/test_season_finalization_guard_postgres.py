@@ -4,6 +4,7 @@ refuse while relevant work is unfinished or promised history is missing."""
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
@@ -56,8 +57,7 @@ def _counts(connection) -> tuple[int, ...]:
 
 def test_finalize_preview_and_apply_wait_seven_days(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 before = _counts(connection)
@@ -82,8 +82,6 @@ def test_finalize_preview_and_apply_wait_seven_days(database_url: str) -> None:
                     "verification_failed", HISTORY_ONLY, False,
                 )
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def _summary_digests(connection, monkeypatch) -> dict:
@@ -112,8 +110,7 @@ def _legacy_finalized_record(connection, ready) -> None:
 
 def test_early_finalized_record_cannot_retire_or_hide_the_wait(database_url: str, monkeypatch) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 ready = _summary_digests(connection, monkeypatch)
@@ -184,8 +181,6 @@ def test_early_finalized_record_cannot_retire_or_hide_the_wait(database_url: str
                         )
                     connection.rollback()
                 assert _counts(connection) == before
-        finally:
-            database.close()
 
 
 def _job(connection, work_type, input_json, *, status="pending", outcome=None, key=None) -> int:
@@ -245,8 +240,7 @@ def _closes(connection) -> dict:
 
 def test_failed_cancelled_and_waiting_work_blocks_close(database_url: str, archive_server) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 day = {"player_id": 1, "ranked_day_start": _day(DAY0 + timedelta(days=2))}
@@ -295,14 +289,11 @@ def test_failed_cancelled_and_waiting_work_blocks_close(database_url: str, archi
                 assert len(blockers["processing_jobs"]) == season_finalization_guard.EXAMPLE_LIMIT
                 assert set(blockers) == {"processing_jobs", "boundary_generations", "promised_history"}
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_late_fetched_old_day_and_late_replay_block_close(database_url: str, archive_server) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 # Fetched the day after the Season, after the wait, and long
@@ -341,14 +332,11 @@ def test_late_fetched_old_day_and_late_replay_block_close(database_url: str, arc
                 _observation(connection_info, archive_server, "guard-before", DAY0 - timedelta(days=1, seconds=1))
                 assert _closes(connection) == HISTORY_ONLY
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_closing_boundary_snapshot_analytics_army_and_correction_block_close(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 published = {"generation": 1, "manifest_id": 1, "manifest_digest": "a" * 64}
@@ -417,14 +405,11 @@ def test_closing_boundary_snapshot_analytics_army_and_correction_block_close(dat
                         assert close_blockers(connection, SEASON, DAY0, SEASON_END) == expected, state
                         connection.execute("DELETE FROM boundary_publication_corrections")
                     connection.rollback()
-        finally:
-            database.close()
 
 
 def test_cleanup_does_not_turn_missing_processing_proof_into_success(database_url: str, archive_server) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 fetched = DAY0 + timedelta(days=5)
@@ -465,14 +450,11 @@ def test_cleanup_does_not_turn_missing_processing_proof_into_success(database_ur
                 )
                 assert _closes(connection)["unproven_observations"] == [superseded]
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_legacy_history_formats_keep_finalization_and_retirement_blocked(database_url: str, monkeypatch) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 ready = _summary_digests(connection, monkeypatch)
@@ -498,14 +480,11 @@ def test_legacy_history_formats_keep_finalization_and_retirement_blocked(databas
                 assert connection.execute(
                     "SELECT status, progress FROM season_detail_retirements"
                 ).fetchone() == ("finalized", {})
-        finally:
-            database.close()
 
 
 def test_missing_relation_and_timed_out_check_block_close(database_url: str, monkeypatch) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 connection.execute("ALTER TABLE python_replay_requests RENAME TO renamed_replay_requests")
@@ -524,15 +503,12 @@ def test_missing_relation_and_timed_out_check_block_close(database_url: str, mon
                 # The caller's own time limit is untouched afterwards.
                 assert connection.execute("SHOW statement_timeout").fetchone()[0] == caller_limit
                 connection.rollback()
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("apply", [False, True])
 def test_retirement_rechecks_work_after_finalization(database_url: str, archive_server, monkeypatch, apply) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 _legacy_finalized_record(connection, _summary_digests(connection, monkeypatch))
@@ -545,16 +521,13 @@ def test_retirement_rechecks_work_after_finalization(database_url: str, archive_
                 )
                 connection.commit()
                 assert _counts(connection) == before
-        finally:
-            database.close()
 
 
 def test_a_season_closes_open_then_finalized_then_retiring_then_retired(
     database_url: str, monkeypatch
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 _ended_season(connection)
                 states = [season_closure(connection, SEASON)]
@@ -573,8 +546,6 @@ def test_a_season_closes_open_then_finalized_then_retiring_then_retired(
                         states.append(state)
                     if batch["status"] == "retired":
                         break
-        finally:
-            database.close()
 
     assert (held["status"], held["blocking_work"]) == ("blocked", HISTORY_ONLY)
     assert finalized["status"] == "finalized"

@@ -13,7 +13,7 @@ import dataclasses
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -21,7 +21,12 @@ import pytest
 from collector_db_postgres_support import _handoff, _hash
 from domain_test_support import domain_database, store_observation
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from reconciliation_postgres_support import DAY_END, _battle_log, _processor, _profile
+from reconciliation_postgres_support import (
+    DAY_END,
+    _battle_log,
+    _profile,
+    _running_processor,
+)
 from reset_settlement_collection_postgres_support import (
     MONDAY_RESET,
     SEASON_RESET,
@@ -378,8 +383,7 @@ def test_saved_pair_processes_after_newer_profile_and_gapped_log(
                 {"tag": TAG, "at": DAY_END, "profile": observations["profile"],
                  "log": observations["battle_log"]},
             )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             outcomes = {
                 key: processor.process_job(jobs[key], owner=f"pair-{key}").outcome
                 for key in ("newer_profile", "newer_log", *old_order)
@@ -397,8 +401,6 @@ def test_saved_pair_processes_after_newer_profile_and_gapped_log(
                     """,
                     (observations["profile"], TAG),
                 ).fetchone()
-        finally:
-            database.close()
     assert outcomes == dict.fromkeys(outcomes, "processed")
     assert (live, applied) == (5726, 1)
 
@@ -651,8 +653,7 @@ def test_reset_sweep_never_waits_long_behind_a_worker_holding_it(
     # about 10 minutes, and all collection waited behind the sweep step.
     with domain_database(database_url) as connection_info:
         _players(connection_info, TAG)
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             sweep_id = database.begin_reset(WEDNESDAY_RESET)
             assert sweep_id is not None
             with (
@@ -666,15 +667,12 @@ def test_reset_sweep_never_waits_long_behind_a_worker_holding_it(
                 assert again.result(timeout=10) == expected
                 assert time.monotonic() - started < 5
             assert database.begin_reset(WEDNESDAY_RESET) == sweep_id
-        finally:
-            database.close()
 
 
 def test_work_with_saves_still_committing_is_not_picked(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         _players(connection_info, TAG, "#2QQ")
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             database.begin_reset(WEDNESDAY_RESET)
             now = WEDNESDAY_RESET + collector_reset.PROFILE_PASS_FROM
             due = database.pending_intents(limit=10, now=now, interactive=False)
@@ -685,8 +683,6 @@ def test_work_with_saves_still_committing_is_not_picked(database_url: str) -> No
                 limit=10, now=now, interactive=False, held=[held]
             )
             assert [intent.work_id for intent in left] == [due[1].work_id]
-        finally:
-            database.close()
 
 
 def test_finishing_work_never_waits_on_worker_rows_that_point_at_it(
@@ -696,8 +692,7 @@ def test_finishing_work_never_waits_on_worker_rows_that_point_at_it(
     # commits, which can take minutes behind a Reset publication.
     with domain_database(database_url) as connection_info:
         _players(connection_info, TAG)
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             database.begin_reset(WEDNESDAY_RESET)
             now = WEDNESDAY_RESET + collector_reset.PROFILE_PASS_FROM
             work_id = database.pending_intents(limit=1, now=now, interactive=False)[0].work_id
@@ -713,8 +708,6 @@ def test_finishing_work_never_waits_on_worker_rows_that_point_at_it(
                 )
                 assert expire.result(timeout=10) == 1
                 assert time.monotonic() - started < 2
-        finally:
-            database.close()
 
 
 def _baseline_work(connection_info: str) -> list[tuple]:
@@ -758,8 +751,7 @@ def test_reset_recheck_repairs_missing_work_while_a_publication_points_at_it(
     # waited on such a publication and all collection stopped, twice.
     with domain_database(database_url) as connection_info:
         players = _players(connection_info, TAG, "#2QQ", "#2RR")
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             sweep_id = database.begin_reset(WEDNESDAY_RESET)
             assert sweep_id is not None
             with psycopg.connect(connection_info) as connection:
@@ -790,8 +782,6 @@ def test_reset_recheck_repairs_missing_work_while_a_publication_points_at_it(
                 repaired = [row for row in _baseline_work(connection_info) if row not in kept]
                 assert [row[1:] for row in repaired] == [(players[1], "pending")]
                 assert len(_baseline_work(connection_info)) == len(kept) + 1
-        finally:
-            database.close()
 
 
 def test_first_reset_freezes_members_once_for_concurrent_callers(
@@ -799,8 +789,7 @@ def test_first_reset_freezes_members_once_for_concurrent_callers(
 ) -> None:
     with domain_database(database_url) as connection_info:
         players = _players(connection_info, TAG, "#2QQ")
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             with ThreadPoolExecutor(2) as pool:
                 starts = [
                     pool.submit(database.begin_reset, WEDNESDAY_RESET) for _ in range(2)
@@ -809,15 +798,12 @@ def test_first_reset_freezes_members_once_for_concurrent_callers(
             assert len(sweep_ids) == 1 and None not in sweep_ids
             assert [row[1] for row in _members(connection_info)] == [players]
             assert [row[1] for row in _baseline_work(connection_info)] == players
-        finally:
-            database.close()
 
 
 def test_reset_recheck_still_waits_for_a_real_sweep_edit(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         _players(connection_info, TAG)
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             sweep_id = database.begin_reset(WEDNESDAY_RESET)
             with (
                 ThreadPoolExecutor(1) as pool,
@@ -835,8 +821,6 @@ def test_reset_recheck_still_waits_for_a_real_sweep_edit(database_url: str) -> N
                 editor.commit()
                 assert recheck.result(timeout=10) == sweep_id
                 assert time.monotonic() - started >= 0.5
-        finally:
-            database.close()
 
 
 def test_a_new_player_check_goes_ahead_of_the_settlement_backlog(
@@ -845,8 +829,7 @@ def test_a_new_player_check_goes_ahead_of_the_settlement_backlog(
     with domain_database(database_url) as connection_info:
         _players(connection_info, TAG, "#2QQ")
         (new_id,) = _players(connection_info, "#9QQ", active=False)
-        database = CollectorDatabase(connection_info)
-        try:
+        with closing(CollectorDatabase(connection_info)) as database:
             database.begin_reset(WEDNESDAY_RESET)
             seen_at = WEDNESDAY_RESET + timedelta(minutes=30)
             with psycopg.connect(connection_info) as connection:
@@ -870,8 +853,6 @@ def test_a_new_player_check_goes_ahead_of_the_settlement_backlog(
             assert [intent.kind for intent in due] == [
                 "discovery_profile", "reset_settlement", "reset_settlement"
             ]
-        finally:
-            database.close()
 
 
 def test_reset_pair_reads_every_profile_before_the_new_day_then_its_battle_log(

@@ -13,6 +13,7 @@ docs/testing.md.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -95,8 +96,7 @@ def test_a_settled_day_is_recalculated_only_for_its_battles(
                          [_at(11, 30), _at(11, 50)])
         # The twice-daily recheck, then the day-end recalculation and a
         # recheck queued by a pass before the day settled.
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             rechecked = queue_refresh.queue_recheck(database, "test", end)
             story.run_worker()
             with database.pool.connection() as connection:
@@ -112,8 +112,6 @@ def test_a_settled_day_is_recalculated_only_for_its_battles(
                     " analytics_rule_version, %s FROM python_processing_jobs_worker"
                     " WHERE input_json ->> 'trigger' = 'day_end'",
                     (DAY_RECHECK_PRIORITY,))
-        finally:
-            database.close()
         story.wait(timedelta(hours=1))
         queued = _queued(connection_info, ids[SETTLED], start) - queued_before
         settled_calculations = sorted(item[2] for item in calculated if item[:2] == settled_day)
@@ -159,8 +157,7 @@ def _check_unchanged(connection_info: str, story, player_id: int, log_at: dateti
             """,
             (SETTLED, player_id, SETTLED, digest, digest, log_at, log_id, log_at),
         )
-    collector = CollectorDatabase(connection_info)
-    try:
+    with closing(CollectorDatabase(connection_info)) as collector:
         for at in checks:
             story.read(SETTLED, at - timedelta(minutes=5), 5000)
             assert collector.record_response(_handoff(
@@ -168,8 +165,6 @@ def _check_unchanged(connection_info: str, story, player_id: int, log_at: dateti
                 player_id=player_id, tag=SETTLED, endpoint="battle_log", completed_at=at,
             )).observation_id is None
             story.run_worker()
-    finally:
-        collector.close()
 
 
 def _queued(connection_info: str, player_id: int, day_start: datetime) -> int:

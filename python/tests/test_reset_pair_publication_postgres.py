@@ -17,6 +17,7 @@ from reconciliation_postgres_support import (
     _battle_log,
     _processor,
     _profile,
+    _running_processor,
     _seed_reset_collection_identity,
     _store_baseline_pair,
 )
@@ -127,6 +128,24 @@ def test_repair_rebuilds_dependent_results_in_one_job(monkeypatch, shielded, rep
         assert "automatic_defense_basis_unavailable" in saved[days[1]].failure_reasons
 
 
+def _start_and_end_pairs(connection_info, archive_server):
+    return [
+        _store_baseline_pair(
+            connection_info,
+            archive_server,
+            key=key,
+            boundary=boundary,
+            trophies=trophies,
+            empty_battle_log=empty,
+            profile_parser_version=PROFILE_PARSER_VERSION,
+        )
+        for key, boundary, trophies, empty in (
+            ("start", DAY_START, 6000, True),
+            ("end", DAY_END, 6040, False),
+        )
+    ]
+
+
 def test_reset_pair_with_production_parser_versions_publishes_army_day(
     database_url: str, archive_server, monkeypatch
 ) -> None:
@@ -139,21 +158,7 @@ def test_reset_pair_with_production_parser_versions_publishes_army_day(
         ObservationProcessor, "_process_claim", ObservationProcessor._process_claim_once
     )
     with domain_database(database_url) as connection_info:
-        pairs = [
-            _store_baseline_pair(
-                connection_info,
-                archive_server,
-                key=key,
-                boundary=boundary,
-                trophies=trophies,
-                empty_battle_log=empty,
-                profile_parser_version=PROFILE_PARSER_VERSION,
-            )
-            for key, boundary, trophies, empty in (
-                ("start", DAY_START, 6000, True),
-                ("end", DAY_END, 6040, False),
-            )
-        ]
+        pairs = _start_and_end_pairs(connection_info, archive_server)
         # The Reset battle log repeats an already decoded battle, as most do,
         # so neither Reset job takes the pair's lock before its own result.
         _middle_observation, middle_job = store_observation(
@@ -165,20 +170,16 @@ def test_reset_pair_with_production_parser_versions_publishes_army_day(
             observed_at=DAY_START + timedelta(hours=7),
             normalized_tag="#2PP",
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for job_id in (*pairs[0][2:], middle_job):
                 result = processor.process_job(job_id, owner=f"source-{job_id}")
                 assert result is not None and result.outcome == "processed"
             outcomes: dict[int, str] = {}
 
             def process(job_id: int) -> None:
-                db, own_processor = _processor(connection_info, archive_server)
-                try:
+                with _running_processor(connection_info, archive_server) as (_db, own_processor):
                     result = own_processor.process_job(job_id, owner=f"pair-{job_id}")
                     outcomes[job_id] = result.outcome if result else "unclaimed"
-                finally:
-                    db.close()
 
             with psycopg.connect(connection_info) as holder:
                 lock_key = "reset-baseline:" + str(
@@ -249,8 +250,44 @@ def test_reset_pair_with_production_parser_versions_publishes_army_day(
                     (DAY_START,),
                 ).fetchone()
             assert completed_day is not None
-        finally:
-            database.close()
+
+
+def _calculate_as_of(monkeypatch, database, connection, player_id, day_start, now):
+    with monkeypatch.context() as patch:
+        if now is not None:
+            original = reconciliation_db.reconcile_ranked_day
+            patch.setattr(reconciliation_db, "reconcile_ranked_day",
+                          lambda data: original(replace(data, now=now)))
+        reconciliation_db.recalculate_ranked_day(
+            database, connection, player_id=player_id, day_start=day_start,
+            parser_version=DEFAULT_PARSER_VERSION, processing_version=PROCESSING_VERSION,
+            domain_rule_version=DOMAIN_RULE_VERSION, analytics_rule_version=ANALYTICS_RULE_VERSION,
+        )
+
+
+def _save_partial_pairs(connection, pairs):
+    connection.execute(
+        """
+        INSERT INTO reset_baseline_evidence (
+            sweep_id, player_id, boundary_at, collector_work_id,
+            profile_observation_id, battle_log_observation_id,
+            state, failure_reasons, evidence_key
+        )
+        SELECT work.sweep_id, work.player_id, sweep.boundary_at, work.id,
+               work.profile_observation_id,
+               work.battle_log_observation_id, 'partial',
+               '["unprocessed_profile"]', md5(work.id::text) || md5('e')
+        FROM collector_work AS work
+        JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
+        WHERE work.profile_observation_id = ANY(%s)
+        """,
+        ([pair[0] for pair in pairs],),
+    )
+    connection.execute(
+        "UPDATE python_processing_jobs SET status = 'cancelled'"
+        " WHERE work_type = 'reconcile_ranked_day' AND status = 'pending'"
+    )
+    connection.commit()
 
 
 def test_republication_finishes_days_left_by_partial_reset_pairs(
@@ -279,8 +316,7 @@ def test_republication_finishes_days_left_by_partial_reset_pairs(
                 ("end", DAY_END, 6040, True, None),
             )
         ]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             with monkeypatch.context() as patch:
                 patch.setattr(
                     reconciliation_db.reset_baselines,
@@ -294,28 +330,7 @@ def test_republication_finishes_days_left_by_partial_reset_pairs(
                             == "processed"
                         )
             with database.pool.connection() as connection:
-                connection.execute(
-                    """
-                    INSERT INTO reset_baseline_evidence (
-                        sweep_id, player_id, boundary_at, collector_work_id,
-                        profile_observation_id, battle_log_observation_id,
-                        state, failure_reasons, evidence_key
-                    )
-                    SELECT work.sweep_id, work.player_id, sweep.boundary_at, work.id,
-                           work.profile_observation_id,
-                           work.battle_log_observation_id, 'partial',
-                           '["unprocessed_profile"]', md5(work.id::text) || md5('e')
-                    FROM collector_work AS work
-                    JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
-                    WHERE work.profile_observation_id = ANY(%s)
-                    """,
-                    ([pair[0] for pair in pairs],),
-                )
-                connection.execute(
-                    "UPDATE python_processing_jobs SET status = 'cancelled'"
-                    " WHERE work_type = 'reconcile_ranked_day' AND status = 'pending'"
-                )
-                connection.commit()
+                _save_partial_pairs(connection, pairs)
 
             def latest_states() -> list[str]:
                 with database.pool.connection() as connection:
@@ -410,8 +425,6 @@ def test_republication_finishes_days_left_by_partial_reset_pairs(
                 ).fetchall()
             assert [row[0] for row in day_states] == [DAY_START, DAY_END]
             assert all(text(row[1]) != "Live" for row in day_states)
-        finally:
-            database.close()
 
 
 def test_republication_retries_failed_reset_repair_left_live(
@@ -420,21 +433,7 @@ def test_republication_retries_failed_reset_repair_left_live(
     # Production job 1681969 on 2026-10-02: a repaired pair's day rebuild ran
     # out of lease attempts, so its day stayed Live and the pair stayed complete.
     with domain_database(database_url) as connection_info:
-        pairs = [
-            _store_baseline_pair(
-                connection_info,
-                archive_server,
-                key=key,
-                boundary=boundary,
-                trophies=trophies,
-                empty_battle_log=empty,
-                profile_parser_version=PROFILE_PARSER_VERSION,
-            )
-            for key, boundary, trophies, empty in (
-                ("start", DAY_START, 6000, True),
-                ("end", DAY_END, 6040, False),
-            )
-        ]
+        pairs = _start_and_end_pairs(connection_info, archive_server)
         middle = store_observation(
             connection_info,
             archive_server,
@@ -444,8 +443,7 @@ def test_republication_retries_failed_reset_repair_left_live(
             observed_at=DAY_START + timedelta(hours=7),
             normalized_tag="#2PP",
         )[1]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             with monkeypatch.context() as patch:
                 patch.setattr(
                     reconciliation_db.reset_baselines,
@@ -462,47 +460,8 @@ def test_republication_retries_failed_reset_repair_left_live(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
                 ).fetchone()[0]
                 # The day was last calculated while it was still Live.
-                with monkeypatch.context() as patch:
-                    original = reconciliation_db.reconcile_ranked_day
-                    patch.setattr(
-                        reconciliation_db,
-                        "reconcile_ranked_day",
-                        lambda data: original(
-                            replace(data, now=DAY_START + timedelta(hours=7))
-                        ),
-                    )
-                    reconciliation_db.recalculate_ranked_day(
-                        database,
-                        connection,
-                        player_id=player_id,
-                        day_start=DAY_START,
-                        parser_version=DEFAULT_PARSER_VERSION,
-                        processing_version=PROCESSING_VERSION,
-                        domain_rule_version=DOMAIN_RULE_VERSION,
-                        analytics_rule_version=ANALYTICS_RULE_VERSION,
-                    )
-                connection.execute(
-                    """
-                    INSERT INTO reset_baseline_evidence (
-                        sweep_id, player_id, boundary_at, collector_work_id,
-                        profile_observation_id, battle_log_observation_id,
-                        state, failure_reasons, evidence_key
-                    )
-                    SELECT work.sweep_id, work.player_id, sweep.boundary_at, work.id,
-                           work.profile_observation_id,
-                           work.battle_log_observation_id, 'partial',
-                           '["unprocessed_profile"]', md5(work.id::text) || md5('e')
-                    FROM collector_work AS work
-                    JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
-                    WHERE work.profile_observation_id = ANY(%s)
-                    """,
-                    ([pair[0] for pair in pairs],),
-                )
-                connection.execute(
-                    "UPDATE python_processing_jobs SET status = 'cancelled'"
-                    " WHERE work_type = 'reconcile_ranked_day' AND status = 'pending'"
-                )
-                connection.commit()
+                _calculate_as_of(monkeypatch, database, connection, player_id, DAY_START, DAY_START + timedelta(hours=7))
+                _save_partial_pairs(connection, pairs)
 
             def repair(max_jobs: int = 100) -> dict:
                 return republish.enqueue_current_season_republication(
@@ -662,8 +621,6 @@ def test_republication_retries_failed_reset_repair_left_live(
             )
             assert day_state() != "Live"
             assert repair() == idle
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize(
@@ -719,12 +676,9 @@ def test_reset_pair_proves_the_reset_only_when_collected_in_time_and_order(
             profile_observation_id=profile_id,
             battle_observation_id=battle_log_id,
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (_database, processor):
             for job_id in (profile_job, battle_job):
                 assert processor.process_job(job_id, owner=f"order-{job_id}") is not None
-        finally:
-            database.close()
         with psycopg.connect(connection_info) as connection:
             evidence = connection.execute(
                 "SELECT state, failure_reasons FROM reset_baseline_evidence"
@@ -809,11 +763,8 @@ def test_reset_evidence_holds_its_pair_while_the_collector_saves_a_retry(
             "_load_reset_endpoint_evidence",
             save_retry_after_reading,
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (_database, processor):
             result = processor.process_job(jobs["profile"], owner="race")
-        finally:
-            database.close()
         collector.join(timeout=10)
         assert result is not None and result.outcome == "processed"
         assert saved.is_set()
@@ -854,20 +805,7 @@ def _live_day_with_battle(connection_info, archive_server, monkeypatch, *, start
             "UPDATE python_processing_jobs SET status = 'cancelled'"
             " WHERE work_type = 'reconcile_ranked_day' AND status = 'pending'"
         )
-        with monkeypatch.context() as patch:
-            original = reconciliation_db.reconcile_ranked_day
-            patch.setattr(
-                reconciliation_db,
-                "reconcile_ranked_day",
-                lambda data: original(replace(data, now=DAY_START + timedelta(hours=7))),
-            )
-            reconciliation_db.recalculate_ranked_day(
-                database, connection, player_id=player_id, day_start=DAY_START,
-                parser_version=DEFAULT_PARSER_VERSION,
-                processing_version=PROCESSING_VERSION,
-                domain_rule_version=DOMAIN_RULE_VERSION,
-                analytics_rule_version=ANALYTICS_RULE_VERSION,
-            )
+        _calculate_as_of(monkeypatch, database, connection, player_id, DAY_START, DAY_START + timedelta(hours=7))
         connection.commit()
     return database, processor, player_id
 
@@ -1002,8 +940,7 @@ def test_republication_finishes_ended_days_left_live(
             endpoint="profile", body=_profile(6000), observed_at=DAY_START,
             normalized_tag="#2PP", parser_version=PROFILE_PARSER_VERSION,
         )[1]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             assert processor.process_job(profile_job, owner="p").outcome == "processed"
             with database.pool.connection() as connection:
                 player_id = connection.execute(
@@ -1027,27 +964,12 @@ def test_republication_finishes_ended_days_left_live(
                     ),
                 )
                 # Two ended days were last calculated while Live; today is.
-                original = reconciliation_db.reconcile_ranked_day
                 for day, now in (
                     (earlier, earlier.start + timedelta(hours=1)),
                     (yesterday, yesterday.start + timedelta(hours=1)),
                     (today, None),
                 ):
-                    with monkeypatch.context() as patch:
-                        if now is not None:
-                            patch.setattr(
-                                reconciliation_db,
-                                "reconcile_ranked_day",
-                                lambda data, now=now: original(replace(data, now=now)),
-                            )
-                        reconciliation_db.recalculate_ranked_day(
-                            database, connection, player_id=player_id,
-                            day_start=day.start,
-                            parser_version=DEFAULT_PARSER_VERSION,
-                            processing_version=PROCESSING_VERSION,
-                            domain_rule_version=DOMAIN_RULE_VERSION,
-                            analytics_rule_version=ANALYTICS_RULE_VERSION,
-                        )
+                    _calculate_as_of(monkeypatch, database, connection, player_id, day.start, now)
                 # An earlier republication request for yesterday finished.
                 day_text = yesterday.start.strftime("%Y-%m-%dT%H:%M:%SZ")
                 finished_id = connection.execute(
@@ -1159,8 +1081,6 @@ def test_republication_finishes_ended_days_left_live(
             [job], _ = repair()
             assert processor.process_job(job, owner="eight").outcome == "processed"
             assert repair() == ([], blocked)
-        finally:
-            database.close()
 
 
 def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
@@ -1178,10 +1098,8 @@ def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
             endpoint="profile", body=_profile(5000), observed_at=DAY_START,
             normalized_tag="#2PP", parser_version=PROFILE_PARSER_VERSION,
         )[1]
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             assert processor.process_job(profile_job, owner="p").outcome == "processed"
-            original = reconciliation_db.reconcile_ranked_day
             with database.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -1190,20 +1108,7 @@ def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
                     legend_i_week(connection, [player_id], week)
 
                 def calculate(day, now=None) -> None:
-                    with monkeypatch.context() as patch:
-                        if now is not None:
-                            patch.setattr(
-                                reconciliation_db, "reconcile_ranked_day",
-                                lambda data: original(replace(data, now=now)),
-                            )
-                        reconciliation_db.recalculate_ranked_day(
-                            database, connection, player_id=player_id,
-                            day_start=day.start,
-                            parser_version=DEFAULT_PARSER_VERSION,
-                            processing_version=PROCESSING_VERSION,
-                            domain_rule_version=DOMAIN_RULE_VERSION,
-                            analytics_rule_version=ANALYTICS_RULE_VERSION,
-                        )
+                    _calculate_as_of(monkeypatch, database, connection, player_id, day.start, now)
 
                 for day in (older, earlier):
                     calculate(day, day.start + timedelta(hours=1))
@@ -1235,8 +1140,6 @@ def test_day_saved_live_is_finished_after_its_reset_without_a_reading(
             assert "missing_end_baseline" in finished[4]
             # A day already finished keeps its result.
             assert _latest_day(database, player_id, older.start) == older_finished
-        finally:
-            database.close()
 
 
 def test_failed_season_opening_reset_finishes_only_the_closing_day(
@@ -1263,8 +1166,7 @@ def test_failed_season_opening_reset_finishes_only_the_closing_day(
             profile_observation_id=observed["profile"][0],
             battle_observation_id=observed["battle_log"][0],
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for _, job_id in observed.values():
                 assert processor.process_job(job_id, owner="open").outcome == "processed"
             with database.pool.connection() as connection:
@@ -1295,5 +1197,3 @@ def test_failed_season_opening_reset_finishes_only_the_closing_day(
                         ends_day=False, starts_ended_day=True,
                     )
             assert queued == []
-        finally:
-            database.close()

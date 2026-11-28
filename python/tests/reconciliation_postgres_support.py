@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -55,6 +56,15 @@ def _processor(
             allow_insecure_test_origin=True,
         ),
     )
+
+
+@contextmanager
+def _running_processor(connection_info, archive_server):
+    database, processor = _processor(connection_info, archive_server)
+    try:
+        yield database, processor
+    finally:
+        database.close()
 
 
 def _seed_reset_collection_identity(

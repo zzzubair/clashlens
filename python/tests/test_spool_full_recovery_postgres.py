@@ -109,6 +109,15 @@ def test_full_spool_drains_once_the_archive_returns(
             pass
 
 
+def _run_one_and_read_job(connection_info, capsys):
+    assert cli._run_worker(_worker_namespace(database_url=connection_info, max_jobs=1)) == 0
+    capsys.readouterr()
+    with psycopg.connect(connection_info) as connection:
+        return connection.execute(
+            "SELECT state, failure_category FROM python_processing_jobs_worker"
+        ).fetchone()
+
+
 def test_failed_spool_read_waits_instead_of_failing_the_job(
     database_url: str, tmp_path, monkeypatch, capsys
 ) -> None:
@@ -132,19 +141,10 @@ def test_failed_spool_read_waits_instead_of_failing_the_job(
 
         monkeypatch.setattr(reader.spool, "verify", unreadable)
         monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: reader)
-        assert (
-            cli._run_worker(_worker_namespace(database_url=connection_info, max_jobs=1))
-            == 0
-        )
-        capsys.readouterr()
-        with psycopg.connect(connection_info) as connection:
-            job = connection.execute(
-                "SELECT state, failure_category, attempt_count"
-                " FROM python_processing_jobs_worker"
-            ).fetchone()
+        job = _run_one_and_read_job(connection_info, capsys)
         # The response is still on disk; the job waits to be read again rather
         # than being failed as missing evidence or spending an attempt.
-        assert job[:2] == ("waiting_dependency", "spool_io_failed")
+        assert job == ("waiting_dependency", "spool_io_failed")
 
 
 def test_cleanup_deletes_the_same_responses_with_few_lookups(
@@ -415,15 +415,7 @@ def test_a_lost_saved_copy_is_read_back_from_the_archive(
             connection.execute("UPDATE python_processing_jobs_worker SET max_attempts = 1")
         monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: reader)
 
-        assert (
-            cli._run_worker(_worker_namespace(database_url=connection_info, max_jobs=1))
-            == 0
-        )
-        capsys.readouterr()
-        with psycopg.connect(connection_info) as connection:
-            job = connection.execute(
-                "SELECT state, failure_category FROM python_processing_jobs_worker"
-            ).fetchone()
+        job = _run_one_and_read_job(connection_info, capsys)
 
         assert job == outcome
         # Bytes read back are saved locally again; nothing else is.
@@ -478,15 +470,7 @@ def test_missing_proof_needs_the_archive_marker_to_match(
         )
         monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: reader)
 
-        assert (
-            cli._run_worker(_worker_namespace(database_url=connection_info, max_jobs=1))
-            == 0
-        )
-        capsys.readouterr()
-        with psycopg.connect(connection_info) as connection:
-            job = connection.execute(
-                "SELECT state, failure_category FROM python_processing_jobs_worker"
-            ).fetchone()
+        job = _run_one_and_read_job(connection_info, capsys)
 
     assert job == outcome
 
@@ -647,20 +631,7 @@ def test_a_copy_that_appears_after_a_missing_read_is_found_by_the_next_attempt(
         monkeypatch.setattr(reader.archive, "read_verified", recorded_read)
         monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: reader)
 
-        def run_and_read() -> tuple[str, str | None]:
-            assert (
-                cli._run_worker(
-                    _worker_namespace(database_url=connection_info, max_jobs=1)
-                )
-                == 0
-            )
-            capsys.readouterr()
-            with psycopg.connect(connection_info) as connection:
-                return connection.execute(
-                    "SELECT state, failure_category FROM python_processing_jobs_worker"
-                ).fetchone()
-
-        assert run_and_read() == ("waiting_retry", "spool_missing")
+        assert _run_one_and_read_job(connection_info, capsys) == ("waiting_retry", "spool_missing")
         if change == "saved_again":
             spool.publish(body, digest)
         else:
@@ -669,7 +640,7 @@ def test_a_copy_that_appears_after_a_missing_read_is_found_by_the_next_attempt(
             connection.execute(
                 "UPDATE python_processing_jobs_worker SET due_at = clock_timestamp()"
             )
-        job = run_and_read()
+        job = _run_one_and_read_job(connection_info, capsys)
 
     location = f"s3://evidence/sha256/{digest[:2]}/{digest}" + (
         f"/generation/{generation}" if generation else ""

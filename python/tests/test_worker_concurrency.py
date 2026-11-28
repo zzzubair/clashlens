@@ -98,32 +98,14 @@ def test_at_most_concurrency_jobs_run_at_once() -> None:
     assert len(captured[0]) == 9
 
 
-def test_max_jobs_is_a_total_bound_across_all_lanes() -> None:
-    processor = RecordingProcessor(available_jobs=100)
-
+@pytest.mark.parametrize("concurrency, available, max_jobs", [(8, 100, 3), (4, 10, 0)])
+def test_max_jobs_limits_work_across_all_lanes(concurrency, available, max_jobs):
+    processor = RecordingProcessor(available_jobs=available)
     results = process_concurrently(
-        processor,
-        concurrency=8,
-        owner="bounded-total",
-        max_jobs=3,
+        processor, concurrency=concurrency, owner="bounded-total", max_jobs=max_jobs,
     )
-
-    assert len(results) == 3
-    assert len(processor.calls) == 3
-
-
-def test_zero_max_jobs_returns_without_any_claim() -> None:
-    processor = RecordingProcessor(available_jobs=10)
-
-    results = process_concurrently(
-        processor,
-        concurrency=4,
-        owner="no-budget",
-        max_jobs=0,
-    )
-
-    assert results == []
-    assert processor.calls == []
+    assert len(results) == max_jobs
+    assert len(processor.calls) == max_jobs
 
 
 def test_empty_queue_drains_lanes_without_runaway_claims() -> None:

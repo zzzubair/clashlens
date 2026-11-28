@@ -12,6 +12,7 @@ import hashlib
 import json
 import threading
 import time
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,6 +149,14 @@ def _battle_chain(connection, day_start, attacker_id, defender_id, *, battle_day
     return int(battle_id)
 
 
+def _seed_completed_season(connection):
+    player_id = _player(connection)
+    _full_season(connection, player_id)
+    _seed_army(connection)
+    connection.commit()
+    return player_id
+
+
 def _finalize_and_commit(connection, season=SEASON):
     report = finalize_season_detail(connection, season, CLOSE_AT, apply=True)
     assert report["status"] == "finalized", report
@@ -157,13 +166,9 @@ def _finalize_and_commit(connection, season=SEASON):
 
 def test_finalize_preview_then_full_retirement_cycle(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 player_report, army_report = _materialize_all(connection)
                 connection.commit()
             assert player_report["materialized"] == 1
@@ -238,14 +243,11 @@ def test_finalize_preview_then_full_retirement_cycle(database_url: str) -> None:
             assert after_player == before_player
             assert after_army == before_army
             assert [s["official_season_id"] for s in api_players.list_player_seasons(database, "#2PP")] == [SEASON]
-        finally:
-            database.close()
 
 
 def test_deep_decode_chain_progresses_without_fk_rollback(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 defender_id = _player(connection, "#8PP")
@@ -304,16 +306,13 @@ def test_deep_decode_chain_progresses_without_fk_rollback(database_url: str) -> 
                 assert connection.execute(
                     "SELECT count(*) FROM legend_battles WHERE id = %s", (battle_id,)
                 ).fetchone()[0] == 0
-        finally:
-            database.close()
 
 
 def test_observationless_work_scope_includes_the_closing_reset(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 defender_id = _player(connection, "#8PP")
@@ -404,14 +403,11 @@ def test_observationless_work_scope_includes_the_closing_reset(
                 ready = finalize_season_detail(connection, SEASON, CLOSE_AT)
                 assert ready["status"] == "ready"
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_partial_coverage_season_retires(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 for day in (27, 28):
@@ -431,14 +427,11 @@ def test_partial_coverage_season_retires(database_url: str) -> None:
                 connection.commit()
                 assert result["status"] == "retired"
             assert api_players.get_player_season_summary(database, "#2PP", SEASON) == before
-        finally:
-            database.close()
 
 
 def test_finalize_blocks_unfinished_and_stale_work(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             # Live season cannot finalize.
             with database.pool.connection() as connection:
                 player_id = _player(connection)
@@ -478,21 +471,15 @@ def test_finalize_blocks_unfinished_and_stale_work(database_url: str) -> None:
                 assert missing["reason"] == "verification_failed"
                 assert missing["missing_player_count"] >= 1
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_finalize_blocks_stale_summaries_and_pending_work(
     database_url: str, archive_server
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                player_id = _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 # Stale summary blocks finalization.
@@ -549,14 +536,11 @@ def test_finalize_blocks_stale_summaries_and_pending_work(
                 assert len(blocked["blocking_work"]["processing_jobs"]) == 2
                 assert len(blocked["blocking_work"]["unproven_observations"]) == 1
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_live_shared_and_protected_records_survive(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
                 player_id = _player(connection)
                 _full_season(connection, player_id)
@@ -635,8 +619,6 @@ def test_live_shared_and_protected_records_survive(database_url: str) -> None:
                     (SEASON,),
                 ).fetchone()[0] > 0
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_post_finalization_writes_are_fenced(database_url: str) -> None:
@@ -645,10 +627,7 @@ def test_post_finalization_writes_are_fenced(database_url: str) -> None:
         api = ApiDatabase(connection_info)
         try:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                player_id = _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 before = api_players.get_player_season_summary(api, "#2PP", SEASON)
@@ -770,8 +749,7 @@ def test_rolling_log_processes_live_content_after_finalization(
             connection.commit()
         # Finalize an unrelated historical season built from direct fixtures,
         # then prove the live battle path still ingests new observations.
-        api = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as api:
             with api.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -782,8 +760,6 @@ def test_rolling_log_processes_live_content_after_finalization(
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
-        finally:
-            api.close()
         database, processor = _processor(connection_info, archive_server)
         try:
             _observation_id, job_id = store_observation(
@@ -811,13 +787,9 @@ def test_retired_only_replay_is_terminal_and_does_not_recreate_detail(
     from domain_test_support import _processor, store_observation
 
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
@@ -858,19 +830,13 @@ def test_retired_only_replay_is_terminal_and_does_not_recreate_detail(
                 assert connection.execute(
                     "SELECT count(*) FROM parsed_source_payloads"
                 ).fetchone()[0] == 0
-        finally:
-            database.close()
 
 
 def test_failure_injection_preserves_summaries_and_fence(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
@@ -897,21 +863,15 @@ def test_failure_injection_preserves_summaries_and_fence(database_url: str) -> N
                 assert api_players.get_player_season_summary(database, "#2PP", SEASON) == before
                 assert is_season_detail_retired(connection, SEASON) is True
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_two_connections_see_fence_and_serialize_finalize(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                player_id = _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.commit()
                 _finalize_and_commit(connection)
@@ -928,8 +888,6 @@ def test_two_connections_see_fence_and_serialize_finalize(
                 outcome = materialize_player_season(connection, player_id, SEASON)
                 assert outcome["status"] == SEASON_DETAIL_RETIRED
                 connection.rollback()
-        finally:
-            database.close()
 
 
 def test_projection_marks_unmeasured_components_and_budget_unavailable() -> None:
@@ -1169,13 +1127,9 @@ def test_pre_anchor_battle_ingestion_works(
 
 def test_measurement_snapshot_and_projection_labels(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
+        with closing(ApiDatabase(connection_info)) as database:
             with database.pool.connection() as connection:
-                player_id = _player(connection)
-                _full_season(connection, player_id)
-                _seed_army(connection)
-                connection.commit()
+                _seed_completed_season(connection)
                 _materialize_all(connection)
                 connection.execute("CREATE SEQUENCE issue82_storage_probe_seq")
                 connection.execute(
@@ -1236,5 +1190,3 @@ def test_measurement_snapshot_and_projection_labels(database_url: str) -> None:
                         live_detail_bytes_per_day=1.0,
                         daily_bookkeeping_bytes_per_day=1.0, players=0,
                     )
-        finally:
-            database.close()

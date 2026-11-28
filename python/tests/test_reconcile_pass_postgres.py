@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+from contextlib import closing
 from datetime import datetime, timedelta
 
 import psycopg
@@ -175,16 +176,13 @@ def _record_as_repair_starts(connection_info: str, patch, tag: str) -> dict:
         players = [row[0] for row in connection.execute("SELECT id FROM players ORDER BY id")]
 
     def run() -> None:
-        database = Database(connection_info)
-        try:
+        with closing(Database(connection_info)) as database:
             with database.pool.connection() as connection:
                 connection.execute(
                     "INSERT INTO season_repairs (official_season_id, rule_revision,"
                     " before_days, before_boards) VALUES (%s, %s, '{}', '{}')",
                     (season, revision))
             domain_repair._queue_days(database, season, revision, SEASON, players)
-        finally:
-            database.close()
 
     def record_late(connection, day, judgment, **kwargs):
         if "thread" not in repair and any(f.player_id == player for f in judgment[0]):

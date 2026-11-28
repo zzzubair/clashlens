@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -16,6 +17,7 @@ from reconciliation_postgres_support import (
     DAY_START,
     _battle_log,
     _processor,
+    _running_processor,
     _store_baseline_pair,
 )
 from snapshot_publication_postgres_support import _process_snapshot_and_analytics
@@ -27,6 +29,19 @@ from clashlens import (
     republish,
 )
 from clashlens.api_db import ApiDatabase
+
+
+def _first_reconcile_job(database):
+    with database.pool.connection() as connection:
+        job = connection.execute(
+            """
+            SELECT id FROM python_processing_jobs WHERE work_type = 'reconcile_ranked_day'
+              AND input_json->>'ranked_day_start' = %s ORDER BY id LIMIT 1
+            """,
+            (DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ"),),
+        ).fetchone()
+        assert job is not None
+        return int(job[0])
 
 
 def test_reset_evidence_rejects_a_different_work_identity(
@@ -105,8 +120,7 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
             trophies=6040,
             empty_battle_log=False,
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             results = []
             for job_id in (
                 start_profile_job,
@@ -121,20 +135,7 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
             assert len(results) == 5
 
             ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                first_job_row = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert first_job_row is not None
-            first_job = int(first_job_row[0])
+            first_job = _first_reconcile_job(database)
             first = processor.process_job(first_job, owner="reconcile-first")
             assert first is not None and first.outcome == "processed"
             with database.pool.connection() as connection:
@@ -616,16 +617,13 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
                 "ranked_day_state:Inconsistent",
             ]
 
-            api_database = ApiDatabase(as_api_role(connection_info))
-            try:
+            with closing(ApiDatabase(as_api_role(connection_info))) as api_database:
                 with api_database.pool.connection() as page_connection:
                     player_page = api_players.read_player_page(page_connection,
                         "#2PP",
                         now=DAY_END + timedelta(minutes=10),
                         freshness_seconds=900,
                     )
-            finally:
-                api_database.close()
             assert player_page is not None
             assert player_page["coverage"] == "ranked_days"
             [day] = player_page["screen_ready"]["days"]
@@ -658,8 +656,6 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
                 player_page["screen_ready"]["days"][0]["start_trophies"]
                 == 6000
             )
-        finally:
-            database.close()
 
 
 def test_postgres_persists_complete_inferred_shield_evidence(
@@ -687,8 +683,7 @@ def test_postgres_persists_complete_inferred_shield_evidence(
                 empty_battle_log=True,
             )
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for job_id in (
                 start_profile_job,
                 start_battle_job,
@@ -697,22 +692,10 @@ def test_postgres_persists_complete_inferred_shield_evidence(
             ):
                 result = processor.process_job(job_id, owner=f"shield-source-{job_id}")
                 assert result is not None and result.outcome == "processed"
-            ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert reconcile_job is not None
+            DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
+            reconcile_job = _first_reconcile_job(database)
             result = processor.process_job(
-                int(reconcile_job[0]), owner="shield-reconcile"
+                reconcile_job, owner="shield-reconcile"
             )
             assert result is not None and result.outcome == "processed"
             with database.pool.connection() as connection:
@@ -760,8 +743,6 @@ def test_postgres_persists_complete_inferred_shield_evidence(
             assert row[20] is True
             assert text(row[21]) == "inferred_shielded"
             assert row[22] == 1
-        finally:
-            database.close()
 
 
 def test_republication_rebuilds_a_day_wrongly_inferred_shielded(
@@ -797,17 +778,8 @@ def test_republication_rebuilds_a_day_wrongly_inferred_shielded(
             for job_id in jobs:
                 result = processor.process_job(job_id, owner=f"false-shield-{job_id}")
                 assert result is not None and result.outcome == "processed"
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id LIMIT 1
-                    """,
-                    (DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ"),),
-                ).fetchone()
-            result = processor.process_job(int(reconcile_job[0]), owner="first")
+            reconcile_job = _first_reconcile_job(database)
+            result = processor.process_job(reconcile_job, owner="first")
             assert result is not None and result.outcome == "processed"
             with database.pool.connection() as connection:
                 first = connection.execute(latest_version_sql, (DAY_START,)).fetchone()
@@ -907,8 +879,7 @@ def test_reconciliation_publishes_frozen_canonical_battle_projection(
                 empty_battle_log=True,
             )
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for job_id in (
                 start_profile_job,
                 start_battle_job,
@@ -921,19 +892,7 @@ def test_reconciliation_publishes_frozen_canonical_battle_projection(
                 result = processor.process_job(job_id, owner=f"events-source-{job_id}")
                 assert result is not None and result.outcome == "processed"
             ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert reconcile_job is not None
+            reconcile_job = _first_reconcile_job(database)
             with database.pool.connection() as connection:
                 player_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = '#2PP'"
@@ -981,7 +940,7 @@ def test_reconciliation_publishes_frozen_canonical_battle_projection(
                     SET status = 'cancelled', updated_at = clock_timestamp()
                     WHERE id = %s
                     """,
-                    (int(reconcile_job[0]),),
+                    (reconcile_job,),
                 )
                 connection.commit()
             republication_jobs = republish.enqueue_current_season_republication(database,
@@ -1064,8 +1023,6 @@ def test_reconciliation_publishes_frozen_canonical_battle_projection(
                     (DAY_START, DAY_START),
                 ).fetchone()
             assert (version_count, publication_count) == (1, 2)
-        finally:
-            database.close()
 
 
 def test_completion_binds_coverage_chain_to_sweep_battle_log_observation_ids(
@@ -1126,8 +1083,7 @@ def test_completion_binds_coverage_chain_to_sweep_battle_log_observation_ids(
             observed_at=DAY_END + timedelta(seconds=30),
             normalized_tag="#2PP",
         )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             # The pre-start poll runs before the newer sweep log; after it, the
             # poll would be skipped as superseded instead of processed.
             for job_id in (
@@ -1143,22 +1099,10 @@ def test_completion_binds_coverage_chain_to_sweep_battle_log_observation_ids(
                     job_id, owner=f"identity-source-{job_id}"
                 )
                 assert result is not None and result.outcome == "processed"
-            ranked_day_start_text = DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
-            with database.pool.connection() as connection:
-                reconcile_job = connection.execute(
-                    """
-                    SELECT id
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                      AND input_json->>'ranked_day_start' = %s
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (ranked_day_start_text,),
-                ).fetchone()
-            assert reconcile_job is not None
+            DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ")
+            reconcile_job = _first_reconcile_job(database)
             result = processor.process_job(
-                int(reconcile_job[0]), owner="identity-reconcile"
+                reconcile_job, owner="identity-reconcile"
             )
             assert result is not None and result.outcome == "processed"
             with database.pool.connection() as connection:
@@ -1209,8 +1153,6 @@ def test_completion_binds_coverage_chain_to_sweep_battle_log_observation_ids(
             assert row[5]["end_baseline_battle_log_observation_id"] == int(
                 sweep_rows[1][1]
             )
-        finally:
-            database.close()
 
 
 @pytest.mark.parametrize("start_trophies", [5200, 4800])
@@ -1239,8 +1181,7 @@ def test_season_end_days_use_the_28_day_phase_while_the_anchor_is_old(
                     empty_battle_log=True,
                 )[2:]
             )
-        database, processor = _processor(connection_info, archive_server)
-        try:
+        with _running_processor(connection_info, archive_server) as (database, processor):
             for job_id in jobs:
                 result = processor.process_job(job_id, owner=f"season-{job_id}")
                 assert result is not None and result.outcome == "processed"
@@ -1274,8 +1215,6 @@ def test_season_end_days_use_the_28_day_phase_while_the_anchor_is_old(
                         """
                     ).fetchall()
                 }
-        finally:
-            database.close()
     season_day, season_identity = days[last_day], days[season_end]
     assert (text(season_day[0]), season_day[1]) == ("1783918800", 28)
     assert text(season_day[2]) == "season_reset"
