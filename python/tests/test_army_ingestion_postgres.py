@@ -8,7 +8,11 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from army_ingestion_postgres_support import _live_row, _unswept_battles
+from army_ingestion_postgres_support import (
+    _live_row,
+    _unswept_battles,
+    store_battle_rows,
+)
 from boundary_publication_postgres_support import _sweep_with_members
 from domain_test_support import _processor, domain_database, store_observation, text
 
@@ -164,40 +168,22 @@ def test_changing_siege_or_cc_troops_does_not_change_identity(
         with_siege = "h0p9e14_32d1x53u1x51-2x58-1x97s2x2"
         with_cc = "h0p9e14_32d1x53u2x58-1x97i1x0s2x2"
         ts = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
-        _, j_base = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="base-id",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", base, ts)]}).encode(),
+        _, j_base = store_battle_rows(
+            ci, archive_server, "base-id",
+            [_live_row(True, "#8PP", base, ts)],
             observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
-        _, j_siege = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="siege-id",
-            endpoint="battle_log",
-            body=json.dumps(
-                {
-                    "items": [
-                        _live_row(True, "#9PP", with_siege, ts + timedelta(hours=1))
-                    ]
-                }
-            ).encode(),
+        _, j_siege = store_battle_rows(
+            ci, archive_server, "siege-id",
+            [
+                _live_row(True, "#9PP", with_siege, ts + timedelta(hours=1))
+            ],
             observed_at=ts + timedelta(hours=1, minutes=1),
-            normalized_tag="#2PP",
         )
-        _, j_cc = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="cc-id",
-            endpoint="battle_log",
-            body=json.dumps(
-                {"items": [_live_row(True, "#YPP", with_cc, ts + timedelta(hours=2))]}
-            ).encode(),
+        _, j_cc = store_battle_rows(
+            ci, archive_server, "cc-id",
+            [_live_row(True, "#YPP", with_cc, ts + timedelta(hours=2))],
             observed_at=ts + timedelta(hours=2, minutes=1),
-            normalized_tag="#2PP",
         )
         db, proc = _processor(ci, archive_server)
         try:
@@ -280,14 +266,10 @@ def test_correction_replaces_stale_facts(database_url: str, archive_server) -> N
         ts1 = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
         code1 = "h0p9e14_32d1x53u2x58-1x97s2x2"
         code2 = "h0p9e14_32d1x53u1x58-1x97s2x2"  # qty change
-        _, j1 = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="corr1",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", code1, ts1)]}).encode(),
+        _, j1 = store_battle_rows(
+            ci, archive_server, "corr1",
+            [_live_row(True, "#8PP", code1, ts1)],
             observed_at=ts1 + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         db, proc = _processor(ci, archive_server)
         try:
@@ -299,16 +281,10 @@ def test_correction_replaces_stale_facts(database_url: str, archive_server) -> N
                     ).fetchone()[0]
                 )
             # reprocess same battle with corrected attacker code (new observation, later timestamp, same battle identity)
-            _, j2 = store_observation(
-                ci,
-                archive_server,
-                occurrence_key="corr2",
-                endpoint="battle_log",
-                body=json.dumps(
-                    {"items": [_live_row(True, "#8PP", code2, ts1)]}
-                ).encode(),
+            _, j2 = store_battle_rows(
+                ci, archive_server, "corr2",
+                [_live_row(True, "#8PP", code2, ts1)],
                 observed_at=ts1 + timedelta(minutes=5),
-                normalized_tag="#2PP",
             )
             proc.process_job(j2, owner="c2")
             with db.pool.connection() as conn:
@@ -342,16 +318,10 @@ def test_unnamed_id_is_saved_with_the_army_and_its_identity(
 ) -> None:
     with domain_database(database_url) as connection_info:
         timestamp = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="unnamed-id",
-            endpoint="battle_log",
-            body=json.dumps(
-                {"items": [_live_row(True, "#8PP", "u2x58-3x9999s1x2", timestamp)]}
-            ).encode(),
+        _, job_id = store_battle_rows(
+            connection_info, archive_server, "unnamed-id",
+            [_live_row(True, "#8PP", "u2x58-3x9999s1x2", timestamp)],
             observed_at=timestamp + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         database, processor = _processor(connection_info, archive_server)
         try:
@@ -439,14 +409,10 @@ def test_concurrent_battle_logs_spanning_shared_days_both_complete(
                 _live_row(True, opponent, None, ts)
                 for opponent, ts in zip(opponents, battle_days)
             ]
-            observation_id, job_id = store_observation(
-                ci,
-                archive_server,
-                occurrence_key=f"days-{player}",
-                endpoint="battle_log",
-                body=json.dumps({"items": rows}).encode(),
-                observed_at=days[-1] + timedelta(hours=1),
-                normalized_tag=player,
+            observation_id, job_id = store_battle_rows(
+                ci, archive_server, f"days-{player}",
+                rows,
+                observed_at=days[-1] + timedelta(hours=1), tag=player,
             )
             jobs.append(job_id)
             observations.append(observation_id)
@@ -530,14 +496,10 @@ def test_concurrent_battle_logs_sharing_armies_both_complete(
                 _live_row(True, opponent, code, ts + timedelta(minutes=index))
                 for index, (opponent, code) in enumerate(zip(opponents, codes))
             ]
-            _, job_id = store_observation(
-                ci,
-                archive_server,
-                occurrence_key=f"armies-{player}",
-                endpoint="battle_log",
-                body=json.dumps({"items": rows}).encode(),
-                observed_at=ts + timedelta(hours=1),
-                normalized_tag=player,
+            _, job_id = store_battle_rows(
+                ci, archive_server, f"armies-{player}",
+                rows,
+                observed_at=ts + timedelta(hours=1), tag=player,
             )
             jobs.append(job_id)
         _pause_both_jobs_after_call(
@@ -557,14 +519,10 @@ def test_battle_log_with_saved_decodes_does_not_wait_for_reset_lock(
     # queued one at a time behind that day's Reset lock.
     with domain_database(database_url) as ci:
         ts = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, job_id = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="saved-decodes",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", code, ts)]}).encode(),
+        _, job_id = store_battle_rows(
+            ci, archive_server, "saved-decodes",
+            [_live_row(True, "#8PP", code, ts)],
             observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         db, proc = _processor(ci, archive_server)
         try:
@@ -721,14 +679,10 @@ def test_redecode_preserves_report_corrected_before_battle_lock(
                 rows.append(
                     _live_row(attack, "#9PP", "u3x58", ts + timedelta(seconds=30))
                 )
-            _, job_id = store_observation(
-                ci,
-                archive_server,
-                occurrence_key=occurrence,
-                endpoint="battle_log",
-                body=json.dumps({"items": rows}).encode(),
+            _, job_id = store_battle_rows(
+                ci, archive_server, occurrence,
+                rows,
                 observed_at=ts + timedelta(minutes=minutes),
-                normalized_tag="#2PP",
             )
             jobs.append(job_id)
         db, proc = _processor(ci, archive_server)
@@ -836,20 +790,12 @@ def test_reset_battle_log_and_baseline_writer_take_locks_in_one_order(
     # the baseline lock and waited for the Reset lock.
     with domain_database(database_url) as ci:
         boundary_at = datetime(2026, 10, 1, 5, tzinfo=UTC)
-        observation_id, job_id = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="reset-lock-order",
-            endpoint="battle_log",
-            body=json.dumps(
-                {
-                    "items": [
-                        _live_row(True, "#8PP", None, boundary_at + timedelta(hours=1))
-                    ]
-                }
-            ).encode(),
+        observation_id, job_id = store_battle_rows(
+            ci, archive_server, "reset-lock-order",
+            [
+                _live_row(True, "#8PP", None, boundary_at + timedelta(hours=1))
+            ],
             observed_at=boundary_at + timedelta(hours=2),
-            normalized_tag="#2PP",
         )
         with psycopg.connect(ci) as connection:
             work_id = connection.execute(
@@ -927,14 +873,10 @@ def test_deadlocked_battle_log_is_retried_without_using_an_attempt(
 ) -> None:
     with domain_database(database_url) as ci:
         ts = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, job_id = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="deadlock-retry",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", None, ts)]}).encode(),
+        _, job_id = store_battle_rows(
+            ci, archive_server, "deadlock-retry",
+            [_live_row(True, "#8PP", None, ts)],
             observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         original = battle_ingestion.complete_battle_log
         deadlocks = [psycopg.errors.DeadlockDetected("deadlock detected")]
@@ -1046,14 +988,10 @@ def test_time_limits_retry_a_battle_log_and_keep_the_lane_working(
     # logs waiting on it held their rows, and the collector waited on those.
     with domain_database(database_url) as ci:
         ts = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, limited = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="limited",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", "u1x58", ts)]}).encode(),
+        _, limited = store_battle_rows(
+            ci, archive_server, "limited",
+            [_live_row(True, "#8PP", "u1x58", ts)],
             observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         db, proc = _processor(ci, archive_server)
         pending = [limited]
@@ -1094,16 +1032,10 @@ def test_time_limits_retry_a_battle_log_and_keep_the_lane_working(
                     )
                 # The other observation's Reset is free.
                 other_ts = ts + timedelta(days=2)
-                _, other = store_observation(
-                    ci,
-                    archive_server,
-                    occurrence_key="other",
-                    endpoint="battle_log",
-                    body=json.dumps(
-                        {"items": [_live_row(True, "#9PP", "u2x58", other_ts)]}
-                    ).encode(),
-                    observed_at=other_ts + timedelta(minutes=1),
-                    normalized_tag="#2QQ",
+                _, other = store_battle_rows(
+                    ci, archive_server, "other",
+                    [_live_row(True, "#9PP", "u2x58", other_ts)],
+                    observed_at=other_ts + timedelta(minutes=1), tag="#2QQ",
                 )
                 started = time.monotonic()
                 results = process_concurrently(
@@ -1199,14 +1131,10 @@ def test_a_session_ending_after_a_storage_wait_landed_reports_retrying(
 ) -> None:
     with domain_database(database_url) as ci:
         ts = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, job_id = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="storage-wait",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", "u1x58", ts)]}).encode(),
+        _, job_id = store_battle_rows(
+            ci, archive_server, "storage-wait",
+            [_live_row(True, "#8PP", "u1x58", ts)],
             observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         original = claimed_jobs.fail_claim
 
@@ -1234,14 +1162,10 @@ def test_a_session_ending_after_a_final_rejection_landed_reports_failed(
 ) -> None:
     with domain_database(database_url) as ci:
         ts = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, job_id = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="final-rejection",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", "u1x58", ts)]}).encode(),
+        _, job_id = store_battle_rows(
+            ci, archive_server, "final-rejection",
+            [_live_row(True, "#8PP", "u1x58", ts)],
             observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
         )
         with psycopg.connect(ci) as conn:
             conn.execute(

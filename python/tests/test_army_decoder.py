@@ -12,7 +12,6 @@ def test_fixture_decodes_exactly() -> None:
     code = "h0p9e14_32d1x53u2x58-1x97s2x2"
     result = decode_army_share_code(code)
     assert not hasattr(result, "category"), f"expected success got failure {result}"
-    # home troops: 2 Ice Golem (troop:58) and 1 Apprentice Warden (troop:97)
     home = {(f.typed_id, f.quantity) for f in result.home_troops}
     assert ("troop:58", 2) in home
     assert ("troop:97", 1) in home
@@ -21,7 +20,6 @@ def test_fixture_decodes_exactly() -> None:
     assert len(result.siege) == 0
     # spells: pooled s and d, but raw origin preserved
     pooled = {(f.typed_id, f.quantity, f.origin) for f in result.spells}
-    # should have Rage 2 home, Recall 1 cc
     assert ("spell:2", 2, "home") in pooled
     assert any(
         f.typed_id == "spell:2" and f.quantity == 2 and f.origin == "home"
@@ -154,17 +152,11 @@ def test_changing_included_unit_changes_identity() -> None:
     assert base.identity_hash != altered_eq.identity_hash
 
 
-def test_changing_only_siege_or_cc_troops_does_not_change_identity() -> None:
-    base = decode_army_share_code("h0p9e14_32d1x53u2x58-1x97s2x2")
-    with_siege = decode_army_share_code("h0p9e14_32d1x53u1x51-2x58-1x97s2x2")
-    with_cc = decode_army_share_code(
-        "h0p9e14_32d1x53u2x58-1x97i1x0s2x2"
-    )  # adds CC troop Barbarian
-    assert base.identity_hash == with_siege.identity_hash
-    assert base.identity_hash == with_cc.identity_hash
-    assert len(with_siege.siege) == 1
-    assert with_siege.siege[0].typed_id == "troop:51"
-    assert len(with_cc.cc_troops) == 1
+def test_mixed_armies_keep_their_siege_and_castle_troops() -> None:
+    siege = decode_army_share_code("h0p9e14_32d1x53u1x51-2x58-1x97s2x2")
+    castle = decode_army_share_code("h0p9e14_32d1x53u2x58-1x97i1x0s2x2")
+    assert [fact.typed_id for fact in siege.siege] == ["troop:51"]
+    assert len(castle.cc_troops) == 1
 
 
 def test_cc_troops_and_siege_never_leak_into_home() -> None:

@@ -24,10 +24,11 @@ from army_analytics_publication_postgres_support import (
     _publish_day_correction,
     _row,
     _selection,
+    _store_attack,
 )
+from army_ingestion_postgres_support import store_battle_rows
 from domain_test_support import (
     domain_database,
-    store_observation,
     text,
 )
 from psycopg_pool import PoolTimeout
@@ -113,20 +114,16 @@ def test_publication_writer_serves_reproducible_perspective_results(
     with domain_database(database_url) as ci:
         ts1 = DAY_START + timedelta(hours=1)
         ts2 = DAY_START + timedelta(hours=3)
-        _, j1 = store_observation(
-            ci, archive_server, occurrence_key="pub-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts1, 3, 100)]}).encode(),
-            observed_at=ts1 + timedelta(minutes=1), normalized_tag="#2PP",
+        j1 = _store_attack(ci, archive_server, "pub-a1", ts1)
+        _, j2 = store_battle_rows(
+            ci, archive_server, "pub-a2",
+            [_row(True, "#9PP", PARTIAL_CODE, ts2, 1, 50)],
+            observed_at=ts2 + timedelta(minutes=1),
         )
-        _, j2 = store_observation(
-            ci, archive_server, occurrence_key="pub-a2", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#9PP", PARTIAL_CODE, ts2, 1, 50)]}).encode(),
-            observed_at=ts2 + timedelta(minutes=1), normalized_tag="#2PP",
-        )
-        _, j3 = store_observation(
-            ci, archive_server, occurrence_key="pub-d1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(False, "#2PP", DEFENDER_CODE, ts1, 3, 100)]}).encode(),
-            observed_at=ts1 + timedelta(minutes=2), normalized_tag="#8PP",
+        _, j3 = store_battle_rows(
+            ci, archive_server, "pub-d1",
+            [_row(False, "#2PP", DEFENDER_CODE, ts1, 3, 100)],
+            observed_at=ts1 + timedelta(minutes=2), tag="#8PP",
         )
         database, processor = _processor(ci, archive_server, monkeypatch)
         try:
@@ -439,16 +436,10 @@ def test_unselected_fact_correction_does_not_change_selected_result(
         observations = []
         for index, attacker in enumerate(("#2PP", "#9PP")):
             observations.append(
-                store_observation(
-                    ci,
-                    archive_server,
-                    occurrence_key=f"unselected-correction-a{index}",
-                    endpoint="battle_log",
-                    body=json.dumps(
-                        {"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}
-                    ).encode(),
-                    observed_at=ts + timedelta(minutes=index + 1),
-                    normalized_tag=attacker,
+                store_battle_rows(
+                    ci, archive_server, f"unselected-correction-a{index}",
+                    [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)],
+                    observed_at=ts + timedelta(minutes=index + 1), tag=attacker,
                 )[1]
             )
         database, processor = _processor(ci, archive_server, monkeypatch)
@@ -539,17 +530,7 @@ def test_remove_then_reintroduce_preserves_fact_lineage_and_final_marker(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         timestamp = DAY_START + timedelta(hours=1)
-        _, battle_job = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="remove-reintroduce-fact",
-            endpoint="battle_log",
-            body=json.dumps(
-                {"items": [_row(True, "#8PP", FIXTURE_CODE, timestamp, 3, 100)]}
-            ).encode(),
-            observed_at=timestamp + timedelta(minutes=1),
-            normalized_tag="#2PP",
-        )
+        battle_job = _store_attack(ci, archive_server, "remove-reintroduce-fact", timestamp)
         database, processor = _processor(ci, archive_server, monkeypatch)
         try:
             assert (
@@ -640,11 +621,7 @@ def test_completed_day_without_army_job_is_unavailable_not_false_empty(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="marker-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "marker-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
         api_reader = api_analytics.ArmyAnalyticsReader(api.pool)
@@ -668,15 +645,11 @@ def test_missing_start_trophies_keep_facts_and_report_missing_evidence(
     with domain_database(database_url) as ci:
         ts1 = DAY_START + timedelta(hours=1)
         ts2 = DAY_START + timedelta(hours=3)
-        _, j1 = store_observation(
-            ci, archive_server, occurrence_key="null-trophies-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts1, 3, 100)]}).encode(),
-            observed_at=ts1 + timedelta(minutes=1), normalized_tag="#2PP",
-        )
-        _, j2 = store_observation(
-            ci, archive_server, occurrence_key="null-trophies-a2", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#9PP", PARTIAL_CODE, ts2, 1, 50)]}).encode(),
-            observed_at=ts2 + timedelta(minutes=1), normalized_tag="#2PP",
+        j1 = _store_attack(ci, archive_server, "null-trophies-a1", ts1)
+        _, j2 = store_battle_rows(
+            ci, archive_server, "null-trophies-a2",
+            [_row(True, "#9PP", PARTIAL_CODE, ts2, 1, 50)],
+            observed_at=ts2 + timedelta(minutes=1),
         )
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
@@ -753,11 +726,7 @@ def test_stale_snapshot_membership_is_reported_as_cohort_evidence(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="stale-cohort-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "stale-cohort-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
         api_reader = api_analytics.ArmyAnalyticsReader(api.pool)
@@ -794,11 +763,7 @@ def test_correction_with_unchanged_aggregates_changes_deterministic_identity(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="same-aggregates-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "same-aggregates-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(ci)
         api_reader = api_analytics.ArmyAnalyticsReader(api.pool)
@@ -895,17 +860,7 @@ def test_concurrent_correction_never_mixes_army_publication_revisions(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="consistent-publication-a1",
-            endpoint="battle_log",
-            body=json.dumps(
-                {"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}
-            ).encode(),
-            observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "consistent-publication-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         stable_api = ApiDatabase(ci)
         stable_api_reader = api_analytics.ArmyAnalyticsReader(stable_api.pool, cache_capacity=0)
@@ -1009,11 +964,7 @@ def test_perspective_disagreement_changes_fact_input_and_version(
     database_url: str, archive_server, monkeypatch) -> None:
     with domain_database(database_url) as ci:
         ts = DAY_START + timedelta(hours=1)
-        _, job = store_observation(
-            ci, archive_server, occurrence_key="disagreement-hash-a1", endpoint="battle_log",
-            body=json.dumps({"items": [_row(True, "#8PP", FIXTURE_CODE, ts, 3, 100)]}).encode(),
-            observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
-        )
+        job = _store_attack(ci, archive_server, "disagreement-hash-a1", ts)
         database, processor = _processor(ci, archive_server, monkeypatch)
         try:
             processor.process_job(job, owner="ingest")

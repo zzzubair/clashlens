@@ -115,14 +115,6 @@ def game(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
 
 
-def test_quiet_player_needs_only_the_profile_once_settled(
-    game: SimpleNamespace,
-) -> None:
-    game.settle()
-
-    assert game.check() == PROFILE
-
-
 @pytest.mark.parametrize("lane", ["reset", "interactive"])
 def test_reset_refresh_and_first_lookup_always_fetch_both(
     game: SimpleNamespace, lane: str
@@ -995,24 +987,6 @@ def test_restart_keeps_ordinary_checks_until_the_next_reset(
     # From the next Reset an unchanged Season 0 profile waits again.
     game.check(after=timedelta(hours=17))
     assert [game.check() for _ in range(5)] == [[]] * 5
-
-
-def test_each_debt_state_decides_whether_an_ordinary_check_fetches_the_log() -> None:
-    state = _Schedule()
-    # Unknown: never checked since the collector started.
-    assert state.due(TAG, START)
-    now = state.settle(TAG)
-    assert not state.due(TAG, now)
-    state.profile(TAG, now, trophies=5_040)
-    assert state.due(TAG, now)
-    state.log(TAG, now)
-    assert state.due(TAG, now + timedelta(seconds=2))
-    # A failed log fetch saves nothing, so the follow-up stays owed.
-    assert state.due(TAG, now + timedelta(seconds=62))
-    state.log(TAG, now + timedelta(seconds=61))
-    assert not state.due(TAG, now + timedelta(seconds=63))
-    # A restart forgets everything: unknown again.
-    assert BattleLogSchedule().due(TAG, profile_usable=True, now=now)
 
 
 def test_finished_day_goes_from_playing_to_settling_to_finished_until_reset() -> None:

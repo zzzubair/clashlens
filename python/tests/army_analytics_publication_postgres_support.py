@@ -6,17 +6,15 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
-from domain_test_support import (
-    enable_direct_army_fixture,
-)
+from army_ingestion_postgres_support import store_battle_rows
+from domain_test_support import _processor as real_processor
+from domain_test_support import enable_direct_army_fixture
 
 from clashlens import boundary_publication
-from clashlens.archive import S3ArchiveReader
 from clashlens.army_analytics import (
     ArmyAnalyticsSelection,
 )
 from clashlens.db import Database
-from clashlens.worker import ObservationProcessor
 
 DAY_START = datetime(2026, 8, 4, 5, tzinfo=UTC)
 
@@ -37,19 +35,8 @@ DEFENDER_CODE = "u1x51"
 
 
 def _processor(connection_info: str, archive_server, monkeypatch):
-    database = Database(connection_info)
+    database, processor = real_processor(connection_info, archive_server)
     enable_direct_army_fixture(database, monkeypatch)
-    processor = ObservationProcessor(
-        database,
-        S3ArchiveReader(
-            endpoint=archive_server[0],
-            bucket="evidence",
-            access_key="test",
-            secret_key="test",
-            secure=False,
-            allow_insecure_test_origin=True,
-        ),
-    )
     return database, processor
 
 
@@ -65,6 +52,14 @@ def _row(attack: bool, opponent: str, code: str, ts: datetime, stars: int, dest:
         "opponentTownHallLevel": 17,
         "armyShareCode": code,
     }
+
+
+def _store_attack(connection_info, archive_server, key, timestamp):
+    _, job = store_battle_rows(
+        connection_info, archive_server, key, [_row(True, "#8PP", FIXTURE_CODE, timestamp, 3, 100)],
+        observed_at=timestamp + timedelta(minutes=1),
+    )
+    return job
 
 
 def _event(battle_id: int, lens: str, ts: datetime, stars: int, dest: int, change: int):

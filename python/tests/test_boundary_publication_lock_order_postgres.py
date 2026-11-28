@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -8,7 +7,11 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 from army_analytics_publication_seasons_postgres_support import _insert_confirmed_anchor
-from army_ingestion_postgres_support import _live_row, _unswept_battles
+from army_ingestion_postgres_support import (
+    _live_row,
+    _unswept_battles,
+    store_battle_rows,
+)
 from boundary_publication_lock_order_postgres_support import (
     _wait_for_waiters,
 )
@@ -439,14 +442,10 @@ def test_redecode_after_its_evidence_check_keeps_a_later_correction(
             ("after-correction", "u2x58", 5),
             ("later-log", "u2x58", 9),
         ):
-            _, job_id = store_observation(
-                ci,
-                archive_server,
-                occurrence_key=occurrence,
-                endpoint="battle_log",
-                body=json.dumps({"items": [_live_row(True, "#8PP", code, ts)]}).encode(),
+            _, job_id = store_battle_rows(
+                ci, archive_server, occurrence,
+                [_live_row(True, "#8PP", code, ts)],
                 observed_at=ts + timedelta(minutes=minutes),
-                normalized_tag="#2PP",
             )
             jobs.append(job_id)
         db, proc = _processor(ci, archive_server)

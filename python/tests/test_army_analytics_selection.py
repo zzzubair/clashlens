@@ -71,18 +71,8 @@ def test_public_army_selection_accepts_settled_filters() -> None:
 def test_public_army_selection_rejects_unsettled_or_invalid_values(
     changes: dict,
 ) -> None:
-    values = {
-        "lens": "offense",
-        "season": "2026-08",
-        "start_day": 1,
-        "end_day": 8,
-        "population": "top-100",
-        "category": "troops",
-        "sort": "usage-rate",
-    }
-    values.update(changes)
     with pytest.raises(ValueError):
-        ArmyAnalyticsSelection.parse(**values)
+        _selection(**({"end_day": 8} | changes))
 
 
 def _fact(

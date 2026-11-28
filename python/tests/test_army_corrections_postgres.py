@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 
 from army_analytics_publication_postgres_support import (
@@ -13,7 +12,8 @@ from army_analytics_publication_postgres_support import (
     _publish_day,
     _row,
 )
-from domain_test_support import domain_database, store_observation, text
+from army_ingestion_postgres_support import store_battle_rows
+from domain_test_support import domain_database, text
 
 from clashlens import boundary, past_reset_pacing
 
@@ -33,10 +33,10 @@ def test_army_corrections_queue_once_for_resets_that_left_out_a_saved_army(
         ts1 = DAY_START + timedelta(hours=1)
         ts2 = FIRST_RESET + timedelta(hours=1)
         jobs = [
-            store_observation(
-                ci, archive_server, occurrence_key=key, endpoint="battle_log",
-                body=json.dumps({"items": [_row(True, opponent, FIXTURE_CODE, ts, 3, 100)]}).encode(),
-                observed_at=ts + timedelta(minutes=1), normalized_tag="#2PP",
+            store_battle_rows(
+                ci, archive_server, key,
+                [_row(True, opponent, FIXTURE_CODE, ts, 3, 100)],
+                observed_at=ts + timedelta(minutes=1),
             )[1]
             for key, opponent, ts in (("fix-a1", "#8PP", ts1), ("fix-a2", "#9PP", ts2))
         ]

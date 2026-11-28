@@ -14,6 +14,19 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 
+def _two_accounts(connection):
+    return [
+        connection.execute(
+            """
+            INSERT INTO clash_lens_accounts (public_id, username, normalized_username, display_name)
+            VALUES (%s, %s, %s, %s) RETURNING id
+            """,
+            (uuid4(), f"Player{name}", f"player{name.lower()}", f"Player {name}"),
+        ).fetchone()[0]
+        for name in ("One", "Two")
+    ]
+
+
 def test_shared_key_rate_upgrade_preserves_state_and_outstanding_permissions(
     database_url: str,
 ) -> None:
@@ -79,24 +92,7 @@ def test_python_production_migration_is_reentrant_and_enforces_identity_uniquene
 ) -> None:
     with migrated_production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            first_account = connection.execute(
-                """
-                INSERT INTO clash_lens_accounts (
-                    public_id, username, normalized_username, display_name
-                ) VALUES (%s, 'PlayerOne', 'playerone', 'Player One')
-                RETURNING id
-                """,
-                (uuid4(),),
-            ).fetchone()[0]
-            second_account = connection.execute(
-                """
-                INSERT INTO clash_lens_accounts (
-                    public_id, username, normalized_username, display_name
-                ) VALUES (%s, 'PlayerTwo', 'playertwo', 'Player Two')
-                RETURNING id
-                """,
-                (uuid4(),),
-            ).fetchone()[0]
+            first_account, second_account = _two_accounts(connection)
             connection.execute(
                 """
                 INSERT INTO account_provider_identities (account_id, provider, provider_subject)
@@ -293,24 +289,7 @@ def test_provider_identities_permit_discord_once_per_account_and_subject(
 ) -> None:
     with migrated_production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            first_account = connection.execute(
-                """
-                INSERT INTO clash_lens_accounts (
-                    public_id, username, normalized_username, display_name
-                ) VALUES (%s, 'PlayerOne', 'playerone', 'Player One')
-                RETURNING id
-                """,
-                (uuid4(),),
-            ).fetchone()[0]
-            second_account = connection.execute(
-                """
-                INSERT INTO clash_lens_accounts (
-                    public_id, username, normalized_username, display_name
-                ) VALUES (%s, 'PlayerTwo', 'playertwo', 'Player Two')
-                RETURNING id
-                """,
-                (uuid4(),),
-            ).fetchone()[0]
+            first_account, second_account = _two_accounts(connection)
             connection.execute(
                 """
                 INSERT INTO account_provider_identities (

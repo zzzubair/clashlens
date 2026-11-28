@@ -14,8 +14,8 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import psycopg
-from army_ingestion_postgres_support import _live_row
-from domain_test_support import _processor, domain_database, store_observation, text
+from army_ingestion_postgres_support import _live_row, store_battle_rows
+from domain_test_support import _processor, domain_database, text
 
 from clashlens import army_ingestion, background_pacing, claimed_jobs
 from clashlens.background_pacing import (
@@ -636,17 +636,13 @@ def _seed_redecode(
 ) -> list[int]:
     """30 saved battles whose armies failed to read, or (readable) were read
     under the old unit list, and one re-decode job for them all."""
-    _, job_id = store_observation(
-        connection_info,
-        archive_server,
-        occurrence_key="seed",
-        endpoint="battle_log",
-        body=json.dumps({"items": [
+    _, job_id = store_battle_rows(
+        connection_info, archive_server, "seed",
+        [
             _live_row(True, tag, f"u{index + 1}x0", DAY + timedelta(minutes=index))
             for index, tag in enumerate(OPPONENTS)
-        ]}).encode(),
+        ],
         observed_at=DAY + timedelta(hours=1),
-        normalized_tag="#2PP",
     )
     assert processor.process_job(job_id, owner="seed").outcome == "processed"
     with psycopg.connect(connection_info) as connection:
@@ -703,17 +699,13 @@ def test_a_live_battle_log_never_waits_for_a_whole_redecode(
             battle_ids = _seed_redecode(connection_info, archive_server, database, processor)
             [redecode] = _queue_redecodes(connection_info, [battle_ids])
             # A later battle log of the same player repeats its newest battle.
-            _, live = store_observation(
-                connection_info,
-                archive_server,
-                occurrence_key="live",
-                endpoint="battle_log",
-                body=json.dumps({"items": [_live_row(
+            _, live = store_battle_rows(
+                connection_info, archive_server, "live",
+                [_live_row(
                     True, OPPONENTS[-1], f"u{len(OPPONENTS)}x0",
                     DAY + timedelta(minutes=len(OPPONENTS) - 1),
-                )]}).encode(),
+                )],
                 observed_at=DAY + timedelta(hours=2),
-                normalized_tag="#2PP",
             )
             # Hold the re-decode inside its first write, with its locks taken.
             holding, release = threading.Event(), threading.Event()
@@ -796,17 +788,13 @@ def _live_job_beside_held_battles(
     """Run a live battle log repeating the newest battle while another
     connection holds every battle's lock; return its outcome if it finished
     within 10 seconds."""
-    _, live = store_observation(
-        connection_info,
-        archive_server,
-        occurrence_key="live",
-        endpoint="battle_log",
-        body=json.dumps({"items": [_live_row(
+    _, live = store_battle_rows(
+        connection_info, archive_server, "live",
+        [_live_row(
             True, OPPONENTS[-1], f"u{len(OPPONENTS)}x0",
             DAY + timedelta(minutes=len(OPPONENTS) - 1),
-        )]}).encode(),
+        )],
         observed_at=DAY + timedelta(hours=2),
-        normalized_tag="#2PP",
     )
     results: list[str] = []
     thread = threading.Thread(target=lambda: results.append(

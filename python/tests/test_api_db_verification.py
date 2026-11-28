@@ -12,7 +12,7 @@ from api_db_verification_support import (
     support_connection,
     verification_binding,
 )
-from api_migration_support import migrated_production_database
+from api_migration_support import migrated_api, migrated_production_database
 from psycopg.conninfo import make_conninfo
 
 from clashlens import api_accounts, api_verification
@@ -158,366 +158,348 @@ def test_gate_cooldown_and_quarantine_persist_and_fail_closed(
 def test_concurrent_verified_links_never_transfer_between_accounts_automatically(
     database_url: str,
 ) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        database = ApiDatabase(connection_info, max_size=8)
-        try:
-            first_account = create_account(database, "google-first", "firstowner")
-            second_account = create_account(database, "google-second", "secondowner")
-            first_binding = verification_binding(first_account, "google-first", "#2PP")
-            second_binding = verification_binding(
-                second_account, "google-second", "#2PP"
-            )
-            assert api_verification.reserve_verification(database,
-                first_binding, normalized_tag="#2PP"
-            ).fresh
-            assert api_verification.reserve_verification(database,
-                second_binding, normalized_tag="#2PP"
-            ).fresh
+    with migrated_api(database_url, max_size=8) as (database, _):
+        first_account = create_account(database, "google-first", "firstowner")
+        second_account = create_account(database, "google-second", "secondowner")
+        first_binding = verification_binding(first_account, "google-first", "#2PP")
+        second_binding = verification_binding(
+            second_account, "google-second", "#2PP"
+        )
+        assert api_verification.reserve_verification(database,
+            first_binding, normalized_tag="#2PP"
+        ).fresh
+        assert api_verification.reserve_verification(database,
+            second_binding, normalized_tag="#2PP"
+        ).fresh
 
-            def complete(item: tuple[RequestBinding, int]):
-                request, account_id = item
-                return api_verification.complete_verification(database,
-                    request,
-                    normalized_tag="#2PP",
-                    outcome=VerificationOutcome.VERIFIED,
-                    account_id=account_id,
-                    completed_at=NOW,
-                )
-
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                results = list(
-                    executor.map(
-                        complete,
-                        [
-                            (first_binding, first_account),
-                            (second_binding, second_account),
-                        ],
-                    )
-                )
-
-            assert {result.payload["status"] for result in results} == {
-                "linked",
-                "support_required",
-            }
-            assert database.scalar("SELECT count(*) FROM verified_player_links") == 1
-            assert (
-                database.scalar(
-                    "SELECT count(*) FROM support_player_link_transfer_candidates"
-                )
-                == 1
-            )
-            owner_before = database.scalar(
-                "SELECT account_id FROM verified_player_links"
-            )
-            support_result = next(
-                result
-                for result in results
-                if result.payload["status"] == "support_required"
-            )
-            candidate = database.scalar(
-                """
-                SELECT state
-                FROM support_player_link_transfer_candidates
-                WHERE verification_request_id = %s
-                """,
-                (support_result.payload["verification_request_id"],),
+        def complete(item: tuple[RequestBinding, int]):
+            request, account_id = item
+            return api_verification.complete_verification(database,
+                request,
+                normalized_tag="#2PP",
+                outcome=VerificationOutcome.VERIFIED,
+                account_id=account_id,
+                completed_at=NOW,
             )
 
-            assert candidate == "pending"
-            assert (
-                database.scalar("SELECT account_id FROM verified_player_links")
-                == owner_before
-            )
-            assert (
-                database.scalar(
-                    "SELECT count(*) FROM support_player_link_transfer_audits"
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(
+                executor.map(
+                    complete,
+                    [
+                        (first_binding, first_account),
+                        (second_binding, second_account),
+                    ],
                 )
-                == 0
             )
-        finally:
-            database.close()
+
+        assert {result.payload["status"] for result in results} == {
+            "linked",
+            "support_required",
+        }
+        assert database.scalar("SELECT count(*) FROM verified_player_links") == 1
+        assert (
+            database.scalar(
+                "SELECT count(*) FROM support_player_link_transfer_candidates"
+            )
+            == 1
+        )
+        owner_before = database.scalar(
+            "SELECT account_id FROM verified_player_links"
+        )
+        support_result = next(
+            result
+            for result in results
+            if result.payload["status"] == "support_required"
+        )
+        candidate = database.scalar(
+            """
+            SELECT state
+            FROM support_player_link_transfer_candidates
+            WHERE verification_request_id = %s
+            """,
+            (support_result.payload["verification_request_id"],),
+        )
+
+        assert candidate == "pending"
+        assert (
+            database.scalar("SELECT account_id FROM verified_player_links")
+            == owner_before
+        )
+        assert (
+            database.scalar(
+                "SELECT count(*) FROM support_player_link_transfer_audits"
+            )
+            == 0
+        )
 
 
 def test_support_transfer_is_atomic_restricted_and_idempotent(
     database_url: str,
 ) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        database = ApiDatabase(connection_info, max_size=8)
-        try:
-            first_account = create_account(
-                database, "google-support-first", "supportfirst"
+    with migrated_api(database_url, max_size=8) as (database, connection_info):
+        first_account = create_account(
+            database, "google-support-first", "supportfirst"
+        )
+        second_account = create_account(
+            database, "google-support-second", "supportsecond"
+        )
+        first_context = api_accounts.resolve_account(database, "google", "google-support-first")
+        second_context = api_accounts.resolve_account(database, "google", "google-support-second")
+        assert first_context is not None and second_context is not None
+        completed_at = datetime.now(UTC)
+        first_binding = verification_binding(
+            first_account, "google-support-first", "#2PP"
+        )
+        assert api_verification.reserve_verification(database,
+            first_binding, normalized_tag="#2PP"
+        ).fresh
+        assert api_verification.complete_verification(database,
+            first_binding,
+            normalized_tag="#2PP",
+            outcome=VerificationOutcome.VERIFIED,
+            account_id=first_account,
+            completed_at=completed_at,
+        ).payload == {"status": "linked", "tag": "#2PP"}
+        second_binding = verification_binding(
+            second_account, "google-support-second", "#2PP"
+        )
+        assert api_verification.reserve_verification(database,
+            second_binding, normalized_tag="#2PP"
+        ).fresh
+        support_required = api_verification.complete_verification(database,
+            second_binding,
+            normalized_tag="#2PP",
+            outcome=VerificationOutcome.VERIFIED,
+            account_id=second_account,
+            completed_at=completed_at,
+        )
+        assert support_required.payload["status"] == "support_required"
+        candidate_id = support_required.payload["verification_request_id"]
+        assert (
+            database.scalar("SELECT account_id FROM verified_player_links")
+            == first_account
+        )
+        assert (
+            database.scalar(
+                """
+            SELECT expires_at - verified_at = interval '15 minutes'
+            FROM support_player_link_transfer_candidates
+            WHERE verification_request_id = %s
+            """,
+                (candidate_id,),
             )
-            second_account = create_account(
-                database, "google-support-second", "supportsecond"
-            )
-            first_context = api_accounts.resolve_account(database, "google", "google-support-first")
-            second_context = api_accounts.resolve_account(database, "google", "google-support-second")
-            assert first_context is not None and second_context is not None
-            completed_at = datetime.now(UTC)
-            first_binding = verification_binding(
-                first_account, "google-support-first", "#2PP"
-            )
-            assert api_verification.reserve_verification(database,
-                first_binding, normalized_tag="#2PP"
-            ).fresh
-            assert api_verification.complete_verification(database,
-                first_binding,
-                normalized_tag="#2PP",
-                outcome=VerificationOutcome.VERIFIED,
-                account_id=first_account,
-                completed_at=completed_at,
-            ).payload == {"status": "linked", "tag": "#2PP"}
-            second_binding = verification_binding(
-                second_account, "google-support-second", "#2PP"
-            )
-            assert api_verification.reserve_verification(database,
-                second_binding, normalized_tag="#2PP"
-            ).fresh
-            support_required = api_verification.complete_verification(database,
-                second_binding,
-                normalized_tag="#2PP",
-                outcome=VerificationOutcome.VERIFIED,
-                account_id=second_account,
-                completed_at=completed_at,
-            )
-            assert support_required.payload["status"] == "support_required"
-            candidate_id = support_required.payload["verification_request_id"]
-            assert (
-                database.scalar("SELECT account_id FROM verified_player_links")
-                == first_account
-            )
-            assert (
-                database.scalar(
-                    """
-                SELECT expires_at - verified_at = interval '15 minutes'
-                FROM support_player_link_transfer_candidates
-                WHERE verification_request_id = %s
-                """,
-                    (candidate_id,),
-                )
-                is True
-            )
+            is True
+        )
 
+        with support_connection(connection_info) as support:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                support.execute("SELECT account_id FROM verified_player_links")
+            assert call_support_transfer(
+                support,
+                verification_request_id=candidate_id,
+                player_tag="#8PY",
+                from_account_public_id=first_context.public_id,
+                to_account_public_id=second_context.public_id,
+                operator_identity="sudo:operator:1000",
+                reason="Fresh verification was reviewed.",
+            ) == ("transfer_conflict", None)
+
+        def transfer_once() -> tuple[str, str | None]:
             with support_connection(connection_info) as support:
-                with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                    support.execute("SELECT account_id FROM verified_player_links")
-                assert call_support_transfer(
-                    support,
-                    verification_request_id=candidate_id,
-                    player_tag="#8PY",
-                    from_account_public_id=first_context.public_id,
-                    to_account_public_id=second_context.public_id,
-                    operator_identity="sudo:operator:1000",
-                    reason="Fresh verification was reviewed.",
-                ) == ("transfer_conflict", None)
-
-            def transfer_once() -> tuple[str, str | None]:
-                with support_connection(connection_info) as support:
-                    return call_support_transfer(
-                        support,
-                        verification_request_id=candidate_id,
-                        player_tag="#2PP",
-                        from_account_public_id=first_context.public_id,
-                        to_account_public_id=second_context.public_id,
-                        operator_identity="sudo:operator:1000",
-                        reason="Fresh verification was reviewed.",
-                    )
-
-            def waiting_checks() -> int:
-                return database.scalar(
-                    """
-                    SELECT count(*) FROM collector_work
-                    WHERE normalized_tag = '#2PP' AND kind = 'initial_collection'
-                      AND status = 'pending'
-                    """
-                )
-
-            # The first link's check has just finished.
-            with psycopg.connect(connection_info) as connection:
-                connection.execute(
-                    """
-                    UPDATE collector_work
-                    SET status = 'complete', completed_at = clock_timestamp()
-                    """
-                )
-            assert waiting_checks() == 0
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                transfer_results = list(
-                    executor.map(lambda _item: transfer_once(), range(2))
-                )
-            assert transfer_results == [
-                ("transferred", "#2PP"),
-                ("transferred", "#2PP"),
-            ]
-            # Moving the link to its new owner checks the player at once.
-            assert waiting_checks() == 1
-            assert (
-                database.scalar("SELECT account_id FROM verified_player_links")
-                == second_account
-            )
-            assert (
-                database.scalar(
-                    "SELECT state FROM support_player_link_transfer_candidates WHERE verification_request_id = %s",
-                    (candidate_id,),
-                )
-                == "consumed"
-            )
-            with database.pool.connection() as connection:
-                audit = connection.execute(
-                    """
-                    SELECT operator_identity, reason
-                    FROM support_player_link_transfer_audits
-                    WHERE verification_request_id = %s
-                    """,
-                    (candidate_id,),
-                ).fetchone()
-            assert audit is not None
-            assert tuple(
-                value.decode("utf-8") if isinstance(value, bytes) else value
-                for value in audit
-            ) == ("sudo:operator:1000", "Fresh verification was reviewed.")
-            assert transfer_once() == ("transferred", "#2PP")
-            with support_connection(connection_info) as support:
-                assert call_support_transfer(
+                return call_support_transfer(
                     support,
                     verification_request_id=candidate_id,
                     player_tag="#2PP",
                     from_account_public_id=first_context.public_id,
                     to_account_public_id=second_context.public_id,
                     operator_identity="sudo:operator:1000",
-                    reason="A different reason must not replay the transfer.",
-                ) == ("transfer_conflict", None)
-
-            third_account = create_account(
-                database, "google-support-third", "supportthird"
-            )
-            third_context = api_accounts.resolve_account(database, "google", "google-support-third")
-            assert third_context is not None
-            third_binding = verification_binding(
-                third_account, "google-support-third", "#2PP"
-            )
-            assert api_verification.reserve_verification(database,
-                third_binding, normalized_tag="#2PP"
-            ).fresh
-            expired_support = api_verification.complete_verification(database,
-                third_binding,
-                normalized_tag="#2PP",
-                outcome=VerificationOutcome.VERIFIED,
-                account_id=third_account,
-                completed_at=datetime.now(UTC),
-            )
-            expired_candidate_id = expired_support.payload["verification_request_id"]
-            with database.pool.connection() as connection:
-                connection.execute(
-                    """
-                    UPDATE support_player_link_transfer_candidates
-                    SET verified_at = clock_timestamp() - interval '16 minutes',
-                        expires_at = clock_timestamp() - interval '1 second'
-                    WHERE verification_request_id = %s
-                    """,
-                    (expired_candidate_id,),
-                )
-                connection.commit()
-            with support_connection(connection_info) as support:
-                assert call_support_transfer(
-                    support,
-                    verification_request_id=expired_candidate_id,
-                    player_tag="#2PP",
-                    from_account_public_id=second_context.public_id,
-                    to_account_public_id=third_context.public_id,
-                    operator_identity="sudo:operator:1000",
                     reason="Fresh verification was reviewed.",
-                ) == ("fresh_verification_required", None)
-            assert (
-                database.scalar("SELECT account_id FROM verified_player_links")
-                == second_account
+                )
+
+        def waiting_checks() -> int:
+            return database.scalar(
+                """
+                SELECT count(*) FROM collector_work
+                WHERE normalized_tag = '#2PP' AND kind = 'initial_collection'
+                  AND status = 'pending'
+                """
             )
-            assert (
-                database.scalar(
-                    """
-                SELECT state FROM support_player_link_transfer_candidates
+
+        # The first link's check has just finished.
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                """
+                UPDATE collector_work
+                SET status = 'complete', completed_at = clock_timestamp()
+                """
+            )
+        assert waiting_checks() == 0
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            transfer_results = list(
+                executor.map(lambda _item: transfer_once(), range(2))
+            )
+        assert transfer_results == [
+            ("transferred", "#2PP"),
+            ("transferred", "#2PP"),
+        ]
+        # Moving the link to its new owner checks the player at once.
+        assert waiting_checks() == 1
+        assert (
+            database.scalar("SELECT account_id FROM verified_player_links")
+            == second_account
+        )
+        assert (
+            database.scalar(
+                "SELECT state FROM support_player_link_transfer_candidates WHERE verification_request_id = %s",
+                (candidate_id,),
+            )
+            == "consumed"
+        )
+        with database.pool.connection() as connection:
+            audit = connection.execute(
+                """
+                SELECT operator_identity, reason
+                FROM support_player_link_transfer_audits
                 WHERE verification_request_id = %s
                 """,
-                    (expired_candidate_id,),
-                )
-                == "expired"
+                (candidate_id,),
+            ).fetchone()
+        assert audit is not None
+        assert tuple(
+            value.decode("utf-8") if isinstance(value, bytes) else value
+            for value in audit
+        ) == ("sudo:operator:1000", "Fresh verification was reviewed.")
+        assert transfer_once() == ("transferred", "#2PP")
+        with support_connection(connection_info) as support:
+            assert call_support_transfer(
+                support,
+                verification_request_id=candidate_id,
+                player_tag="#2PP",
+                from_account_public_id=first_context.public_id,
+                to_account_public_id=second_context.public_id,
+                operator_identity="sudo:operator:1000",
+                reason="A different reason must not replay the transfer.",
+            ) == ("transfer_conflict", None)
+
+        third_account = create_account(
+            database, "google-support-third", "supportthird"
+        )
+        third_context = api_accounts.resolve_account(database, "google", "google-support-third")
+        assert third_context is not None
+        third_binding = verification_binding(
+            third_account, "google-support-third", "#2PP"
+        )
+        assert api_verification.reserve_verification(database,
+            third_binding, normalized_tag="#2PP"
+        ).fresh
+        expired_support = api_verification.complete_verification(database,
+            third_binding,
+            normalized_tag="#2PP",
+            outcome=VerificationOutcome.VERIFIED,
+            account_id=third_account,
+            completed_at=datetime.now(UTC),
+        )
+        expired_candidate_id = expired_support.payload["verification_request_id"]
+        with database.pool.connection() as connection:
+            connection.execute(
+                """
+                UPDATE support_player_link_transfer_candidates
+                SET verified_at = clock_timestamp() - interval '16 minutes',
+                    expires_at = clock_timestamp() - interval '1 second'
+                WHERE verification_request_id = %s
+                """,
+                (expired_candidate_id,),
             )
-        finally:
-            database.close()
+            connection.commit()
+        with support_connection(connection_info) as support:
+            assert call_support_transfer(
+                support,
+                verification_request_id=expired_candidate_id,
+                player_tag="#2PP",
+                from_account_public_id=second_context.public_id,
+                to_account_public_id=third_context.public_id,
+                operator_identity="sudo:operator:1000",
+                reason="Fresh verification was reviewed.",
+            ) == ("fresh_verification_required", None)
+        assert (
+            database.scalar("SELECT account_id FROM verified_player_links")
+            == second_account
+        )
+        assert (
+            database.scalar(
+                """
+            SELECT state FROM support_player_link_transfer_candidates
+            WHERE verification_request_id = %s
+            """,
+                (expired_candidate_id,),
+            )
+            == "expired"
+        )
 
 
 def test_verification_request_replay_never_binds_or_persists_a_new_token(
     database_url: str,
 ) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
-            account_id = create_account(database, "google-replay", "replayowner")
-            request = verification_binding(account_id, "google-replay", "#8PY")
-            reservation = api_verification.reserve_verification(database, request, normalized_tag="#8PY")
-            completed = api_verification.complete_verification(database,
-                request,
-                normalized_tag="#8PY",
-                outcome=VerificationOutcome.INVALID_TOKEN,
-                account_id=account_id,
-                completed_at=NOW,
-            )
-            replay = api_verification.reserve_verification(database, request, normalized_tag="#8PY")
+    with migrated_api(database_url) as (database, _):
+        account_id = create_account(database, "google-replay", "replayowner")
+        request = verification_binding(account_id, "google-replay", "#8PY")
+        reservation = api_verification.reserve_verification(database, request, normalized_tag="#8PY")
+        completed = api_verification.complete_verification(database,
+            request,
+            normalized_tag="#8PY",
+            outcome=VerificationOutcome.INVALID_TOKEN,
+            account_id=account_id,
+            completed_at=NOW,
+        )
+        replay = api_verification.reserve_verification(database, request, normalized_tag="#8PY")
 
-            assert reservation.fresh is True
-            assert completed.payload == {"status": "invalid_token", "tag": "#8PY"}
-            assert replay.fresh is False
-            assert replay.result is not None
-            assert replay.result.status_code == completed.status_code
-            assert replay.result.payload == completed.payload
-            assert replay.result.replayed is True
-            captured = database.scalar(
+        assert reservation.fresh is True
+        assert completed.payload == {"status": "invalid_token", "tag": "#8PY"}
+        assert replay.fresh is False
+        assert replay.result is not None
+        assert replay.result.status_code == completed.status_code
+        assert replay.result.payload == completed.payload
+        assert replay.result.replayed is True
+        captured = database.scalar(
+            """
+            SELECT string_agg(value, ' ') FROM (
+                SELECT identity_json::text AS value FROM private_api_requests
+                UNION ALL
+                SELECT response_json::text FROM private_api_requests
+                UNION ALL
+                SELECT outcome FROM player_link_verification_audits
+            UNION ALL
+            SELECT state FROM support_player_link_transfer_candidates
+            UNION ALL
+            SELECT operator_identity FROM support_player_link_transfer_audits
+            UNION ALL
+            SELECT reason FROM support_player_link_transfer_audits
+            UNION ALL
+            SELECT input_json::text FROM python_processing_jobs
+            ) AS safe_surfaces
+            """
+        )
+        assert "one-time-secret" not in captured
+        assert "body_hash" not in captured
+        fingerprint = sha256(b"safe-conflict-key").hexdigest()
+        with database.pool.connection() as connection:
+            connection.execute(
                 """
-                SELECT string_agg(value, ' ') FROM (
-                    SELECT identity_json::text AS value FROM private_api_requests
-                    UNION ALL
-                    SELECT response_json::text FROM private_api_requests
-                    UNION ALL
-                    SELECT outcome FROM player_link_verification_audits
-                UNION ALL
-                SELECT state FROM support_player_link_transfer_candidates
-                UNION ALL
-                SELECT operator_identity FROM support_player_link_transfer_audits
-                UNION ALL
-                SELECT reason FROM support_player_link_transfer_audits
-                UNION ALL
-                SELECT input_json::text FROM python_processing_jobs
-                ) AS safe_surfaces
-                """
+                INSERT INTO shared_api_credentials (credential_fingerprint)
+                VALUES (%s)
+                """,
+                (fingerprint,),
             )
-            assert "one-time-secret" not in captured
-            assert "body_hash" not in captured
-            fingerprint = sha256(b"safe-conflict-key").hexdigest()
-            with database.pool.connection() as connection:
-                connection.execute(
-                    """
-                    INSERT INTO shared_api_credentials (credential_fingerprint)
-                    VALUES (%s)
-                    """,
-                    (fingerprint,),
-                )
-                connection.commit()
-            api_verification.register_official_credential(database, fingerprint)
-            assert (
-                database.scalar(
-                    "SELECT total_budget FROM shared_api_credentials WHERE credential_fingerprint = %s",
-                    (fingerprint,),
-                )
-                == 25
+            connection.commit()
+        api_verification.register_official_credential(database, fingerprint)
+        assert (
+            database.scalar(
+                "SELECT total_budget FROM shared_api_credentials WHERE credential_fingerprint = %s",
+                (fingerprint,),
             )
-        finally:
-            database.close()
+            == 25
+        )
 
 
 def test_verification_reservation_has_recovery_state_and_stale_reuse_fails_closed(
@@ -670,41 +652,35 @@ def test_every_link_checks_the_players_profile_at_once(
 def test_verifying_a_linked_player_again_keeps_the_first_linked_default(
     database_url: str,
 ) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
-            account_id = create_account(database, "google-again", "againowner")
+    with migrated_api(database_url) as (database, _):
+        account_id = create_account(database, "google-again", "againowner")
 
-            def link(tag: str, completed_at: datetime) -> str:
-                binding = verification_binding(account_id, "google-again", tag)
-                assert api_verification.reserve_verification(
-                    database, binding, normalized_tag=tag
-                ).fresh
-                return api_verification.complete_verification(
-                    database,
-                    binding,
-                    normalized_tag=tag,
-                    outcome=VerificationOutcome.VERIFIED,
-                    account_id=account_id,
-                    completed_at=completed_at,
-                ).payload["status"]
+        def link(tag: str, completed_at: datetime) -> str:
+            binding = verification_binding(account_id, "google-again", tag)
+            assert api_verification.reserve_verification(
+                database, binding, normalized_tag=tag
+            ).fresh
+            return api_verification.complete_verification(
+                database,
+                binding,
+                normalized_tag=tag,
+                outcome=VerificationOutcome.VERIFIED,
+                account_id=account_id,
+                completed_at=completed_at,
+            ).payload["status"]
 
-            def default() -> str | None:
-                with database.pool.connection() as connection:
-                    return api_accounts.default_player_tag(connection, account_id)
-
-            assert link("#2PP", NOW) == "linked"
-            assert link("#8PY", NOW + timedelta(minutes=1)) == "linked"
-            # Only tracked players can be the default when none is chosen.
+        def default() -> str | None:
             with database.pool.connection() as connection:
-                connection.execute("UPDATE players SET active = true")
-            assert default() == "#2PP"
-            assert link("#2PP", NOW + timedelta(minutes=2)) == "already_linked"
-            assert default() == "#2PP"
-        finally:
-            database.close()
+                return api_accounts.default_player_tag(connection, account_id)
+
+        assert link("#2PP", NOW) == "linked"
+        assert link("#8PY", NOW + timedelta(minutes=1)) == "linked"
+        # Only tracked players can be the default when none is chosen.
+        with database.pool.connection() as connection:
+            connection.execute("UPDATE players SET active = true")
+        assert default() == "#2PP"
+        assert link("#2PP", NOW + timedelta(minutes=2)) == "already_linked"
+        assert default() == "#2PP"
 
 
 def test_one_account_starts_at_most_six_verifications_a_minute(

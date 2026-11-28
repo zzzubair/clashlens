@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +17,7 @@ from army_analytics_publication_postgres_support import (
     _selection,
 )
 from army_analytics_publication_seasons_postgres_support import _seed_frozen_snapshot_at
+from army_ingestion_postgres_support import store_battle_rows
 from army_types_postgres_support import (
     NOON,
 )
@@ -25,7 +25,6 @@ from domain_test_support import (
     apply_migration,
     as_api_role,
     domain_database,
-    store_observation,
     text,
 )
 from fastapi.testclient import TestClient
@@ -92,10 +91,10 @@ def test_army_types_from_saved_battles_to_the_armies_page(
             ("t3", "#8PP", _row(True, "#2PP", OTHER_THROWER_CODE, ts2, 2, 80), ts2),
         )
         jobs = [
-            store_observation(
-                ci, archive_server, occurrence_key=key, endpoint="battle_log",
-                body=json.dumps({"items": [row]}).encode(),
-                observed_at=ts + timedelta(minutes=1), normalized_tag=tag,
+            store_battle_rows(
+                ci, archive_server, key,
+                [row],
+                observed_at=ts + timedelta(minutes=1), tag=tag,
             )[1]
             for key, tag, row, ts in reports
         ]
@@ -342,10 +341,10 @@ def test_a_past_seasons_army_types_from_saved_battles_to_its_page(
             ("t4", "#9PP", _row(True, "#2PP", HYDRA_CODE, ts3, 3, 100), ts3),
         )
         jobs = [
-            store_observation(
-                ci, archive_server, occurrence_key=key, endpoint="battle_log",
-                body=json.dumps({"items": [row]}).encode(),
-                observed_at=ts + timedelta(minutes=1), normalized_tag=tag,
+            store_battle_rows(
+                ci, archive_server, key,
+                [row],
+                observed_at=ts + timedelta(minutes=1), tag=tag,
             )[1]
             for key, tag, row, ts in reports
         ]

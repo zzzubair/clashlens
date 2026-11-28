@@ -9,6 +9,13 @@ import psycopg
 from domain_test_support import _processor, store_observation, text
 
 
+def store_battle_rows(connection_info, archive_server, key, rows, *, observed_at, tag="#2PP"):
+    return store_observation(
+        connection_info, archive_server, occurrence_key=key, endpoint="battle_log",
+        body=json.dumps({"items": rows}).encode(), observed_at=observed_at, normalized_tag=tag,
+    )
+
+
 def _live_row(attack: bool, tag: str, code: str | None, ts: datetime):
     row = {
         "battleType": "legend",
@@ -31,14 +38,10 @@ def _unswept_battles(ci: str, archive_server, players: dict[str, str]):
     db, proc = _processor(ci, archive_server)
     try:
         for player, code in players.items():
-            _, job_id = store_observation(
-                ci,
-                archive_server,
-                occurrence_key=f"unswept-{player}",
-                endpoint="battle_log",
-                body=json.dumps({"items": [_live_row(True, "#8PP", code, ts)]}).encode(),
-                observed_at=ts + timedelta(minutes=1),
-                normalized_tag=player,
+            _, job_id = store_battle_rows(
+                ci, archive_server, f"unswept-{player}",
+                [_live_row(True, "#8PP", code, ts)],
+                observed_at=ts + timedelta(minutes=1), tag=player,
             )
             assert proc.process_job(job_id, owner="seed").outcome == "processed"
     finally:

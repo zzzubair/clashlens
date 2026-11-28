@@ -10,10 +10,10 @@ Reset ranks from 400 to 40 of 342,472 pairs.
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 
 import psycopg
+from army_ingestion_postgres_support import store_battle_rows
 from domain_test_support import domain_database, store_observation, text
 from reconciliation_postgres_support import (
     DAY_END,
@@ -119,11 +119,10 @@ def test_board_leaves_out_battles_that_end_after_the_reset(
                     endpoint="profile", body=_profile(6000 if empty else end_readings[tag], tag),
                     observed_at=observed_at, normalized_tag=tag,
                 )
-                battles, battle_job = store_observation(
-                    connection_info, archive_server, occurrence_key=f"{key}-battle",
-                    endpoint="battle_log",
-                    body=json.dumps({"items": [] if empty else logs[tag]}).encode(),
-                    observed_at=observed_at, normalized_tag=tag,
+                battles, battle_job = store_battle_rows(
+                    connection_info, archive_server, f"{key}-battle",
+                    [] if empty else logs[tag],
+                    observed_at=observed_at, tag=tag,
                 )
                 _seed_reset_collection_identity(
                     connection_info, key=key, boundary=boundary,

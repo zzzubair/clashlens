@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -19,7 +18,8 @@ from army_analytics_publication_postgres_support import (
     _selection,
 )
 from army_analytics_publication_seasons_postgres_support import _seed_frozen_snapshot_at
-from domain_test_support import as_api_role, domain_database, store_observation, text
+from army_ingestion_postgres_support import store_battle_rows
+from domain_test_support import as_api_role, domain_database, text
 
 from clashlens import api_analytics, army_rank_bands, army_types
 from clashlens.api_db import ApiDatabase
@@ -151,10 +151,10 @@ def test_each_day_counts_once_by_its_own_board(
             ("band-a3", "#2PP", _row(True, "#9PP", FIXTURE_CODE, ts3, 2, 60), ts3),
         )
         jobs = [
-            store_observation(
-                ci, archive_server, occurrence_key=key, endpoint="battle_log",
-                body=json.dumps({"items": [row]}).encode(),
-                observed_at=ts + timedelta(minutes=1), normalized_tag=tag,
+            store_battle_rows(
+                ci, archive_server, key,
+                [row],
+                observed_at=ts + timedelta(minutes=1), tag=tag,
             )[1]
             for key, tag, row, ts in reports
         ]
