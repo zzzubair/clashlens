@@ -33,6 +33,19 @@ from clashlens.domain import ranked_day_for
 from clashlens.profile import PROFILE_PARSER_VERSION
 
 
+def _reset_evidence(connection):
+    return connection.execute(
+        """SELECT profile_observation_id, battle_log_observation_id, profile_valid, battle_log_valid
+           FROM reset_baseline_evidence ORDER BY id"""
+    ).fetchall()
+
+
+def _reconciliation_count(connection):
+    return connection.execute(
+        "SELECT count(*) FROM python_processing_jobs WHERE work_type = 'reconcile_ranked_day'"
+    ).fetchone()[0]
+
+
 def test_reset_baseline_evidence_is_created_from_one_compact_work_and_is_versioned(
     database_url: str,
     archive_server,
@@ -54,28 +67,12 @@ def test_reset_baseline_evidence_is_created_from_one_compact_work_and_is_version
             )
             assert profile_result is not None and profile_result.outcome == "processed"
             with database.pool.connection() as connection:
-                partial_rows = connection.execute(
-                    """
-                    SELECT profile_observation_id, battle_log_observation_id,
-                           profile_valid, battle_log_valid
-                    FROM reset_baseline_evidence
-                    ORDER BY id
-                    """
-                ).fetchall()
+                partial_rows = _reset_evidence(connection)
             assert partial_rows == [
                 (profile_observation_id, battle_observation_id, True, False)
             ]
             with database.pool.connection() as connection:
-                assert (
-                    connection.execute(
-                        """
-                    SELECT count(*)
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                    """
-                    ).fetchone()[0]
-                    == 0
-                )
+                assert _reconciliation_count(connection) == 0
 
             battle_result = processor.process_job(
                 battle_job_id,
@@ -83,21 +80,8 @@ def test_reset_baseline_evidence_is_created_from_one_compact_work_and_is_version
             )
             assert battle_result is not None and battle_result.outcome == "processed"
             with database.pool.connection() as connection:
-                rows = connection.execute(
-                    """
-                    SELECT profile_observation_id, battle_log_observation_id,
-                           profile_valid, battle_log_valid
-                    FROM reset_baseline_evidence
-                    ORDER BY id
-                    """
-                ).fetchall()
-                reconciliation_count = connection.execute(
-                    """
-                    SELECT count(*)
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                    """
-                ).fetchone()[0]
+                rows = _reset_evidence(connection)
+                reconciliation_count = _reconciliation_count(connection)
             assert rows == [
                 (profile_observation_id, battle_observation_id, True, False),
                 (profile_observation_id, battle_observation_id, True, True),
@@ -111,16 +95,7 @@ def test_reset_baseline_evidence_is_created_from_one_compact_work_and_is_version
                 versions = connection.execute(
                     "SELECT version, state FROM reset_baseline_evidence ORDER BY version"
                 ).fetchall()
-                assert (
-                    connection.execute(
-                        """
-                    SELECT count(*)
-                    FROM python_processing_jobs
-                    WHERE work_type = 'reconcile_ranked_day'
-                    """
-                    ).fetchone()[0]
-                    == 1
-                )
+                assert _reconciliation_count(connection) == 1
             assert [(row[0], text(row[1])) for row in versions] == [
                 (1, "partial"),
                 (2, "complete"),
@@ -1433,14 +1408,7 @@ def test_reset_baseline_evidence_worker_role_contract(
             with _role_connection(
                 worker_connection_info, "clashlens_python_worker"
             ) as connection:
-                rows = connection.execute(
-                    """
-                    SELECT profile_observation_id, battle_log_observation_id,
-                           profile_valid, battle_log_valid
-                    FROM reset_baseline_evidence
-                    ORDER BY id
-                    """
-                ).fetchall()
+                rows = _reset_evidence(connection)
                 reconciliation_count = connection.execute(
                     """
                     SELECT count(*)

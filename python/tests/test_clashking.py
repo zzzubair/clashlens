@@ -282,6 +282,22 @@ class FakeClashKing:
         return self.answer
 
 
+def _history_app(database, client, now=lambda: NOW):
+    return create_app(
+        database, keys={("typescript-website", "current"): TS_CURRENT},
+        clock=lambda: NOW_SECONDS, now=now, clashking_client=client,
+    )
+
+
+def _fetch_attempts(database, tag):
+    with database.pool.connection() as connection:
+        return connection.execute(
+            "SELECT history.attempted_at FROM clashking_history_fetches AS history"
+            " JOIN players AS player ON player.id = history.player_id"
+            " WHERE player.normalized_tag = %s", (tag,),
+        ).fetchall()
+
+
 def test_viewed_players_refresh_once_a_day_and_keep_rows_through_failures(
     database_url: str,
 ) -> None:
@@ -298,12 +314,8 @@ def test_viewed_players_refresh_once_a_day_and_keep_rows_through_failures(
             fake = FakeClashKing()
             clock = FakeClock()
             current = NOW
-            app = create_app(
-                database,
-                keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS,
-                now=lambda: current,
-                clashking_client=ClashKingClient(transport=fake, clock=clock),
+            app = _history_app(
+                database, ClashKingClient(transport=fake, clock=clock), lambda: current,
             )
 
             def view(tag: str = "%232PP"):
@@ -378,27 +390,11 @@ def test_a_view_refused_by_the_request_limit_can_retry_promptly(
             fake = FakeClashKing()
             clock = FakeClock()
             clashking = ClashKingClient(transport=fake, clock=clock)
-            app = create_app(
-                database,
-                keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS,
-                now=lambda: NOW,
-                clashking_client=clashking,
-            )
+            app = _history_app(database, clashking)
 
             def view(tag: str):
                 target = f"/v1/players/{tag}/past-seasons"
                 return client.get(target, headers=signed_headers(target)).json()
-
-            def fetch_rows(tag: str):
-                with database.pool.connection() as connection:
-                    return connection.execute(
-                        "SELECT history.attempted_at FROM clashking_history_fetches"
-                        " AS history JOIN players AS player"
-                        " ON player.id = history.player_id"
-                        " WHERE player.normalized_tag = %s",
-                        (tag,),
-                    ).fetchall()
 
             with TestClient(app) as client:
                 assert len(view("%232PP")["seasons"]) == 8
@@ -407,7 +403,7 @@ def test_a_view_refused_by_the_request_limit_can_retry_promptly(
                 assert fake.calls == 1
                 assert refused["seasons"] == []
                 assert refused["fetched_at"] is None
-                assert fetch_rows("#2QQ") == []  # refused before any write
+                assert _fetch_attempts(database, "#2QQ") == []  # refused before any write
 
                 clock.now += 0.5
                 retried = view("%232QQ")
@@ -422,7 +418,7 @@ def test_a_view_refused_by_the_request_limit_can_retry_promptly(
                 clock.now += 0.5
                 assert view("%232RR")["seasons"] == []
                 assert fake.calls == 2
-                assert fetch_rows("#2RR") == []
+                assert _fetch_attempts(database, "#2RR") == []
         finally:
             database.close()
 
@@ -443,13 +439,7 @@ def test_a_slow_claim_cannot_send_inside_the_gap_or_a_pause(
             fake = FakeClashKing()
             clock = FakeClock()
             clashking = ClashKingClient(transport=fake, clock=clock)
-            app = create_app(
-                database,
-                keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS,
-                now=lambda: NOW,
-                clashking_client=clashking,
-            )
+            app = _history_app(database, clashking)
             real_claim = clashking_module._claim
 
             def slow_claim(*args):
@@ -467,25 +457,16 @@ def test_a_slow_claim_cannot_send_inside_the_gap_or_a_pause(
                 target = "/v1/players/%232PP/past-seasons"
                 return client.get(target, headers=signed_headers(target)).json()
 
-            def attempted_at():
-                with database.pool.connection() as connection:
-                    return connection.execute(
-                        "SELECT history.attempted_at FROM clashking_history_fetches"
-                        " AS history JOIN players AS player"
-                        " ON player.id = history.player_id"
-                        " WHERE player.normalized_tag = '#2PP'"
-                    ).fetchall()
-
             with TestClient(app) as client:
                 assert view()["seasons"] == []
                 assert fake.calls == 1  # only the other view's request was sent
-                assert attempted_at() == [(None,)]  # the claim was given back
+                assert _fetch_attempts(database, "#2PP") == [(None,)]  # the claim was given back
 
                 fake.answer = (500, {}, b"")
                 clock.now += 0.5
                 assert view()["seasons"] == []
                 assert fake.calls == 2  # the other request failed and paused us
-                assert attempted_at() == [(None,)]
+                assert _fetch_attempts(database, "#2PP") == [(None,)]
 
                 monkeypatch.setattr(clashking_module, "_claim", real_claim)
                 fake.answer = (200, {}, FIXTURE.read_bytes())
@@ -545,12 +526,8 @@ def test_past_seasons_use_official_results_and_remap_old_cached_finishes(
                             rank,
                         ),
                     )
-            app = create_app(
-                database,
-                keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS,
-                now=lambda: current,
-                clashking_client=ClashKingClient(transport=fake, clock=clock),
+            app = _history_app(
+                database, ClashKingClient(transport=fake, clock=clock), lambda: current,
             )
             with TestClient(app) as client:
                 target = f"/v1/players/{tag.replace('#', '%23')}/past-seasons"
