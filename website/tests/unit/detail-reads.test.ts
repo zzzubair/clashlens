@@ -11,12 +11,30 @@ import {
 import { useBasesDay } from "../../app/components/OpponentsCard";
 import { variantExamplesRead } from "../../app/components/VariantExamples";
 
+const hooks = vi.hoisted(() => ({ slots: [] as unknown[], next: 0 }));
+
 vi.mock(import("react"), async (original) => ({
   ...(await original()),
-  useState: ((initial: unknown) => [initial, () => {}]) as never,
-  useRef: ((current: unknown) => ({ current })) as never,
+  useState: ((initial: unknown) => {
+    const slot = hooks.next++;
+    if (!(slot in hooks.slots)) hooks.slots[slot] = initial;
+    const set = (value: unknown) => {
+      hooks.slots[slot] = typeof value === "function" ? value(hooks.slots[slot]) : value;
+    };
+    return [hooks.slots[slot], set];
+  }) as never,
+  useRef: ((current: unknown) => {
+    const slot = hooks.next++;
+    if (!(slot in hooks.slots)) hooks.slots[slot] = { current };
+    return hooks.slots[slot];
+  }) as never,
   useEffect: () => {},
 }));
+
+function redraw(tag: string) {
+  hooks.next = 0;
+  return useBasesDay(tag);
+}
 
 const armies = (days: number | "season") => ({ days }) as unknown as PlayerArmies;
 const PAGE = armies(3);
@@ -79,13 +97,18 @@ describe("Bases you attacked days", () => {
     const fetch = vi.fn(() => new Promise<Response>(() => {}));
     vi.stubGlobal("fetch", fetch);
     try {
-      const days = useBasesDay("#2PP");
-      days.choose(3);
+      hooks.slots = [];
+      redraw("#2PP").choose(3);
       vi.advanceTimersByTime(400);
       expect(fetch).toHaveBeenCalledTimes(1);
-      days.choose(null);
-      days.choose(3);
+      const day3 = redraw("#2PP");
+      expect(day3.chosen).toBe(3);
+      day3.choose(null);
+      const today = redraw("#2PP");
+      expect(today.chosen).toBeNull();
+      today.choose(3);
       vi.advanceTimersByTime(400);
+      expect(redraw("#2PP").chosen).toBe(3);
       expect(fetch).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();

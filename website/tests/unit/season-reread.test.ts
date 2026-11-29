@@ -95,14 +95,18 @@ it("expires September at exactly Monday Reset using elapsed time, regardless of 
   expect(mocks.revalidate).toHaveBeenCalledTimes(2);
 });
 
-it("rereads waiting saved data once a minute and stops after October recovery", async () => {
+it("rereads waiting saved data once a minute, at once after a clock change, and stops after October recovery", async () => {
   start(AFTER, true);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(5_000);
+  vi.setSystemTime(Date.now() - 5_000);
+  tab.dispatchEvent(new Event("visibilitychange"));
+  expect(mocks.revalidate).toHaveBeenCalledTimes(2);
   cleanup?.();
   start("2026-10-05T05:01:00Z", false);
   await vi.advanceTimersByTimeAsync(180_000);
-  expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+  expect(mocks.revalidate).toHaveBeenCalledTimes(2);
 });
 
 it("skips hidden reads, expires trophies, and rereads once on returning to the tab", async () => {
