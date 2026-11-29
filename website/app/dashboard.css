@@ -75,6 +75,26 @@
   unicode-bidi: isolate;
 }
 
+.dash-estimate {
+  display: block;
+  color: var(--cl-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.dash-chip {
+  display: inline-block;
+  justify-self: start;
+  margin: 0;
+  padding: 0.15rem 0.6rem;
+  color: var(--cl-action-text);
+  background: var(--cl-action-soft);
+  border: 1px solid var(--cl-action-border);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
 .dash-small-button {
   min-height: 2rem;
   padding: 0.2rem 0.55rem;
@@ -322,6 +342,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  gap: 0.75rem;
   min-width: 0;
   padding: 1.1rem 1.2rem 1.2rem;
   grid-column: span var(--span-3, 1);
@@ -349,6 +370,7 @@
 .dash-card h2 {
   min-width: 0;
   margin: 0;
+  font-size: 1.4rem;
 }
 
 /* The card's own small mark, in the muted text colour. */
@@ -870,11 +892,16 @@
   .dash-card {
     grid-column: 1 / -1;
     order: 0;
+    gap: 0.5rem;
     padding: 0.65rem 1rem 0.75rem;
   }
 
   .dash-card-meta {
     font-size: 0.8125rem;
+  }
+
+  .dash-card h2 {
+    font-size: 1.3rem;
   }
 
   /* Every card is full width here, so its size says nothing and the room

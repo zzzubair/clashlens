@@ -27,15 +27,15 @@ const mocks = vi.hoisted(() => ({
   readLoginIdentity: vi.fn(),
 }));
 
-vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getWebsiteConfig: mocks.getWebsiteConfig,
-}));
+vi.mock("../../app/server/config.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
+  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
+});
 
-vi.mock(import("../../app/server/actions.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readLoginIdentity: mocks.readLoginIdentity,
-}));
+vi.mock("../../app/server/actions.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
+  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
+});
 
 import { ClockCard } from "../../app/components/BoardCards";
 import { CARDS, serializeSettings, type CardId } from "../../app/lib/dashboard";
@@ -46,6 +46,7 @@ import DashboardRoute, { loader } from "../../app/routes/dashboard";
 const ORIGIN = "https://clashlens.example";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+/** The Season started at this Reset; the page is read on Day 9 at 09:30 UTC. */
 const ALT = "#2PP8QLY0";
 const AVA = "#9YJ2C0QL";
 const BO = "#YQ2LPJ80";
@@ -54,6 +55,7 @@ const CLAN_MATES = "0f6c1d8e-7b2a-4c3d-9e5f-1a2b3c4d5e6f";
 const ALPHA = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d";
 const BOARD_SIZE = 9000;
 
+/** A timestamp as Python writes it. */
 /** A valid player tag for a board place nobody else holds. */
 const rankTag = (rank: number) =>
   `#JC${[...String(rank)].map((digit) => "0289PYLQGR"[Number(digit)]).join("")}`;
@@ -802,11 +804,36 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     expect(clock).not.toContain("updated");
   });
 
-  it("shares the player read and shows the saved Reset ranks and cutoffs", async () => {
+  it("reads each player page once and asks the boards for the right days", async () => {
     const data = await load();
+    const frozen = (offset: number, day: number, limit = 1) => ({
+      path: "/v1/leaderboards/frozen",
+      query: {
+        limit: String(limit),
+        offset: String(offset),
+        official_season_id: SEASON_ID,
+        season_day_number: String(day),
+      },
+    });
     expect(
       python.requests.filter(({ path }) => path === `/v1/players/${MAIN}`),
     ).toHaveLength(1);
+    expect(python.requests).toContainEqual({
+      path: "/v1/leaderboards/live",
+      query: { limit: "7", offset: "0", focus_tag: MAIN },
+    });
+    expect(python.requests).toContainEqual(frozen(199, 8));
+    expect(python.requests).toContainEqual({
+      path: `/v1/players/${MAIN}`,
+      query: { dashboard: "true", goal_rank: "200" },
+    });
+    expect(python.requests).toContainEqual({
+      path: "/v1/leaderboards/live",
+      query: { limit: "1", offset: "4999" },
+    });
+    // Rivals at the last Reset: the two pages of 10 holding #315–#321.
+    expect(python.requests).toContainEqual(frozen(310, 8, 10));
+    expect(python.requests).toContainEqual(frozen(320, 8, 10));
     expect(data.cards["rivals-watch"]?.season?.rows.map((row) => row.rank)).toEqual([
       315, 316, 317, 318, 319, 320, 321,
     ]);
@@ -830,6 +857,10 @@ describe("dashboard cards, from Python's replies through the reads to the page",
         { top: 5000, trophies: 5005 },
       ],
       you: 5324,
+    });
+    expect(python.requests).toContainEqual({
+      path: `/v1/account/groups/${CLAN_MATES}/comparison`,
+      query: { days: "7" },
     });
   });
 

@@ -718,7 +718,9 @@
   :root .page-shell {
     padding-bottom: 2rem;
   }
-  :root .season-summary.open-board,
+  :root .season-summary.open-board {
+    padding-bottom: 0;
+  }
   :root .season-summary-sides > summary.show-all {
     padding-bottom: 0;
   }

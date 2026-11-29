@@ -307,6 +307,9 @@
 
 .legend-day-battles-head .game-mark {
   display: none;
+}
+
+.legend-day-battles-head .game-mark {
   font-size: 1rem;
 }
 

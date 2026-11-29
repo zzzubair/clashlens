@@ -398,6 +398,14 @@
   display: flex;
 }
 
+/* Your own rows: the ember edge and a light wash, so the board stays one table. */
+.compare-table tbody tr.compare-you {
+  background: var(--cl-you-wash);
+}
+.compare-table tbody tr.compare-you th {
+  box-shadow: inset 3px 0 0 var(--cl-action);
+}
+
 .compare-who {
   display: flex;
   gap: 0.45rem;
@@ -407,6 +415,7 @@
 .compare-name {
   min-width: 0;
   font-size: 1rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
@@ -432,6 +441,7 @@
 }
 .compare-lead {
   width: fit-content;
+  font-weight: 650;
 }
 /* Every number that can lead keeps the crown's slot, on its own line, so a
    column's values and the words after them line up with or without it. */
@@ -495,6 +505,7 @@
 /* Change sorts by trophies a day, so that line stands out when it leads. */
 .compare-sorted .compare-sub-day {
   color: var(--cl-ink);
+  font-weight: 700;
 }
 
 /* Trophies read a while ago: their age, quiet, after a small amber dot. */
@@ -662,6 +673,9 @@
   padding: 0.25rem 1rem 1.1rem;
   border-top: 0;
   cursor: auto;
+}
+.compare-table tbody tr.compare-you + tr.compare-detail {
+  background: var(--cl-you-wash);
 }
 .compare-table tbody tr.compare-you + tr.compare-detail > td {
   box-shadow: inset 3px 0 0 var(--cl-action);
@@ -983,6 +997,13 @@
       background: var(--cl-raised);
     }
   }
+  /* Your rows keep the ember side bar. */
+  .compare-table tbody tr.compare-you {
+    box-shadow: inset 3px 0 0 var(--cl-action);
+  }
+  .compare-table tbody tr.compare-you th {
+    box-shadow: none;
+  }
 
   /* The name leads the row, with the You badge. */
   .compare-table tbody tr.compare-row > th {
@@ -1233,7 +1254,9 @@
   .compare-span {
     font-size: 0.8125rem;
   }
-  .compare-span-days,
+  .compare-span-days {
+    display: none;
+  }
   .compare-controls {
     display: none;
   }
@@ -1268,6 +1291,8 @@
   .compare-table tbody tr.compare-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) 2.75rem;
     column-gap: 0.5rem;
+  }
+  .compare-table tbody tr.compare-row {
     row-gap: 0.2rem;
     padding-block: 0.4rem 0.45rem;
   }

@@ -108,6 +108,10 @@
   font-weight: 600;
 }
 
+.rival-table .rival-you td:nth-child(2) {
+  font-weight: 600;
+}
+
 .group-table :is(th, td):first-child {
   width: 34%;
 }
@@ -537,6 +541,7 @@
 
   .rival-table .rival-moved {
     margin-left: 0.25rem;
+    font-size: 0.8125rem;
   }
 
   /* Trophies' heading may reach left over its narrow numbers, so Today's

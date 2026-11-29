@@ -1,4 +1,3 @@
-import { renderRouteMarkup } from "../fixtures/static-route";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import { CALENDAR } from "../fixtures/player-route-data";
 vi.mock("../../app/services/python-transport.server", () => ({
@@ -16,8 +15,12 @@ vi.mock("../../app/services/players.server", async (importOriginal) => {
   };
 });
 import { createElement } from "react";
-
-import { createStaticHandler } from "react-router";
+import { renderToString } from "react-dom/server";
+import {
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -107,10 +110,13 @@ async function renderPage(search = "") {
   const context = await handler.query(
     new Request(`https://clashlens.example/account/watchlists/add/2PP${search}`),
   );
-  return renderRouteMarkup(handler, context, true).replace(
-    /<script[\s\S]*?<\/script>/g,
-    "",
-  );
+  if (context instanceof Response) throw new Error("unexpected route response");
+  return renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+    }),
+  ).replace(/<script[\s\S]*?<\/script>/g, "");
 }
 
 beforeEach(() => {
@@ -306,7 +312,13 @@ it("shows Add to watchlist on a profile only to a signed-in Clasher", async () =
       },
     ]);
     const context = await handler.query(new Request("https://clashlens.example/"));
-    const html = renderRouteMarkup(handler, context, true);
+    if (context instanceof Response) throw new Error("unexpected route response");
+    const html = renderToString(
+      createElement(StaticRouterProvider, {
+        router: createStaticRouter(handler.dataRoutes, context),
+        context,
+      }),
+    );
     expect(html.includes('href="/account/watchlists/add/2PP"')).toBe(loggedIn);
   }
 });

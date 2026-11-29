@@ -15,6 +15,7 @@ describe("supplied Season membership", () => {
         raw.last_legend_day_start ? [{ start: raw.last_legend_day_start }] : [],
       );
       expect(shape!.kinds).toEqual(raw.kinds);
+      expect(runLines(shape!)).toBeInstanceOf(Array);
       for (const gap of logGaps(shape!))
         expect(gapLabel(shape!, gap)).toMatch(/Not in Legend I|not signed up/);
     });
@@ -42,7 +43,9 @@ describe("supplied Season membership", () => {
     const raw = cases.filter((c) => c.rule === "shape_of")[10].expected as {
       last_legend_day_start: string;
       kinds: string[];
+      outside_now: boolean;
     };
+    expect(raw.outside_now).toBe(true);
     const shape = mapShape(raw, [{ start: raw.last_legend_day_start }])!;
     expect(runLines(shape)).toEqual([
       "Days 1–7 · dropped to Legend II at the Mon 12 Oct Reset",

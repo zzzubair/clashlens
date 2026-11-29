@@ -15,18 +15,16 @@ describe("username early validation", () => {
     expect(normalizeUsername("a1_b2c3")).toBe("a1_b2c3");
   });
 
-  it.each([
-    "ab",
-    "a",
-    "1nova",
-    "_nova",
-    "nova-name",
-    "nova name",
-    "nova!",
-    "n".repeat(33),
-    "Ünïcode",
-  ])("rejects invalid username %j", (name) => {
-    expect(normalizeUsername(name)).toBeNull();
+  it("rejects too short, too long, and non-letter-start usernames", () => {
+    expect(normalizeUsername("ab")).toBeNull();
+    expect(normalizeUsername("a")).toBeNull();
+    expect(normalizeUsername("1nova")).toBeNull();
+    expect(normalizeUsername("_nova")).toBeNull();
+    expect(normalizeUsername("nova-name")).toBeNull();
+    expect(normalizeUsername("nova name")).toBeNull();
+    expect(normalizeUsername("nova!")).toBeNull();
+    expect(normalizeUsername("n".repeat(33))).toBeNull();
+    expect(normalizeUsername("Ünïcode")).toBeNull();
   });
 
   it("rejects every reserved username", () => {
@@ -59,26 +57,37 @@ describe("display and group name early validation", () => {
 });
 
 describe("strict inappropriate-name early feedback", () => {
-  it.each([
-    "fuck",
-    "shithead",
-    "killer_rapist",
-    "fuck3r",
-    "sh1t",
-    "f@ggot",
-    "wh0re",
-    "pr0n",
-    "g00k",
-    "a55hole",
-    "kys_now",
-    "Nova the Fvcker",
-    "my sh*t group",
-    "  Fvck3r  ",
-  ])("rejects %j before username normalization", (name) => {
-    expect(isInappropriateName(name)).toBe(true);
+  it("rejects plain profanity in usernames", () => {
+    expect(isInappropriateName("fuck")).toBe(true);
+    expect(isInappropriateName("shithead")).toBe(true);
+    expect(isInappropriateName("killer_rapist")).toBe(true);
   });
 
-  it.each(["Nova", "Clash Heroes", "legend_pusher_88", "Míra"])("accepts %j", (name) => {
-    expect(isInappropriateName(name)).toBe(false);
+  it("rejects common disguised spellings after normalization", () => {
+    expect(isInappropriateName("fuck3r")).toBe(true);
+    expect(isInappropriateName("sh1t")).toBe(true);
+    expect(isInappropriateName("f@ggot")).toBe(true);
+    expect(isInappropriateName("wh0re")).toBe(true);
+    expect(isInappropriateName("pr0n")).toBe(true);
+    expect(isInappropriateName("g00k")).toBe(true);
+    expect(isInappropriateName("a55hole")).toBe(true);
+    expect(isInappropriateName("kys_now")).toBe(true);
+  });
+
+  it("rejects disguised spellings in display and group names", () => {
+    expect(isInappropriateName("Nova the Fvcker")).toBe(true);
+    expect(isInappropriateName("my sh*t group")).toBe(true);
+  });
+
+  it("does not reject ordinary names", () => {
+    expect(isInappropriateName("Nova")).toBe(false);
+    expect(isInappropriateName("Clash Heroes")).toBe(false);
+    expect(isInappropriateName("legend_pusher_88")).toBe(false);
+    expect(isInappropriateName("Míra")).toBe(false);
+  });
+
+  it("applies the filter to normalized usernames", () => {
+    // The filter operates on the submitted value, before username normalization.
+    expect(isInappropriateName("  Fvck3r  ")).toBe(true);
   });
 });

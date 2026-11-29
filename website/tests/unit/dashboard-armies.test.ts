@@ -1,14 +1,32 @@
-import { renderRouteMarkup } from "../fixtures/static-route";
-import {
-  requestJson,
-  readLoginIdentity,
-  signedInResource,
-} from "../fixtures/dashboard-resource";
+import { loginConfig } from "../fixtures/login-config";
+vi.mock("../../app/services/python-transport.server", () => ({
+  requestJson: mocks.requestJson,
+}));
 import { createElement } from "react";
 import { CALENDAR } from "../fixtures/player-route-data";
+import { renderToString } from "react-dom/server";
+import {
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createStaticHandler } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({
+  getWebsiteConfig: vi.fn(),
+  readLoginIdentity: vi.fn(),
+  requestJson: vi.fn(),
+}));
+
+vi.mock("../../app/server/config.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
+  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
+});
+
+vi.mock("../../app/server/actions.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
+  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
+});
 
 import { ArmiesOnDefenseCard, ArmiesOnOffenseCard } from "../../app/components/ArmyCards";
 import type { PlayerArmies } from "../../app/lib/dashboard-armies";
@@ -59,7 +77,14 @@ const OFFENSE = {
 async function render(element: ReturnType<typeof createElement>, markup = false) {
   const handler = createStaticHandler([{ path: "/", Component: () => element }]);
   const context = await handler.query(new Request(`${ORIGIN}/`));
-  const html = renderRouteMarkup(handler, context);
+  if (context instanceof Response) throw new Error("unexpected response");
+  const html = renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+      hydrate: false,
+    }),
+  );
   if (markup) return html;
   return html
     .replace(/<[^>]+>/g, " ")
@@ -72,14 +97,18 @@ async function read(
   lens: "offense" | "defense",
   days: number | "season",
 ) {
-  requestJson.mockResolvedValueOnce(payload);
+  mocks.requestJson.mockResolvedValueOnce(payload);
   return getPlayerArmies(TAG, lens, days);
 }
+
+beforeEach(() => {
+  mocks.requestJson.mockReset();
+});
 
 describe("Armies on defense", () => {
   it("shows each army's share, held and loss beside the Legends average", async () => {
     const armies = await read(DEFENSE, "defense", 3);
-    expect(requestJson).toHaveBeenCalledWith(
+    expect(mocks.requestJson).toHaveBeenCalledWith(
       `/v1/players/${encodeURIComponent(TAG)}/armies?lens=defense&days=3`,
       { method: "GET" },
     );
@@ -224,11 +253,11 @@ describe("Armies on defense", () => {
   });
 
   it("refuses a malformed read", async () => {
-    requestJson.mockResolvedValueOnce({ ...DEFENSE, days: 7 });
+    mocks.requestJson.mockResolvedValueOnce({ ...DEFENSE, days: 7 });
     await expect(getPlayerArmies(TAG, "defense", 3)).rejects.toMatchObject({
       status: 502,
     });
-    requestJson.mockResolvedValueOnce({
+    mocks.requestJson.mockResolvedValueOnce({
       ...DEFENSE,
       total: outcome(1, 2, 0),
     });
@@ -238,11 +267,11 @@ describe("Armies on defense", () => {
     // An attack row without every tracked player's attacks with that army,
     // and a defense row without their defenses against it.
     const bare = { type_id: 3, name: "Thrower", ...outcome(2, 1, 69) };
-    requestJson.mockResolvedValueOnce({ ...OFFENSE, rows: [bare] });
+    mocks.requestJson.mockResolvedValueOnce({ ...OFFENSE, rows: [bare] });
     await expect(getPlayerArmies(TAG, "offense", 7)).rejects.toMatchObject({
       status: 502,
     });
-    requestJson.mockResolvedValueOnce({ ...DEFENSE, rows: [bare] });
+    mocks.requestJson.mockResolvedValueOnce({ ...DEFENSE, rows: [bare] });
     await expect(getPlayerArmies(TAG, "defense", 3)).rejects.toMatchObject({
       status: 502,
     });
@@ -304,7 +333,7 @@ describe("Armies on offense", () => {
       "offense",
       "season",
     );
-    expect(requestJson).toHaveBeenCalledWith(
+    expect(mocks.requestJson).toHaveBeenCalledWith(
       `/v1/players/${encodeURIComponent(TAG)}/armies?lens=offense&days=season`,
       { method: "GET" },
     );
@@ -322,7 +351,7 @@ describe("Armies on offense", () => {
       { ...OFFENSE, days: 24 },
       { ...OFFENSE, days: 28, season: true },
     ]) {
-      requestJson.mockResolvedValueOnce(payload);
+      mocks.requestJson.mockResolvedValueOnce(payload);
       await expect(getPlayerArmies(TAG, "offense", "season")).rejects.toMatchObject({
         status: 502,
       });
@@ -334,26 +363,56 @@ describe("Armies on offense", () => {
 });
 
 describe("army card switches", () => {
-  const readResource = signedInResource(loader, "armies");
+  const args = (path: string) =>
+    ({
+      request: new Request(`${ORIGIN}${path}`),
+      params: { tag: decodeURIComponent(path.split("/")[3]) },
+      context: {},
+    }) as unknown as Parameters<typeof loader>[0];
+  const status = async (path: string) => {
+    try {
+      const result = (await loader(args(path))) as {
+        data: unknown;
+        init: { status?: number };
+      };
+      return { status: result.init?.status ?? 200, data: result.data };
+    } catch (thrown) {
+      return { status: (thrown as { init: { status: number } }).init.status, data: null };
+    }
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "true");
+    mocks.getWebsiteConfig.mockReturnValue(loginConfig(ORIGIN));
+    mocks.readLoginIdentity.mockResolvedValue({
+      provider: "google",
+      providerSubject: "11223344556677889900",
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
 
   it("loads the chosen days for a signed-in user while the dashboard is on", async () => {
-    requestJson.mockResolvedValueOnce({ ...DEFENSE, days: 14 });
-    const result = await readResource("lens=defense&days=14");
+    mocks.requestJson.mockResolvedValueOnce({ ...DEFENSE, days: 14 });
+    const result = await status("/resources/players/%232PP/armies?lens=defense&days=14");
     expect(result.status).toBe(200);
     expect(result.data).toMatchObject({ armies: { days: 14, total: { battles: 3 } } });
 
-    requestJson.mockRejectedValueOnce(new Error("down"));
-    expect((await readResource("lens=defense&days=3")).data).toEqual({ armies: null });
+    mocks.requestJson.mockRejectedValueOnce(new Error("down"));
+    expect(
+      (await status("/resources/players/%232PP/armies?lens=defense&days=3")).data,
+    ).toEqual({ armies: null });
 
-    requestJson.mockResolvedValueOnce({
+    mocks.requestJson.mockResolvedValueOnce({
       ...OFFENSE,
       days: 24,
       season: true,
     });
-    expect(await readResource("lens=offense&days=season")).toMatchObject({
-      status: 200,
-      data: { armies: { days: 24, season: true } },
-    });
+    expect(
+      await status("/resources/players/%232PP/armies?lens=offense&days=season"),
+    ).toMatchObject({ status: 200, data: { armies: { days: 24, season: true } } });
 
     // Attacks offer 3 days, 7 days or the Season only; defenses 1 to 28 days.
     for (const query of [
@@ -362,12 +421,18 @@ describe("army card switches", () => {
       "lens=defense&days=season",
       "lens=army&days=3",
     ])
-      expect((await readResource(query)).status).toBe(400);
+      expect((await status(`/resources/players/%232PP/armies?${query}`)).status).toBe(
+        400,
+      );
 
-    readLoginIdentity.mockResolvedValueOnce(null);
-    expect((await readResource("lens=defense&days=3")).status).toBe(401);
+    mocks.readLoginIdentity.mockResolvedValueOnce(null);
+    expect(
+      (await status("/resources/players/%232PP/armies?lens=defense&days=3")).status,
+    ).toBe(401);
 
     vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "");
-    expect((await readResource("lens=defense&days=3")).status).toBe(404);
+    expect(
+      (await status("/resources/players/%232PP/armies?lens=defense&days=3")).status,
+    ).toBe(404);
   });
 });

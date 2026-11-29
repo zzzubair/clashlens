@@ -22,6 +22,8 @@
   margin: 0;
   padding: 0.3rem max(1.5rem, calc((100% - 72rem) / 2));
   color: var(--cl-header-ink);
+  background: transparent;
+  border-bottom: 0;
   isolation: isolate;
 }
 
@@ -69,9 +71,16 @@
   align-items: center;
   min-height: 2.5rem;
   padding: 0.5rem 0.9rem;
+  color: var(--cl-header-muted);
   border-radius: 999px;
   font-size: 0.9rem;
+  font-weight: 560;
   text-decoration: none;
+}
+
+.primary-nav a:hover {
+  color: var(--cl-header-ink);
+  background: var(--cl-header-soft);
 }
 
 .primary-nav a[aria-current="page"],
@@ -149,6 +158,12 @@
   color: var(--cl-on-action, white);
   background: var(--cl-action-hover);
   border-color: transparent;
+}
+
+/* Wide screens show the tabs and Discord in the top bar; the bottom bar and
+   its More sheet hold copies for narrow ones. */
+.site-nav-wide {
+  display: contents;
 }
 
 .bottom-tabs {
@@ -232,10 +247,12 @@
 .site-menu-panel {
   position: fixed;
   right: 0.5rem;
+  bottom: calc(var(--cl-bottom-bar-top) + 0.25rem);
   left: 0.5rem;
   max-width: 30rem;
   margin-inline: auto;
   display: grid;
+  gap: 0.5rem;
   max-height: calc(100svh - var(--cl-bottom-tabs) - 5rem);
   overflow-y: auto;
   padding: 0.5rem 0.75rem 0.75rem;
@@ -268,6 +285,7 @@
   gap: 0.85rem;
   align-items: center;
   width: 100%;
+  min-height: 3.25rem;
   padding: 0.5rem 1rem;
   color: var(--cl-ink);
   background: transparent;
@@ -343,13 +361,15 @@
     gap: 0.25rem;
   }
 
-  .primary-nav {
+  .primary-nav,
+  .site-nav-wide {
     display: none;
   }
 
   /* Room at the bottom of every page, so nothing hides behind the bar:
      the bar's top edge, then 1rem where the page fades out above it. */
   :root {
+    --cl-header-h: 4rem;
     --cl-bottom-bar-top: calc(4rem + env(safe-area-inset-bottom, 0px));
     --cl-bottom-tabs: calc(var(--cl-bottom-bar-top) + 1rem);
     scroll-padding-bottom: var(--cl-bottom-tabs);
@@ -370,6 +390,7 @@
     left: 0.5rem;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: 3.5rem;
     max-width: 30rem;
     margin-inline: auto;
     padding: 0.2rem 0.4rem;
@@ -449,6 +470,8 @@
      so only the name sets a tab's width. */
   .bottom-tab svg {
     box-sizing: content-box;
+    width: 1.25rem;
+    height: 1.25rem;
     margin-inline: -0.85rem;
     padding: 0.2rem 0.85rem;
     border-radius: 999px;

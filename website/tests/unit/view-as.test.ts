@@ -1,4 +1,3 @@
-import { renderRouteMarkup } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 import { CALENDAR } from "../fixtures/player-route-data";
 vi.mock("../../app/services/python-transport.server", () => ({
@@ -38,11 +37,14 @@ vi.mock("../../app/services/public-user.server", async (importOriginal) => {
  * player, read only. The Python service decides who the owner is; these
  * tests stand in for its answer and prove what the website does with it.
  */
-
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import {
   createRequestHandler,
   createStaticHandler,
+  createStaticRouter,
   RouterContextProvider,
+  StaticRouterProvider,
   type ServerBuild,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,24 +61,28 @@ const mocks = vi.hoisted(() => ({
   requestJson: vi.fn(),
 }));
 
-vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getWebsiteConfig: mocks.getWebsiteConfig,
-}));
+vi.mock("../../app/server/config.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
+  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
+});
 
-vi.mock(import("../../app/server/actions.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readLoginIdentity: mocks.readLoginIdentity,
-}));
+vi.mock("../../app/server/actions.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
+  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
+});
 
 vi.mock("../../app/server/auth-guard.server", () => ({
   requireLogin: mocks.requireLogin,
 }));
 
-vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  createPythonClient: mocks.createPythonClient,
-}));
+vi.mock("../../app/services/python.server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../app/services/python.server")>();
+  return {
+    ...actual,
+    createPythonClient: mocks.createPythonClient,
+  };
+});
 
 import routes from "../../app/routes";
 import { action as ownerAction } from "../../app/routes/account.view-as";
@@ -752,7 +758,14 @@ async function page(data: DashboardLoaderData, url = `${ORIGIN}/`) {
     { path: "/", loader: () => data, Component: DashboardRoute },
   ]);
   const context = await handler.query(new Request(url));
-  return renderRouteMarkup(handler, context);
+  if (context instanceof Response) throw new Error("unexpected response");
+  return renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+      hydrate: false,
+    }),
+  );
 }
 
 const text = (html: string) =>

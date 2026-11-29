@@ -4,11 +4,18 @@ import { dayBar, rowScale } from "../../app/lib/day-bars";
 import { utcDate, dayRange } from "../../app/lib/date-format";
 
 describe("daily bars' own scale per row", () => {
-  it("lets a loss bigger than any gain set the row's scale", () => {
+  it("lets the row's biggest gain or loss reach the band's edge, from zero in the middle", () => {
+    // Gains up to +112 and one loss of 150, as a player with one bad day.
     const scale = rowScale([112, 80, 35, -20, -150]);
     expect(scale).toBe(150);
     expect(dayBar(-150, scale)).toBe("50%");
     expect(dayBar(75, scale)).toBe("25%");
+  });
+
+  it("gives a quiet row the same full height as a busy one", () => {
+    // A player whose best day was +12 fills the band as one with +300 does.
+    expect(dayBar(12, rowScale([12, 4, null]))).toBe("50%");
+    expect(dayBar(300, rowScale([300, -40]))).toBe("50%");
   });
 
   it("keeps an empty row dividing", () => {

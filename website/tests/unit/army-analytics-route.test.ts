@@ -1,25 +1,34 @@
-import { renderRouteMarkup } from "../fixtures/static-route";
 import { CALENDAR, SEASON_BOUNDS } from "../fixtures/player-route-data";
+vi.mock("../../app/services/army-analytics.server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../app/services/army-analytics.server")>();
+  return {
+    ...actual,
+    getArmyAnalytics: async (...args: Parameters<typeof actual.getArmyAnalytics>) =>
+      mocks.createPythonClient().getArmyAnalytics(...args),
+    getArmySeasonSummary: async (
+      ...args: Parameters<typeof actual.getArmySeasonSummary>
+    ) => mocks.createPythonClient().getArmySeasonSummary(...args),
+    getArmySeasons: async (...args: Parameters<typeof actual.getArmySeasons>) =>
+      mocks.createPythonClient().getArmySeasons(...args),
+  };
+});
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { createMemoryRouter, createStaticHandler, RouterProvider } from "react-router";
+import {
+  createMemoryRouter,
+  createStaticHandler,
+  createStaticRouter,
+  RouterProvider,
+  StaticRouterProvider,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  getArmyAnalytics: vi.fn(),
-  getArmySeasons: vi.fn(),
-  getArmySeasonSummary: vi.fn(),
+  createPythonClient: vi.fn(),
   openPage: null as { states: unknown[]; next: number } | null,
-}));
-
-const { getArmyAnalytics, getArmySeasons, getArmySeasonSummary } = mocks;
-vi.mock(import("../../app/services/army-analytics.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getArmyAnalytics: mocks.getArmyAnalytics,
-  getArmySeasonSummary: mocks.getArmySeasonSummary,
-  getArmySeasons: mocks.getArmySeasons,
 }));
 
 // A page left open keeps its state from one in-page visit to the next, as
@@ -45,6 +54,12 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
+vi.mock("../../app/services/python.server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../app/services/python.server")>();
+  return { ...actual, createPythonClient: mocks.createPythonClient };
+});
+
 import ArmyRoute, { loader as armyLoader } from "../../app/routes/army-analytics";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -52,8 +67,6 @@ const SEASON = "1785714000";
 const SEASON_END = (Number(SEASON) + 28 * 86400) * 1000;
 
 beforeEach(() => {
-  for (const read of [getArmyAnalytics, getArmySeasonSummary, getArmySeasons])
-    read.mockReset().mockRejectedValue(new Error("Read unavailable"));
   vi.useFakeTimers({ toFake: ["Date"], now: SEASON_END - 10 * 86_400_000 });
 });
 
@@ -65,15 +78,18 @@ function requestFor(query: string) {
   return new Request(`https://clashlens.example/analytics/armies?${query}`);
 }
 
-const loadArmy = (query: string) =>
-  armyLoader({ request: requestFor(query), params: {} } as never);
-
 async function renderArmyRoute(query: string) {
   const handler = createStaticHandler([
     { path: "/analytics/armies", Component: ArmyRoute, loader: armyLoader },
   ]);
   const context = await handler.query(requestFor(query));
-  return renderRouteMarkup(handler, context, true);
+  if (context instanceof Response) throw new Error("unexpected response");
+  return renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+    }),
+  );
 }
 
 function renderedText(html: string) {
@@ -144,13 +160,23 @@ function currentAnalytics(
 }
 
 describe("army analytics route historical reads", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
   it("keeps unresolved legacy Seasons selectable beside dated Seasons, named from their id as before", async () => {
-    getArmySeasonSummary.mockResolvedValue(currentAnalytics("all", [1, 28], 0));
-    getArmySeasons.mockResolvedValue([
-      SEASON_BOUNDS[SEASON],
-      { id: "1783296000", start: null, end: null },
-      { id: "legacy-unresolved", start: null, end: null },
-    ]);
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary: vi
+        .fn()
+        .mockResolvedValue(currentAnalytics("all", [1, 28], 0)),
+      getArmySeasons: vi
+        .fn()
+        .mockResolvedValue([
+          SEASON_BOUNDS[SEASON],
+          { id: "1783296000", start: null, end: null },
+          { id: "legacy-unresolved", start: null, end: null },
+        ]),
+    });
     const html = await renderArmyRoute(`season=${SEASON}&category=troops`);
     expect(html).toContain('<option value="1783296000">6 Jul – 2 Aug 2026</option>');
     expect(html).toContain('<option value="legacy-unresolved">Past Season</option>');
@@ -158,11 +184,18 @@ describe("army analytics route historical reads", () => {
   });
 
   it("serves a historical season's attacks from the whole-season summary without day or population filters", async () => {
-    getArmySeasonSummary.mockResolvedValue({ selection: {} });
-
-    const data = await loadArmy(
-      `season=${SEASON}&lens=defense&start_day=3&end_day=9&population=top-100&category=troops&sort=usage-rate`,
-    );
+    const getArmySeasonSummary = vi.fn().mockResolvedValue({ selection: {} });
+    const getArmyAnalytics = vi.fn();
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmyAnalytics,
+    });
+    const data = await armyLoader({
+      request: requestFor(
+        `season=${SEASON}&lens=defense&start_day=3&end_day=9&population=top-100&category=troops&sort=usage-rate`,
+      ),
+      params: {},
+    } as never);
     // Day ranges and population selections in the URL are not forwarded:
     // the historical form disables those controls.
     expect(getArmyAnalytics).not.toHaveBeenCalled();
@@ -186,7 +219,7 @@ describe("army analytics route historical reads", () => {
   });
 
   it("renders finalized quantity, usage and star counts", async () => {
-    getArmySeasonSummary.mockResolvedValue({
+    const getArmySeasonSummary = vi.fn().mockResolvedValue({
       kind: "army-analytics",
       calendar: null,
       seasonBounds: SEASON_BOUNDS[SEASON],
@@ -237,7 +270,10 @@ describe("army analytics route historical reads", () => {
         },
       ],
     });
-
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmyAnalytics: vi.fn(),
+    });
     const html = await renderArmyRoute(`season=${SEASON}&category=troops`);
     const text = renderedText(html);
     expect(html).toMatch(/aria-current="page"[^>]*>Unit usage</);
@@ -259,9 +295,11 @@ describe("army analytics route historical reads", () => {
   });
 
   it("says army types are being prepared while the saved armies are sorted", async () => {
-    getArmyAnalytics.mockRejectedValue(
-      new PythonApiError(404, { error: "army_types_preparing" }),
-    );
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi
+        .fn()
+        .mockRejectedValue(new PythonApiError(404, { error: "army_types_preparing" })),
+    });
     const html = await renderArmyRoute("");
     const text = renderedText(html);
     expect(text).toContain("Army types are being prepared");
@@ -271,14 +309,22 @@ describe("army analytics route historical reads", () => {
   });
 
   it("reports unavailable when historical detail exists but its summary is missing", async () => {
-    getArmySeasonSummary.mockRejectedValue(
-      new PythonApiError(404, { error: "army_analytics_unavailable" }),
-    );
-    getArmyAnalytics.mockResolvedValue({ selection: {} });
-
-    const data = await loadArmy(
-      `season=${SEASON}&lens=defense&start_day=3&end_day=9&population=band-51-100&category=heroes&sort=usage-count`,
-    );
+    const getArmySeasonSummary = vi
+      .fn()
+      .mockRejectedValue(
+        new PythonApiError(404, { error: "army_analytics_unavailable" }),
+      );
+    const getArmyAnalytics = vi.fn().mockResolvedValue({ selection: {} });
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmyAnalytics,
+    });
+    const data = await armyLoader({
+      request: requestFor(
+        `season=${SEASON}&lens=defense&start_day=3&end_day=9&population=band-51-100&category=heroes&sort=usage-count`,
+      ),
+      params: {},
+    } as never);
     expect(getArmySeasonSummary).toHaveBeenCalledTimes(1);
     expect(getArmyAnalytics).not.toHaveBeenCalled();
     expect(data).toMatchObject({
@@ -297,19 +343,33 @@ describe("army analytics route historical reads", () => {
       new PythonApiError(404, { error: "missing" }),
       new Error("boom"),
     ]) {
-      getArmySeasonSummary.mockRejectedValue(summaryError);
-
-      await loadArmy(`season=${SEASON}&lens=defense`);
+      const getArmySeasonSummary = vi.fn().mockRejectedValue(summaryError);
+      const getArmyAnalytics = vi.fn();
+      mocks.createPythonClient.mockReturnValue({
+        getArmySeasonSummary,
+        getArmyAnalytics,
+      });
+      await armyLoader({
+        request: requestFor(`season=${SEASON}&lens=defense`),
+        params: {},
+      } as never);
       expect(getArmyAnalytics).not.toHaveBeenCalled();
     }
   });
 
   it("asks for the current season's attacks over every finished day, keeping a top group", async () => {
-    getArmyAnalytics.mockResolvedValue({ selection: {} });
-
-    const data = await loadArmy(
-      "season=current&lens=defense&start_day=3&end_day=9&population=top-300&category=troops&sort=usage-rate",
-    );
+    const getArmySeasonSummary = vi.fn();
+    const getArmyAnalytics = vi.fn().mockResolvedValue({ selection: {} });
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmyAnalytics,
+    });
+    const data = await armyLoader({
+      request: requestFor(
+        "season=current&lens=defense&start_day=3&end_day=9&population=top-300&category=troops&sort=usage-rate",
+      ),
+      params: {},
+    } as never);
     expect(getArmySeasonSummary).not.toHaveBeenCalled();
     expect(getArmyAnalytics).toHaveBeenCalledTimes(1);
     const [query] = getArmyAnalytics.mock.calls[0] as [URLSearchParams];
@@ -330,7 +390,10 @@ describe("army analytics route historical reads", () => {
       "trophies-3800-4999",
       "top-3000",
     ]) {
-      await loadArmy(`season=current&category=troops&population=${old}`);
+      await armyLoader({
+        request: requestFor(`season=current&category=troops&population=${old}`),
+        params: {},
+      } as never);
       const [oldQuery] = getArmyAnalytics.mock.lastCall as [URLSearchParams];
       expect(oldQuery.get("population")).toBe("top-1000");
     }
@@ -346,7 +409,7 @@ describe("army analytics route historical reads", () => {
   });
 
   it("opens on armies, attacks only, with a picker for unit usage", async () => {
-    getArmyAnalytics.mockResolvedValue({
+    const getArmyAnalytics = vi.fn().mockResolvedValue({
       ...currentAnalytics("top-100", [1, 2], 0),
       selection: {
         ...currentAnalytics("top-100", [1, 2], 0).selection,
@@ -384,7 +447,7 @@ describe("army analytics route historical reads", () => {
         },
       ],
     });
-
+    mocks.createPythonClient.mockReturnValue({ getArmyAnalytics });
     const html = await renderArmyRoute("season=current&lens=defense");
     const [query] = getArmyAnalytics.mock.calls[0] as [URLSearchParams];
     expect(query.get("category")).toBe("army-types");
@@ -465,8 +528,10 @@ describe("army analytics route historical reads", () => {
         rows,
       };
     };
-    getArmyAnalytics.mockResolvedValue(view("army-types", "average-trophies"));
-
+    const getArmyAnalytics = vi
+      .fn()
+      .mockResolvedValue(view("army-types", "average-trophies"));
+    mocks.createPythonClient.mockReturnValue({ getArmyAnalytics });
     const html = await renderArmyRoute("season=current&sort=average-trophies");
     const text = renderedText(html);
     const [query] = getArmyAnalytics.mock.calls[0] as [URLSearchParams];
@@ -603,10 +668,12 @@ describe("army analytics route historical reads", () => {
     const [unitQuery] = getArmyAnalytics.mock.lastCall as [URLSearchParams];
     expect(unitQuery.get("category")).toBe("troops");
     expect(unitQuery.get("sort")).toBe("usage-rate");
-    getArmySeasonSummary.mockRejectedValue(
-      new PythonApiError(404, { error: "army_analytics_unavailable" }),
-    );
-
+    const getArmySeasonSummary = vi
+      .fn()
+      .mockRejectedValue(
+        new PythonApiError(404, { error: "army_analytics_unavailable" }),
+      );
+    mocks.createPythonClient.mockReturnValue({ getArmySeasonSummary });
     const past = await renderArmyRoute(`season=${SEASON}&sort=average-trophies`);
     await armyLoader({ request: unitUsage(past), params: {} } as never);
     const [pastSeason, pastQuery] = getArmySeasonSummary.mock.lastCall as [
@@ -619,10 +686,15 @@ describe("army analytics route historical reads", () => {
   });
 
   it("says Armies are not available for a past Season with none saved, staying on Armies", async () => {
-    getArmySeasonSummary.mockRejectedValue(
-      new PythonApiError(404, { error: "army_analytics_unavailable" }),
-    );
-    getArmySeasons.mockResolvedValue([SEASON_BOUNDS[SEASON]]);
+    const getArmySeasonSummary = vi
+      .fn()
+      .mockRejectedValue(
+        new PythonApiError(404, { error: "army_analytics_unavailable" }),
+      );
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmySeasons: vi.fn().mockResolvedValue([SEASON_BOUNDS[SEASON]]),
+    });
     const html = await renderArmyRoute(`season=${SEASON}&category=army-types`);
     expect(getArmySeasonSummary.mock.calls[0][1].get("population")).toBe("top-1000");
     const text = renderedText(html);
@@ -649,13 +721,16 @@ describe("army analytics route historical reads", () => {
       unknownExcludedAttacks: 0,
     };
     const analytics = currentAnalytics("top-200", [1, 2, 5], 0);
-    getArmySeasonSummary.mockResolvedValue({
+    const getArmySeasonSummary = vi.fn().mockResolvedValue({
       ...analytics,
       selection: { ...analytics.selection, category: "army-types" },
       totalAttacks: 3,
       rows: [thrower],
     });
-    getArmySeasons.mockResolvedValue([SEASON_BOUNDS[SEASON]]);
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmySeasons: vi.fn().mockResolvedValue([SEASON_BOUNDS[SEASON]]),
+    });
     const html = await renderArmyRoute(`season=${SEASON}&population=top-200`);
     const [season, query] = getArmySeasonSummary.mock.calls[0] as [
       string,
@@ -674,14 +749,19 @@ describe("army analytics route historical reads", () => {
   });
 
   it("opens a visit with no query on armies, not the captured unit preview", async () => {
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [1], 0));
-
-    const result = await loadArmy("");
+    const getArmyAnalytics = vi
+      .fn()
+      .mockResolvedValue(currentAnalytics("top-100", [1], 0));
+    mocks.createPythonClient.mockReturnValue({ getArmyAnalytics });
+    const result = await armyLoader({ request: requestFor(""), params: {} } as never);
     const [query] = getArmyAnalytics.mock.calls[0] as [URLSearchParams];
     expect(query.get("category")).toBe("army-types");
     expect(result).toMatchObject({ requestedSeason: "current", error: null });
 
-    const units = await loadArmy("category=troops");
+    const units = await armyLoader({
+      request: requestFor("category=troops"),
+      params: {},
+    } as never);
     expect(getArmyAnalytics).toHaveBeenCalledTimes(1);
     expect(units).toMatchObject({
       analytics: { selection: { category: "troops" } },
@@ -691,9 +771,14 @@ describe("army analytics route historical reads", () => {
 
   it("names the finished days covered when current-season days are missing", async () => {
     const untracked = Array.from({ length: 22 }, (_, index) => index + 1).concat(24);
-    getArmyAnalytics
-      .mockResolvedValueOnce(currentAnalytics("top-100", [23, 25, 26], 100, 0, untracked))
-      .mockResolvedValueOnce(currentAnalytics("top-100", [1, 2, 3], 100));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi
+        .fn()
+        .mockResolvedValueOnce(
+          currentAnalytics("top-100", [23, 25, 26], 100, 0, untracked),
+        )
+        .mockResolvedValueOnce(currentAnalytics("top-100", [1, 2, 3], 100)),
+    });
     const html = await renderArmyRoute("season=current");
     expect(renderedText(html)).toContain("Days 23, 25–26 of 28");
     expect(renderedText(html)).toContain("Days not tracked: 1–22, 24.");
@@ -705,12 +790,19 @@ describe("army analytics route historical reads", () => {
   });
 
   it("offers Clan Castle Troops as a unit type, keeping old checkbox links", async () => {
-    getArmyAnalytics.mockResolvedValue({ selection: {} });
+    const getArmyAnalytics = vi.fn().mockResolvedValue({ selection: {} });
+    mocks.createPythonClient.mockReturnValue({ getArmyAnalytics });
 
-    await loadArmy("season=current&category=troops&cc=1");
+    await armyLoader({
+      request: requestFor("season=current&category=troops&cc=1"),
+      params: {},
+    } as never);
     expect(getArmyAnalytics.mock.calls[0][0].get("category")).toBe("cc-troops");
 
-    await loadArmy("season=current&category=troops");
+    await armyLoader({
+      request: requestFor("season=current&category=troops"),
+      params: {},
+    } as never);
     expect(getArmyAnalytics.mock.calls[1][0].get("category")).toBe("troops");
 
     getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [1], 0));
@@ -720,11 +812,21 @@ describe("army analytics route historical reads", () => {
   });
 
   it("does not show regular troop results for an unavailable past-season Clan Castle selection", async () => {
-    getArmySeasonSummary.mockRejectedValue(
-      new PythonApiError(404, { error: "army_analytics_unavailable" }),
-    );
+    const getArmySeasonSummary = vi
+      .fn()
+      .mockRejectedValue(
+        new PythonApiError(404, { error: "army_analytics_unavailable" }),
+      );
+    const getArmyAnalytics = vi.fn();
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmyAnalytics,
+    });
 
-    const result = await loadArmy(`season=${SEASON}&category=troops&cc=1`);
+    const result = await armyLoader({
+      request: requestFor(`season=${SEASON}&category=troops&cc=1`),
+      params: {},
+    } as never);
     expect(getArmySeasonSummary.mock.calls[0][1].get("category")).toBe("cc-troops");
     expect(getArmyAnalytics).not.toHaveBeenCalled();
     expect(result).toMatchObject({
@@ -734,7 +836,10 @@ describe("army analytics route historical reads", () => {
   });
 
   it("uses captured-preview defaults only when filters are absent", async () => {
-    const defaults = await loadArmy("recent=1");
+    const defaults = await armyLoader({
+      request: requestFor("recent=1"),
+      params: {},
+    } as never);
     expect(defaults).toMatchObject({
       analytics: {
         selection: {
@@ -747,9 +852,12 @@ describe("army analytics route historical reads", () => {
       error: null,
     });
 
-    const selected = await loadArmy(
-      "recent=1&lens=defense&population=top-50&category=spells&sort=usage-count",
-    );
+    const selected = await armyLoader({
+      request: requestFor(
+        "recent=1&lens=defense&population=top-50&category=spells&sort=usage-count",
+      ),
+      params: {},
+    } as never);
     expect(selected).toMatchObject({
       analytics: {
         selection: {
@@ -762,7 +870,10 @@ describe("army analytics route historical reads", () => {
       error: null,
     });
 
-    const clanCastle = await loadArmy("recent=1&cc=1");
+    const clanCastle = await armyLoader({
+      request: requestFor("recent=1&cc=1"),
+      params: {},
+    } as never);
     expect(clanCastle).toMatchObject({
       analytics: { selection: { category: "cc-troops" } },
       error: null,
@@ -777,7 +888,10 @@ describe("army analytics route historical reads", () => {
     "sample=no",
     "sample=",
   ])("rejects an invalid captured-preview filter: %s", async (filter) => {
-    const result = await loadArmy(`recent=1&${filter}`);
+    const result = await armyLoader({
+      request: requestFor(`recent=1&${filter}`),
+      params: {},
+    } as never);
     expect(result).toMatchObject({
       init: { status: 422 },
       data: {
@@ -788,9 +902,12 @@ describe("army analytics route historical reads", () => {
   });
 
   it("redirects the original sample link to the captured preview", async () => {
-    const result = await loadArmy(
-      "sample=1&season=current&start_day=1&end_day=7&category=spells",
-    );
+    const result = await armyLoader({
+      request: requestFor(
+        "sample=1&season=current&start_day=1&end_day=7&category=spells",
+      ),
+      params: {},
+    } as never);
     expect(result).toBeInstanceOf(Response);
     expect((result as Response).status).toBe(302);
     expect((result as Response).headers.get("location")).toBe(
@@ -800,9 +917,15 @@ describe("army analytics route historical reads", () => {
 });
 
 describe("army analytics current season end", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
   it("shows a current-season result before its 28 days end", async () => {
     vi.setSystemTime(SEASON_END - 1);
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [27], 100));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-100", [27], 100)),
+    });
     const html = await renderArmyRoute("season=current");
     expect(html).toContain('aria-label="Army statistics"');
     expect(renderedText(html)).not.toContain("A new season is underway");
@@ -810,8 +933,10 @@ describe("army analytics current season end", () => {
 
   it("shows the new season's waiting state for the same result once its season ends", async () => {
     vi.setSystemTime(SEASON_END);
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [27], 100));
-    getArmySeasons.mockResolvedValue([SEASON_BOUNDS[SEASON]]);
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-100", [27], 100)),
+      getArmySeasons: vi.fn().mockResolvedValue([SEASON_BOUNDS[SEASON]]),
+    });
     const html = await renderArmyRoute("season=current");
     expect(html).not.toContain('aria-label="Army statistics"');
     expect(renderedText(html)).toContain("A new season is underway");
@@ -820,9 +945,11 @@ describe("army analytics current season end", () => {
 
   it("does not show a reply that arrives after its season ended", async () => {
     vi.setSystemTime(SEASON_END - 1000);
-    getArmyAnalytics.mockImplementation(async () => {
-      vi.setSystemTime(SEASON_END + 1000);
-      return currentAnalytics("top-100", [27], 100);
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockImplementation(async () => {
+        vi.setSystemTime(SEASON_END + 1000);
+        return currentAnalytics("top-100", [27], 100);
+      }),
     });
     const html = await renderArmyRoute("season=current");
     expect(html).not.toContain('aria-label="Army statistics"');
@@ -831,8 +958,14 @@ describe("army analytics current season end", () => {
 });
 
 describe("army analytics player groups", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
   it("offers only leaderboard tops", async () => {
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-10000", [23], 0));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-10000", [23], 0)),
+    });
     const html = await renderArmyRoute("season=current&population=top-10000");
     const picker = html.match(/<select name="population"[^>]*>(.*?)<\/select>/)?.[1];
     expect(
@@ -852,9 +985,12 @@ describe("army analytics player groups", () => {
   it.each(["top-300", "top-2000", "top-10000"])(
     "asks the API for %s",
     async (population) => {
-      getArmyAnalytics.mockResolvedValue({ selection: {} });
-
-      await loadArmy(`season=current&population=${population}`);
+      const getArmyAnalytics = vi.fn().mockResolvedValue({ selection: {} });
+      mocks.createPythonClient.mockReturnValue({ getArmyAnalytics });
+      await armyLoader({
+        request: requestFor(`season=current&population=${population}`),
+        params: {},
+      } as never);
       const [query] = getArmyAnalytics.mock.calls[0] as [URLSearchParams];
       expect(query.get("population")).toBe(population);
     },
@@ -874,9 +1010,7 @@ describe("army analytics player groups", () => {
     process.env.CLASHLENS_PYTHON_API_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
     process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 =
       "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-    getArmyAnalytics.mockImplementation(actual.getArmyAnalytics);
-    getArmySeasonSummary.mockImplementation(actual.getArmySeasonSummary);
-    getArmySeasons.mockImplementation(actual.getArmySeasons);
+    mocks.createPythonClient.mockReturnValue(actual);
     const timeout = AbortSignal.timeout.bind(AbortSignal);
     const limit = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(100));
     const tooLong =
@@ -931,8 +1065,14 @@ describe("army analytics player groups", () => {
 });
 
 describe("army analytics attacks and season picker", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
   it("shows attacks only, with no perspective or day-range controls", async () => {
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [1, 2], 0));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-100", [1, 2], 0)),
+    });
     const html = await renderArmyRoute("season=current&lens=defense");
     const text = renderedText(html);
     expect(html).not.toContain('name="lens"');
@@ -943,7 +1083,9 @@ describe("army analytics attacks and season picker", () => {
   });
 
   it("names the unit types as the owner asked, in the Unit type row", async () => {
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [1], 0));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-100", [1], 0)),
+    });
     const html = await renderArmyRoute("season=current&category=troops");
     const picker = html.match(/aria-label="Unit type"[^>]*>(.*?)<\/nav>/)?.[1];
     expect([...(picker ?? "").matchAll(/<a[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual([
@@ -962,8 +1104,11 @@ describe("army analytics attacks and season picker", () => {
   });
 
   it("lists only seasons that have army data", async () => {
-    getArmySeasons.mockResolvedValue([]);
-    getArmyAnalytics.mockResolvedValue(currentAnalytics("top-100", [1], 0));
+    const getArmySeasons = vi.fn().mockResolvedValue([]);
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(currentAnalytics("top-100", [1], 0)),
+      getArmySeasons,
+    });
     const picker = (html: string) =>
       html.match(/<select name="season"[^>]*>(.*?)<\/select>/)?.[1] ?? "";
     // The first season: nothing to pick but the current one.
@@ -984,7 +1129,86 @@ describe("army analytics attacks and season picker", () => {
   });
 });
 
+describe("army analytics top-bar link", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
+  it("drops a chosen sort and lists Usage highest first again", async () => {
+    const rows = (
+      [
+        ["Archer", 1],
+        ["Wizard", 3],
+      ] as const
+    ).map(([label, count]) => ({
+      key: `troop:${label}`,
+      label,
+      usageCount: count,
+      usageDenominator: 4,
+      usageRate: count / 4,
+      starCounts: [0, 0, 0, count],
+      starRates: [0, 0, 0, 1],
+      threeStarRate: 1,
+      averageStars: 3,
+      averageDestruction: 100,
+      unknownExcludedAttacks: 0,
+    }));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi
+        .fn()
+        .mockResolvedValue({ ...currentAnalytics("top-100", [1], 1), rows }),
+    });
+    const page = { states: [] as unknown[], next: 0 };
+    function OpenPage() {
+      page.next = 0;
+      mocks.openPage = page;
+      try {
+        return ArmyRoute();
+      } finally {
+        mocks.openPage = null;
+      }
+    }
+    const router = createMemoryRouter(
+      [{ path: "/analytics/armies", Component: OpenPage, loader: armyLoader }],
+      {
+        initialEntries: [
+          "/analytics/armies?season=current&category=troops&population=top-100",
+        ],
+      },
+    );
+    await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+    const shown = () => {
+      const html = renderToString(createElement(RouterProvider, { router }));
+      return {
+        rows: rowNames(html),
+        sorted: html.match(/data-column="([^"]+)" aria-sort="([^"]+)"/)?.slice(1),
+      };
+    };
+    expect(shown()).toEqual({
+      rows: ["Wizard", "Archer"],
+      sorted: ["usage-rate", "descending"],
+    });
+
+    // Sort by Name, A to Z: the table's chosen sort is the state that starts empty.
+    page.states[page.states.indexOf(null)] = { column: "name", direction: "ascending" };
+    expect(shown()).toEqual({
+      rows: ["Archer", "Wizard"],
+      sorted: ["name", "ascending"],
+    });
+
+    await router.navigate("/analytics/armies");
+    expect(shown()).toEqual({
+      rows: ["Wizard", "Archer"],
+      sorted: ["usage-rate", "descending"],
+    });
+  });
+});
+
 describe("army analytics variant rows", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
   it("opens an army in a sheet with every variant closed, Other last", async () => {
     const row = (key: string, label: string, usageCount: number) => ({
       key,
@@ -1000,22 +1224,24 @@ describe("army analytics variant rows", () => {
       unknownExcludedAttacks: 0,
     });
     const analytics = currentAnalytics("top-1000", [1], 1);
-    getArmyAnalytics.mockResolvedValue({
-      ...analytics,
-      selection: { ...analytics.selection, category: "army-types" },
-      rows: [
-        {
-          ...row("army-type:3", "Thrower", 8),
-          typeId: 3,
-          variants: [
-            {
-              ...row("army-variant:3:3", "Revenge Thrower", 6),
-              variantId: 3,
-            },
-            { ...row("army-variant:3:0", "Other Thrower", 2), variantId: 0 },
-          ],
-        },
-      ],
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue({
+        ...analytics,
+        selection: { ...analytics.selection, category: "army-types" },
+        rows: [
+          {
+            ...row("army-type:3", "Thrower", 8),
+            typeId: 3,
+            variants: [
+              {
+                ...row("army-variant:3:3", "Revenge Thrower", 6),
+                variantId: 3,
+              },
+              { ...row("army-variant:3:0", "Other Thrower", 2), variantId: 0 },
+            ],
+          },
+        ],
+      }),
     });
     const page = { states: [] as unknown[], next: 0 };
     function OpenPage() {
@@ -1096,14 +1322,20 @@ describe("army analytics worst-case data", () => {
     },
   ];
 
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
   it("formats large counts and says 1 correctly", async () => {
-    getArmyAnalytics.mockResolvedValue({
-      ...currentAnalytics("top-100", [1], 1, 1),
-      totalAttacks: 2,
-      usableArmySample: 1,
-      armyStates: { partial: 1 },
-      perspectiveDisagreementCount: 1,
-      rows: worstRows,
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue({
+        ...currentAnalytics("top-100", [1], 1, 1),
+        totalAttacks: 2,
+        usableArmySample: 1,
+        armyStates: { partial: 1 },
+        perspectiveDisagreementCount: 1,
+        rows: worstRows,
+      }),
     });
     const text = renderedText(await renderArmyRoute("season=current&population=top-100"));
     expect(text).toContain("1 of the included armies is partly readable.");
@@ -1125,10 +1357,13 @@ describe("army analytics worst-case data", () => {
       twoStarCount: 1,
       threeStarCount: 1,
     }));
-    getArmySeasonSummary.mockResolvedValue({
-      ...currentAnalytics("all", [1, 28], 0),
-      pagination: { offset: 0, totalRows: 1_284, nextOffset: 50 },
-      rows: pastRows,
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary: vi.fn().mockResolvedValue({
+        ...currentAnalytics("all", [1, 28], 0),
+        pagination: { offset: 0, totalRows: 1_284, nextOffset: 50 },
+        rows: pastRows,
+      }),
+      getArmyAnalytics: vi.fn(),
     });
     const text = renderedText(await renderArmyRoute(`season=${SEASON}&category=troops`));
     expect(text).toContain("385,419");

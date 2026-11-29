@@ -3,8 +3,13 @@ import { loginConfig } from "../fixtures/login-config";
 vi.mock("../../app/services/python-transport.server", () => ({
   requestJson: mocks.requestJson,
 }));
-
-import { createStaticHandler } from "react-router";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import {
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatAverage, mapCrewBoards } from "../../app/lib/crew-contracts";
 
@@ -16,19 +21,19 @@ const mocks = vi.hoisted(() => ({
   checkPlayerTag: vi.fn(),
 }));
 
-vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getWebsiteConfig: mocks.getWebsiteConfig,
-}));
+vi.mock("../../app/server/config.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
+  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
+});
 
 vi.mock("../../app/server/auth-guard.server", () => ({
   requireLogin: mocks.requireLogin,
 }));
 
-vi.mock(import("../../app/server/actions.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  readLoginIdentity: mocks.readLoginIdentity,
-}));
+vi.mock("../../app/server/actions.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
+  return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
+});
 
 vi.mock("../../app/services/group-players.server", () => ({
   checkPlayerTag: mocks.checkPlayerTag,
@@ -518,7 +523,14 @@ describe("crew page", () => {
     const context = await handler.query(
       new Request(`${ORIGIN}/crews/${CREW_ID}/boards/streaks?period=week`),
     );
-    const html = renderStaticRoute(handler, context);
+    if (context instanceof Response) throw new Error("unexpected response");
+    const html = renderToString(
+      createElement(StaticRouterProvider, {
+        router: createStaticRouter(handler.dataRoutes, context),
+        context,
+        hydrate: false,
+      }),
+    ).replaceAll("<!-- -->", "");
     expect(html).toMatch(
       new RegExp(`class="back-link" href="/crews/${CREW_ID}\\?period=week"[^]*?Red Dawn`),
     );

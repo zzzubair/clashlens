@@ -1,8 +1,7 @@
-import { usePythonApi } from "../fixtures/python-api";
 import { CALENDAR, RAW_DAY_FACTS, RAW_PLAYER_FACTS } from "../fixtures/player-route-data";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fetchMock = usePythonApi();
+const TEST_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 function emptyLivePayload() {
   return {
@@ -42,10 +41,37 @@ function emptyLivePayload() {
 }
 
 describe("server-only Python client response boundary", () => {
+  const savedEnvironment = {
+    NODE_ENV: process.env.NODE_ENV,
+    CLASHLENS_PYTHON_API_URL: process.env.CLASHLENS_PYTHON_API_URL,
+    CLASHLENS_PYTHON_HMAC_SECRET_B64: process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64,
+    CLASHLENS_PYTHON_HMAC_SECRET_FILE: process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE,
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.CLASHLENS_PYTHON_API_URL = "http://python-fixture.test/";
+    delete process.env.CLASHLENS_PYTHON_HMAC_SECRET_FILE;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const [name, value] of Object.entries(savedEnvironment)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
   it("rejects a kind-correct but structurally malformed leaderboard", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({ kind: "tracked-leaderboard", entries: [] }),
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ kind: "tracked-leaderboard", entries: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
     );
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(25),
@@ -60,7 +86,17 @@ describe("server-only Python client response boundary", () => {
       ...emptyLivePayload(),
       provenance: { ...emptyLivePayload().provenance, observed_at: null },
     };
-    fetchMock.mockResolvedValue(Response.json(payload));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(),
     ).resolves.toMatchObject({
@@ -90,7 +126,17 @@ describe("server-only Python client response boundary", () => {
       },
     ],
   ])("rejects %s", async (_name, payload) => {
-    fetchMock.mockResolvedValue(Response.json(payload));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(),
     ).rejects.toMatchObject({
@@ -136,9 +182,16 @@ describe("server-only Python client response boundary", () => {
       day("2026-08-04T05:00:00+00:00", 40),
       day("2026-08-05T05:00:00Z", null),
     ];
-    fetchMock.mockImplementation(
-      async () => new Response(JSON.stringify(payload(recent))),
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(
+          async () => new Response(JSON.stringify(payload(recent)), { status: 200 }),
+        ),
     );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(),
     ).resolves.toMatchObject({
@@ -185,7 +238,17 @@ describe("server-only Python client response boundary", () => {
       next_snapshot: null,
       ...invalidField,
     };
-    fetchMock.mockResolvedValue(Response.json(payload));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(
         25,
@@ -207,7 +270,10 @@ describe("server-only Python client response boundary", () => {
         cancelled = true;
       },
     });
-    fetchMock.mockResolvedValue(new Response(oversized, { status: 200 }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(oversized, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(),
@@ -217,7 +283,10 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("does not use an environment secret in production", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "production";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(),
@@ -229,6 +298,11 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("rejects an oversized search before contacting the private service", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+
     await expect(
       (await import("../../app/services/players.server")).searchPlayers("x".repeat(81)),
     ).rejects.toMatchObject({
@@ -241,6 +315,11 @@ describe("server-only Python client response boundary", () => {
   it.each([0, 1.5, 51])(
     "rejects invalid search limit %s before contacting the private service",
     async (limit) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      process.env.NODE_ENV = "test";
+      process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+
       await expect(
         (await import("../../app/services/players.server")).searchPlayers("Nova", limit),
       ).rejects.toMatchObject({
@@ -252,15 +331,21 @@ describe("server-only Python client response boundary", () => {
   );
 
   it("rejects refresh status from a different player", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({
-        refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
-        tag: "#2PQ",
-        status: "pending",
-        display_state: "queued",
-        outcome: "created",
-      }),
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
+          tag: "#2PQ",
+          status: "pending",
+          display_state: "queued",
+          outcome: "created",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
     );
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
     await expect(
       (await import("../../app/services/players.server")).getRefreshStatus(
@@ -279,15 +364,23 @@ describe("server-only Python client response boundary", () => {
   ] as const)(
     "maps collector %s refresh status to %s",
     async (status, state, progressPercent) => {
-      fetchMock.mockResolvedValue(
-        Response.json({
-          refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
-          tag: "#2PP",
-          status,
-          display_state: state,
-          outcome: "created",
-        }),
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
+              tag: "#2PP",
+              status,
+              display_state: state,
+              outcome: "created",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        ),
       );
+      process.env.NODE_ENV = "test";
+      process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
       await expect(
         (await import("../../app/services/players.server")).getRefreshStatus(
@@ -299,14 +392,22 @@ describe("server-only Python client response boundary", () => {
   );
 
   it("rejects impossible collector running refresh status", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({
-        refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
-        tag: "#2PP",
-        status: "running",
-        outcome: "created",
-      }),
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
+            tag: "#2PP",
+            status: "running",
+            outcome: "created",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
     );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
     await expect(
       (await import("../../app/services/players.server")).getRefreshStatus(
@@ -317,18 +418,21 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("binds refresh idempotency to the signed request ID and sends no body", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json(
-        {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
           refresh_id: "7c4d7f3a-4ff1-4fdd-889e-2284debc622d",
           tag: "#2PP",
           status: "pending",
           display_state: "queued",
           outcome: "created",
-        },
-        { status: 202 },
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
       ),
     );
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     const idempotencyKey = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
 
     await (
@@ -346,87 +450,93 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("maps the exact live Python leaderboard payload", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          kind: "live",
-          focus_neighbors: 5,
-          calendar: CALENDAR,
-          ordering_rule_version: "tracked-trophies-md5-v1",
-          generated_at: "2026-08-06T12:00:00+00:00",
-          source_observations: {
-            oldest_observed_at: "2026-08-06T11:59:00+00:00",
-            newest_observed_at: "2026-08-06T12:00:00+00:00",
-            stale_count: 0,
-          },
-          tracked_population: 2,
-          total_entries: 2,
-          page: 1,
-          page_size: 25,
-          page_count: 1,
-          has_previous: false,
-          has_next: false,
-          coverage: {
-            state: "partial",
-            tracked_players: 2,
-            measured_percent: 100,
-            note: "Tracked cohort.",
-          },
-          provenance: {
-            source: "current accepted profiles",
-            observed_at: "2026-08-06T12:00:00+00:00",
-            freshness: "fresh",
-            confidence: "partial",
-            coverage: "partial",
-            version: "tracked-trophies-md5-v1",
-          },
-          quality_states: ["partial"],
-          entries: [
-            {
-              position: 1,
-              tag: "#2PP",
-              name: "Nova",
-              clan: "Northwind",
-              trophies: 7211,
-              observed_at: "2026-08-06T11:59:00+00:00",
-              age_seconds: 60,
-              freshness: "fresh",
-              confidence: "eligible",
-              public_confidence: "high",
-              official_rank: null,
-              reset_position: 2,
-              today_change: 61,
-              recent_days: [
-                {
-                  ...RAW_DAY_FACTS,
-                  ranked_day_start: "2026-08-04T05:00:00+00:00",
-                  net_trophy_change: 130,
-                },
-                {
-                  ...RAW_DAY_FACTS,
-                  ranked_day_start: "2026-08-05T05:00:00+00:00",
-                  net_trophy_change: null,
-                },
-              ],
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            kind: "live",
+            focus_neighbors: 5,
+            calendar: CALENDAR,
+            ordering_rule_version: "tracked-trophies-md5-v1",
+            generated_at: "2026-08-06T12:00:00+00:00",
+            source_observations: {
+              oldest_observed_at: "2026-08-06T11:59:00+00:00",
+              newest_observed_at: "2026-08-06T12:00:00+00:00",
+              stale_count: 0,
             },
-            {
-              // An older API sends no place at the last Reset.
-              position: 2,
-              tag: "#8PP",
-              name: "Ember",
-              clan: null,
-              trophies: 7100,
-              observed_at: "2026-08-06T11:59:00+00:00",
-              age_seconds: 60,
-              freshness: "fresh",
-              confidence: "eligible",
-              public_confidence: "high",
-              official_rank: null,
+            tracked_population: 2,
+            total_entries: 2,
+            page: 1,
+            page_size: 25,
+            page_count: 1,
+            has_previous: false,
+            has_next: false,
+            coverage: {
+              state: "partial",
+              tracked_players: 2,
+              measured_percent: 100,
+              note: "Tracked cohort.",
             },
-          ],
-        }),
+            provenance: {
+              source: "current accepted profiles",
+              observed_at: "2026-08-06T12:00:00+00:00",
+              freshness: "fresh",
+              confidence: "partial",
+              coverage: "partial",
+              version: "tracked-trophies-md5-v1",
+            },
+            quality_states: ["partial"],
+            entries: [
+              {
+                position: 1,
+                tag: "#2PP",
+                name: "Nova",
+                clan: "Northwind",
+                trophies: 7211,
+                observed_at: "2026-08-06T11:59:00+00:00",
+                age_seconds: 60,
+                freshness: "fresh",
+                confidence: "eligible",
+                public_confidence: "high",
+                official_rank: null,
+                reset_position: 2,
+                today_change: 61,
+                recent_days: [
+                  {
+                    ...RAW_DAY_FACTS,
+                    ranked_day_start: "2026-08-04T05:00:00+00:00",
+                    net_trophy_change: 130,
+                  },
+                  {
+                    ...RAW_DAY_FACTS,
+                    ranked_day_start: "2026-08-05T05:00:00+00:00",
+                    net_trophy_change: null,
+                  },
+                ],
+              },
+              {
+                // An older API sends no place at the last Reset.
+                position: 2,
+                tag: "#8PP",
+                name: "Ember",
+                clan: null,
+                trophies: 7100,
+                observed_at: "2026-08-06T11:59:00+00:00",
+                age_seconds: 60,
+                freshness: "fresh",
+                confidence: "eligible",
+                public_confidence: "high",
+                official_rank: null,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
       ),
     );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/leaderboard.server")).getTrackedLeaderboard(),
     ).resolves.toMatchObject({
@@ -467,63 +577,69 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("maps the exact frozen Python leaderboard payload", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          kind: "frozen",
-          snapshot_id: "frozen-1",
-          boundary_at: "2026-08-06T05:00:00+00:00",
-          generated_at: "2026-08-06T05:00:00+00:00",
-          version: 7,
-          ordering_rule_version: "snapshot-v1",
-          tracked_population: 3,
-          total_entries: 1,
-          page: 1,
-          page_size: 25,
-          page_count: 1,
-          has_previous: false,
-          has_next: false,
-          reset_at: "2026-08-06T05:00:00+00:00",
-          season_start_at: "2026-07-16T05:00:00+00:00",
-          season_end_at: "2026-08-13T05:00:00+00:00",
-          official_season_id: "2026-08",
-          season_day_number: 21,
-          previous_snapshot: null,
-          next_snapshot: null,
-          coverage: {
-            state: "partial",
-            tracked_players: 3,
-            measured_percent: 66.67,
-            note: "One accepted profile was excluded.",
-          },
-          provenance: {
-            source: "published frozen snapshot",
-            observed_at: "2026-08-06T05:00:00+00:00",
-            freshness: "stale",
-            confidence: "partial",
-            coverage: "partial",
-            version: "snapshot-v1",
-          },
-          quality_states: ["partial", "stale"],
-          entries: [
-            {
-              position: 1,
-              tag: "#2PP",
-              name: null,
-              clan: null,
-              trophies: 7211,
-              observed_at: "2026-08-06T04:00:00+00:00",
-              age_seconds: 3600,
-              freshness: "stale",
-              confidence: "exact",
-              public_confidence: "partial",
-              official_rank: 1,
-              tied: true,
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            kind: "frozen",
+            snapshot_id: "frozen-1",
+            boundary_at: "2026-08-06T05:00:00+00:00",
+            generated_at: "2026-08-06T05:00:00+00:00",
+            version: 7,
+            ordering_rule_version: "snapshot-v1",
+            tracked_population: 3,
+            total_entries: 1,
+            page: 1,
+            page_size: 25,
+            page_count: 1,
+            has_previous: false,
+            has_next: false,
+            reset_at: "2026-08-06T05:00:00+00:00",
+            season_start_at: "2026-07-16T05:00:00+00:00",
+            season_end_at: "2026-08-13T05:00:00+00:00",
+            official_season_id: "2026-08",
+            season_day_number: 21,
+            previous_snapshot: null,
+            next_snapshot: null,
+            coverage: {
+              state: "partial",
+              tracked_players: 3,
+              measured_percent: 66.67,
+              note: "One accepted profile was excluded.",
             },
-          ],
-        }),
+            provenance: {
+              source: "published frozen snapshot",
+              observed_at: "2026-08-06T05:00:00+00:00",
+              freshness: "stale",
+              confidence: "partial",
+              coverage: "partial",
+              version: "snapshot-v1",
+            },
+            quality_states: ["partial", "stale"],
+            entries: [
+              {
+                position: 1,
+                tag: "#2PP",
+                name: null,
+                clan: null,
+                trophies: 7211,
+                observed_at: "2026-08-06T04:00:00+00:00",
+                age_seconds: 3600,
+                freshness: "stale",
+                confidence: "exact",
+                public_confidence: "partial",
+                official_rank: 1,
+                tied: true,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
       ),
     );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     const leaderboard = await (
       await import("../../app/services/leaderboard.server")
     ).getTrackedLeaderboard(25, "daily", 0, {
@@ -562,27 +678,33 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("maps the exact Python search payload and preserves uncertain confidence", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          query: "Nova",
-          known_only: true,
-          users: [],
-          results: [
-            {
-              tag: "#2PP",
-              name: "Nova",
-              clan: null,
-              trophies: 7211,
-              observed_at: "2026-08-06T11:59:00+00:00",
-              age_seconds: 60,
-              freshness: "fresh",
-              public_confidence: "uncertain",
-            },
-          ],
-        }),
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            query: "Nova",
+            known_only: true,
+            users: [],
+            results: [
+              {
+                tag: "#2PP",
+                name: "Nova",
+                clan: null,
+                trophies: 7211,
+                observed_at: "2026-08-06T11:59:00+00:00",
+                age_seconds: 60,
+                freshness: "fresh",
+                public_confidence: "uncertain",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
       ),
     );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/players.server")).searchPlayers("Nova"),
     ).resolves.toMatchObject({
@@ -594,11 +716,19 @@ describe("server-only Python client response boundary", () => {
   });
 
   it("derives an exact tag from the submitted query, not the Python payload", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({ query: "#2pp", known_only: true, results: [], users: [] }),
-      ),
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ query: "#2pp", known_only: true, results: [], users: [] }),
+            { status: 200 },
+          ),
+        ),
     );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
 
     await expect(
       (await import("../../app/services/players.server")).searchPlayers("#2pp"),
@@ -777,6 +907,7 @@ describe("server-only Python client response boundary", () => {
       public_confidence: "uncertain",
       profile_not_found_at: "2026-08-06T12:30:00+00:00",
       screen_ready: {
+        ...RAW_PLAYER_FACTS,
         ...full.screen_ready,
         days: [],
         current_day_start: null,
@@ -796,6 +927,7 @@ describe("server-only Python client response boundary", () => {
     const malformedEvents = {
       ...full,
       screen_ready: {
+        ...RAW_PLAYER_FACTS,
         ...full.screen_ready,
         days: [
           {
@@ -810,6 +942,7 @@ describe("server-only Python client response boundary", () => {
     const unsentDay = {
       ...full,
       screen_ready: {
+        ...RAW_PLAYER_FACTS,
         ...full.screen_ready,
         days: [currentDay],
       },
@@ -826,6 +959,7 @@ describe("server-only Python client response boundary", () => {
     const tooManyEvents = {
       ...full,
       screen_ready: {
+        ...RAW_PLAYER_FACTS,
         ...full.screen_ready,
         days: [nineAttacks, previousDay],
         season_day_starts: [nineAttacks.ranked_day_start],
@@ -834,22 +968,29 @@ describe("server-only Python client response boundary", () => {
     const nullProvenance = {
       ...full,
       screen_ready: {
+        ...RAW_PLAYER_FACTS,
         ...full.screen_ready,
         provenance: { ...full.screen_ready.provenance, observed_at: null },
       },
     };
-    for (const reply of [
-      full,
-      profileOnly,
-      malformedEvents,
-      unsentDay,
-      tooManyEvents,
-      nullProvenance,
-    ]) {
-      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(reply)));
-    }
-    const { getPlayer } = await import("../../app/services/players.server");
-    const mapped = await getPlayer("#2PP");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(full), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(profileOnly), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(malformedEvents), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(unsentDay), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(tooManyEvents), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(nullProvenance), { status: 200 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    const mapped = await (
+      await import("../../app/services/players.server")
+    ).getPlayer("#2PP");
     expect(mapped.season).toMatchObject({
       anchor: "2026-08-04T05:00:00+00:00",
       dayCount: 28,
@@ -866,50 +1007,156 @@ describe("server-only Python client response boundary", () => {
     if (mappedCurrentDay === null) throw new Error("expected active day");
     // Fixed decoded values for the wire example above. Null/empty names and
     // missing/non-string army codes have no display value.
-    const expectedEvent = (
-      battleId: string,
-      time: string,
-      tag: string,
-      name: string | null,
-      destructionPercentage: number,
-      stars: number,
-      trophyChange: number,
-      armyShareCode: string | null = null,
-    ) => ({
-      battleId,
-      battleTimestamp: `2026-08-06T${time}:00Z`,
-      opponent: { tag, name },
-      destructionPercentage,
-      stars,
-      trophyChange,
-      perspectiveDisagreement: false,
-      armyShareCode,
-    });
     expect(mappedCurrentDay.offenseEvents).toEqual([
-      expectedEvent(
-        "attack-8",
-        "16:30",
-        "#2P8",
-        "Opponent eight",
-        100,
-        3,
-        40,
-        "u1x0-2x1",
-      ),
-      expectedEvent("attack-7", "15:45", "#2PY", "Opponent seven", 99, 3, 38),
-      expectedEvent("attack-6", "14:30", "#2PL", null, 75, 2, 30),
-      expectedEvent("attack-5", "13:15", "#2PG", "Opponent five", 50, 2, 25),
-      expectedEvent("attack-4", "12:30", "#2PR", "Opponent four", 33, 1, 16),
-      expectedEvent("attack-3", "11:30", "#2PJ", "Opponent three", 10, 1, 5),
-      expectedEvent("attack-2", "10:00", "#2PC", "Opponent two", 9, 0, 0),
-      expectedEvent("attack-1", "09:00", "#2PU", "Opponent one", 0, 0, 0),
+      {
+        battleId: "attack-8",
+        battleTimestamp: "2026-08-06T16:30:00Z",
+        opponent: {
+          tag: "#2P8",
+          name: "Opponent eight",
+        },
+        destructionPercentage: 100,
+        stars: 3,
+        trophyChange: 40,
+        perspectiveDisagreement: false,
+        armyShareCode: "u1x0-2x1",
+      },
+      {
+        battleId: "attack-7",
+        battleTimestamp: "2026-08-06T15:45:00Z",
+        opponent: {
+          tag: "#2PY",
+          name: "Opponent seven",
+        },
+        destructionPercentage: 99,
+        stars: 3,
+        trophyChange: 38,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "attack-6",
+        battleTimestamp: "2026-08-06T14:30:00Z",
+        opponent: {
+          tag: "#2PL",
+          name: null,
+        },
+        destructionPercentage: 75,
+        stars: 2,
+        trophyChange: 30,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "attack-5",
+        battleTimestamp: "2026-08-06T13:15:00Z",
+        opponent: {
+          tag: "#2PG",
+          name: "Opponent five",
+        },
+        destructionPercentage: 50,
+        stars: 2,
+        trophyChange: 25,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "attack-4",
+        battleTimestamp: "2026-08-06T12:30:00Z",
+        opponent: {
+          tag: "#2PR",
+          name: "Opponent four",
+        },
+        destructionPercentage: 33,
+        stars: 1,
+        trophyChange: 16,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "attack-3",
+        battleTimestamp: "2026-08-06T11:30:00Z",
+        opponent: {
+          tag: "#2PJ",
+          name: "Opponent three",
+        },
+        destructionPercentage: 10,
+        stars: 1,
+        trophyChange: 5,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "attack-2",
+        battleTimestamp: "2026-08-06T10:00:00Z",
+        opponent: {
+          tag: "#2PC",
+          name: "Opponent two",
+        },
+        destructionPercentage: 9,
+        stars: 0,
+        trophyChange: 0,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "attack-1",
+        battleTimestamp: "2026-08-06T09:00:00Z",
+        opponent: {
+          tag: "#2PU",
+          name: "Opponent one",
+        },
+        destructionPercentage: 0,
+        stars: 0,
+        trophyChange: 0,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
     ]);
     expect(mappedCurrentDay.defenseEvents).toEqual([
-      expectedEvent("defense-3", "16:00", "#2PV", "Defender three", 100, 3, -40),
-      expectedEvent("defense-2", "14:00", "#2P9", null, 50, 1, -5),
-      expectedEvent("defense-1", "12:00", "#28PP", "Defender one", 0, 0, 0),
+      {
+        battleId: "defense-3",
+        battleTimestamp: "2026-08-06T16:00:00Z",
+        opponent: {
+          tag: "#2PV",
+          name: "Defender three",
+        },
+        destructionPercentage: 100,
+        stars: 3,
+        trophyChange: -40,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "defense-2",
+        battleTimestamp: "2026-08-06T14:00:00Z",
+        opponent: {
+          tag: "#2P9",
+          name: null,
+        },
+        destructionPercentage: 50,
+        stars: 1,
+        trophyChange: -5,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
+      {
+        battleId: "defense-1",
+        battleTimestamp: "2026-08-06T12:00:00Z",
+        opponent: {
+          tag: "#28PP",
+          name: "Defender one",
+        },
+        destructionPercentage: 0,
+        stars: 0,
+        trophyChange: 0,
+        perspectiveDisagreement: false,
+        armyShareCode: null,
+      },
     ]);
-    await expect(getPlayer("#2PP")).resolves.toMatchObject({
+    await expect(
+      (await import("../../app/services/players.server")).getPlayer("#2PP"),
+    ).resolves.toMatchObject({
       season: null,
       currentDay: null,
       currentDayPublishedAt: null,
@@ -917,24 +1164,36 @@ describe("server-only Python client response boundary", () => {
       dataQuality: [{ code: "unavailable" }],
       profile: { notFoundAt: "2026-08-06T12:30:00+00:00", confidence: "uncertain" },
     });
-    await expect(getPlayer("#2PP")).rejects.toMatchObject({
+    await expect(
+      (await import("../../app/services/players.server")).getPlayer("#2PP"),
+    ).rejects.toMatchObject({
       status: 502,
       payload: { error: "malformed" },
     });
-    await expect(getPlayer("#2PP")).rejects.toMatchObject({
+    await expect(
+      (await import("../../app/services/players.server")).getPlayer("#2PP"),
+    ).rejects.toMatchObject({
       status: 502,
       payload: { error: "malformed" },
     });
-    const [excessDay] = (await getPlayer("#2PP")).seasonDays;
+    const [excessDay] = (
+      await (await import("../../app/services/players.server")).getPlayer("#2PP")
+    ).seasonDays;
     expect(excessDay.offenseEvents).toHaveLength(9);
     // Shared/player provenance cannot use the live leaderboard's empty-source exception.
-    await expect(getPlayer("#2PP")).rejects.toMatchObject({
+    await expect(
+      (await import("../../app/services/players.server")).getPlayer("#2PP"),
+    ).rejects.toMatchObject({
       status: 502,
       payload: { error: "malformed" },
     });
   });
 
   it("rejects a non-canonical refresh UUID before signing or fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     await expect(
       (await import("../../app/services/players.server")).requestRefresh(
         "#2PP",
@@ -1016,7 +1275,17 @@ describe("server-only Python client response boundary", () => {
         },
       },
     };
-    fetchMock.mockResolvedValueOnce(Response.json(payload));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
     const mapped = await (
       await import("../../app/services/players.server")
     ).getPlayer("#2PP");
@@ -1029,23 +1298,18 @@ describe("server-only Python client response boundary", () => {
 });
 
 describe("Python's refresh display state", () => {
-  const key = "7c4d7f3a-4ff1-4fdd-889e-2284debc622d";
-  async function requestWithState(status: string, displayState: string | undefined) {
-    fetchMock.mockResolvedValue(
-      Response.json(
-        {
-          refresh_id: key,
-          tag: "#2PP",
-          status,
-          display_state: displayState,
-          outcome: "saved",
-        },
-        { status: 202 },
-      ),
-    );
-    const { requestRefresh } = await import("../../app/services/players.server");
-    return requestRefresh("#2PP", key);
-  }
+  const environment = {
+    NODE_ENV: process.env.NODE_ENV,
+    CLASHLENS_PYTHON_API_URL: process.env.CLASHLENS_PYTHON_API_URL,
+    CLASHLENS_PYTHON_HMAC_SECRET_B64: process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64,
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const [key, value] of Object.entries(environment)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
   it.each([
     ["pending", "queued"],
     ["leased", "running"],
@@ -1054,15 +1318,57 @@ describe("Python's refresh display state", () => {
     ["failed", "failed"],
     ["cancelled", "failed"],
   ])("reads %s as the supplied %s", async (status, state) => {
-    const result = await requestWithState(status, state);
+    process.env.NODE_ENV = "test";
+    process.env.CLASHLENS_PYTHON_API_URL = "http://python-fixture.test/";
+    process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+    const key = "7c4d7f3a-4ff1-4fdd-889e-2284debc622d";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            refresh_id: key,
+            tag: "#2PP",
+            status,
+            display_state: state,
+            outcome: "saved",
+          },
+          { status: 202 },
+        ),
+      ),
+    );
+    const result = await (
+      await import("../../app/services/players.server")
+    ).requestRefresh("#2PP", key);
     expect(result.state).toBe(state);
+    vi.unstubAllGlobals();
   });
   it.each([undefined, "invented"])(
     "rejects missing or unknown display state %s",
     async (state) => {
-      await expect(requestWithState("pending", state)).rejects.toMatchObject({
-        status: 502,
-      });
+      process.env.NODE_ENV = "test";
+      process.env.CLASHLENS_PYTHON_API_URL = "http://python-fixture.test/";
+      process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 = TEST_SECRET;
+      const key = "7c4d7f3a-4ff1-4fdd-889e-2284debc622d";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          Response.json(
+            {
+              refresh_id: key,
+              tag: "#2PP",
+              status: "pending",
+              display_state: state,
+              outcome: "saved",
+            },
+            { status: 202 },
+          ),
+        ),
+      );
+      await expect(
+        (await import("../../app/services/players.server")).requestRefresh("#2PP", key),
+      ).rejects.toMatchObject({ status: 502 });
+      vi.unstubAllGlobals();
     },
   );
 });

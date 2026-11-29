@@ -1043,7 +1043,9 @@
     display: none;
   }
   /* The switch names the list and its total; only the count shows here. */
-  .player-page .log-open .battle-side h3,
+  .player-page .log-open .battle-side h3 {
+    font-size: 0;
+  }
   .player-page .log-open .battle-side h3 strong {
     font-size: 0;
   }

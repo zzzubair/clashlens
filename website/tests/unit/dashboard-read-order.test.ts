@@ -74,6 +74,16 @@ it("reads the Cutoffs card's live lines without waiting for the player page", as
       ctx.settings.cutoffs.length,
     ),
   );
+  ctx.settings.cutoffs.forEach((top, index) =>
+    expect(client.getTrackedLeaderboard).toHaveBeenNthCalledWith(
+      index + 1,
+      1,
+      "live",
+      top - 1,
+      undefined,
+    ),
+  );
+  expect(client.getPlayer).toHaveBeenCalledWith(TAG, true, true);
 });
 
 it("reads the Rivals card's live board without waiting for the player page", async () => {

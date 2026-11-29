@@ -1,4 +1,3 @@
-import { loginConfig } from "../fixtures/login-config";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -11,10 +10,10 @@ vi.mock("../../app/server/login-session.server", () => ({
   isLoginRevoked: mocks.isLoginRevoked,
 }));
 
-vi.mock(import("../../app/server/config.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getWebsiteConfig: mocks.getWebsiteConfig,
-}));
+vi.mock("../../app/server/config.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../app/server/config.server")>();
+  return { ...actual, getWebsiteConfig: mocks.getWebsiteConfig };
+});
 
 vi.mock("../../app/services/python.server", () => ({
   createPythonClient: () => ({ getAccount: mocks.getAccount }),
@@ -25,11 +24,20 @@ import {
   createLoginCookieValue,
   createLoginSessionBinding,
 } from "../../app/server/auth-cookies.server";
-
+import { loadWebsiteConfig } from "../../app/server/config.server";
 import { loadRootNavigation } from "../../app/server/root-navigation.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
-const CONFIG = loginConfig("https://clashlens.example");
+const CONFIG = loadWebsiteConfig({
+  NODE_ENV: "test",
+  CLASHLENS_LOGIN_ENABLED: "true",
+  CLASHLENS_PUBLIC_ORIGIN: "https://clashlens.example",
+  CLASHLENS_GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
+  CLASHLENS_GOOGLE_CLIENT_SECRET: "test-client-secret",
+  CLASHLENS_DISCORD_CLIENT_ID: "1234567890123456789",
+  CLASHLENS_DISCORD_CLIENT_SECRET: "discord-test-secret",
+  CLASHLENS_LOGIN_SECRET_B64: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+});
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
 
 function signedInVisit(

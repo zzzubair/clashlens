@@ -88,19 +88,24 @@ describe("ArmyPortraits", () => {
   });
 
   it("draws one army the same whatever order its code lists the units in", () => {
-    // Saved army from 26 Oct 2026.
+    // Two attacks one Clasher made 3 minutes apart on 26 Oct 2026 with the
+    // same army, saved with troops and spells in different orders.
     const first =
       "h1p9e17_48-2m1p16e4_34-6p17e49_43-7p4e53_52i1x63-1x76d1x70-1x98" +
       "u3x1-1x76-8x8-1x188-5x65-3x57s1x9-1x2-3x10-3x120-2x5";
+    const second =
+      "h1p9e17_48-2m1p16e4_34-6p17e49_43-7p4e53_52i1x63-1x76d1x70-1x98" +
+      "u3x1-3x57-1x76-8x8-1x188-5x65s3x10-1x9-3x120-1x2-2x5";
     // The same army again with its heroes, equipment and Clan Castle reordered.
-    const reordered =
+    const third =
       "h7p4e52_53-6p17e43_49-2m1p16e34_4-1p9e48_17i1x76-1x63d1x98-1x70" +
       "u5x65-1x188-8x8-1x76-3x57-3x1s2x5-3x120-3x10-1x2-1x9";
     const draw = (code: string) =>
       renderToStaticMarkup(
         createElement(ArmyPortraits, { id: "army", code, names: NAMES }),
       );
-    expect(draw(reordered)).toBe(draw(first));
+    expect(draw(second)).toBe(draw(first));
+    expect(draw(third)).toBe(draw(first));
     expect(
       [...draw(first).matchAll(/title="([^"]*)"/g)].map((match) => match[1]),
     ).toEqual([

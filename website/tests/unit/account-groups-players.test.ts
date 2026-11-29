@@ -1,9 +1,13 @@
-import { renderRouteMarkup } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import { CALENDAR } from "../fixtures/player-route-data";
-
-import { createStaticHandler } from "react-router";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import {
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mapGroups } from "../../app/lib/account-contracts";
 
@@ -188,7 +192,13 @@ describe("adding and removing one group player", () => {
       },
     ]);
     const context = await handler.query(new Request(`${ORIGIN}/account/watchlists`));
-    const html = renderRouteMarkup(handler, context, true).replaceAll("&#x27;", "'");
+    if (context instanceof Response) throw new Error("unexpected response");
+    const html = renderToString(
+      createElement(StaticRouterProvider, {
+        router: createStaticRouter(handler.dataRoutes, context),
+        context,
+      }),
+    ).replaceAll("&#x27;", "'");
     expect(html).toContain("Waiting for this player's Season reset");
     expect(html).not.toContain("6,000");
   });
@@ -537,5 +547,11 @@ async function renderGroups(
           body: new FormData(),
         }),
   );
-  return renderRouteMarkup(handler, context, true).replaceAll("<!-- -->", "");
+  if (context instanceof Response) throw new Error("unexpected response");
+  return renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+    }),
+  ).replaceAll("<!-- -->", "");
 }

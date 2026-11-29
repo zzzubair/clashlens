@@ -1,6 +1,10 @@
-import { renderRouteMarkup } from "../fixtures/static-route";
-
-import { createStaticHandler } from "react-router";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import {
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
 import { expect, it, vi } from "vitest";
 
 import { DISCORD_INVITE_URL } from "../../app/lib/discord";
@@ -27,7 +31,14 @@ async function renderHeader(data: RootLoaderData, path = "/") {
     { id: "root", path: "*", loader: () => data, Component: App },
   ]);
   const context = await handler.query(new Request(`https://clashlens.example${path}`));
-  const html = renderRouteMarkup(handler, context);
+  if (context instanceof Response) throw new Error("unexpected response");
+  const html = renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+      hydrate: false,
+    }),
+  );
   return /<header class="site-header"[\s\S]*?<\/header>/.exec(html)![0];
 }
 

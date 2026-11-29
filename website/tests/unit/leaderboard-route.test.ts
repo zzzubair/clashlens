@@ -1,4 +1,3 @@
-import { renderStaticRoute } from "../fixtures/static-route";
 import { CALENDAR } from "../fixtures/player-route-data";
 vi.mock("../../app/services/leaderboard.server", async (importOriginal) => {
   const actual =
@@ -28,8 +27,14 @@ vi.mock("../../app/services/public-user.server", async (importOriginal) => {
       (() => mocks)().getPublicUser(...args),
   };
 });
-
-import { createMemoryRouter, createStaticHandler } from "react-router";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import {
+  createMemoryRouter,
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TrackedLeaderboard } from "../../app/lib/contracts";
 
@@ -115,8 +120,15 @@ async function render(query = "view=live&page=3") {
   const context = await handler.query(
     new Request(`https://clashlens.example/leaderboards/tracked?${query}`),
   );
-  if (context instanceof Response) throw new Error("unexpected response");
-  return { html: renderStaticRoute(handler, context), status: context.statusCode };
+  if (context instanceof Response) throw new Error("unexpected redirect");
+  const html = renderToString(
+    createElement(StaticRouterProvider, {
+      router: createStaticRouter(handler.dataRoutes, context),
+      context,
+      hydrate: false,
+    }),
+  ).replaceAll("<!-- -->", "");
+  return { html, status: context.statusCode };
 }
 
 beforeEach(() => {

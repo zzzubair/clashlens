@@ -25,7 +25,7 @@ vi.mock("react-router", () => ({
   useNavigation: () => ({ state: "idle" }),
 }));
 
-import { useSeasonReread } from "../../app/components/SeasonReread";
+import { seasonCheckReads, useSeasonReread } from "../../app/components/SeasonReread";
 
 let cleanup: (() => void) | undefined;
 let tab: EventTarget & { hidden: boolean };
@@ -95,18 +95,14 @@ it("expires September at exactly Monday Reset using elapsed time, regardless of 
   expect(mocks.revalidate).toHaveBeenCalledTimes(2);
 });
 
-it("rereads waiting saved data once a minute, at once after a clock change, and stops after October recovery", async () => {
+it("rereads waiting saved data once a minute and stops after October recovery", async () => {
   start(AFTER, true);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(mocks.revalidate).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(5_000);
-  vi.setSystemTime(Date.now() - 5_000);
-  tab.dispatchEvent(new Event("visibilitychange"));
-  expect(mocks.revalidate).toHaveBeenCalledTimes(2);
   cleanup?.();
   start("2026-10-05T05:01:00Z", false);
   await vi.advanceTimersByTimeAsync(180_000);
-  expect(mocks.revalidate).toHaveBeenCalledTimes(2);
+  expect(mocks.revalidate).toHaveBeenCalledTimes(1);
 });
 
 it("skips hidden reads, expires trophies, and rereads once on returning to the tab", async () => {
@@ -252,4 +248,28 @@ it("schedules Reset precisely even when it is more than the browser timeout limi
   await vi.advanceTimersByTimeAsync(1);
   expect(mocks.revalidate).toHaveBeenCalledTimes(1);
   expect(mocks.expired).toHaveBeenCalledWith(AFTER);
+});
+
+it("reads only when visible and idle, and a slipped clock skips the one-minute wait", () => {
+  const check = {
+    hidden: false,
+    busy: false,
+    due: true,
+    trust: "settled" as const,
+    sinceRead: 60_000,
+  };
+  expect(seasonCheckReads(check)).toBe(true);
+  expect(seasonCheckReads({ ...check, hidden: true })).toBe(false);
+  expect(seasonCheckReads({ ...check, busy: true })).toBe(false);
+  expect(seasonCheckReads({ ...check, sinceRead: 59_999 })).toBe(false);
+  // Nothing due and a trusted clock: no read.
+  expect(seasonCheckReads({ ...check, due: false })).toBe(false);
+  // A slipped clock reads at once; an asked one waits out the minute.
+  expect(seasonCheckReads({ ...check, due: false, trust: "slipped", sinceRead: 0 })).toBe(
+    true,
+  );
+  expect(seasonCheckReads({ ...check, due: false, trust: "asked", sinceRead: 0 })).toBe(
+    false,
+  );
+  expect(seasonCheckReads({ ...check, due: false, trust: "asked" })).toBe(true);
 });

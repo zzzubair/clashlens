@@ -14,16 +14,19 @@
     "Segoe UI",
     sans-serif;
   font-synthesis: none;
+  line-height: 1.5;
   text-rendering: optimizeLegibility;
 }
 
 body {
   margin: 0;
+  min-width: 18rem;
   background: #f5f7fb;
 }
 
 a {
   color: #145c8d;
+  font-weight: 650;
 }
 
 a:hover {
@@ -48,11 +51,14 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible {
   outline: 3px solid #f0a202;
+  outline-offset: 3px;
 }
 
 .skip-link {
+  position: absolute;
   left: 1rem;
   top: -5rem;
+  z-index: 10;
   padding: 0.6rem 0.8rem;
   color: #fff;
   background: #0b3b61;
@@ -66,6 +72,7 @@ input:focus-visible {
 .page-shell {
   width: min(100% - 2rem, 76rem);
   margin: 0 auto;
+  padding: 2.5rem 0 4rem;
 }
 
 .narrow-shell {
@@ -80,6 +87,8 @@ input:focus-visible {
 .eyebrow {
   margin: 0 0 0.4rem;
   color: #53657c;
+  font-size: 0.8125rem;
+  font-weight: 650;
 }
 
 h1,
@@ -93,14 +102,19 @@ h1,
 h2,
 h3 {
   margin-top: 0;
+  line-height: 1.15;
 }
 
 h1 {
+  max-width: 20ch;
+  margin-bottom: 1rem;
   color: #0b3b61;
   font-size: clamp(2rem, 4vw, 3.8rem);
+  letter-spacing: -0.04em;
 }
 
 h2 {
+  margin-bottom: 0.8rem;
   color: #0b3b61;
   font-size: clamp(1.4rem, 2vw, 2rem);
 }
@@ -108,6 +122,7 @@ h2 {
 h3 {
   margin-bottom: 0.6rem;
   color: #162033;
+  font-size: 1.15rem;
 }
 
 .hero-copy {
@@ -127,11 +142,19 @@ h3 {
 
 .hero-actions {
   flex-wrap: wrap;
+  margin-top: 1.4rem;
 }
 
 .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.8rem;
+  padding: 0.6rem 1rem;
+  border: 1px solid transparent;
   border-radius: 0.55rem;
   cursor: pointer;
+  font-weight: 650;
   text-decoration: none;
 }
 
@@ -160,14 +183,22 @@ h3 {
   border: 1px solid #d5deea;
   border-radius: 0.8rem;
   background: #fff;
+  box-shadow: 0 0.35rem 1.4rem rgba(25, 53, 80, 0.06);
 }
 
 .search-form label {
   display: block;
+  margin: 1rem 0 0.4rem;
+  font-weight: 650;
 }
 
 .search-controls input {
+  width: min(100%, 34rem);
+  min-height: 2.8rem;
+  padding: 0.55rem 0.7rem;
   color: #162033;
+  background: #fff;
+  border: 1px solid #8192a8;
   border-radius: 0.45rem;
 }
 
@@ -183,6 +214,8 @@ h3 {
 
 .section-heading {
   align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 1rem;
 }
 
 .section-heading > * {
@@ -194,35 +227,54 @@ h3 {
 }
 
 .table-wrap {
+  overflow-x: auto;
   border: 1px solid #d5deea;
   border-radius: 0.8rem;
   background: #fff;
+  box-shadow: 0 0.35rem 1.4rem rgba(25, 53, 80, 0.06);
 }
 
 .data-table {
   width: 100%;
+  min-width: 48rem;
   border-collapse: collapse;
   text-align: left;
 }
 
 .data-table th,
 .data-table td {
+  padding: 0.85rem 0.9rem;
   border-bottom: 1px solid #e0e7f0;
+  vertical-align: top;
 }
 
 .data-table thead th {
   color: #34465d;
   background: #eef3f8;
+  font-size: 0.8125rem;
+}
+
+.data-table tbody tr:last-child th,
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .data-table tbody tr:hover {
   background: #f8fbfe;
 }
 
+.player-link {
+  display: block;
+}
+
 .tag {
   display: block;
+}
+
+.tag {
   color: #53657c;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
 }
 
 .notice {
@@ -236,10 +288,15 @@ h3 {
 
 .notice-warning {
   border-color: #d99a28;
+  background: #fffaf0;
 }
 
 .top-space {
   margin-top: 2rem;
+}
+
+.day-range {
+  color: #53657c;
 }
 
 .metric-card {
@@ -247,6 +304,7 @@ h3 {
 }
 
 .page-footer {
+  align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
   margin-top: 3rem;
@@ -263,6 +321,7 @@ h3 {
 .page-footer nav {
   display: flex;
   flex-wrap: wrap;
+  gap: 0.8rem;
 }
 
 /* The picture each Discord attack alert ends with, as an example. */
@@ -347,6 +406,13 @@ body {
   border: 0;
 }
 
+@media (max-width: 48rem) {
+  .section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 @media (max-width: 34rem) {
   .page-shell {
     width: min(100% - 1rem, 76rem);
@@ -429,6 +495,10 @@ body {
   font-size: 1.1rem;
 }
 
+.data-section {
+  margin-top: 2.4rem;
+}
+
 .section-note,
 .form-help {
   color: #53657c;
@@ -436,12 +506,16 @@ body {
 
 .form-help {
   margin-bottom: 0;
+  font-size: 0.9rem;
 }
 
 .search-controls button,
 .search-controls input + button {
+  min-height: 2.8rem;
+  padding: 0.6rem 1rem;
   color: #fff;
   background: #0b3b61;
+  border: 1px solid #0b3b61;
   border-radius: 0.55rem;
   cursor: pointer;
   font-weight: 650;
@@ -486,6 +560,7 @@ body {
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
+  padding: 0.8rem;
   border: 1px solid #d5deea;
   border-radius: 0.55rem;
 }
@@ -513,6 +588,7 @@ body {
   display: block;
   color: #53657c;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
 }
 
 .player-tag.prominent {
@@ -527,6 +603,7 @@ body {
 .metric-label {
   color: #53657c;
   font-size: 0.8125rem;
+  font-weight: 650;
 }
 
 .metric-grid {
@@ -551,6 +628,7 @@ body {
 
 .metric-row dt {
   color: #53657c;
+  font-size: 0.86rem;
 }
 
 .metric-row dd {

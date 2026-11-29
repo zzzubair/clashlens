@@ -9,6 +9,10 @@
   font-synthesis-weight: none;
   -webkit-text-size-adjust: 100%;
 }
+
+body {
+  background: var(--cl-paper);
+}
 .site-header {
   box-shadow: var(--cl-header-shadow);
 }
@@ -41,6 +45,7 @@
   --cl-input-border: #77695f;
   --cl-accent: #ffa149;
   --cl-accent-contrast: #ffa149;
+  --cl-header-bg: rgb(14 10 8 / 0.74);
   --cl-header-solid: #0f0b09;
   --cl-header-ink: #f5eee7;
   --cl-header-muted: #b3a79c;
@@ -113,6 +118,11 @@ summary {
   width: auto;
   height: 3.9rem;
 }
+@media (max-width: 64rem), (hover: none) and (pointer: coarse) {
+  .site-brand-logo {
+    height: 3.5rem;
+  }
+}
 .search-result {
   position: relative;
 }
@@ -127,6 +137,9 @@ summary {
 }
 .search-result > div {
   max-width: 100%;
+}
+.search-suggestion-player small {
+  min-width: 0;
 }
 .search-result .player-name::after {
   position: absolute;
@@ -166,7 +179,8 @@ summary {
 html {
   scroll-padding-top: calc(var(--cl-header-h) + 1rem);
 }
-.lede {
+.lede,
+.day-range {
   color: var(--cl-muted);
 }
 :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -247,6 +261,9 @@ html {
   [data-theme="dark"] .data-table tbody tr:hover {
     background: var(--cl-panel);
   }
+}
+
+@media (hover: hover) and (pointer: fine) {
   [data-theme="dark"] :is(.home-leaderboard .leaderboard-more, .battle-army):hover {
     color: var(--cl-action-text);
     background: var(--cl-action-soft);

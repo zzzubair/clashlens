@@ -47,10 +47,14 @@ vi.mock("../../app/services/live-clan.server", () => ({
   getLiveClan: vi.fn().mockResolvedValue(null),
 }));
 
-vi.mock(import("../../app/services/python.server"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  createPythonClient: mocks.createPythonClient,
-}));
+vi.mock("../../app/services/python.server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../app/services/python.server")>();
+  return {
+    ...actual,
+    createPythonClient: mocks.createPythonClient,
+  };
+});
 
 import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
 import "../../app/services/crews.server";
