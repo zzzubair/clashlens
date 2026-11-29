@@ -93,7 +93,7 @@ def test_unchanged_profile_is_recorded_without_saving_its_bytes(
             assert (polls, observations) == (2, 1)
             # Under 10 minutes later, the shared body's sighting time stays put.
             assert sighting == first_sighting
-            assert spool.verify(hashlib.sha256(ignored).hexdigest()) is None
+            assert not spool._final(hashlib.sha256(ignored).hexdigest()).exists()
             assert spool.iter_handoffs() == []
 
             assert await poll() == ["recorded"]

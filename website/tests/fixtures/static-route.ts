@@ -29,6 +29,9 @@ export function renderStaticRoute(handler: RouteHandler, context: RouteContext) 
 }
 
 export function unwrap<T>(result: unknown) {
+  if (result instanceof Response) {
+    throw new Error(`unexpected response with status ${result.status}`);
+  }
   const wrapped = result as {
     data: T;
     init: { status?: number; headers?: Record<string, string> } | null;

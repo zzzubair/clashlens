@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 import time
-from contextlib import closing
 
 import pytest
-from api_migration_support import migrated_production_database
+from api_migration_support import migrated_api
 from fastapi.testclient import TestClient
 from private_api_support import NOW, NOW_SECONDS, TS_CURRENT, signed_request
 
@@ -15,9 +14,8 @@ from clashlens.api_db import ApiDatabase
 
 @pytest.fixture
 def database(database_url):
-    with migrated_production_database(database_url, include_compact_collector=True) as info:
-        with closing(ApiDatabase(info)) as database:
-            yield database
+    with migrated_api(database_url) as (database, _info):
+        yield database
 
 
 @pytest.fixture

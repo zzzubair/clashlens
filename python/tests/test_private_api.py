@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 from itertools import islice, product
@@ -12,7 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from api_db_public_ops_support import seed_league_history, seed_profile
-from api_migration_support import migrated_production_database
+from api_migration_support import migrated_api, migrated_production_database
 from fastapi.testclient import TestClient
 from private_api_support import (
     DISCORD_CURRENT,
@@ -34,36 +33,33 @@ from clashlens.verification import OfficialVerificationResponse
 
 
 def test_live_leaderboard_freshness_uses_ten_minutes(database_url: str) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        with closing(ApiDatabase(connection_info)) as database:
-            seed_profile(database, "#2PP", 6000)
-            with database.pool.connection() as connection:
-                observed_at = connection.execute(
-                    "SELECT current_observed_at FROM players WHERE normalized_tag = '#2PP'"
-                ).fetchone()[0].astimezone(UTC)
-            current = observed_at
-            app = create_app(
-                database,
-                keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS,
-                now=lambda: current,
-            )
-            target = "/v1/leaderboards/live?limit=1"
-            with TestClient(app) as client:
-                for seconds in (599, 600, 600.5, 720, 900):
-                    current = observed_at + timedelta(seconds=seconds)
-                    response = signed_request(client, "GET", target)
-                    assert response.status_code == 200
-                    board = response.json()
-                    stale = seconds > 600
-                    [entry] = board["entries"]
-                    assert entry["observed_at"] == observed_at.isoformat()
-                    assert entry["age_seconds"] == int(seconds)
-                    assert entry["freshness"] == ("stale" if stale else "fresh")
-                    assert board["source_observations"]["stale_count"] == int(stale)
-                    assert board["provenance"]["freshness"] == entry["freshness"]
+    with migrated_api(database_url) as (database, _info):
+        seed_profile(database, "#2PP", 6000)
+        with database.pool.connection() as connection:
+            observed_at = connection.execute(
+                "SELECT current_observed_at FROM players WHERE normalized_tag = '#2PP'"
+            ).fetchone()[0].astimezone(UTC)
+        current = observed_at
+        app = create_app(
+            database,
+            keys={("typescript-website", "current"): TS_CURRENT},
+            clock=lambda: NOW_SECONDS,
+            now=lambda: current,
+        )
+        target = "/v1/leaderboards/live?limit=1"
+        with TestClient(app) as client:
+            for seconds in (599, 600, 600.5, 720, 900):
+                current = observed_at + timedelta(seconds=seconds)
+                response = signed_request(client, "GET", target)
+                assert response.status_code == 200
+                board = response.json()
+                stale = seconds > 600
+                [entry] = board["entries"]
+                assert entry["observed_at"] == observed_at.isoformat()
+                assert entry["age_seconds"] == int(seconds)
+                assert entry["freshness"] == ("stale" if stale else "fresh")
+                assert board["source_observations"]["stale_count"] == int(stale)
+                assert board["provenance"]["freshness"] == entry["freshness"]
 
 
 @dataclass
@@ -82,24 +78,21 @@ class FakeOfficialVerifier:
 def test_player_season_routes_publish_only_public_history_fields(
     database_url: str,
 ) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        with closing(ApiDatabase(connection_info)) as database:
-            seed_profile(database, "#2PP", 6000)
-            # League history names the Season starting 1781499600 by its end.
-            seed_league_history(database, "#2PP", "1783918800")
-            app = create_app(
-                database=database,
-                keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS,
-                now=lambda: NOW,
-            )
-            with TestClient(app) as client:
-                list_target = "/v1/players/%232PP/seasons"
-                list_response = signed_request(client, "GET", list_target)
-                detail_target = "/v1/players/%232PP/seasons/1781499600"
-                detail_response = signed_request(client, "GET", detail_target)
+    with migrated_api(database_url) as (database, _info):
+        seed_profile(database, "#2PP", 6000)
+        # League history names the Season starting 1781499600 by its end.
+        seed_league_history(database, "#2PP", "1783918800")
+        app = create_app(
+            database=database,
+            keys={("typescript-website", "current"): TS_CURRENT},
+            clock=lambda: NOW_SECONDS,
+            now=lambda: NOW,
+        )
+        with TestClient(app) as client:
+            list_target = "/v1/players/%232PP/seasons"
+            list_response = signed_request(client, "GET", list_target)
+            detail_target = "/v1/players/%232PP/seasons/1781499600"
+            detail_response = signed_request(client, "GET", detail_target)
 
     assert list_response.status_code == 200
     assert detail_response.status_code == 200
@@ -662,55 +655,54 @@ def test_account_metadata_matches_database_and_http_acceptance(database_url: str
     from api_db_organization_support import create_owner
 
     contract = json.loads((Path(__file__).parents[2] / "testdata/w6-domain-contract.json").read_text())
-    with migrated_production_database(database_url, include_compact_collector=True) as info:
-        with closing(ApiDatabase(info)) as database:
-            create_owner(database)
-            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
-                             clock=lambda: NOW_SECONDS, now=lambda: NOW)
-            with TestClient(app) as client:
-                def call(target, value=None, method="GET"):
-                    body = b"" if value is None else json_body(value)
-                    return signed_request(
-                        client, method, target, body=body, provider="google",
-                        subject="group-owner-subject",
-                    )
+    with migrated_api(database_url) as (database, _info):
+        create_owner(database)
+        app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+                         clock=lambda: NOW_SECONDS, now=lambda: NOW)
+        with TestClient(app) as client:
+            def call(target, value=None, method="GET"):
+                body = b"" if value is None else json_body(value)
+                return signed_request(
+                    client, method, target, body=body, provider="google",
+                    subject="group-owner-subject",
+                )
 
-                listing = call("/v1/account/groups").json()
-                assert listing["groups"] == []
-                assert listing["limits"] == contract["groups"]
-                assert listing["calendar"]["as_of"] == NOW.isoformat()
-                assert listing["calendar"]["day_start"] == "2027-04-06T05:00:00+00:00"
-                tags = ["#" + "".join(chars) for chars in islice(product("289LYQ", repeat=3), 21)]
-                too_many = call("/v1/account/groups", {"name": "Too many", "tags": tags}, "POST")
-                assert too_many.status_code == 422
-                for index in range(listing["limits"]["max_groups"]):
-                    created = call("/v1/account/groups", {"name": f"Group {index}", "tags": tags[:20]}, "POST")
-                    assert created.status_code == 201, created.text
-                    group_id = created.json()["group_id"]
-                listing = call("/v1/account/groups").json()
-                assert len(listing["groups"]) == listing["limits"]["max_groups"] == 10
-                assert all(len(group["tags"]) == listing["limits"]["max_players"] == 20 for group in listing["groups"])
-                assert call("/v1/account/groups", {"name": "Eleventh", "tags": []}, "POST").json() == {
-                    "error": "group_limit_reached"}
-                for days in listing["limits"]["comparison_days"]:
-                    compared = call(f"/v1/account/groups/{group_id}/comparison?days={days}")
-                    assert compared.status_code == 200, compared.text
-                    assert compared.json()["limits"] == listing["limits"]
-                    assert compared.json()["calendar"] == listing["calendar"]
-                    assert len(compared.json()["day_starts"]) == days
-                assert call(f"/v1/account/groups/{group_id}/comparison?days=4").status_code == 422
-                overlay = call("/v1/account/obs-overlay").json()
-                settings = overlay["settings_contract"]
-                assert settings == contract["overlay"]
-                assert settings["defaults"] == overlay["settings"]
-                assert settings["choices"]["bg"] == ["card", "none", "tint"]
-                assert settings["numeric_max"] == 4000
-                linked = call(f"/v1/overlays/{overlay['link']}").json()
-                assert linked["settings_contract"] == settings
-                board = signed_request(client, "GET", "/v1/leaderboards/live").json()
-                assert board["entries"] == []
-                assert board["focus_neighbors"] == 5
-                assert board["calendar"] == listing["calendar"]
+            listing = call("/v1/account/groups").json()
+            assert listing["groups"] == []
+            assert listing["limits"] == contract["groups"]
+            assert listing["calendar"]["as_of"] == NOW.isoformat()
+            assert listing["calendar"]["day_start"] == "2027-04-06T05:00:00+00:00"
+            tags = ["#" + "".join(chars) for chars in islice(product("289LYQ", repeat=3), 21)]
+            too_many = call("/v1/account/groups", {"name": "Too many", "tags": tags}, "POST")
+            assert too_many.status_code == 422
+            for index in range(listing["limits"]["max_groups"]):
+                created = call("/v1/account/groups", {"name": f"Group {index}", "tags": tags[:20]}, "POST")
+                assert created.status_code == 201, created.text
+                group_id = created.json()["group_id"]
+            listing = call("/v1/account/groups").json()
+            assert len(listing["groups"]) == listing["limits"]["max_groups"] == 10
+            assert all(len(group["tags"]) == listing["limits"]["max_players"] == 20 for group in listing["groups"])
+            assert call("/v1/account/groups", {"name": "Eleventh", "tags": []}, "POST").json() == {
+                "error": "group_limit_reached"}
+            for days in listing["limits"]["comparison_days"]:
+                compared = call(f"/v1/account/groups/{group_id}/comparison?days={days}")
+                assert compared.status_code == 200, compared.text
+                assert compared.json()["limits"] == listing["limits"]
+                assert compared.json()["calendar"] == listing["calendar"]
+                assert len(compared.json()["day_starts"]) == days
+            assert call(f"/v1/account/groups/{group_id}/comparison?days=4").status_code == 422
+            overlay = call("/v1/account/obs-overlay").json()
+            settings = overlay["settings_contract"]
+            assert settings == contract["overlay"]
+            assert settings["defaults"] == overlay["settings"]
+            assert settings["choices"]["bg"] == ["card", "none", "tint"]
+            assert settings["numeric_max"] == 4000
+            linked = call(f"/v1/overlays/{overlay['link']}").json()
+            assert linked["settings_contract"] == settings
+            board = signed_request(client, "GET", "/v1/leaderboards/live").json()
+            assert board["entries"] == []
+            assert board["focus_neighbors"] == 5
+            assert board["calendar"] == listing["calendar"]
 
 
 def test_unusable_account_settings_are_refused_or_dropped_not_failed(
@@ -718,108 +710,105 @@ def test_unusable_account_settings_are_refused_or_dropped_not_failed(
 ) -> None:
     from api_db_organization_support import create_owner
 
-    with migrated_production_database(database_url, include_compact_collector=True) as info:
-        with closing(ApiDatabase(info)) as database:
-            create_owner(database)
-            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
-                             clock=lambda: NOW_SECONDS, now=lambda: NOW)
-            with TestClient(app, raise_server_exceptions=False) as client:
-                def call(target, value=None, method="GET"):
-                    body = b"" if value is None else json_body(value)
-                    return signed_request(
-                        client, method, target, body=body, provider="google",
-                        subject="group-owner-subject",
-                    )
+    with migrated_api(database_url) as (database, _info):
+        create_owner(database)
+        app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+                         clock=lambda: NOW_SECONDS, now=lambda: NOW)
+        with TestClient(app, raise_server_exceptions=False) as client:
+            def call(target, value=None, method="GET"):
+                body = b"" if value is None else json_body(value)
+                return signed_request(
+                    client, method, target, body=body, provider="google",
+                    subject="group-owner-subject",
+                )
 
-                assert call("/v1/account/obs-overlay").status_code == 200
-                # A digit outside ASCII is dropped like any other unknown value.
-                saved = call("/v1/account/obs-overlay",
-                             {"settings": {"w": "\u00b2", "h": "66"}}, "POST")
-                assert saved.status_code == 200, saved.text
-                assert call("/v1/account/obs-overlay").json()["settings"] == {"h": "66"}
-                for settings in ({"show": "trophies," * 500}, {"w": "1" * 5000}):
-                    refused = call("/v1/account/obs-overlay", {"settings": settings}, "POST")
-                    assert (refused.status_code, refused.json()) == (
-                        422, {"error": "invalid_request"})
-                assert call("/v1/account/obs-overlay").json()["settings"] == {"h": "66"}
-
-                account = {"username": "groupowner", "display_name": "Group Owner"}
-                refused = call("/v1/account", {**account, "preferences": {"goal": float("nan")}},
-                               "PATCH")
+            assert call("/v1/account/obs-overlay").status_code == 200
+            # A digit outside ASCII is dropped like any other unknown value.
+            saved = call("/v1/account/obs-overlay",
+                         {"settings": {"w": "\u00b2", "h": "66"}}, "POST")
+            assert saved.status_code == 200, saved.text
+            assert call("/v1/account/obs-overlay").json()["settings"] == {"h": "66"}
+            for settings in ({"show": "trophies," * 500}, {"w": "1" * 5000}):
+                refused = call("/v1/account/obs-overlay", {"settings": settings}, "POST")
                 assert (refused.status_code, refused.json()) == (
                     422, {"error": "invalid_request"})
-                kept = call("/v1/account", {**account, "preferences": {"goal": 1.5}}, "PATCH")
-                assert kept.status_code == 200, kept.text
-                assert kept.json()["preferences"] == {"goal": 1.5}
+            assert call("/v1/account/obs-overlay").json()["settings"] == {"h": "66"}
+
+            account = {"username": "groupowner", "display_name": "Group Owner"}
+            refused = call("/v1/account", {**account, "preferences": {"goal": float("nan")}},
+                           "PATCH")
+            assert (refused.status_code, refused.json()) == (
+                422, {"error": "invalid_request"})
+            kept = call("/v1/account", {**account, "preferences": {"goal": 1.5}}, "PATCH")
+            assert kept.status_code == 200, kept.text
+            assert kept.json()["preferences"] == {"goal": 1.5}
 
 
 def test_a_repeated_overlay_save_gets_the_first_answer(database_url: str) -> None:
     from api_db_organization_support import create_owner
 
-    with migrated_production_database(database_url, include_compact_collector=True) as info:
-        with closing(ApiDatabase(info)) as database:
-            create_owner(database)
-            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
-                             clock=lambda: NOW_SECONDS, now=lambda: NOW)
-            with TestClient(app) as client:
-                target = "/v1/account/obs-overlay"
-                identity = {"provider": "google", "subject": "group-owner-subject"}
-                assert signed_request(client, "GET", target, **identity).status_code == 200
-                request_id = str(uuid4())
-                body = json_body({"settings": {"h": "66"}})
-                headers = signed_headers(
-                    target, method="POST", body=body, request_id=request_id, **identity)
-                first = client.post(target, content=body, headers=headers)
-                assert (first.status_code, first.json()) == (
-                    200, {"kind": "obs-overlay-saved", "version": 2})
-                assert client.post(target, content=body, headers=headers).json() == first.json()
-                # The same request ID with other settings changes nothing.
-                other = json_body({"settings": {"h": "70"}})
-                reused = signed_request(
-                    client, "POST", target, body=other, request_id=request_id, **identity,
-                )
-                assert (reused.status_code, reused.json()) == (
-                    409, {"error": "request_id_conflict"})
-                saved = signed_request(client, "GET", target, **identity).json()
-                assert (saved["version"], saved["settings"]) == (2, {"h": "66"})
-                # The largest set of settings the body allows is still answered.
-                full = json_body({"settings": {f"{n:02}" + "é" * 62: "é" * 64 for n in range(20)}})
-                assert signed_request(client, "POST", target, body=full, **identity).status_code == 200
+    with migrated_api(database_url) as (database, _info):
+        create_owner(database)
+        app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+                         clock=lambda: NOW_SECONDS, now=lambda: NOW)
+        with TestClient(app) as client:
+            target = "/v1/account/obs-overlay"
+            identity = {"provider": "google", "subject": "group-owner-subject"}
+            assert signed_request(client, "GET", target, **identity).status_code == 200
+            request_id = str(uuid4())
+            body = json_body({"settings": {"h": "66"}})
+            headers = signed_headers(
+                target, method="POST", body=body, request_id=request_id, **identity)
+            first = client.post(target, content=body, headers=headers)
+            assert (first.status_code, first.json()) == (
+                200, {"kind": "obs-overlay-saved", "version": 2})
+            assert client.post(target, content=body, headers=headers).json() == first.json()
+            # The same request ID with other settings changes nothing.
+            other = json_body({"settings": {"h": "70"}})
+            reused = signed_request(
+                client, "POST", target, body=other, request_id=request_id, **identity,
+            )
+            assert (reused.status_code, reused.json()) == (
+                409, {"error": "request_id_conflict"})
+            saved = signed_request(client, "GET", target, **identity).json()
+            assert (saved["version"], saved["settings"]) == (2, {"h": "66"})
+            # The largest set of settings the body allows is still answered.
+            full = json_body({"settings": {f"{n:02}" + "é" * 62: "é" * 64 for n in range(20)}})
+            assert signed_request(client, "POST", target, body=full, **identity).status_code == 200
 
 
 def test_refresh_display_states_are_served_without_changing_raw_status(database_url: str) -> None:
     contract = json.loads((Path(__file__).parents[2] / "testdata/w6-domain-contract.json").read_text())
-    with migrated_production_database(database_url, include_compact_collector=True) as info:
-        with closing(ApiDatabase(info)) as database:
-            seed_profile(database, "#2PP", 5300)
-            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
-                             clock=lambda: NOW_SECONDS, now=lambda: NOW)
-            with TestClient(app) as client:
-                target = "/v1/players/%232PP/refresh"
-                request_id = str(uuid4())
-                headers = signed_headers(target, method="POST", request_id=request_id)
-                submitted = client.post(target, headers=headers)
-                assert submitted.status_code == 202, submitted.text
-                assert submitted.json()["display_state"] == "queued"
-                refresh = submitted.json()
-                assert client.post(target, headers=headers).json() == refresh
+    with migrated_api(database_url) as (database, _info):
+        seed_profile(database, "#2PP", 5300)
+        app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+                         clock=lambda: NOW_SECONDS, now=lambda: NOW)
+        with TestClient(app) as client:
+            target = "/v1/players/%232PP/refresh"
+            request_id = str(uuid4())
+            headers = signed_headers(target, method="POST", request_id=request_id)
+            submitted = client.post(target, headers=headers)
+            assert submitted.status_code == 202, submitted.text
+            assert submitted.json()["display_state"] == "queued"
+            refresh = submitted.json()
+            assert client.post(target, headers=headers).json() == refresh
+            with database.pool.connection() as connection:
+                saved = connection.execute("SELECT response_json FROM private_api_requests WHERE request_id = %s", (request_id,)).fetchone()[0]
+                assert "display_state" not in saved
+            target = f"/v1/refreshes/{refresh['refresh_id']}"
+            # Compact collector work is unleased; its schema admits these five raw states.
+            for raw in ("pending", "waiting_retry", "complete", "failed", "cancelled"):
                 with database.pool.connection() as connection:
-                    saved = connection.execute("SELECT response_json FROM private_api_requests WHERE request_id = %s", (request_id,)).fetchone()[0]
-                    assert "display_state" not in saved
-                target = f"/v1/refreshes/{refresh['refresh_id']}"
-                # Compact collector work is unleased; its schema admits these five raw states.
-                for raw in ("pending", "waiting_retry", "complete", "failed", "cancelled"):
-                    with database.pool.connection() as connection:
-                        connection.execute("UPDATE collector_work SET status = %s, completed_at = CASE WHEN %s = 'complete' THEN clock_timestamp() ELSE NULL END", (raw, raw))
-                    response = signed_request(client, "GET", target)
-                    assert response.status_code == 200, response.text
-                    assert response.json() == {**refresh, "status": raw, "display_state": contract["refresh"][raw]}
-                player = "/v1/players/%232PP"
-                assert signed_request(client, "GET", player).json()["tag"] == refresh["tag"]
-                missing = f"/v1/refreshes/{uuid4()}"
-                assert signed_request(client, "GET", missing).status_code == 404
-                malformed = "/v1/refreshes/not-a-uuid"
-                assert signed_request(client, "GET", malformed).status_code == 422
+                    connection.execute("UPDATE collector_work SET status = %s, completed_at = CASE WHEN %s = 'complete' THEN clock_timestamp() ELSE NULL END", (raw, raw))
+                response = signed_request(client, "GET", target)
+                assert response.status_code == 200, response.text
+                assert response.json() == {**refresh, "status": raw, "display_state": contract["refresh"][raw]}
+            player = "/v1/players/%232PP"
+            assert signed_request(client, "GET", player).json()["tag"] == refresh["tag"]
+            missing = f"/v1/refreshes/{uuid4()}"
+            assert signed_request(client, "GET", missing).status_code == 404
+            malformed = "/v1/refreshes/not-a-uuid"
+            assert signed_request(client, "GET", malformed).status_code == 422
 
     for raw, display in contract["refresh"].items():
         assert api_accounts.refresh_display_state(raw) == display
