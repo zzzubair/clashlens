@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ArmyVariantExamples } from "../../app/lib/contracts";
 import type { PlayerArmies } from "../../app/lib/dashboard-armies";
@@ -8,7 +8,15 @@ import {
   armyDaysStep,
   type ArmyDaysEvent,
 } from "../../app/components/ArmyCards";
+import { useBasesDay } from "../../app/components/OpponentsCard";
 import { variantExamplesRead } from "../../app/components/VariantExamples";
+
+vi.mock(import("react"), async (original) => ({
+  ...(await original()),
+  useState: ((initial: unknown) => [initial, () => {}]) as never,
+  useRef: ((current: unknown) => ({ current })) as never,
+  useEffect: () => {},
+}));
 
 const armies = (days: number | "season") => ({ days }) as unknown as PlayerArmies;
 const PAGE = armies(3);
@@ -62,6 +70,27 @@ describe("Armies card days", () => {
       initial: PAGE,
     });
     expect(retry).toMatchObject({ phase: "loading", shown: null });
+  });
+});
+
+describe("Bases you attacked days", () => {
+  it("asks for a day once while its read is on its way", () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const days = useBasesDay("#2PP");
+      days.choose(3);
+      vi.advanceTimersByTime(400);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      days.choose(null);
+      days.choose(3);
+      vi.advanceTimersByTime(400);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });
 

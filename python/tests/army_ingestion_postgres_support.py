@@ -9,10 +9,13 @@ import psycopg
 from domain_test_support import _processor, store_observation, text
 
 
-def store_battle_rows(connection_info, archive_server, key, rows, *, observed_at, tag="#2PP"):
+def store_battle_rows(
+    connection_info, archive_server, key, rows, *, observed_at, tag="#2PP", parser_version=None
+):
     return store_observation(
         connection_info, archive_server, occurrence_key=key, endpoint="battle_log",
         body=json.dumps({"items": rows}).encode(), observed_at=observed_at, normalized_tag=tag,
+        parser_version=parser_version,
     )
 
 

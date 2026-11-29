@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 
 import psycopg
-from domain_test_support import (
-    LIVE_BATTLE_PARSER_VERSION,
-    _live_battle_row,
-    store_observation,
-)
+from army_ingestion_postgres_support import store_battle_rows
+from domain_test_support import LIVE_BATTLE_PARSER_VERSION, _live_battle_row
 
 ANCHOR = datetime(2026, 8, 3, 5, tzinfo=UTC)
 
@@ -37,15 +33,9 @@ def _late_defense() -> dict:
 
 
 def _store_log(connection_info, archive_server, *, key, rows, observed_at, tag=TAG):
-    return store_observation(
-        connection_info,
-        archive_server,
-        occurrence_key=key,
-        endpoint="battle_log",
-        body=json.dumps({"items": rows}).encode(),
-        observed_at=observed_at,
-        normalized_tag=tag,
-        parser_version=LIVE_BATTLE_PARSER_VERSION,
+    return store_battle_rows(
+        connection_info, archive_server, key, rows,
+        observed_at=observed_at, tag=tag, parser_version=LIVE_BATTLE_PARSER_VERSION,
     )[1]
 
 

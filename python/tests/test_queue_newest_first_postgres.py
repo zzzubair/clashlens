@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
+from army_ingestion_postgres_support import store_battle_rows
 from domain_test_support import (
     LIVE_BATTLE_PARSER_VERSION,
     PROFILE_FIXTURE,
@@ -48,14 +49,6 @@ def _profile(
         body=json.dumps(payload).encode(),
         observed_at=observed_at,
         normalized_tag=tag,
-    )
-
-
-def _battle_log(info, archive_server, key, items, observed_at):
-    return store_observation(
-        info, archive_server, occurrence_key=key, endpoint="battle_log",
-        body=json.dumps({"items": items}).encode(), observed_at=observed_at,
-        normalized_tag="#2PP", parser_version=LIVE_BATTLE_PARSER_VERSION,
     )
 
 
@@ -254,8 +247,11 @@ def test_battle_log_is_skipped_only_when_every_row_is_already_stored(
         ]
 
         def battle_log(name: str, minutes: int, items: list[dict]) -> tuple[int, int]:
-            return _battle_log(connection_info, archive_server, f"battle-log-{name}", items,
-                               day.start + timedelta(hours=2, minutes=minutes))
+            return store_battle_rows(
+                connection_info, archive_server, f"battle-log-{name}", items,
+                observed_at=day.start + timedelta(hours=2, minutes=minutes),
+                parser_version=LIVE_BATTLE_PARSER_VERSION,
+            )
 
         _earlier, earlier_job = battle_log("earlier", 0, [rows[0]])
         slid_observation, slid_job = battle_log("slid", 10, [rows[1], rows[0]])
@@ -314,8 +310,10 @@ def test_returning_battle_report_is_applied_after_the_battle_leaves_the_window(
         corrected = {**original, "stars": 2, "destructionPercentage": 80}
         jobs = []
         for hour, items in ((3, [original]), (4, [corrected]), (5, [original]), (7, [])):
-            _observation, job_id = _battle_log(
-                connection_info, archive_server, f"correction-{hour}", items, DAY.start + timedelta(hours=hour)
+            _observation, job_id = store_battle_rows(
+                connection_info, archive_server, f"correction-{hour}", items,
+                observed_at=DAY.start + timedelta(hours=hour),
+                parser_version=LIVE_BATTLE_PARSER_VERSION,
             )
             jobs.append(job_id)
         database, processor = _processor(connection_info, archive_server)
@@ -362,8 +360,10 @@ def test_current_battle_report_confirmed_after_a_queued_log_covers_it(
             latest["destructionPercentage"] = 80
         jobs = []
         for hour, item in ((3, original), (5, original), (7, latest)):
-            _observation, job_id = _battle_log(
-                connection_info, archive_server, f"confirmed-{hour}", [item], DAY.start + timedelta(hours=hour)
+            _observation, job_id = store_battle_rows(
+                connection_info, archive_server, f"confirmed-{hour}", [item],
+                observed_at=DAY.start + timedelta(hours=hour),
+                parser_version=LIVE_BATTLE_PARSER_VERSION,
             )
             jobs.append(job_id)
         database, processor = _processor(connection_info, archive_server)
@@ -421,16 +421,10 @@ def test_limited_newest_plan_keeps_each_players_latest_responses_together(
                         trophies=5100 + minutes,
                         observed_at=DAY.start + timedelta(hours=4, minutes=minutes),
                     )
-                    _battle_observation, battle_job = store_observation(
-                        connection_info,
-                        archive_server,
-                        occurrence_key=f"planned-battle-{tag}-{minutes}",
-                        endpoint="battle_log",
-                        body=json.dumps({"items": []}).encode(),
-                        observed_at=DAY.start
-                        + timedelta(hours=4, minutes=minutes + 10),
-                        normalized_tag=tag,
-                        parser_version=LIVE_BATTLE_PARSER_VERSION,
+                    _battle_observation, battle_job = store_battle_rows(
+                        connection_info, archive_server, f"planned-battle-{tag}-{minutes}", [],
+                        observed_at=DAY.start + timedelta(hours=4, minutes=minutes + 10),
+                        tag=tag, parser_version=LIVE_BATTLE_PARSER_VERSION,
                     )
                     newest[tag] = (profile_job, battle_job)
             expected = [

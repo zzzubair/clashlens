@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, vi } from "vitest";
 import { loginConfig } from "./login-config";
+import { unwrap } from "./static-route";
 
 const resource = vi.hoisted(() => ({
   requestJson: vi.fn(),
@@ -27,7 +28,7 @@ beforeEach(() => {
 });
 
 export function signedInResource(
-  loader: (args: never) => Promise<{ data: unknown; init: { status?: number } | null }>,
+  loader: (args: never) => Promise<unknown>,
   name: "bases" | "armies",
 ) {
   beforeEach(() => {
@@ -50,9 +51,11 @@ export function signedInResource(
         params: { tag: "#2PP" },
         context: {},
       } as never);
-      return { status: result.init?.status ?? 200, data: result.data };
+      const { status, data } = unwrap(result);
+      return { status, data };
     } catch (thrown) {
-      return { status: (thrown as { init: { status: number } }).init.status, data: null };
+      if (thrown instanceof Error) throw thrown;
+      return { status: unwrap(thrown).status, data: null };
     }
   };
 }
