@@ -19,7 +19,7 @@ from .season_reset_sql import season_reset_waiting_sql
 # the player's frozen pre-Reset final trophies, or that the day's recorded
 # battles cannot explain, wait the same way.
 _OPENING_DAY_WAITING_SQL = season_reset_waiting_sql(
-    "player.id", "profile.trophies", "%(opening_reset)s"
+    "player", "profile.trophies", "%(opening_reset)s"
 )
 # When the player last entered Legend I: the Season's start, or the Monday
 # Reset the weekly league record says they were promoted or first seen at,

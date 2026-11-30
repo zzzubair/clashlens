@@ -961,7 +961,7 @@ def _known_players_sql(opening_reset: datetime | None, name_filter: str) -> str:
                {opening_day_battles_sql("player.id", "%(opening_reset)s")}
                    AS day_battles,
                {season_reset_waiting_sql(
-                   "player.id", "profile.trophies", "%(opening_reset)s"
+                   "player", "profile.trophies", "%(opening_reset)s"
                )} AS opening_day_waiting"""
         if opening_reset is not None
         else """NULL::integer AS frozen_trophies, NULL::integer[] AS day_battles,
