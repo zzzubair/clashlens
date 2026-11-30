@@ -80,10 +80,13 @@ A domain change is complete only when every affected source observation, derived
   actively tracked players and players with recorded history. The website's
   player name search, in the header and on Home, reads them, with their names,
   clans and trophies, from one shared copy, reread in the background once a
-  minute old. Searches keep getting the last copy while that reread runs,
+  minute old; a reread reads only the profiles saved since the last read.
+  Searches keep getting the last copy while that reread runs,
   fails or times out, as under the database load after a Reset, across Resets
-  too, until the copy is a day old; only with no copy or a day-old one does a
-  search wait for a full read. So a new or renamed player or new trophies
+  too, until the copy is a day old. No search reads the copy itself: the API
+  starts the first read as it starts, and with no copy or a day-old one a
+  search waits up to 4 seconds for the read under way, then is refused as
+  busy. So a new or renamed player or new trophies
   usually take a minute or two to appear there, and longer while rereads
   fail or after a spell with no searches, when the first search gets the old
   copy. Each result's age still counts from when that player was last read.

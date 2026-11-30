@@ -5,7 +5,7 @@ import math
 import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import api_leaderboard, api_player_lookup, live_board
 from .api_dashboard_facts import (
@@ -951,6 +951,24 @@ def get_player_season_summary(
         return result
 
 
+# Tracked, or with any recorded history: a player a name search can find.
+# Scalar subqueries stop after one row and cannot become a hashed EXISTS
+# subplan that reads the entire history table. The smallest history first,
+# checked in this order: on 8 November 2026 league history settled 15,475 of
+# 15,553 players no longer tracked from a 12 MB index, where the daily logs
+# read 15,109 scattered pages of 8.6 GB for them.
+_SEARCHABLE = """(player.active
+               OR (SELECT true FROM player_league_history_entries AS history
+                   WHERE history.player_id = player.id LIMIT 1)
+               OR (SELECT true FROM player_season_summaries AS history
+                   WHERE history.player_id = player.id LIMIT 1)
+               OR (SELECT true FROM api_player_daily_logs AS history
+                   WHERE history.player_id = player.id
+                     AND (NOT history.partial_reasons @> '["player_not_eligible"]'::jsonb
+                          OR jsonb_array_length(history.battles) > 0)
+                   LIMIT 1))"""
+
+
 def _known_players_sql(opening_reset: datetime | None, name_filter: str) -> str:
     """Every known player a name search can find, matched by ``name_filter``."""
     # Off a Season's first Legend day no profile awaits its Season reset for
@@ -993,22 +1011,25 @@ def _known_players_sql(opening_reset: datetime | None, name_filter: str) -> str:
                player.current_league_season_id, player.frozen_trophies,
                player.day_battles, player.opening_day_waiting
         FROM matches AS player
-        -- Scalar subqueries stop after one row and cannot become a hashed
-        -- EXISTS subplan that reads the entire history table.
-        -- The smallest history first, checked in this order: on 8 November
-        -- 2026 league history settled 15,475 of 15,553 players no longer
-        -- tracked from a 12 MB index, where the daily logs read 15,109
-        -- scattered pages of 8.6 GB for them.
-        WHERE (player.active
-               OR (SELECT true FROM player_league_history_entries AS history
-                   WHERE history.player_id = player.id LIMIT 1)
-               OR (SELECT true FROM player_season_summaries AS history
-                   WHERE history.player_id = player.id LIMIT 1)
-               OR (SELECT true FROM api_player_daily_logs AS history
-                   WHERE history.player_id = player.id
-                     AND (NOT history.partial_reasons @> '["player_not_eligible"]'::jsonb
-                          OR jsonb_array_length(history.battles) > 0)
-                   LIMIT 1))
+        WHERE {_SEARCHABLE}
+    """
+
+
+def _known_members_sql(opening_reset: datetime | None) -> str:
+    """Every player a name search can find, with their current profile's
+    version but none of it, so only profiles not yet held need reading."""
+    opening = (
+        f"""{frozen_trophies_sql("player.id", "%(opening_reset)s")},
+               {opening_day_battles_sql("player.id", "%(opening_reset)s")}"""
+        if opening_reset is not None
+        else "NULL::integer, NULL::integer[]"
+    )
+    return f"""
+        SELECT player.normalized_tag, player.current_profile_version_id,
+               player.current_observed_at, player.eligibility_state, {opening}
+        FROM players AS player
+        WHERE player.current_profile_version_id IS NOT NULL
+          AND {_SEARCHABLE}
     """
 
 
@@ -1018,32 +1039,94 @@ def _lower(name: str) -> str:
     return "".join(character.lower()[0] for character in name)
 
 
+class KnownNames(NamedTuple):
+    """The header search's copy: the Season it was read in, each player a
+    name search can find, and every current profile read so far by its
+    version, None when not accepted. A saved profile version never changes,
+    so a reread reads only the profiles saved since."""
+
+    season_id: str
+    rows: list[tuple[Any, ...]]
+    profiles: dict[int, tuple[Any, ...] | None]
+
+
 def _read_known_players(
-    database: ApiDatabase, now: datetime
-) -> tuple[str, list[tuple[Any, ...]]]:
+    database: ApiDatabase, now: datetime, held: KnownNames | None = None
+) -> KnownNames:
     """The Season ``now`` is in, and every player a name search can find,
-    each with its place in name order and its name lower-cased."""
+    each with its place in name order and its name lower-cased, reading only
+    the current profiles ``held`` lacks."""
     opening_reset = season_opening_reset(now)
+    saved = {} if held is None else held.profiles
     with database.pool.connection() as connection:
-        rows = connection.execute(
-            f"""
-            SELECT known.*,
-                   row_number() OVER (ORDER BY lower(known.name), known.normalized_tag)
-            FROM ({_known_players_sql(opening_reset, "")}) AS known
-            """,
-            {"opening_reset": opening_reset},
+        members = connection.execute(
+            _known_members_sql(opening_reset), {"opening_reset": opening_reset}
         ).fetchall()
-    season_id = ranked_day_for(now).official_season_id
-    return season_id, [(*row, _lower(text_value(row[1]))) for row in rows]
+        versions = {int(member[1]) for member in members}
+        profiles = {version: saved[version] for version in versions & saved.keys()}
+        unread = sorted(versions - saved.keys())
+        if unread:
+            # Read in table order, many pages ahead: with nothing cached,
+            # 30,516 profiles took 1.1 s this way, against 5.1 s one index
+            # lookup at a time (production-sized copy, 30 November 2026).
+            connection.execute("SET LOCAL enable_indexscan = off")
+            connection.execute("SET LOCAL effective_io_concurrency = 128")
+            for version, accepted, *profile in connection.execute(
+                """
+                SELECT id, source_contract_state = 'accepted', name, trophies,
+                       profile_json -> 'clan' ->> 'name', current_league_season_id
+                FROM player_profile_versions
+                WHERE id = ANY(%s)
+                """,
+                (unread,),
+            ):
+                profiles[int(version)] = tuple(profile) if accepted else None
+        known = [
+            (member[0], profile[0], profile[1], member[2], member[3], *profile[2:],
+             *member[4:])
+            for member in members
+            if (profile := profiles.get(int(member[1]))) is not None
+        ]
+        # The database's own name order, which the search without a copy uses.
+        places = [0] * len(known)
+        for place, (index,) in enumerate(
+            connection.execute(
+                """
+                SELECT known.n
+                FROM unnest(%s::text[], %s::text[]) WITH ORDINALITY
+                     AS known(name, tag, n)
+                ORDER BY lower(known.name), known.tag
+                """,
+                ([row[1] for row in known], [row[0] for row in known]),
+            ),
+            start=1,
+        ):
+            places[index - 1] = place
+    return KnownNames(
+        ranked_day_for(now).official_season_id,
+        [
+            (*row, place, _lower(text_value(row[1])))
+            for row, place in zip(known, places, strict=True)
+        ],
+        profiles,
+    )
 
 
-class KnownPlayerNames(SharedCopy[tuple[str, list[tuple[Any, ...]]]]):
+# With no copy to serve, as the API starts, a search waits this long for the
+# background read under way, then is refused as busy. That read took 2.2 to
+# 2.6 s with nothing cached on a production-sized copy, and the website gives
+# up on the API after 5 seconds.
+KNOWN_NAMES_FIRST_WAIT_SECONDS = 4
+
+
+class KnownPlayerNames(SharedCopy[KnownNames]):
     """Every player the header search can find, held so a search reads no
-    database: read again in the background after a minute, and still served,
-    across Resets too, while those reads fail or run late, but never past a
-    day. A full read can outlast the statement timeout under the load after
-    a Reset, so no search waits for one while any copy is held, and after one
-    fails the next waits a minute, doubling up to five minutes."""
+    database: read again in the background after a minute, reading only the
+    profiles saved since, and still served, across Resets too, while those
+    reads fail or run late, but never past a day. No search reads it: the
+    API starts the first read as it starts, and a search with no copy to
+    serve waits up to ``first_wait`` seconds for it. After a read fails the
+    next waits a minute, doubling up to five minutes."""
 
     def __init__(
         self,
@@ -1051,9 +1134,10 @@ class KnownPlayerNames(SharedCopy[tuple[str, list[tuple[Any, ...]]]]):
         *,
         clock: Callable[[], float] = time.monotonic,
         start: Callable[[Callable[[], None]], None] | None = None,
+        first_wait: float = KNOWN_NAMES_FIRST_WAIT_SECONDS,
     ) -> None:
         super().__init__(
-            _read_known_players,
+            self._reread,
             # One key for every Legend day: a search hides the trophies of a
             # copy read in an earlier Season instead of waiting for a new one.
             key=lambda _now: None,
@@ -1062,7 +1146,13 @@ class KnownPlayerNames(SharedCopy[tuple[str, list[tuple[Any, ...]]]]):
             name="known_player_names_copy",
             clock=clock,
             start=start,
+            first_wait=first_wait,
         )
+
+    def _reread(self, database: ApiDatabase, now: datetime) -> KnownNames:
+        with self._lock:
+            held = None if self._copy is None else self._copy[2]
+        return _read_known_players(database, now, held)
 
 
 def _waits(row: tuple[Any, ...], now: datetime, earlier_season: bool) -> bool:
@@ -1112,15 +1202,15 @@ def search_known_players(
             ).fetchall()
     else:
         needle = _lower(query)
-        read_season, known = names.current(database, now)
-        earlier_season = read_season != season_id
+        copy = names.current(database, now)
+        earlier_season = copy.season_id != season_id
 
         def order(row: tuple[Any, ...]) -> tuple[Any, ...]:
             ranked = row[2] is not None and not _waits(row, now, earlier_season)
-            return (row[11] != needle, -row[2] if ranked else math.inf, row[10])
+            return (row[10] != needle, -row[2] if ranked else math.inf, row[9])
 
         rows = heapq.nsmallest(
-            limit, (row for row in known if needle in row[11]), key=order
+            limit, (row for row in copy.rows if needle in row[10]), key=order
         )
     results = []
     for row in rows:

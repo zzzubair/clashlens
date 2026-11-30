@@ -136,6 +136,51 @@ def seed_profile(
         connection.commit()
 
 
+def save_profile_version(
+    database: ApiDatabase, tag: str, *, name: str | None = None,
+    trophies: int | None = None,
+) -> None:
+    """Save a new current profile version for ``tag``, as a newer reading
+    does: a copy of its current one with ``name`` or ``trophies`` changed."""
+    with database.pool.connection() as connection:
+        connection.execute(
+            """
+            WITH saved AS (
+                INSERT INTO player_profile_versions (
+                    player_id, observation_id, normalized_tag, endpoint_version,
+                    schema_version, parser_version, observed_at,
+                    source_http_status, name, trophies, league_tier_id,
+                    league_tier_name, eligibility_state,
+                    current_league_season_id, previous_league_season_id,
+                    eligibility_reason, source_contract_state,
+                    season_anchor_state, profile_json
+                ) SELECT version.player_id, version.observation_id,
+                         version.normalized_tag, version.endpoint_version,
+                         version.schema_version,
+                         version.parser_version || '-' || version.id,
+                         version.observed_at, version.source_http_status,
+                         COALESCE(%(name)s, version.name),
+                         COALESCE(%(trophies)s, version.trophies),
+                         version.league_tier_id, version.league_tier_name,
+                         version.eligibility_state,
+                         version.current_league_season_id,
+                         version.previous_league_season_id,
+                         version.eligibility_reason,
+                         version.source_contract_state,
+                         version.season_anchor_state, version.profile_json
+                  FROM players AS player
+                  JOIN player_profile_versions AS version
+                    ON version.id = player.current_profile_version_id
+                  WHERE player.normalized_tag = %(tag)s
+                RETURNING id, player_id
+            )
+            UPDATE players SET current_profile_version_id = saved.id
+            FROM saved WHERE players.id = saved.player_id
+            """,
+            {"tag": tag, "name": name, "trophies": trophies},
+        )
+
+
 def seed_league_history(
     database: ApiDatabase,
     tag: str,
