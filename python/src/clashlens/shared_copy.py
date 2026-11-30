@@ -50,10 +50,9 @@ class CopyState(StrEnum):
     wait they are refused as busy. The copy lives in memory only: a restart
     begins ``MISSING``.
 
-    A copy made with ``first_wait`` is never read by a request: ``load``, as
-    the API starts, or a request that finds it ``MISSING`` or ``EXPIRED``
-    starts one background read when none is under way and the wait after a
-    failed one is over, and up to ``SHARED_COPY_FIRST_WAITERS`` requests wait
+    A copy made with ``first_wait`` is never read by a request: a request
+    that finds it ``MISSING`` or ``EXPIRED`` starts one background read when
+    none is under way and the wait after a failed one is over, and up to ``SHARED_COPY_FIRST_WAITERS`` requests wait
     up to ``first_wait`` seconds for it; past that they are refused as busy.
 
     Owner: ``SharedCopy._state`` is the only place the state is decided.
@@ -130,9 +129,9 @@ class SharedCopy[Copy]:
             return CopyState.STALE, copy[2]
         return CopyState.EXPIRED, None
 
-    def load(self, database: Any, now: datetime) -> None:
+    def _load(self, database: Any, now: datetime) -> None:
         """Start the background read when there is no copy to serve for
-        ``now`` and none is under way, as the API starts."""
+        ``now``, none is under way and the wait after a failed one is over."""
         key = self._key(now)
         with self._lock:
             state, _ = self._state(key)
@@ -171,7 +170,7 @@ class SharedCopy[Copy]:
         if state is CopyState.STALE:
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
-            self.load(database, now)
+            self._load(database, now)
             return self._await_read(key, self._first_wait)
         if not self._reading.acquire(timeout=-1 if wait is None else wait):
             raise CopyBusy

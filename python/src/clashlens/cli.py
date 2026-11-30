@@ -1283,7 +1283,6 @@ def _serve_app(arguments: argparse.Namespace) -> tuple[Any, ApiDatabase]:
             official_credential_fingerprint=fingerprint,
             clashking_client=ClashKingClient(enabled=not arguments.allow_insecure_official_origin),
             dashboard_enabled=arguments.enable_dashboard,
-            load_known_names=True,
         )
     except BaseException:
         # Startup failed after the pool opened; the app never reached its

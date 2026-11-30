@@ -1,20 +1,16 @@
-"""The header search's names copy: its first read as the API starts, and
-rereads that read only the profiles saved since."""
+"""The header search's names copy: searches wait for its first read, and
+rereads read only the profiles saved since."""
 
 from __future__ import annotations
 
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 from api_db_public_ops_support import NOW, save_profile_version, seed_profile
 from api_migration_support import migrated_production_database
-from fastapi.testclient import TestClient
-from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 
 from clashlens import api_players
-from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
 
@@ -50,36 +46,6 @@ def test_every_search_on_a_fresh_api_waits_for_the_first_names_copy(database_url
             assert answers == [[("#2PP", "Player #2PP")]] * 4
         finally:
             database.close()
-
-
-def test_the_api_starts_reading_the_names_as_it_starts(database_url, monkeypatch):
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as info:
-        database = ApiDatabase(info)
-        seed_profile(database, "#2PP", 6000)
-        read = api_players._read_known_players
-        started = threading.Event()
-
-        def reading(*args):
-            started.set()
-            return read(*args)
-
-        monkeypatch.setattr(api_players, "_read_known_players", reading)
-        app = create_app(
-            database=database,
-            keys={("typescript-website", "current"): TS_CURRENT},
-            clock=lambda: NOW_SECONDS,
-            now=lambda: NOW,
-            load_known_names=True,
-        )
-        with TestClient(app) as client:
-            # Before any search.
-            assert started.wait(5)
-            target = "/v1/players/search?q=Player"
-            search = client.get(target, headers=signed_headers(target))
-        assert search.status_code == 200
-        assert [row["tag"] for row in search.json()["results"]] == ["#2PP"]
 
 
 def test_a_reread_finds_players_saved_since_the_last_full_read(database_url):

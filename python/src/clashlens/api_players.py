@@ -1079,7 +1079,7 @@ def _read_known_players(
                 WHERE id = ANY(%s)
                 """,
                 (unread,),
-            ):
+            ).fetchall():
                 profiles[int(version)] = tuple(profile) if accepted else None
         known = [
             (member[0], profile[0], profile[1], member[2], member[3], *profile[2:],
@@ -1098,7 +1098,7 @@ def _read_known_players(
                 ORDER BY lower(known.name), known.tag
                 """,
                 ([row[1] for row in known], [row[0] for row in known]),
-            ),
+            ).fetchall(),
             start=1,
         ):
             places[index - 1] = place
@@ -1112,7 +1112,7 @@ def _read_known_players(
     )
 
 
-# With no copy to serve, as the API starts, a search waits this long for the
+# With no copy to serve, as after a restart, a search waits this long for the
 # background read under way, then is refused as busy. That read took 2.2 to
 # 2.6 s with nothing cached on a production-sized copy, and the website gives
 # up on the API after 5 seconds.
@@ -1123,9 +1123,9 @@ class KnownPlayerNames(SharedCopy[KnownNames]):
     """Every player the header search can find, held so a search reads no
     database: read again in the background after a minute, reading only the
     profiles saved since, and still served, across Resets too, while those
-    reads fail or run late, but never past a day. No search reads it: the
-    API starts the first read as it starts, and a search with no copy to
-    serve waits up to ``first_wait`` seconds for it. After a read fails the
+    reads fail or run late, but never past a day. No search reads it: a
+    search with no copy to serve starts the read in the background and waits
+    up to ``first_wait`` seconds for it. After a read fails the
     next waits a minute, doubling up to five minutes."""
 
     def __init__(

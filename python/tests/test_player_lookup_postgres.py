@@ -421,12 +421,10 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
                     )
                 ]
 
-            # No search reads the names: the API starts the first read.
+            # No search reads the names: the first starts the read behind it.
             with pytest.raises(CopyBusy):
                 found("Player")
             assert len(refreshes) == 1 and reads == []
-            names.load(database, NOW)
-            assert len(refreshes) == 1
             refreshes.pop()()
             assert found("Player") == [("#2PP", 6000)]
             seed_profile(database, "#8PY", 6100)

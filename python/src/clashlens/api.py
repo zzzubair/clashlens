@@ -157,7 +157,6 @@ def create_app(
     api_metrics: ApiMetrics | None = None,
     clashking_client: ClashKingClient | None = None,
     dashboard_enabled: bool = False,
-    load_known_names: bool = False,
 ) -> FastAPI:
     if not 1 <= max_body_bytes <= _MAX_SUPPORTED_BODY_BYTES:
         raise ValueError("max_body_bytes exceeds the supported maximum")
@@ -198,9 +197,6 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if load_known_names:
-            # Searches right after a restart wait for this read, not their own.
-            known_players.load(production_database, current_time())
         yield
         database.close()
 
