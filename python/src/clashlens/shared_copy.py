@@ -190,6 +190,9 @@ class SharedCopy[Copy]:
         ``wait`` seconds; ``CopyBusy`` once it fails or the wait is over."""
         until = time.monotonic() + wait
         with self._lock:
+            state, served = self._state(key)
+            if state in (CopyState.FRESH, CopyState.STALE):
+                return served  # type: ignore[return-value]
             if self._first_waiters >= SHARED_COPY_FIRST_WAITERS:
                 raise CopyBusy
             self._first_waiters += 1

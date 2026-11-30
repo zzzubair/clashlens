@@ -156,7 +156,9 @@ def test_a_copy_read_only_in_the_background_lets_few_requests_wait_for_it():
     ]
     for request in waiting:
         request.start()
-    time.sleep(0.3)
+    until = time.monotonic() + 5
+    while copy._first_waiters < SHARED_COPY_FIRST_WAITERS and time.monotonic() < until:
+        time.sleep(0.01)
     # The next request is refused at once, keeping request threads free.
     refused = time.monotonic()
     with pytest.raises(CopyBusy):
