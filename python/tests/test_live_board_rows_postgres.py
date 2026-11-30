@@ -218,8 +218,7 @@ def _read_counted(connection) -> tuple[Any, dict[str, int]]:
         # Counts this connection has not reported yet, earlier writes too.
         return dict(connection.execute(
             "SELECT relname, seq_scan + COALESCE(idx_scan, 0) FROM pg_stat_xact_user_tables"
-            " WHERE relname IN ('players', 'leaderboard_snapshots',"
-            " 'leaderboard_snapshot_entries', 'api_player_daily_logs')"
+            " WHERE relname IN ('players', 'leaderboard_snapshots', 'api_player_daily_logs')"
         ).fetchall())
 
     with connection.transaction():
