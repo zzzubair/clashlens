@@ -483,6 +483,19 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
             with pytest.raises(CopyBusy):
                 found("Player", tomorrow)
             assert len(refreshes) == 1
+            # That read fails too: searches are refused as busy without
+            # reading again until its wait is over.
+            with psycopg.connect(info) as blocker:
+                blocker.execute("LOCK TABLE players IN ACCESS EXCLUSIVE MODE")
+                refreshes.pop()()
+            for _search in range(5):
+                with pytest.raises(CopyBusy):
+                    found("Player", tomorrow)
+            assert refreshes == []
+            clock[0] += 60
+            with pytest.raises(CopyBusy):
+                found("Player", tomorrow)
+            assert len(refreshes) == 1
         finally:
             database.close()
 

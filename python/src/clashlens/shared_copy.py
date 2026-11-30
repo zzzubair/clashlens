@@ -22,6 +22,9 @@ SHARED_COPY_RETRY_CAP_SECONDS = 300
 # the API's 40 request threads per visitor until they were all taken and even
 # the health checks could not answer, though the database had connections free.
 SHARED_COPY_WAIT_SECONDS = 0.05
+# At most this many requests wait for a copy made with ``first_wait`` at once;
+# more are refused as busy at once, so most request threads stay free.
+SHARED_COPY_FIRST_WAITERS = 8
 
 
 class CopyState(StrEnum):
@@ -49,8 +52,9 @@ class CopyState(StrEnum):
 
     A copy made with ``first_wait`` is never read by a request: ``load``, as
     the API starts, or a request that finds it ``MISSING`` or ``EXPIRED``
-    starts one background read when none is under way, and the request waits
-    up to ``first_wait`` seconds for it, then is refused as busy.
+    starts one background read when none is under way and the wait after a
+    failed one is over, and up to ``SHARED_COPY_FIRST_WAITERS`` requests wait
+    up to ``first_wait`` seconds for it; past that they are refused as busy.
 
     Owner: ``SharedCopy._state`` is the only place the state is decided.
     """
@@ -88,9 +92,10 @@ class SharedCopy[Copy]:
     ) -> None:
         if not 0 < seconds <= longest:
             raise ValueError("a shared copy must refresh before it expires")
-        # Only for a copy whose key never changes: a background read skips a
-        # copy held for another key, as that may be a later period's.
+        # Only for a copy whose key never changes: its background read
+        # replaces whatever copy is held.
         self._first_wait = first_wait
+        self._first_waiters = 0
         self._read = read
         self._key = key
         self._seconds = seconds
@@ -131,7 +136,11 @@ class SharedCopy[Copy]:
         key = self._key(now)
         with self._lock:
             state, _ = self._state(key)
-            start = state in (CopyState.MISSING, CopyState.EXPIRED) and not self._refreshing
+            start = (
+                state in (CopyState.MISSING, CopyState.EXPIRED)
+                and not self._refreshing
+                and self._clock() >= self._retry_at
+            )
             self._refreshing = self._refreshing or start
         if start:
             self._start(lambda: self._refresh(database, now, key))
@@ -181,14 +190,20 @@ class SharedCopy[Copy]:
         ``wait`` seconds; ``CopyBusy`` once it fails or the wait is over."""
         until = time.monotonic() + wait
         with self._lock:
-            while True:
-                state, served = self._state(key)
-                if state in (CopyState.FRESH, CopyState.STALE):
-                    return served  # type: ignore[return-value]
-                left = until - time.monotonic()
-                if not self._refreshing or left <= 0:
-                    raise CopyBusy
-                self._read_ended.wait(left)
+            if self._first_waiters >= SHARED_COPY_FIRST_WAITERS:
+                raise CopyBusy
+            self._first_waiters += 1
+            try:
+                while True:
+                    state, served = self._state(key)
+                    if state in (CopyState.FRESH, CopyState.STALE):
+                        return served  # type: ignore[return-value]
+                    left = until - time.monotonic()
+                    if not self._refreshing or left <= 0:
+                        raise CopyBusy
+                    self._read_ended.wait(left)
+            finally:
+                self._first_waiters -= 1
 
     def _read_copy(self, database: Any, now: datetime, key: Hashable) -> Copy:
         started = self._clock()
@@ -203,13 +218,12 @@ class SharedCopy[Copy]:
         try:
             with self._reading:
                 with self._lock:
-                    state, _ = self._state(key)
                     # A request may already have read one for a later Legend
-                    # day, or this one while the read waited its turn.
-                    wanted = state is not CopyState.FRESH and (
-                        self._copy[0] == key
-                        if self._copy is not None
-                        else self._first_wait is not None
+                    # day; with ``first_wait`` no request reads.
+                    wanted = (
+                        self._copy is not None and self._copy[0] == key
+                        if self._first_wait is None
+                        else self._state(key)[0] is not CopyState.FRESH
                     )
                 if wanted:
                     self._read_copy(database, now, key)

@@ -19,7 +19,12 @@ from clashlens.analytics import tie_order_key
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.domain import ranked_day_for
-from clashlens.shared_copy import SHARED_COPY_WAIT_SECONDS, CopyBusy, SharedCopy
+from clashlens.shared_copy import (
+    SHARED_COPY_FIRST_WAITERS,
+    SHARED_COPY_WAIT_SECONDS,
+    CopyBusy,
+    SharedCopy,
+)
 
 
 @pytest.fixture()
@@ -133,6 +138,34 @@ def _outcome(current, now, **wait):
         return current(None, now, **wait)
     except Exception as error:  # noqa: BLE001 - the test compares outcomes
         return type(error).__name__
+
+
+def test_a_copy_read_only_in_the_background_lets_few_requests_wait_for_it():
+    release = threading.Event()
+
+    def read(_database, _now):
+        assert release.wait(10)
+        return "copy"
+
+    copy = SharedCopy(read, key=lambda _now: None, seconds=20, longest=30,
+                      name="test_copy", first_wait=10)
+    outcomes: list[object] = []
+    waiting = [
+        threading.Thread(target=lambda: outcomes.append(_outcome(copy.current, NOW)))
+        for _request in range(SHARED_COPY_FIRST_WAITERS)
+    ]
+    for request in waiting:
+        request.start()
+    time.sleep(0.3)
+    # The next request is refused at once, keeping request threads free.
+    refused = time.monotonic()
+    with pytest.raises(CopyBusy):
+        copy.current(None, NOW)
+    assert time.monotonic() - refused < 0.5
+    release.set()
+    for request in waiting:
+        request.join(5)
+    assert outcomes == ["copy"] * SHARED_COPY_FIRST_WAITERS
 
 
 def test_shared_copy_waits_longer_after_each_failed_background_read(capsys):

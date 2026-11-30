@@ -84,9 +84,10 @@ A domain change is complete only when every affected source observation, derived
   Searches keep getting the last copy while that reread runs,
   fails or times out, as under the database load after a Reset, across Resets
   too, until the copy is a day old. No search reads the copy itself: the API
-  starts the first read as it starts, and with no copy or a day-old one a
-  search waits up to 4 seconds for the read under way, then is refused as
-  busy. So a new or renamed player or new trophies
+  starts the first read as it starts, and with no copy or a day-old one up
+  to 8 searches at a time wait up to 4 seconds for the read under way; others
+  are refused as busy, as are all searches while the wait after a failed read
+  runs (a minute, doubling up to five). So a new or renamed player or new trophies
   usually take a minute or two to appear there, and longer while rereads
   fail or after a spell with no searches, when the first search gets the old
   copy. Each result's age still counts from when that player was last read.
