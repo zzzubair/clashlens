@@ -689,6 +689,42 @@ describe("past-Season view", () => {
     expect(seasonOptions(html)).toEqual(["This Season"]);
   });
 
+  it("lists past Seasons newest first, whatever order they arrive in", async () => {
+    const tracked = (seasonId: string, seasonStart: string, seasonEnd: string) => ({
+      seasonId,
+      seasonStart,
+      seasonEnd,
+      lastDayStart: null,
+      dayCount: 28,
+      coverageState: "complete",
+      daysObserved: 28,
+      daysMissing: 0,
+      source: "tracked_summary",
+      officialHistory: null,
+    });
+    const html = await loadAndRender(
+      {
+        getPlayer: vi.fn().mockResolvedValue(PLAYER),
+        // As production sent them: a Season without a saved start came last.
+        getPlayerSeasons: vi
+          .fn()
+          .mockResolvedValue([
+            tracked("1791176400", "2026-10-05T05:00:00Z", "2026-11-02T05:00:00Z"),
+            tracked("1793595600", "2026-11-02T05:00:00Z", "2026-11-30T05:00:00Z"),
+            tracked(SEASON, "2026-09-07T05:00:00Z", "2026-10-05T05:00:00Z"),
+          ]),
+        getPlayerSeason: vi.fn(),
+      },
+      null,
+    );
+    expect(seasonOptions(html)).toEqual([
+      "This Season",
+      "2 Nov – 29 Nov 2026",
+      "5 Oct – 1 Nov 2026",
+      "7 Sep – 4 Oct 2026",
+    ]);
+  });
+
   // Day 1 of the Season starting 5 Oct, after the September Season ended.
   const newSeasonClient = () => {
     const today = legendDay(29);
