@@ -19,7 +19,12 @@ from clashlens.analytics import tie_order_key
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.domain import ranked_day_for
-from clashlens.shared_copy import SHARED_COPY_WAIT_SECONDS, CopyBusy, SharedCopy
+from clashlens.shared_copy import (
+    SHARED_COPY_FIRST_WAITERS,
+    SHARED_COPY_WAIT_SECONDS,
+    CopyBusy,
+    SharedCopy,
+)
 
 
 @pytest.fixture()
@@ -133,6 +138,36 @@ def _outcome(current, now, **wait):
         return current(None, now, **wait)
     except Exception as error:  # noqa: BLE001 - the test compares outcomes
         return type(error).__name__
+
+
+def test_a_copy_read_only_in_the_background_lets_few_requests_wait_for_it():
+    release = threading.Event()
+
+    def read(_database, _now):
+        assert release.wait(10)
+        return "copy"
+
+    copy = SharedCopy(read, key=lambda _now: None, seconds=20, longest=30,
+                      name="test_copy", first_wait=10)
+    outcomes: list[object] = []
+    waiting = [
+        threading.Thread(target=lambda: outcomes.append(_outcome(copy.current, NOW)))
+        for _request in range(SHARED_COPY_FIRST_WAITERS)
+    ]
+    for request in waiting:
+        request.start()
+    until = time.monotonic() + 5
+    while copy._first_waiters < SHARED_COPY_FIRST_WAITERS and time.monotonic() < until:
+        time.sleep(0.01)
+    # The next request is refused at once, keeping request threads free.
+    refused = time.monotonic()
+    with pytest.raises(CopyBusy):
+        copy.current(None, NOW)
+    assert time.monotonic() - refused < 0.5
+    release.set()
+    for request in waiting:
+        request.join(5)
+    assert outcomes == ["copy"] * SHARED_COPY_FIRST_WAITERS
 
 
 def test_shared_copy_waits_longer_after_each_failed_background_read(capsys):
@@ -795,7 +830,7 @@ def test_first_day_trophies_from_before_the_reset_wait_for_the_season_reset(
             check(season_start + timedelta(days=1, minutes=20), {"#PH2"})
             # The header search's copy held from the Season's last Legend day
             # is served after the opening Reset with every player waiting.
-            names = api_players.KnownPlayerNames(start=lambda _read: None)
+            names = api_players.KnownPlayerNames(start=lambda read: read())
             names.current(database, season_start - timedelta(minutes=10))
             held = api_players.search_known_players(
                 database, "Player", now=season_start + timedelta(minutes=20),

@@ -10,6 +10,7 @@ import pytest
 from api_db_public_ops_support import (
     NOW,
     anonymous_binding,
+    save_profile_version,
     seed_league_history,
     seed_profile,
 )
@@ -23,6 +24,7 @@ from clashlens.api_db import ApiDatabase
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
 from clashlens.profile import PROFILE_PARSER_VERSION
+from clashlens.shared_copy import CopyBusy
 
 
 def submit(database: ApiDatabase, tag: str = "#2PP"):
@@ -408,7 +410,7 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
             clock = [0.0]
             refreshes = []
             names = api_players.KnownPlayerNames(
-                60, clock=lambda: clock[0], start=refreshes.append
+                60, clock=lambda: clock[0], start=refreshes.append, first_wait=0
             )
 
             def found(query, now=NOW):
@@ -419,13 +421,14 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
                     )
                 ]
 
+            # No search reads the names: the first starts the read behind it.
+            with pytest.raises(CopyBusy):
+                found("Player")
+            assert len(refreshes) == 1 and reads == []
+            refreshes.pop()()
             assert found("Player") == [("#2PP", 6000)]
             seed_profile(database, "#8PY", 6100)
-            with database.pool.connection() as connection:
-                connection.execute(
-                    "UPDATE player_profile_versions SET trophies = 6200"
-                    " WHERE normalized_tag = '#2PP'"
-                )
+            save_profile_version(database, "#2PP", trophies=6200)
             # Every search in the next minute uses the held names.
             clock[0] = 59.9
             assert found("Player") == found("2PP") == [("#2PP", 6000)]
@@ -457,6 +460,9 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
                     assert refreshes == []
                     out = capsys.readouterr().out
                     assert out.count('"status": "refresh_failed"') == 1
+                    # Each says how old the copy still served is.
+                    age = round(clock[0] - 60)
+                    assert f'"copy_age_seconds": {age}' in out
                     assert f'"retry_in_seconds": {wait}' in out
                     clock[0] += wait - 0.1
                     assert found("Player", tomorrow) == [("#2PP", 6200), ("#8PY", 6100)]
@@ -469,13 +475,25 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
             assert found("Player", tomorrow) == [
                 ("#9PY", 6300), ("#2PP", 6200), ("#8PY", 6100)
             ]
-            # A day after its read, while reads keep failing, the copy is
-            # no longer served and the search fails instead.
+            # A day after its read the copy is no longer served: the search
+            # is refused as busy while the read it started runs behind.
             clock[0] += 24 * 60 * 60
+            with pytest.raises(CopyBusy):
+                found("Player", tomorrow)
+            assert len(refreshes) == 1
+            # That read fails too: searches are refused as busy without
+            # reading again until its wait is over.
             with psycopg.connect(info) as blocker:
                 blocker.execute("LOCK TABLE players IN ACCESS EXCLUSIVE MODE")
-                with pytest.raises(psycopg.errors.LockNotAvailable):
+                refreshes.pop()()
+            for _search in range(5):
+                with pytest.raises(CopyBusy):
                     found("Player", tomorrow)
+            assert refreshes == []
+            clock[0] += 60
+            with pytest.raises(CopyBusy):
+                found("Player", tomorrow)
+            assert len(refreshes) == 1
         finally:
             database.close()
 
