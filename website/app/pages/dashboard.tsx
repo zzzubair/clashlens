@@ -76,11 +76,14 @@ export function Dashboard({ data }: { data: SignedIn }) {
   const fetcher = useFetcher<DashboardActionData>();
   const revalidator = useRevalidator();
   const [retrying, setRetrying] = useState(false);
+  // The Clasher's own last save wins over a page read that started before it
+  // landed (a player switch during a save), for the account it was made on.
   const [saved, setSaved] = useState<{
-    from: DashboardSettings;
+    view: string | null;
     settings: DashboardSettings;
   } | null>(null);
   const [params] = useSearchParams();
+  const view = params.get(VIEW_AS_PARAM);
   // After a save, only the cards whose numbers follow the changed settings
   // (and cards just added) are read again, once the save has landed.
   const refresher = useFetcher<DashboardLoaderData>();
@@ -90,7 +93,7 @@ export function Dashboard({ data }: { data: SignedIn }) {
   useEffect(() => {
     if (!fetcher.data?.settings || applied.current === fetcher.data) return;
     applied.current = fetcher.data;
-    setSaved({ from: data.settings, settings: fetcher.data.settings });
+    setSaved({ view, settings: fetcher.data.settings });
     const next = reread.current;
     reread.current = null;
     if (next?.cards.length)
@@ -106,7 +109,7 @@ export function Dashboard({ data }: { data: SignedIn }) {
     if (refresher.state === "idle" && answer?.kind === "signed-in")
       setFresh({ base: data.cards, cards: answer.cards });
   }, [refresher.state, refresher.data]);
-  const settings = saved?.from === data.settings ? saved.settings : data.settings;
+  const settings = saved && saved.view === view ? saved.settings : data.settings;
   const selected =
     switching ?? data.players.find((p) => p.tag === data.selectedTag) ?? null;
   const viewAs = data.viewAs ?? null;
@@ -128,7 +131,7 @@ export function Dashboard({ data }: { data: SignedIn }) {
           (c): c is keyof CardReads => c in CARDS,
         ),
       };
-    setSaved({ from: data.settings, settings: next });
+    setSaved({ view, settings: next });
     fetcher.submit(
       {
         settings: JSON.stringify(serializeSettings(next)),
@@ -467,7 +470,7 @@ function Card({ id, reads, ctx }: { id: CardId; reads: CardReads; ctx: CardConte
       aria-labelledby={`db-${id}-h`}
       data-card={id}
     >
-      <h2 id={`db-${id}-h`} className="t-heading db-card-h">
+      <h2 id={`db-${id}-h`} className="t-title db-card-h">
         {id === "goal" ? `Goal: top ${num(settings.goal)}` : CARDS[id].title}
       </h2>
       {read === undefined ? (

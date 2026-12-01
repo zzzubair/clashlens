@@ -19,8 +19,8 @@
 }
 /* One column: names and totals stay close enough to read across. */
 .sr-body {
-  max-width: 780px;
   display: grid;
+  grid-template-columns: minmax(0, 780px);
   gap: 36px;
   padding-block: 32px 24px;
 }

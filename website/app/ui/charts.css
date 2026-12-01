@@ -183,13 +183,13 @@
   top: 0;
   bottom: 0;
   width: 0;
-  border-left: 2px solid var(--violet);
+  border-left: 2px dashed var(--muted);
 }
 .path-season span {
   position: absolute;
   top: 0;
   left: 6px;
-  color: var(--violet);
+  color: var(--muted);
   white-space: nowrap;
 }
 .path-season.flip span {
@@ -215,18 +215,19 @@
   width: 8px;
   height: 8px;
   margin: -4px 0 0 -4px;
-  background: var(--gold);
+  background: var(--ink);
   pointer-events: none;
 }
+/* Today, still moving: hollow. */
 .path-dot.live {
   width: 12px;
   height: 12px;
   margin: -6px 0 0 -6px;
-  background: var(--gold);
-  box-shadow: 0 0 0 2px var(--ink);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 3px var(--ink);
 }
 .path-dot.on {
-  background: var(--s1);
+  background: var(--ink);
   width: 12px;
   height: 12px;
   margin: -6px 0 0 -6px;

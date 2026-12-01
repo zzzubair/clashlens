@@ -199,7 +199,8 @@
 
 /* ---------- log ---------- */
 .pl-log-head,
-.pl-day > summary {
+.pl-day > summary,
+.pl-day-link {
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr) 70px 70px 64px;
   gap: 12px;
@@ -221,6 +222,18 @@
 .pl-day > summary::-webkit-details-marker {
   display: none;
 }
+.pl-day-link {
+  padding: 10px;
+  min-height: 52px;
+  text-decoration: none;
+}
+.pl-past-log {
+  margin-top: 28px;
+}
+.pl-gap {
+  padding: 10px;
+}
+.pl-day-link:hover,
 .pl-day > summary:hover {
   background: var(--field);
 }
@@ -449,4 +462,12 @@
 }
 :root[data-theme="dark"] .pl-split [data-stars="3"] {
   color: #06121e;
+}
+
+.pl-season-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
 }

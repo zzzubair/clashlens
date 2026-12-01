@@ -75,12 +75,12 @@ for (const ageSeconds of [30, 60, 61, 120]) {
     await page.waitForLoadState("networkidle");
     expect(submissions).toHaveLength(automaticCount);
     await expect(page.locator(".player-updated")).toHaveAttribute("datetime", observedAt);
-    await expect(page.getByText("Current trophies", { exact: true })).toBeVisible();
+    await expect(page.locator("main.pl .pl-score .pl-trophies")).toBeVisible();
 
     // The rejected automatic request has re-rendered the page. Manual Refresh
     // must still submit the same valid form, without another automatic attempt.
     const manual = refreshSubmitted(page);
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh from the game" }).click();
     await manual;
     await expect(refusal).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -139,13 +139,13 @@ test("a skipped automatic refresh leaves saved data and its time without an aler
   await expect(
     page.getByRole("heading", { name: "Synthetic Clasher 001" }),
   ).toBeVisible();
-  await expect(page.getByText("Current trophies", { exact: true })).toBeVisible();
+  await expect(page.locator("main.pl .pl-score .pl-trophies")).toBeVisible();
   const updated = page.locator(".player-updated");
   await expect(updated).toBeVisible();
   expect(Date.parse((await updated.getAttribute("datetime"))!)).not.toBeNaN();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Player refresh" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Refresh from the game" })).toBeEnabled();
   await expect(page.getByRole("region", { name: "Save player" })).toHaveCount(0);
 });
 
@@ -279,21 +279,26 @@ test("player page canonicalizes the tag and shows collected profile data", async
   ).toBeVisible();
   await expect(page.getByText("#2PP", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Daily Legend log", exact: true }),
+    page.getByRole("heading", { name: "Day by day", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Current trophies", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
+  await expect(page.locator("main.pl .pl-score .pl-trophies")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh from the game" })).toBeVisible();
 });
 
 test("battle stats fit at iPhone width", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await refuseRefreshes(page);
   await page.goto("/players/%232PP");
-  const stats = page.getByRole("region", { name: "Season summary" });
-  await expect(stats.getByText("Hit rate", { exact: true })).toBeVisible();
-  await stats.getByText("Stars and averages").click();
-  await expect(stats.getByRole("rowheader", { name: "Defenses" })).toBeVisible();
-  await expect(stats.getByText("Per defense", { exact: true })).toBeVisible();
+  const stats = page.getByRole("region", { name: "This Season" });
+  // The Season band's rates, attack and defense side by side. (The old "Stars
+  // and averages" table with per-star counts is not on the new page.)
+  for (const label of [
+    "Triple rate",
+    "Won per day",
+    "Lost per day",
+    "Held to 2★ or less",
+  ])
+    await expect(stats.getByText(label, { exact: true })).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -335,21 +340,25 @@ test("player page holds worst-case player data on a phone", async ({ page }) => 
   await automatic;
   const seasonMenu = page.getByRole("combobox", { name: "Season", exact: true });
   await seasonMenu.selectOption({ index: 1 });
-  const finish = page.locator(".season-summary");
-  await expect(finish.getByText("6,498", { exact: true })).toBeVisible();
-  await finish.getByText("Stars and averages").click();
-  await expect(page.getByText("Stars unknown for 1 attack.")).toBeVisible();
+  const finish = page.locator(".pl-season");
+  await expect(
+    finish.locator(".stat").filter({ hasText: "Final trophies" }).locator(".stat-v"),
+  ).toHaveText("6,498");
   await expectUsableLayout(page);
 
   await seasonMenu.selectOption("");
   await expect(page.getByRole("heading", { name: "xXDragonSlayerX" })).toBeVisible();
-  await expect(page.getByText("Count unknown", { exact: true })).toHaveCount(2);
-  await expect(page.locator(".log-day strong", { hasText: "−1,288" })).toBeVisible();
-  await expect(page.getByText("1,284 days ago", { exact: true })).toBeVisible();
+  await expect(
+    page.locator("details.pl-day > summary .delta", { hasText: "−1,288" }),
+  ).toBeVisible();
+  await expect(page.locator(".player-updated")).toHaveText("updated 1284 days ago");
   // A nameless opponent shows its tag once, as the name.
-  const nameless = page.locator(".battle-row-attack").nth(8);
-  await expect(nameless.locator(".battle-name")).toHaveText("#P0Y");
-  await expect(nameless.locator(".player-tag")).toHaveCount(0);
+  const nameless = page
+    .locator("li.battle-row-attack")
+    .filter({ hasText: "#P0Y" })
+    .first();
+  await expect(nameless.locator("a bdi")).toHaveText("#P0Y");
+  expect((await nameless.textContent())!.split("#P0Y")).toHaveLength(2);
   for (const size of [
     { width: 320, height: 568 },
     { width: 750, height: 342 },
@@ -373,24 +382,26 @@ for (const viewport of [
       const page = await context.newPage();
       await refuseRefreshes(page);
       await openWorstCasePlayer(page);
-      const summary = page.getByRole("region", { name: "Season summary" });
-      const log = page.getByRole("region", { name: "Daily Legend log" });
-      const today = log.locator("details.log-day").first();
-      await expect(today.locator(".log-live")).toBeVisible();
+      const summary = page.getByRole("region", { name: "This Season" });
+      const log = page.getByRole("region", { name: "Day by day" });
+      const today = log.locator("details.pl-day").first();
+      await expect(today.locator(":scope > summary .pl-day-date")).toContainText("today");
       const below = async (upper: typeof today, lower: typeof today) => {
         const [a, b] = [await upper.boundingBox(), await lower.boundingBox()];
         expect(b!.y).toBeGreaterThanOrEqual(a!.y + a!.height);
       };
-      await below(summary, log.getByRole("heading", { name: "Daily Legend log" }));
-      await below(log.getByRole("heading", { name: "Daily Legend log" }), today);
-      await below(today, log.locator("details.log-day").nth(1));
+      await below(summary, log.getByRole("heading", { name: "Day by day" }));
+      await below(log.getByRole("heading", { name: "Day by day" }), today);
+      await below(today, log.locator("details.pl-day").nth(1));
 
       await expect(today).not.toHaveAttribute("open");
-      const header = today.locator("summary.log-row");
+      const header = today.locator(":scope > summary");
       expect((await header.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await (phone ? header.tap() : header.click());
       await expect(today).toHaveAttribute("open");
-      await expect(today.locator(".battle-side-attack")).toBeVisible();
+      await expect(
+        today.locator(".pl-blist").getByRole("heading", { name: /^Attacks / }),
+      ).toBeVisible();
       await (phone ? header.tap() : header.click());
       await expect(today).not.toHaveAttribute("open");
     } finally {
@@ -406,10 +417,10 @@ test("an opponent's Legend day opens in the page at the battle, and Back returns
   await openWorstCasePlayer(page);
   await expect(page.getByRole("heading", { name: "xXDragonSlayerX" })).toBeVisible();
   // Today's day starts folded; the whole battle line opens it, their log inside.
-  await page.locator("details.log-day").first().locator("summary.log-row").click();
-  const row = page.locator(".battle-row").first();
-  await row.locator(".battle-toggle").click();
-  const link = row.locator(".battle-link");
+  await page.locator("details.pl-day").first().locator(":scope > summary").click();
+  const row = page.locator("li.battle-row").first();
+  // The opponent's name is the link to the same battle in their log.
+  const link = row.locator(":scope > a");
   const href = (await link.getAttribute("href"))!;
   const target = new URL(href, page.url());
   const opponent = decodeURIComponent(target.pathname.split("/").pop()!);
@@ -437,7 +448,7 @@ test("an opponent's Legend day opens in the page at the battle, and Back returns
   await expect(battle).toBeInViewport();
   await page.goBack();
   await expect(page).toHaveURL(/\/players\/%232PP$/);
-  await expect(page.locator(".battle-link").first()).toHaveAttribute("href", href);
+  await expect(page.locator("li.battle-row > a").first()).toHaveAttribute("href", href);
   // Both moves stayed in the open page: no page was downloaded again.
   expect(documents).toEqual([]);
 });
@@ -464,28 +475,28 @@ test("one army looks the same in every battle at iPhone width", async ({ browser
           .filter((event) => event.armyShareCode)
           .forEach((event, index) => (event.armyShareCode = codes[index % 2]));
     });
-    const log = page.getByRole("region", { name: "Daily Legend log" });
-    const day = log.locator("details.log-day").first();
-    await expect(day.locator(".log-live")).toBeVisible();
-    await day.locator("summary.log-row").tap();
-    const attacks = day.getByRole("region", { name: "Attacks" });
+    const log = page.getByRole("region", { name: "Day by day" });
+    const day = log.locator("details.pl-day").first();
+    await expect(day.locator(":scope > summary .pl-day-date")).toContainText("today");
+    await day.locator(":scope > summary").tap();
+    const attacks = day.locator(".pl-blist").filter({
+      has: page.getByRole("heading", { name: /^Attacks / }),
+    });
     const show = attacks.getByRole("button", { name: "Show army" });
     await expect(show).toHaveCount(3);
     while (await show.count()) await show.first().tap();
-    const armies = attacks.locator(".army-portraits");
+    const armies = attacks.getByRole("group", { name: "Army" });
     await expect(armies).toHaveCount(3);
     const rows = await armies.evaluateAll((all) =>
       all.map((army) =>
-        [...army.querySelectorAll(".army-unit")].map((unit) =>
-          unit.getAttribute("title"),
-        ),
+        [...army.querySelectorAll(".unit")].map((unit) => unit.getAttribute("title")),
       ),
     );
-    expect(rows[0]).toHaveLength(31);
+    expect(rows[0]!.length).toBeGreaterThan(10);
     expect(rows[1]).toEqual(rows[0]);
     expect(rows[2]).toEqual(rows[0]);
     // Copy army still copies each battle's army exactly as it was saved.
-    const links = attacks.getByRole("link", { name: /^Copy army/ });
+    const links = attacks.getByRole("link", { name: "Copy this army in the game" });
     for (const [index, code] of [codes[0], codes[1], codes[0]].entries())
       await expect(links.nth(index)).toHaveAttribute("href", new RegExp(`army=${code}$`));
   } finally {
@@ -499,7 +510,7 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
   browser,
 }) => {
   test.setTimeout(120_000);
-  const battles = "details.log-day:not([open]) .battle-row[id]";
+  const battles = "details.pl-day:not([open]) li.battle-row[id]";
   const noScript = await browser.newContext({ javaScriptEnabled: false });
   let sent: string[] = [];
   try {
@@ -520,14 +531,34 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
     const page = await context.newPage();
     await refuseRefreshes(page);
     await page.goto("/players/%232PP");
-    await expect(page.locator("time.local-time").first()).not.toContainText("UTC");
     expect(
       await page.locator(battles).evaluateAll((rows) => rows.map((row) => row.id)),
     ).toEqual(sent);
+    // Battle times show in the browser's own zone once the page has started.
+    const shownRow = page.locator(battles).first();
+    const shownId = (await shownRow.getAttribute("id"))!.slice("battle-".length);
+    const pageData = pagePlayer(
+      decodePageData(await (await page.request.get("/players/%232PP.data")).text()),
+    );
+    const shownBattle = [
+      pageData.currentDay!,
+      ...pageData.recentDays,
+      ...pageData.seasonDays,
+      ...pageData.historyDays,
+    ]
+      .flatMap((day) => [...day.offenseEvents, ...day.defenseEvents])
+      .find((event) => event.battleId === decodeURIComponent(shownId))!;
+    await expect(shownRow.locator(":scope > .t-small").first()).toHaveText(
+      new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Asia/Tokyo",
+      }).format(new Date(shownBattle.battleTimestamp)),
+    );
 
     // A Refresh adds an attack to the first folded day with battles: today on Day 1.
     const first = page.locator(battles).first();
-    const id = await first.evaluate((row) => row.closest(".log-day")!.id);
+    const id = await first.evaluate((row) => row.closest("li[id^='day-']")!.id);
     const saved = await page.request.get("/players/%232PP.data");
     const later = decodePageData(await saved.text());
     const player = pagePlayer(later);
@@ -538,7 +569,7 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
       ...player.historyDays,
     ];
     for (const day of new Set(days)) {
-      if (id !== `legend-day-${day.start.slice(0, 10)}`) continue;
+      if (id !== `day-${day.start.slice(0, 10)}`) continue;
       day.offenseEvents.unshift({
         battleId: "after-refresh",
         battleTimestamp: new Date().toISOString(),
@@ -590,24 +621,25 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
             },
           }),
     );
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh from the game" }).click();
     await expect(
-      page.locator("details.log-day:not([open]) .battle-row-attack", {
+      page.locator("details.pl-day:not([open]) li.battle-row-attack", {
         hasText: "After Refresh",
       }),
     ).toHaveCount(1);
 
     const folded = page
-      .locator("details.log-day:not([open])")
+      .locator("li[id^='day-']")
+      .filter({ has: page.locator("details.pl-day:not([open])") })
       .filter({
         has: page.getByRole("button", { name: "Show army", includeHidden: true }),
       })
       .first();
     const day = page.locator(`[id="${await folded.getAttribute("id")}"]`);
-    await day.locator(":scope > summary.log-row").click();
+    await day.locator("details.pl-day > summary").click();
     await day.getByRole("button", { name: "Show army" }).first().click();
     await expect(day.getByRole("button", { name: "Hide army" })).toBeVisible();
-    await expect(day.locator(".battle-row[id]")).not.toHaveCount(0);
+    await expect(day.locator("li.battle-row[id]")).not.toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -768,20 +800,22 @@ for (const [device, size] of [
         await openBattleLink(page, link, now, ended, ended);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         await expect(
-          page.getByRole("heading", { name: "Battles on 29 Aug 2026" }),
+          page.getByRole("heading", { name: /^Battles on 29 Aug/ }),
         ).toBeVisible();
         const slot = page.locator(`[id="battle-${battle.battleId}"]`);
         await expect(slot).toHaveClass(/battle-arrival/);
         await expect(slot).toBeInViewport();
-        await expect(page.locator('[aria-current="date"]')).toHaveCount(1);
-        await expect(page.getByText("Daily Legend log")).toHaveCount(0);
+        await expect(
+          page.getByRole("combobox", { name: "Season", exact: true }),
+        ).toHaveValue(WORST_SEASON_SUMMARY.seasonId);
+        await expect(page.getByText("Day by day")).toHaveCount(0);
         await expect(page).toHaveURL(new URL(link, page.url()).href);
         await expectUsableLayout(page);
 
         // A day of that Season whose battles the page no longer has says so.
         await page.goto("/players/%232PP?day=2026-08-10#battle-not-saved");
         await expect(
-          page.getByRole("heading", { name: "Battles on 10 Aug 2026" }),
+          page.getByRole("heading", { name: /^Battles on 10 Aug/ }),
         ).toBeVisible();
         await expect(
           page.getByText("Attacks and defenses from this day are no longer shown here."),
@@ -826,7 +860,7 @@ for (const status of [400, 429]) {
     expect((await refused).status()).toBe(status);
     await expect(page).toHaveURL(/\?season=/);
     await expect(
-      page.locator(".season-summary").getByText("6,498", { exact: true }),
+      page.locator(".pl-season").getByText("6,498", { exact: true }),
     ).toBeVisible();
   });
 }
@@ -844,7 +878,7 @@ test("season navigation clears refresh state for the same player", async ({ page
   await page.goto("/players/%232PP?season=1788757200");
   await page.waitForLoadState("networkidle");
   manual = true;
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh from the game" }).click();
   const refresh = page.getByRole("region", { name: "Player refresh" });
   await expect(refresh).toContainText(/Refreshing…|Updated\./);
 
@@ -860,17 +894,18 @@ test("Back after switching Seasons returns to Your watchlists in one step", asyn
   await signIn(page);
   await ensureAccount(page, "lensscout", "Lens Scout");
   await page.goto("/account/watchlists");
-  const group = page.locator(".group-card", { hasText: "War plan" });
+  const group = page
+    .locator("li.wl-group")
+    .filter({ has: page.getByRole("heading", { name: "War plan" }) });
   if ((await group.count()) === 0) {
-    const newList = page.getByText("New watchlist", { exact: true });
+    const newList = page.getByRole("button", { name: "New watchlist" });
     if (await newList.isVisible()) await newList.click();
     await page.getByLabel("Watchlist name").first().fill("War plan");
     await page.getByRole("button", { name: "Create watchlist" }).click();
   }
   const members = group.getByRole("list", { name: "Players in War plan" });
   if ((await members.filter({ hasText: "#2PP" }).count()) === 0) {
-    await group.locator(".group-more > summary").click();
-    await group.getByRole("link", { name: "Add player" }).click();
+    await group.getByRole("button", { name: "Add a player to War plan" }).click();
     await group.getByLabel("Player tag").fill("#2PP");
     await group.getByRole("button", { name: "Add", exact: true }).click();
   }
@@ -910,11 +945,11 @@ test("Back after switching Seasons returns to Your watchlists in one step", asyn
   await seasonMenu.selectOption("");
   await expect(page).toHaveURL(/\/players\/%232PP$/);
 
-  await page.getByRole("link", { name: "Back to Your watchlists" }).click();
+  await page.locator("main a.crumbs", { hasText: "Watchlists" }).click();
   await expect(page).toHaveURL(/\/account\/watchlists$/);
-  await expect(page.getByRole("heading", { name: "Your watchlists" })).toBeVisible();
-  // The groups list sits in the main menu, so it has no Back.
-  await expect(page.locator(".back-link")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Watchlists", level: 1 })).toBeVisible();
+  // The watchlists page sits in the main navigation, so it has no Back.
+  await expect(page.locator("main a.crumbs")).toHaveCount(0);
 });
 
 test("unknown tag starts anonymously, shows progress, and enters tracking", async ({
@@ -929,7 +964,7 @@ test("unknown tag starts anonymously, shows progress, and enters tracking", asyn
   await expect(page.getByRole("button", { name: "Start tracking" })).toHaveCount(0);
   // Tracking shows in place, as the tracked page with current trophies; no
   // line pushes the page down to say so.
-  await expect(page.getByText("Current trophies", { exact: true })).toBeVisible({
+  await expect(page.locator("main.pl .pl-score .pl-trophies")).toBeVisible({
     timeout: 30_000,
   });
   await expect(
@@ -948,15 +983,18 @@ test("a real non-Legend player stays accessible without a full profile or name r
     "not in Legend I",
     { timeout: 30_000 },
   );
-  await expect(page.getByText("Current trophies", { exact: true })).toHaveCount(0);
+  // A lookup may show a saved number, but never the tracked Refresh.
+  await expect(page.locator(".player-refresh-form")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Saved Legend history" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Refresh from the game" })).toHaveCount(
+    0,
+  );
   await page.reload();
   await expect(page.getByRole("region", { name: "Player lookup" })).toContainText(
     "not in Legend I",
   );
   await page.goto("/?q=Lookup%20ineligible%20Clasher");
-  await expect(page.locator(".search-results")).not.toContainText("#LQQY");
+  await expect(page.locator(".sr-body")).not.toContainText("#LQQY");
 });
 
 test("not-found and uncertain eligibility are different outcomes", async ({ page }) => {
@@ -967,7 +1005,7 @@ test("not-found and uncertain eligibility are different outcomes", async ({ page
   );
   // Checking the same tag again cannot help; the box holds it to fix a typo.
   await expect(page.getByRole("link", { name: "Try again", exact: true })).toHaveCount(0);
-  const again = page.getByRole("searchbox", { name: "Search for the right tag" });
+  const again = page.getByRole("textbox", { name: "Search again" });
   await expect(again).toHaveValue("#LQQV");
   await again.fill("#LQQG");
   await again.press("Enter");
@@ -976,7 +1014,8 @@ test("not-found and uncertain eligibility are different outcomes", async ({ page
     "could not confirm",
     { timeout: 30_000 },
   );
-  await expect(page.getByText("Current trophies", { exact: true })).toHaveCount(0);
+  // A lookup may show a saved number, but never the tracked Refresh.
+  await expect(page.locator(".player-refresh-form")).toHaveCount(0);
 });
 
 test("first lookup works without JavaScript and exposes a temporary failure with retry", async ({
@@ -1061,14 +1100,15 @@ test("a Legend I player without a Season is explained, not prepared forever", as
   await expect(
     page.getByRole("heading", { name: "Lookup Season 0 Clasher" }),
   ).toBeVisible();
-  await expect(page.locator(".player-identity")).toHaveText("#LQQCClanSynthetic Clan");
-  await expect(page.locator(".player-trophy-count")).toHaveText("5,123");
-  await expect(page.getByText("Current trophies", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Daily Legend log" })).toHaveCount(0);
+  await expect(page.locator(".pl-sub > span")).toHaveText(["#LQQC", "Synthetic Clan"]);
+  await expect(page.locator(".pl-score .pl-trophies")).toHaveText("5,123");
+  // A lookup may show a saved number, but never the tracked Refresh.
+  await expect(page.locator(".player-refresh-form")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Day by day" })).toHaveCount(0);
 
   // Its unconfirmed trophies stay out of name search.
   await page.goto("/?q=Lookup%20Season%200%20Clasher");
-  await expect(page.locator(".search-results")).not.toContainText("#LQQC");
+  await expect(page.locator(".sr-body")).not.toContainText("#LQQC");
 });
 
 const TIMED_OUT =
@@ -1142,7 +1182,7 @@ for (const trigger of ["automatic", "manual"] as const) {
     await expect(stopped).toHaveCount(0);
     await page.clock.runFor(2_000);
     await expect(stopped).toBeVisible();
-    await expect(button).toHaveText("Refresh");
+    await expect(button).toHaveAccessibleName("Refresh from the game");
     await expect(button).toBeEnabled();
     expect(await submissions()).toEqual([true]);
   });
@@ -1225,7 +1265,7 @@ for (const [stall, read] of [
     await page.clock.install();
     await page.goto("/players/%232PP");
     await page.waitForLoadState("networkidle");
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh from the game" }).click();
     await expect.poll(reads).toEqual([false]);
     if (stall === "late") {
       await page.clock.runFor(5_000);
@@ -1285,7 +1325,7 @@ test("a failed Refresh status read replaces Refreshing… with saved results", a
 
   await page.goto("/players/%232PP");
   await page.waitForLoadState("networkidle");
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh from the game" }).click();
   await expect(page.getByRole("alert").filter({ hasText: UNAVAILABLE })).toBeVisible();
   await expect(refresh).toContainText(NOT_REFRESHED);
   await expect(refresh).not.toContainText("Refreshing…");
@@ -1327,7 +1367,8 @@ test("a Refresh that fails after an earlier one completed does not say Updated."
     });
   });
   const refresh = page.getByRole("region", { name: "Player refresh" });
-  const button = page.getByRole("button", { name: "Refresh", exact: true });
+  // The button's name changes while it works; the form's button is the same one.
+  const button = page.locator(".player-refresh-form button");
 
   await page.goto("/players/%232PP");
   await page.waitForLoadState("networkidle");

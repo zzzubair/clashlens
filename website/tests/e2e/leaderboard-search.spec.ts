@@ -2,32 +2,38 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { worstCasePlayers } from "../fixtures/worst-case-players";
 
+const findBox = (page: Page) =>
+  page.getByRole("searchbox", { name: "Find a name, tag or rank on the board" });
+const findButton = (page: Page) =>
+  page.locator(".rk-find").getByRole("button", { name: "Find", exact: true });
+const hits = (page: Page) => page.locator(".rank-search-results a");
+const rows = (page: Page) => page.locator(".rk-table tbody tr");
+const selectedRow = (page: Page) => page.locator(".rk-table tr.is-focus");
+
 test("name search opens the player in the board with neighbors at 375px", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/leaderboards/tracked?view=live&page=1");
-  await page
-    .getByRole("searchbox", { name: "Find your rank" })
-    .fill("Synthetic Clasher 001");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  const match = page.locator(".rank-search-results a").filter({ hasText: "#2PP" });
-  await expect(match).toContainText(/Rank [\d,]+/);
-  await expect(match).toContainText(/trophies/);
-  const rank = Number(
-    (await match.innerText()).match(/Rank ([\d,]+)/)![1].replaceAll(",", ""),
-  );
+  await findBox(page).fill("Synthetic Clasher 001");
+  await findButton(page).click();
+  const match = hits(page).filter({ hasText: "#2PP" });
+  // A match reads "#<place> name tag trophies".
+  const numbers = match.locator(".t-num");
+  await expect(numbers.first()).toHaveText(/^#[\d,]+$/);
+  await expect(numbers.last()).toHaveText(/^[\d,]+$/);
+  const rank = Number((await numbers.first().innerText()).slice(1).replaceAll(",", ""));
   await testInfo.attach("name-search-375px", {
     body: await page.screenshot(),
     contentType: "image/png",
   });
   await match.click();
-  const selected = page.locator('.leaderboard-row[data-selected="true"]');
+  const selected = selectedRow(page);
   await expect(selected).toContainText("#2PP");
-  await expect(selected.locator(".rank-mark")).toHaveText(String(rank));
+  await expect(selected.locator(".rk-rank")).toHaveText(rank.toLocaleString("en-US"));
   await expect(selected).toBeFocused();
   await expect(selected).toBeInViewport();
-  expect(await page.locator(".leaderboard-row").count()).toBeGreaterThan(1);
+  expect(await rows(page).count()).toBeGreaterThan(1);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBe(true);
@@ -42,34 +48,28 @@ test("name search opens the player in the board with neighbors at 375px", async 
 test("only hash tags jump directly; back restores search", async ({ page }) => {
   await page.goto("/leaderboards/tracked?view=live&page=1&q=2pp");
   await expect(page).not.toHaveURL(/player=/);
-  await expect(
-    page.locator(".rank-search-results a").filter({ hasText: "#2PP" }),
-  ).toBeVisible();
+  await expect(hits(page).filter({ hasText: "#2PP" })).toBeVisible();
   for (const tag of ["#2pp", "#2PP"]) {
     await page.goto("/leaderboards/tracked?view=live&page=1");
-    await page.getByRole("searchbox", { name: "Find your rank" }).fill(tag);
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await findBox(page).fill(tag);
+    await findButton(page).click();
     await expect(page).toHaveURL(/player=%232PP/);
-    await expect(page.locator('.leaderboard-row[data-selected="true"]')).toContainText(
-      "#2PP",
-    );
+    await expect(selectedRow(page)).toContainText("#2PP");
     await expect(page.locator(".rank-search-results")).toHaveCount(0);
   }
   await page.goto("/leaderboards/tracked?view=live&page=1&q=Synthetic");
-  await page.locator(".rank-search-results a").first().click();
-  await expect(page.locator('.leaderboard-row[data-selected="true"]')).toBeVisible();
+  await hits(page).first().click();
+  await expect(selectedRow(page)).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("searchbox", { name: "Find your rank" })).toHaveValue(
-    "Synthetic",
-  );
-  await expect(page.locator(".rank-search-results a").first()).toBeVisible();
+  await expect(findBox(page)).toHaveValue("Synthetic");
+  await expect(hits(page).first()).toBeVisible();
 });
 
 test("empty searches explain that there is no match", async ({ page }) => {
   await page.goto("/leaderboards/tracked?view=live&page=1&q=NoSuchClasherForThisTest");
-  await expect(page.getByText(/No players on this board match/)).toBeVisible();
-  await expect(page.locator(".rank-search-results a")).toHaveCount(0);
-  await expect(page.locator(".leaderboard-row").first()).toBeVisible();
+  await expect(page.getByText(/^Nobody on the board matches/)).toBeVisible();
+  await expect(hits(page)).toHaveCount(0);
+  await expect(rows(page).first()).toBeVisible();
 });
 
 test.describe("on a touch phone with worst-case players", () => {
@@ -77,25 +77,16 @@ test.describe("on a touch phone with worst-case players", () => {
 
   async function openBoard(page: Page, view: "live" | "daily") {
     await page.goto(`/leaderboards/tracked?view=${view}&page=1`);
-    await expect(page.locator(".leaderboard-row").first()).toBeVisible();
-    // Safari before 2026 treats a table row's position as static; act the same here.
-    await page.addStyleTag({
-      content: ".leaderboard-row { position: static !important; }",
-    });
+    await expect(rows(page).first()).toBeVisible();
     // Show the longest real names, clans and ranks in the first rows.
     await page.evaluate((players) => {
-      const rows = document.querySelectorAll(".leaderboard-row");
+      const rows = document.querySelectorAll(".rk-table tbody tr");
       players.forEach((player, index) => {
-        const row = rows[index];
-        row.querySelector(".rank-mark")!.textContent = player.rank.toLocaleString();
-        row.querySelector(".player-name bdi")!.textContent = player.name;
-        row.querySelector(".player-tag")!.textContent = player.tag;
-        row.querySelector('[data-label="Clan"]')!.textContent = player.clan;
-        row.querySelector(".trophy-cell strong")!.textContent =
-          player.trophies.toLocaleString();
-        // Every other row shows a Tie pill in its slot.
-        row.querySelector(".tie-slot")!.innerHTML =
-          index % 2 ? "" : '<span class="tie-pill">Tie</span>';
+        const row = rows[index]!;
+        row.querySelector(".rk-rank")!.textContent = player.rank.toLocaleString();
+        row.querySelector(".who-name")!.textContent = player.name;
+        row.querySelector(".who .t-tag")!.textContent = `${player.tag} · ${player.clan}`;
+        row.querySelector(".rk-tr")!.textContent = player.trophies.toLocaleString();
       });
     }, worstCasePlayers);
   }
@@ -116,19 +107,24 @@ test.describe("on a touch phone with worst-case players", () => {
     }, testInfo) => {
       await page.setViewportSize(viewport);
       await openBoard(page, "live");
-      const table = page.getByRole("region", { name: "Live leaderboard table" });
+      const table = page.locator(".rk-table");
+      await expect(table.locator("caption")).toHaveText(/^Live rankings, places /);
       expect(
-        await table.evaluate((node) => node.scrollWidth - node.clientWidth),
-      ).toBeLessThanOrEqual(1);
-      // Trophies line up whether or not a row has a Tie pill.
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+      // Trophies line up down the column.
       const trophyEdges = await page
-        .locator(".trophy-cell strong")
+        .locator(".rk-table .rk-tr")
         .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right));
+      expect(trophyEdges.length).toBeGreaterThan(1);
       expect(new Set(trophyEdges).size).toBe(1);
       await expect(
         page
-          .locator(".rank-mark")
-          .filter({ hasText: worstCasePlayers[5].rank.toLocaleString() }),
+          .locator(".rk-rank")
+          .filter({ hasText: worstCasePlayers[5]!.rank.toLocaleString() }),
       ).toBeVisible();
       await table.scrollIntoViewIfNeeded();
       await testInfo.attach(`worst-case-${viewport.width}x${viewport.height}`, {
@@ -136,14 +132,14 @@ test.describe("on a touch phone with worst-case players", () => {
         contentType: "image/png",
       });
 
-      const row = page.locator(".leaderboard-row").nth(2);
-      const rowPlayer = await row.locator(".player-name").getAttribute("href");
-      await tapMiddle(page, row.locator(".trophy-cell"));
+      const row = rows(page).nth(2);
+      const rowPlayer = await row.locator(".who-name").getAttribute("href");
+      await tapMiddle(page, row.locator("td.c-tr"));
       await expect(page).toHaveURL(new RegExp(`${rowPlayer}$`));
 
       await openBoard(page, "live");
-      await page.getByRole("searchbox", { name: "Find your rank" }).fill("Synthetic");
-      await tapMiddle(page, page.getByRole("button", { name: "Search", exact: true }));
+      await findBox(page).fill("Synthetic");
+      await tapMiddle(page, findButton(page));
       await expect(page).toHaveURL(/[?&]q=Synthetic/);
 
       await openBoard(page, "live");
@@ -155,24 +151,28 @@ test.describe("on a touch phone with worst-case players", () => {
 
 test("arrow keys move through rank search results and the board", async ({ page }) => {
   await page.goto("/leaderboards/tracked?view=live&page=1&q=Synthetic");
-  const results = page.locator(".rank-search-results a");
+  const results = hits(page);
   await expect(results.nth(1)).toBeVisible();
   // Retries until the page's scripts are running and handle the arrow keys.
   await expect(async () => {
-    await page.getByRole("searchbox", { name: "Find your rank" }).press("ArrowDown");
+    await findBox(page).press("ArrowDown");
     await expect(results.first()).toBeFocused({ timeout: 1_000 });
   }).toPass();
   await page.keyboard.press("ArrowDown");
   await expect(results.nth(1)).toBeFocused();
+  // Up from the first match returns to the search box.
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(findBox(page)).toBeFocused();
 
   await page.goto("/leaderboards/tracked?view=live&page=1");
-  const links = page.locator(".leaderboard-row .player-name");
+  const links = page.locator(".rk-table tbody tr .who-name");
   await expect(async () => {
-    await page.getByRole("region", { name: "Live leaderboard table" }).focus();
+    await links.first().focus();
     await page.keyboard.press("ArrowDown");
-    await expect(links.first()).toBeFocused({ timeout: 1_000 });
+    await expect(links.nth(1)).toBeFocused({ timeout: 1_000 });
   }).toPass();
-  for (let step = 0; step < 30; step += 1) await page.keyboard.press("ArrowDown");
+  for (let step = 1; step < 30; step += 1) await page.keyboard.press("ArrowDown");
   await expect(links.nth(30)).toBeFocused();
   await expect(links.nth(30)).toBeInViewport();
   const href = await links.nth(30).getAttribute("href");

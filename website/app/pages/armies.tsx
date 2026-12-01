@@ -184,7 +184,13 @@ export default function ArmiesPage() {
   const historical = historicalSummary === true;
   const selected = analytics?.selection;
   const population = selected?.population ?? params.get("population") ?? "top-1000";
-  const category = selected?.category ?? params.get("category") ?? "army-types";
+  // An old link's `cc=1` with Troops means Clan Castle Troops, as the loader reads it.
+  const category =
+    selected?.category ??
+    ((params.get("category") ?? "troops") === "troops" && params.get("cc") === "1"
+      ? "cc-troops"
+      : params.get("category")) ??
+    "army-types";
   const armyTypes = category === "army-types";
   const allPlayers = historical && !armyTypes;
   const unavailable = "selectionUnavailable" in result && result.selectionUnavailable;
@@ -882,7 +888,12 @@ function Row({
         </span>
       </td>
       {columns.map((c) => (
-        <td key={c} className={`c-${c}${c === sort ? " sorted" : ""}`}>
+        <td
+          key={c}
+          className={`c-${c}${c === sort ? " sorted" : ""}`}
+          // Phones label each number in its row: the header row scrolls away.
+          data-label={c === "average-trophies" ? "Trophies" : COLUMNS[c].label}
+        >
           {cell(c)}
         </td>
       ))}
@@ -939,9 +950,10 @@ function WinMap({
   // Phones show the first three names; the rest of the dots open their army on tap.
   const byUse = [...rows].sort((a, b) => b.usageRate - a.usageRate);
   const byRate = [...rows].sort((a, b) => starRate(b, 3) - starRate(a, 3));
+  // Every army is named; phones name only the first three.
   const order = [
     ...new Set(
-      [byUse[0], byRate[0], byRate[byRate.length - 1], ...byUse.slice(1, 4)].map(
+      [byUse[0], byRate[0], byRate[byRate.length - 1], ...byUse.slice(1)].map(
         (r) => r.key,
       ),
     ),
@@ -973,6 +985,19 @@ function WinMap({
       aria-label={`Each army by how often it is used and how often it lands 3 stars. Average 3-star rate ${pct(avg)}.`}
     >
       <figcaption className="wm-cap">
+        {/* The chart's answer, said first. */}
+        <p className="wm-answer">
+          <b>{byRate[0].label}</b> lands 3 stars most often: {pct(starRate(byRate[0], 3))}
+          {byRate[0] === byUse[0] ? (
+            <>, and it is the most used army.</>
+          ) : (
+            <>
+              , in {pct(byRate[0].usageRate)} of attacks. The most used,{" "}
+              <b>{byUse[0].label}</b> ({pct(byUse[0].usageRate)}), lands{" "}
+              {pct(starRate(byUse[0], 3))}.
+            </>
+          )}
+        </p>
         <span className="t-label">3-star rate</span>
         <span className="t-small">
           Dashed line: average {pct(avg)}. Armies with at least 0.5% of attacks
@@ -1008,6 +1033,7 @@ function WinMap({
                   className="wm-name"
                   data-minor={labelled.get(r.key)! >= 3 ? "" : undefined}
                   data-place={moved.get(r.key)}
+                  data-start={x(r.usageRate) < 50 ? "" : undefined}
                 >
                   {r.label}
                 </span>

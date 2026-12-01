@@ -149,7 +149,7 @@
   text-decoration: underline;
 }
 .is-you .wl-who {
-  color: var(--you);
+  color: var(--you-ink);
 }
 .wl-today,
 .wl-tr {

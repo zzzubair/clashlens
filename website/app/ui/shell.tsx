@@ -236,24 +236,30 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setActive((a) => Math.max(-1, a - 1));
+            } else if (e.key === "Escape") {
+              // One Escape closes the search, rather than first clearing the field.
+              e.preventDefault();
+              onClose();
             }
           }}
-          aria-controls="search-results"
-          aria-activedescendant={active >= 0 && rows[active] ? `sr-${active}` : undefined}
+          aria-controls={rows.length ? "search-results-list" : undefined}
+          aria-activedescendant={
+            active >= 0 && rows[active]
+              ? `sr-${active}`
+              : rows.length
+                ? "sr-all"
+                : undefined
+          }
         />
         <IconButton icon="close" label="Close search" tipSide="left" onClick={onClose} />
       </form>
       <div
         id="search-results"
         className="search-results search-dropdown"
-        role="listbox"
-        aria-label="Matches"
         aria-busy={result.state === "busy"}
       >
         {query.trim().length < 2 ? (
-          <p className="search-hint t-small">
-            Type two letters, a #TAG, or @user. Enter shows every result.
-          </p>
+          <p className="search-hint t-small">Type two letters, a #TAG, or @user.</p>
         ) : result.state === "error" ? (
           <p className="search-hint">
             Search is not answering. Press Enter to try the full search.
@@ -263,7 +269,19 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
             No tracked player matches. Press Enter to check the game.
           </p>
         ) : (
-          <>
+          <div id="search-results-list" role="listbox" aria-label="Matches">
+            {/* What Enter opens, shown picked until the arrow keys pick a player. */}
+            <Link
+              id="sr-all"
+              role="option"
+              aria-selected={active === -1}
+              className="search-hit search-all"
+              to={`/search?q=${encodeURIComponent(query.trim())}`}
+              onClick={onClose}
+              onMouseEnter={() => setActive(-1)}
+            >
+              Every result for “{query.trim()}”
+            </Link>
             {players.map((p, i) => (
               <Link
                 key={p.tag}
@@ -311,7 +329,7 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
                 </Link>
               );
             })}
-          </>
+          </div>
         )}
       </div>
     </dialog>
@@ -389,8 +407,9 @@ export function SiteBar({ data }: { data: RootLoaderData | undefined }) {
 /** Phone and iPad portrait: the main pages as words along the bottom. */
 export function TabBar({ data }: { data: RootLoaderData | undefined }) {
   const location = useLocation();
+  const pending = useNavigation().location;
   // A tapped tab shows as current at once, before its page has loaded.
-  const going = useNavigation().location?.pathname ?? location.pathname;
+  const going = pending?.pathname ?? location.pathname;
   const items: NavItem[] = [
     { to: "/", label: "Home", match: (p) => p === "/" },
     ...navItems(data),
@@ -402,6 +421,11 @@ export function TabBar({ data }: { data: RootLoaderData | undefined }) {
           key={item.label}
           to={item.to}
           aria-current={item.match(going) ? "page" : undefined}
+          onClick={(e) => {
+            // A second tap on a tab still loading doesn't ask for the page again.
+            if (pending && `${pending.pathname}${pending.search}` === item.to)
+              e.preventDefault();
+          }}
         >
           {item.label}
         </Link>

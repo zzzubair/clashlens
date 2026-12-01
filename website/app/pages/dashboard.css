@@ -123,18 +123,24 @@
   min-width: 0;
 }
 .db-card-h {
-  color: var(--muted);
+  color: var(--ink);
 }
 /* A card still waiting for data shrinks to its title and one line, so a new
    Season's page leads with what is already known. */
+/* A card still waiting for data is one line at the end: its name, then why. */
 .db-card:has(.db-pending) {
   order: 1;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  grid-column: 1 / -1;
 }
-@media (min-width: 760px) {
-  .db-grid > .db-card.wide:has(.db-pending) {
-    grid-column: auto;
-  }
+.db-card:has(.db-pending) .db-card-h {
+  font: 650 15px/1.3 var(--f-ui);
+}
+.db-grid > .db-card:has(.db-pending) {
+  margin-top: -28px;
 }
 .db-wait {
   height: 120px;
@@ -251,7 +257,7 @@
   bottom: 0;
   width: 3px;
   margin-left: -1px;
-  background: var(--you);
+  background: var(--ink);
 }
 .db-tick {
   position: absolute;
@@ -316,7 +322,7 @@
   text-align: right;
 }
 .db-table tr.is-you {
-  color: var(--you);
+  color: var(--you-ink);
   font-weight: 700;
 }
 
@@ -333,7 +339,7 @@
   padding: 5px 0;
 }
 .db-group li.is-you a {
-  color: var(--you);
+  color: var(--you-ink);
   font-weight: 700;
 }
 .db-group-bar i {

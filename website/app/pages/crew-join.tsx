@@ -5,7 +5,6 @@ import { joiningCount, MAX_CREWS, type InviteAccount } from "../lib/crew-contrac
 import { usePendingForm } from "../lib/pending-form";
 import { Sky } from "../ui/sky";
 import { AccountButtons } from "../ui/gate";
-import { Crest } from "../ui/crew";
 import { dayDate, Notice, num } from "../ui/parts";
 import "./crews.css";
 
@@ -76,7 +75,6 @@ export default function JoinCrewPage() {
       <Sky>
         <div className="wrap cw-head">
           <div className="cw-id">
-            <Crest name={invite.name} size={72} />
             <div>
               <p className="t-heading">
                 {invite.inCrew ? "Your crew" : "You are invited to"}

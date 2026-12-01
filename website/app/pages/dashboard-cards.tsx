@@ -389,6 +389,8 @@ export function Bases({
         STRENGTH_ORDER.indexOf(a.strength) - STRENGTH_ORDER.indexOf(b.strength) ||
         hardness(b.row.defenses) - hardness(a.row.defenses),
     );
+  // A column of dashes says nothing; one note under the table says why instead.
+  const anyRated = sorted.some(({ strength }) => rated(strength));
   return (
     <>
       <div className="db-bases-bar">
@@ -439,9 +441,11 @@ export function Bases({
             <tr>
               <th scope="col">Base</th>
               <th scope="col">Your hit</th>
-              <th scope="col" className="r">
-                {mode === "held" ? "Held vs Legends" : "Lost vs Legends"}
-              </th>
+              {anyRated ? (
+                <th scope="col" className="r">
+                  {mode === "held" ? "Held vs Legends" : "Lost vs Legends"}
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -459,24 +463,26 @@ export function Bases({
                     <Stars count={row.hit.stars} />{" "}
                     <span className="up">{signed(row.hit.trophyChange)}</span>
                   </td>
-                  <td className="r db-strength" title={line}>
-                    {rated(strength) ? (
-                      <b className={`db-s-${strength}`}>{STRENGTH_LABELS[strength]}</b>
-                    ) : (
-                      <span className="muted" aria-hidden="true">
-                        –
-                      </span>
-                    )}
-                    {result ? <span className="t-small"> {result}</span> : null}
-                    <span className="sr">, {line}</span>
-                  </td>
+                  {anyRated ? (
+                    <td className="r db-strength" title={line}>
+                      {rated(strength) ? (
+                        <b className={`db-s-${strength}`}>{STRENGTH_LABELS[strength]}</b>
+                      ) : (
+                        <span className="muted" aria-hidden="true">
+                          –
+                        </span>
+                      )}
+                      {result ? <span className="t-small"> {result}</span> : null}
+                      <span className="sr">, {line}</span>
+                    </td>
+                  ) : null}
                 </tr>
               );
             })}
           </tbody>
         </table>
       )}
-      {note === null && sorted.every(({ strength }) => !rated(strength)) ? (
+      {note === null && !anyRated ? (
         <p className="t-small">
           {sorted.some(({ strength }) => strength === "early")
             ? "Bases get a rating after 3 defenses."

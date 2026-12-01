@@ -6,6 +6,7 @@ import {
   useLoaderData,
   useLocation,
   useNavigate,
+  useSearchParams,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
 import type {
@@ -34,6 +35,8 @@ import { LinkedBattle } from "../components/LinkedBattle";
 import { ArmyDrawing } from "../ui/army-art";
 import { formatTimestamp } from "../components/Provenance";
 import { seasonDates } from "../lib/season-end";
+import { gapLabel, inGap, logGaps } from "../lib/season-shape";
+import { rankMoves } from "../lib/legend-log-data";
 import { Sky } from "../ui/sky";
 import { PathChart, Slots, type PathPoint, type Slot } from "../ui/charts";
 import { Icon } from "../ui/icons";
@@ -151,7 +154,13 @@ function sum(events: RankedBattleEvent[]) {
 
 export default function PlayerRoute() {
   const data = useLoaderData() as unknown as PlayerLoaderData;
-  return <PlayerView key={data.requestedTag ?? "none"} data={data} />;
+  // A new player or Season starts with no Refresh in progress or its result.
+  return (
+    <PlayerView
+      key={`${data.requestedTag ?? "none"} ${data.selectedSeason ?? "now"}`}
+      data={data}
+    />
+  );
 }
 
 function PlayerView({ data }: { data: PlayerLoaderData }) {
@@ -530,6 +539,14 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
       />
     );
   const stats = player.battleStatistics?.season ?? null;
+  // Before the first finished day: one line and the Season menu, no empty section.
+  if (!(stats && stats.daysSaved > 0) && !data.seasonsError)
+    return (
+      <div className="band is-empty pl-season-line">
+        <p className="t-small">No finished Legend days yet this Season.</p>
+        {menu}
+      </div>
+    );
   return (
     <section
       className={`band pl-season${stats && stats.daysSaved > 0 ? "" : " is-empty"}`}
@@ -637,8 +654,28 @@ function PastSeason({
     net: d.netChange,
     rank: d.resetRank ?? null,
   }));
-  const rank = summary?.officialHistory?.finalPlacement ?? summary?.finalRank ?? null;
-  const end = summary?.officialHistory?.eodTrophies ?? summary?.endTrophies ?? null;
+  // The official in-game placement, never Clash Lens's own board position.
+  const rank = summary?.officialHistory?.finalPlacement ?? null;
+  // A Season the player left or joined partway counts its Legend I days only;
+  // one they left ends on the last Legend I total, with no final placement.
+  const shape = summary?.source === "tracked_summary" ? summary.seasonShape : null;
+  const partial = shape?.partial ? shape : null;
+  const lastRun = partial?.runs.at(-1);
+  const left = lastRun?.dropped ? lastRun : null;
+  const end = left
+    ? (partial?.lastLegendDay?.endTrophies ?? null)
+    : (summary?.officialHistory?.eodTrophies ?? summary?.endTrophies ?? null);
+  const coverage = !summary
+    ? null
+    : partial
+      ? partial.legendDays.saved < partial.legendDays.expected
+        ? `${partial.legendDays.expected} Legend I days, ${partial.legendDays.expected - partial.legendDays.saved} missing`
+        : `${partial.legendDays.expected} Legend I ${partial.legendDays.expected === 1 ? "day" : "days"}`
+      : summary.source === "tracked_summary" && summary.coverageState !== "complete"
+        ? summary.daysObserved < summary.dayCount
+          ? `${summary.dayCount - summary.daysObserved} of ${summary.dayCount} days missing`
+          : `All ${summary.dayCount} days saved, not all confirmed`
+        : null;
   const triple = summary?.attackCount
     ? (summary.attackStars["3"] ?? 0) / summary.attackCount
     : null;
@@ -659,10 +696,18 @@ function PastSeason({
           <dl className="pl-stats">
             <div className="stat">
               <dt className="stat-k">Finished</dt>
-              <dd className="stat-v lg">{rank ? `#${num(rank)}` : "–"}</dd>
+              <dd className={left || rank === null ? "stat-v" : "stat-v lg"}>
+                {left
+                  ? `Left Legend I after Day ${left.last}`
+                  : rank === null
+                    ? "Not published yet"
+                    : `#${num(rank)}`}
+              </dd>
             </div>
             <div className="stat">
-              <dt className="stat-k">Final trophies</dt>
+              <dt className="stat-k">
+                {left ? "Last Legend I trophies" : "Final trophies"}
+              </dt>
               <dd className="stat-v lg">{num(end)}</dd>
             </div>
             <div className="stat">
@@ -691,16 +736,120 @@ function PastSeason({
               />
             </div>
           ) : null}
+          {coverage ? <p className="t-small">{coverage}</p> : null}
           {summary.daysMissing.length ? (
             <p className="t-small">
               Days without saved data: {summary.daysMissing.join(", ")}
             </p>
+          ) : null}
+          {summary.dailyEntries.length ? (
+            <PastLog summary={summary} shape={shape} />
           ) : null}
         </>
       ) : !error ? (
         <p className="lede">No saved summary for this Season.</p>
       ) : null}
     </section>
+  );
+}
+
+/** An ended Season's saved days, one row each; a row opens that day's battles. */
+function PastLog({
+  summary,
+  shape,
+}: {
+  summary: HistoricalSeasonSummary;
+  shape: HistoricalSeasonSummary["seasonShape"];
+}) {
+  const [params] = useSearchParams();
+  // Days outside Legend I, or before sign-up, as one row each stretch.
+  const gaps = shape?.partial ? logGaps(shape) : [];
+  const rows = [
+    ...summary.dailyEntries
+      .filter((day) => !shape || !inGap(gaps, shape, day))
+      .map((day) => ({ at: Date.parse(day.start), day, gap: null })),
+    ...gaps.map((gap) => ({ at: gap.lastStart, day: null, gap })),
+  ].sort((a, b) => b.at - a.at);
+  const moves = rankMoves(summary.dailyEntries);
+  const max = Math.max(
+    1,
+    ...summary.dailyEntries.map((d) => Math.max(d.attackGain ?? 0, d.defenseLoss ?? 0)),
+  );
+  const dayLink = (start: string) => {
+    const next = new URLSearchParams(params);
+    next.set("day", legendDayKey(start));
+    return `?${next}`;
+  };
+  return (
+    <div className="pl-past-log">
+      <div className="pl-log-head t-small" aria-hidden="true">
+        <span>Day</span>
+        <span>Won and lost</span>
+        <span className="r">Net</span>
+        <span className="r">End</span>
+        <span className="r">Place</span>
+      </div>
+      <ol className="pl-days">
+        {rows.map(({ day, gap }) =>
+          gap && shape ? (
+            <li key={`gap-${gap.first}`} className="pl-gap t-small">
+              {gapLabel(shape, gap)}
+            </li>
+          ) : day ? (
+            <li key={day.start}>
+              <Link className="pl-day-link" to={dayLink(day.start)}>
+                <span className="pl-day-date">
+                  <b>{dayDate(day.start)}</b>
+                  <span className="t-small">
+                    {day.dayNumber === null ? "" : `Day ${day.dayNumber}`}
+                  </span>
+                </span>
+                <span className="pl-day-bars" aria-hidden="true">
+                  <i
+                    className="won"
+                    style={{ width: `${((day.attackGain ?? 0) / max) * 50}%` }}
+                  />
+                  <i
+                    className="lost"
+                    style={{ width: `${((day.defenseLoss ?? 0) / max) * 50}%` }}
+                  />
+                </span>
+                <span className="r">
+                  <Delta value={day.netChange} />
+                </span>
+                <span className="r t-num pl-day-end">
+                  {num(day.endTrophies)}
+                  {day.endTrophies !== null && day.eodState !== "accepted" ? (
+                    <span className="pl-unsure" aria-label="provisional">
+                      ?
+                    </span>
+                  ) : null}
+                </span>
+                <span className="r muted pl-day-place">
+                  {day.resetRank ? `#${num(day.resetRank)}` : ""}
+                  <PlaceMove
+                    move={day.dayNumber === null ? undefined : moves.get(day.dayNumber)}
+                  />
+                </span>
+              </Link>
+            </li>
+          ) : null,
+        )}
+      </ol>
+    </div>
+  );
+}
+
+function PlaceMove({ move }: { move?: number }) {
+  if (!move) return null;
+  return (
+    <span
+      className={`pl-move ${move > 0 ? "up" : "down"}`}
+      aria-label={`${move > 0 ? "up" : "down"} ${num(Math.abs(move))} places`}
+    >
+      {move > 0 ? "+" : "−"}
+      {num(Math.abs(move))}
+    </span>
   );
 }
 
@@ -794,11 +943,10 @@ function DayRow({
   const gain = day.offense.trophyGain ?? sum(day.offenseEvents);
   const lossAbs = day.defense.trophyLoss ?? -sum(day.defenseEvents);
   const end = resetTotal(day);
-  const net =
-    day.trophyChange ??
-    (end !== null && day.startTrophies != null
-      ? end - day.startTrophies
-      : gain - lossAbs);
+  // An ended day's net is the game's, or unknown; never made up from its battles.
+  // Today's is its battles so far, once there are any.
+  const battles = day.offenseEvents.length + day.defenseEvents.length;
+  const net = day.trophyChange ?? (live && battles > 0 ? gain - lossAbs : null);
   const uncertain = day.state === "Uncertain" || day.state === "Partial";
   return (
     <li id={`day-${legendDayKey(day.start)}`}>
@@ -815,7 +963,11 @@ function DayRow({
             <i className="lost" style={{ width: `${(lossAbs / max) * 50}%` }} />
           </span>
           <span className="r">
-            <Delta value={net} />
+            {net === null ? (
+              <span className="t-small muted">Unknown</span>
+            ) : (
+              <Delta value={net} />
+            )}
             {uncertain ? (
               <span
                 className="pl-unsure"

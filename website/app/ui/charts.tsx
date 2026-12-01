@@ -228,7 +228,7 @@ export function PathChart({
               className={`path-season${i / n > 0.7 ? " flip" : ""}`}
               style={{ left: `${(i / n) * 100}%` }}
             >
-              <span className="t-small">New Season</span>
+              <span className="t-small">New Season, from 5,000</span>
             </div>
           ) : null,
         )}

@@ -747,17 +747,6 @@ function Race({
             />
           ))}
         </svg>
-        {/* Phones: the chosen player's name and gain sit at the end of their line. */}
-        <span
-          className={`race-tip${Y(focus.pts.at(-1)!) < 22 ? " under" : ""}`}
-          style={{ top: `${Y(focus.pts.at(-1)!)}%` }}
-          aria-hidden="true"
-        >
-          <span style={{ color: colors.get(focus.p.tag) }}>
-            {focus.p.name ?? focus.p.tag}
-          </span>{" "}
-          <b className="t-num">{signed(mine)}</b>
-        </span>
         {labelled.map(({ p, pts }, i) => (
           <button
             type="button"
@@ -778,7 +767,8 @@ function Race({
         <span>Running gain</span>
         <span>{dayDate(dayStarts[n - 1])}</span>
       </figcaption>
-      {/* Phones: full names in a key under the chart instead of clipped end labels. */}
+      {/* Phones: full names in a key under the chart instead of clipped end labels;
+          tapping one brings its line forward and reads it out above. Each name keeps its final gain. */}
       <div className="race-key">
         {ranked.map(({ p, pts }) => (
           <button

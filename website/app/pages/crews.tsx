@@ -3,7 +3,7 @@ import type { CrewList } from "../lib/crew-contracts";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import { Sky } from "../ui/sky";
 import { Notice } from "../ui/parts";
-import { Crest, roleWord } from "../ui/crew";
+import { roleWord } from "../ui/crew";
 import "./crews.css";
 
 export { loader } from "./data/crews.server";
@@ -58,7 +58,6 @@ export default function CrewsPage() {
             {crews.map((c) => (
               <li key={c.crewId}>
                 <Link className="cr-item" to={`/crews/${c.crewId}`}>
-                  <Crest name={c.name} size={56} />
                   <span className="cr-item-main">
                     <span className="t-title">{c.name}</span>
                     <span className="t-small">

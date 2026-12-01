@@ -185,6 +185,11 @@ tr.lit {
   right: 0;
   transform: none;
 }
+/* Above or below a dot in the left half, the name runs right, so it stays inside the plot. */
+.wm-name[data-place][data-start] {
+  right: auto;
+  left: 0;
+}
 .wm-name[data-place="over"] {
   top: auto;
   bottom: calc(100% + 4px);
@@ -313,10 +318,7 @@ tr.lit {
 .ar-bar i {
   display: block;
   height: 100%;
-  background: var(--sky);
-}
-:root[data-theme="dark"] .ar-bar i {
-  background: var(--s1);
+  background: var(--ink);
 }
 .ar-diff {
   display: inline-block;
@@ -454,6 +456,14 @@ tr.lit {
   .ar-table .ar-diff {
     display: none;
   }
+  /* Each number carries its own label: the header row scrolls out of view. */
+  .ar-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--muted);
+    font: 600 11.5px/1.2 var(--f-ui);
+  }
   .ar-usage {
     display: block;
   }
@@ -544,4 +554,12 @@ button.ar-v[aria-expanded="true"] .t-small {
 .ar-table tr.is-few .ar-bar i,
 :root[data-theme="dark"] .ar-table tr.is-few .ar-bar i {
   background: var(--muted);
+}
+
+.wm-answer {
+  flex: 1 0 100%;
+  margin-bottom: 6px;
+  text-wrap: pretty;
+  color: var(--ink);
+  font: 600 16.5px/1.4 var(--f-ui);
 }

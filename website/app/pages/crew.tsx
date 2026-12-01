@@ -24,7 +24,6 @@ import {
   BoardList,
   boardCaption,
   boardTitle,
-  Crest,
   CrewDay,
   CrewInvite,
   crewCount,
@@ -124,7 +123,6 @@ export default function CrewPage() {
             </p>
           ) : null}
           <div className="cw-id">
-            <Crest name={crew.name} size={64} />
             <div>
               <h1 className="t-display">{crew.name}</h1>
               <p className="cw-meta">

@@ -33,6 +33,14 @@ function decode(body: Buffer): SentEvent[] {
   return Array.isArray(parsed) ? parsed : "batch" in parsed ? parsed.batch : [parsed];
 }
 
+/** The Armies page's title, whichever view it opens on. */
+function armiesHeading(page: Page) {
+  return page.getByRole("heading", {
+    name: /^(What wins in Legends|What Legends bring)$/,
+    level: 1,
+  });
+}
+
 /** Answers for PostHog in the browser and keeps every raw body it was sent. */
 async function fakePostHog(page: Page) {
   const bodies: string[] = [];
@@ -116,8 +124,8 @@ test("asks first, counts only after Accept without player tags, and remembers th
   // Before a choice: no PostHog code, no requests and nothing kept, across pages.
   await page.goto(`${analyticsFixtureOrigin}/players/%232PP?season=2026-09`);
   await expect(banner(page)).toBeVisible();
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   await page.goto(`${analyticsFixtureOrigin}/players/%232PP?season=2026-09`);
   await expect(banner(page)).toBeVisible();
   expect(requests.filter((url) => !url.startsWith(`${analyticsFixtureOrigin}/`))).toEqual(
@@ -162,17 +170,20 @@ test("asks first, counts only after Accept without player tags, and remembers th
 
   // Only the Home and Rankings searches are counted, never the header's.
   const header = page.getByRole("banner");
-  await header.getByRole("button", { name: "Search players" }).click();
-  const headerSearch = header.getByRole("searchbox", {
-    name: "Search players and Clash Lens profiles",
-  });
+  await header.getByRole("button", { name: "Find a player" }).click();
+  const headerSearch = page
+    .getByRole("dialog", { name: "Find a player" })
+    .getByRole("searchbox", { name: "Name, player tag or Clash Lens user" });
   await headerSearch.fill("Secret Name");
   await headerSearch.press("Enter");
+  // Enter alone opens the full results, a page view of its own.
+  await expect(page).toHaveURL(/\/search\?q=/);
+  await expect.poll(() => sent("$pageview").length).toBe(2);
 
   // Remembered on the next visit, which is counted with the same ID.
   await page.goto(`${analyticsFixtureOrigin}/`);
-  await expect.poll(() => sent("$pageview").length).toBe(2);
-  expect(sent("$pageview")[1].properties.distinct_id).toBe(browserId);
+  await expect.poll(() => sent("$pageview").length).toBe(3);
+  expect(sent("$pageview")[2].properties.distinct_id).toBe(browserId);
   await expect(banner(page)).toHaveCount(0);
   const search = page.getByRole("searchbox", {
     name: "Search players and Clash Lens profiles",
@@ -211,8 +222,8 @@ test("accepting again after Decline counts the page it is made on afresh", async
 
   await reopenFromFooter(page);
   await banner(page).getByRole("button", { name: "Decline" }).click();
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/players\/%232PP$/);
   await reopenFromFooter(page);
@@ -220,13 +231,16 @@ test("accepting again after Decline counts the page it is made on afresh", async
   await expect.poll(lookups).toBe(2);
 });
 
-test("on a phone the open More sheet covers the question", async ({ page }) => {
+// The phone's More sheet is gone; Blog sits in the footer, still reachable
+// while the question is open.
+test("on a phone the footer's Blog stays reachable while the question is open", async ({
+  page,
+}) => {
   await fakePostHog(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${analyticsFixtureOrigin}/privacy`);
   await expect(banner(page)).toBeVisible();
-  await page.locator("details.site-menu > summary").click();
-  await page.locator(".site-menu-panel").getByRole("link", { name: "Blog" }).click();
+  await page.getByRole("contentinfo").getByRole("link", { name: "Blog" }).click();
   await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
 });
 
@@ -247,8 +261,8 @@ test("Decline loads nothing, is remembered, and can be changed on the privacy pa
   await page.reload();
   await expect(page.getByText("You declined visitor counting")).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   expect(requests.filter((url) => /posthog|module\.slim/i.test(url))).toEqual([]);
   expect(await storedKeys(page)).toEqual([choiceKey]);
   expect(await page.evaluate((key) => localStorage.getItem(key), choiceKey)).toBe(
@@ -277,7 +291,7 @@ test("changing to Decline deletes the ID and stops a held, preparing or retried 
   await fakePostHog(page);
   await acceptedBeforeLoad(page);
   // Marks each send made after Decline, and lets any background preparation
-  // of the Blog page view finish only once the visitor has declined.
+  // of the Armies page view finish only once the visitor has declined.
   await page.addInitScript(
     ([host, key]) => {
       const declined = () => localStorage.getItem(key) === "declined";
@@ -296,7 +310,7 @@ test("changing to Decline deletes the ID and stops a held, preparing or retried 
           const writer = super.writable.getWriter();
           const writable = new WritableStream<BufferSource>({
             async write(chunk) {
-              if (new TextDecoder().decode(chunk).includes('"route":"blog"')) {
+              if (new TextDecoder().decode(chunk).includes('"route":"armies"')) {
                 while (!declined()) await new Promise((wait) => setTimeout(wait, 20));
               }
               await writer.write(chunk);
@@ -325,8 +339,8 @@ test("changing to Decline deletes the ID and stops a held, preparing or retried 
   await page.goto(`${analyticsFixtureOrigin}/privacy`);
   await expect.poll(() => answered).toBeGreaterThan(0);
   expect(await storedKeys(page)).toContain(storedId);
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   await reopenFromFooter(page);
   await banner(page).getByRole("button", { name: "Decline" }).click();
   // Focus goes back to where the question was opened from.
@@ -337,7 +351,7 @@ test("changing to Decline deletes the ID and stops a held, preparing or retried 
   await page.clock.runFor(120_000);
   await page
     .getByRole("banner")
-    .getByRole("link", { name: "Clash Lens", exact: true })
+    .getByRole("link", { name: "Clash Lens home", exact: true })
     .click();
   await expect(page.getByRole("searchbox").first()).toBeVisible();
   await page.clock.runFor(120_000);
@@ -363,8 +377,8 @@ test("a sampled load time names the page that was loading", async ({ page }) => 
 
   await page.goto(`${analyticsFixtureOrigin}/privacy`, { waitUntil: "domcontentloaded" });
   await expect.poll(() => posthog.events.length).toBeGreaterThan(0);
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   finishLoading();
   await expect
     .poll(() => posthog.events.find(({ event }) => event === "page_performance"))
@@ -395,8 +409,8 @@ test("declining in one tab stops counting and deletes the ID in every tab", asyn
   await banner(first).getByRole("button", { name: "Decline" }).click();
   await expect(second.getByText("You declined visitor counting")).toBeVisible();
   // An in-page move, so the second tab still has PostHog loaded.
-  await second.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(second.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await second.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(second)).toBeVisible();
   await second.waitForTimeout(500);
   expect(other.events.length).toBe(before);
   expect(await storedKeys(second)).toEqual([choiceKey]);
@@ -419,7 +433,7 @@ test("a Decline another tab made is applied even if it accepted again before thi
       window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
     }
   }, choiceKey);
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
   await expect.poll(() => ids().length).toBe(2);
   expect(ids()[1]).not.toBe(ids()[0]);
 });
@@ -448,8 +462,8 @@ test("a choice applies to the page even when the browser cannot save it", async 
   await reopenFromFooter(page);
   await banner(page).getByRole("button", { name: "Decline" }).click();
   const before = posthog.events.length;
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   await page.waitForTimeout(500);
   expect(posthog.events.length).toBe(before);
   expect(await storedKeys(page)).toEqual([]);
@@ -470,8 +484,8 @@ test("a Decline saved in another tab wins over an Accept this page could not sav
   }, choiceKey);
   await expect(page.getByText("You declined visitor counting")).toBeVisible();
   const before = posthog.events.length;
-  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
-  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Armies" }).click();
+  await expect(armiesHeading(page)).toBeVisible();
   await page.waitForTimeout(500);
   expect(posthog.events.length).toBe(before);
 });

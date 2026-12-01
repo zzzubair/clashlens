@@ -50,9 +50,7 @@ test("loopback Google and Discord sign-in choices are available", async ({ page 
     page.getByRole("main").getByRole("link", { name: "Create account" }),
   ).toHaveAttribute("href", "/signup?returnPath=%2Faccount");
   await page.goto("/signup");
-  await expect(
-    page.getByRole("heading", { name: "Create your Clash Lens account" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up with Google" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up with Discord" })).toBeVisible();
   await expectNoSeriousAccessibilityViolations(page);
@@ -117,9 +115,7 @@ test("a sign-up quit at Choose your username can make way for a different sign-i
   await notYou.click();
 
   await expect(page).toHaveURL(signUp);
-  await expect(
-    page.getByRole("heading", { name: "Create your Clash Lens account" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up with Google" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up with Discord" })).toBeVisible();
   expect(await loginCookie(context)).toBeUndefined();
@@ -130,31 +126,38 @@ test("an account can link, use, and unlink a second sign-in provider", async ({
 }) => {
   await signIn(page);
   await ensureAccount(page, "providerflow", "Provider Flow");
-  const accountLabel = (await page.locator(".hero .player-tag").textContent())?.trim();
+  const accountLabel = (
+    await page.locator(".pf-sub > span").first().textContent()
+  )?.trim();
   expect(accountLabel).toMatch(/^@/);
 
   await page.goto("/account/settings");
   const discordRow = page
-    .locator(".settings-row")
+    .getByRole("region", { name: "Sign-in" })
+    .locator(".set-row")
     .filter({ has: page.getByText("Discord", { exact: true }) });
   await discordRow.getByRole("button", { name: "Connect" }).click();
   await expect(page).toHaveURL(/\/account\/settings\?saved=discord-connected$/);
   await expect(page.getByRole("status")).toHaveText("Discord connected.");
   await expect(discordRow.getByRole("button", { name: "Disconnect" })).toBeVisible();
 
-  await page.locator("details.account-menu > summary").click();
+  await page.locator("header.bar details.pop > summary").click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/?saved=logout");
-  await expect(page.getByRole("status")).toHaveText("You're signed out.");
+  await expect(page.getByText("You’re signed out.")).toBeVisible();
   await signInDiscord(page);
-  await expect(page.getByText(accountLabel!, { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(accountLabel!, { exact: true }).filter({ visible: true }).first(),
+  ).toBeVisible();
 
   await page.goto("/account/settings");
   await discordRow.getByRole("button", { name: "Disconnect" }).click();
   await expect(page).toHaveURL(/\/login$/);
 
   await signIn(page);
-  await expect(page.getByText(accountLabel!, { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(accountLabel!, { exact: true }).filter({ visible: true }).first(),
+  ).toBeVisible();
   await page.goto("/account/settings");
   await expect(discordRow.getByRole("button", { name: "Connect" })).toBeVisible();
 });
@@ -176,7 +179,7 @@ test("a signed-in visit restarts the 30 days, and a 30-day-old login no longer s
     provider: session!.provider,
     providerSubject: session!.providerSubject,
   };
-  const accountMenu = page.locator("details.account-menu > summary");
+  const accountMenu = page.locator("header.bar details.pop > summary");
 
   // A cookie from two hours ago is replaced on the next visit by one that
   // lasts 30 days from that visit.

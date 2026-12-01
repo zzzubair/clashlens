@@ -72,37 +72,6 @@ export function sinceReset(live: BoardRow[]) {
   );
 }
 
-const CREST = [
-  "var(--s1)",
-  "var(--s2)",
-  "var(--s3)",
-  "var(--s4)",
-  "var(--s5)",
-  "var(--s6)",
-  "var(--s7)",
-  "var(--s8)",
-];
-/** A crew's mark: its first letter on a block of one series colour picked from its name. */
-export function Crest({ name, size = 48 }: { name: string; size?: number }) {
-  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
-  let hash = 0;
-  for (const c of name) hash = (hash * 31 + c.codePointAt(0)!) >>> 0;
-  return (
-    <span
-      className="crest"
-      style={{
-        background: CREST[hash % CREST.length],
-        width: size,
-        height: size,
-        fontSize: size * 0.5,
-      }}
-      aria-hidden="true"
-    >
-      {letter}
-    </span>
-  );
-}
-
 export function PeriodSwitch({
   period,
   board,

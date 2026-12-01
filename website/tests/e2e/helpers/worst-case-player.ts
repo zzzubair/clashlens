@@ -53,7 +53,10 @@ export async function openWorstCasePlayer(
   });
 
   // Client navigation reads the replaced page data.
-  await page.getByRole("button", { name: "Search players" }).click();
-  await page.getByRole("searchbox").fill("#2PP");
-  await page.getByRole("searchbox").press("Enter");
+  await page.getByRole("banner").getByRole("button", { name: "Find a player" }).click();
+  const search = page
+    .getByRole("dialog", { name: "Find a player" })
+    .getByRole("searchbox", { name: "Name, player tag or Clash Lens user" });
+  await search.fill("#2PP");
+  await search.press("Enter");
 }

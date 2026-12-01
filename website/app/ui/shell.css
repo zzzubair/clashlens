@@ -217,7 +217,18 @@ dialog.search-sheet {
 .search-input::-webkit-search-cancel-button {
   display: none;
 }
+/* The list scrolls inside the sheet; the field above it stays on screen. */
+dialog.search-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.search-row {
+  flex: none;
+}
 .search-sheet .search-results {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: min(60dvh, 520px);
   overflow-y: auto;
   padding: 10px 8px 14px;
@@ -239,6 +250,12 @@ dialog.search-sheet {
   padding: 11px 12px;
   text-decoration: none;
 }
+.search-hit .who {
+  min-width: 0;
+}
+.search-hit .who-name {
+  overflow-wrap: anywhere;
+}
 .search-hit[aria-selected="true"] {
   background: var(--ink);
   color: var(--bg);
@@ -246,6 +263,11 @@ dialog.search-sheet {
 .search-hit[aria-selected="true"] .t-tag,
 .search-hit[aria-selected="true"] .t-small {
   color: inherit;
+}
+.search-all {
+  display: block;
+  overflow-wrap: anywhere;
+  font: 650 15px/1.3 var(--f-ui);
 }
 .search-tr {
   font-size: 17px;
@@ -631,4 +653,17 @@ dialog.search-sheet {
   background: var(--field);
   color: var(--ink);
   box-shadow: 0 12px 28px rgb(6 25 43 / 0.22);
+}
+.search-hit .t-tag {
+  overflow-wrap: anywhere;
+}
+/* On the sky the usual focus colour is too close to the blue; use the sky's own ink. */
+.sky .input:focus-visible {
+  outline-color: var(--on-sky);
+}
+/* While the analytics question is open, the page can scroll its footer above it. */
+@media (max-width: 999px) {
+  body:has(.analytics-choice) .foot {
+    padding-bottom: 200px;
+  }
 }

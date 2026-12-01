@@ -72,6 +72,8 @@ export function FrontPage({ data }: { data: FrontData }) {
     board?.entries[0]?.freshness.observedAt ??
     null;
   const top = board?.entries.slice(0, 10) ?? [];
+  // The race for first leads the page, beside the search.
+  const race = !expired && top.length >= 2;
   return (
     <main id="main-content" tabIndex={-1} className="fp">
       <Sky hero>
@@ -96,6 +98,7 @@ export function FrontPage({ data }: { data: FrontData }) {
                 "Every Legend League battle, counted."
               )}
             </p>
+            {race ? <Race first={top[0]} second={top[1]} /> : null}
             <Form method="get" action="/search" className="fp-search" role="search">
               <label htmlFor="fp-q" className="sr">
                 Player name or tag
@@ -109,14 +112,17 @@ export function FrontPage({ data }: { data: FrontData }) {
           <section
             className="fp-top"
             aria-labelledby="fp-top-h"
-            onKeyDown={(e) => moveFocusWithArrows(e, ".fp-race a, .fp-list a")}
+            onKeyDown={(e) => moveFocusWithArrows(e, ".fp-list a")}
           >
             <div className="fp-top-head">
               <h2 id="fp-top-h" className="t-heading">
-                Top 10 now
+                {/* Phones show places 3 to 5 under the race, so they don't call it a top 10. */}
+                <span className="fp-wide">Top 10 now</span>
+                <span className="fp-phone">Close behind</span>
               </h2>
               <Link to="/leaderboards/tracked?view=live&page=1" className="fp-all">
-                All rankings
+                <span className="fp-wide">All rankings</span>
+                <span className="fp-phone">See the top 10</span>
               </Link>
             </div>
             {expired ? (
@@ -133,9 +139,8 @@ export function FrontPage({ data }: { data: FrontData }) {
               <p>The board fills after the first battles of the Season.</p>
             ) : (
               <>
-                {top.length >= 2 ? <Race first={top[0]} second={top[1]} /> : null}
-                <ol className="fp-list" start={top.length >= 2 ? 3 : 1}>
-                  {top.slice(top.length >= 2 ? 2 : 0).map((e) => (
+                <ol className="fp-list" start={race ? 3 : 1}>
+                  {top.slice(race ? 2 : 0).map((e) => (
                     <li key={e.tag}>
                       <Link to={playerPath(e.tag)} prefetch="intent">
                         <span className="fp-rank t-num">{e.rank}</span>

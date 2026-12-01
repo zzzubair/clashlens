@@ -38,6 +38,7 @@
   --gold: #f2a60c; /* trophy totals, stars */
   --violet: #6045d6; /* rank and estimates */
   --you: #ff7417; /* you, your player */
+  --you-ink: #b34700; /* "you" as text: 4.5:1 on the page */
   --on-solid: #ffffff; /* text on a grass or ruby fill */
   --focus: #6045d6;
   /* Series colours for side-by-side players. */
@@ -84,6 +85,7 @@
   --gold: #ffc23a;
   --violet: #a08bff;
   --you: #ff9040;
+  --you-ink: #ff9040;
   --on-solid: #08111c;
   --focus: #a08bff;
   --s1: #4cb3ff;
@@ -173,8 +175,9 @@ cite {
   font: 800 clamp(34px, 7vw, 76px) / 0.98 var(--f-display);
   letter-spacing: -0.02em;
 }
+/* Every section heading, on every page: one size, one weight. */
 .t-title {
-  font: 700 clamp(21px, 2.8vw, 30px) / 1.1 var(--f-display);
+  font: 700 clamp(19px, 2.2vw, 24px) / 1.15 var(--f-display);
   letter-spacing: -0.015em;
 }
 .t-heading {

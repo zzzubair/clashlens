@@ -15,8 +15,11 @@ async function tapLikeSafari(page: Page) {
   });
 }
 
-async function tapSuggestion(page: Page, input: Locator) {
-  const suggestion = page.getByTestId("search-suggestion").first();
+async function tapSuggestion(page: Page, input: Locator, scope: Locator) {
+  const suggestion = scope
+    .getByRole("listbox", { name: "Matches" })
+    .getByRole("option")
+    .first();
   // Typing before the page has started up is lost, so type again until it lands.
   await expect(async () => {
     await input.fill("Synthetic Clasher 00");
@@ -39,21 +42,25 @@ for (const name of ["iPhone 13", "iPad Mini"] as const) {
         name: "Search players and Clash Lens profiles",
       });
       await input.tap();
-      await tapSuggestion(page, input);
+      await tapSuggestion(page, input, page.locator(".fp-search"));
     });
 
     test("tapping a header search suggestion opens that player", async ({ page }) => {
       await tapLikeSafari(page);
       await page.goto("/blog");
-      const input = page.getByRole("searchbox", {
-        name: "Search players and Clash Lens profiles",
+      const dialog = page.getByRole("dialog", { name: "Find a player" });
+      const input = dialog.getByRole("searchbox", {
+        name: "Name, player tag or Clash Lens user",
       });
       await expect(async () => {
         if (!(await input.isVisible()))
-          await page.getByRole("button", { name: "Search players" }).tap();
+          await page
+            .getByRole("banner")
+            .getByRole("button", { name: "Find a player" })
+            .tap();
         await expect(input).toBeFocused({ timeout: 1_000 });
       }).toPass();
-      await tapSuggestion(page, input);
+      await tapSuggestion(page, input, dialog);
     });
   });
 }

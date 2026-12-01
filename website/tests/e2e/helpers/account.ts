@@ -112,7 +112,7 @@ export async function linkPlayer(
 ): Promise<void> {
   await expect(async () => {
     await page.waitForTimeout(Math.max(0, lastLinkAttempt + 11_000 - Date.now()));
-    await page.getByLabel("Player tag").fill(tag);
+    await page.getByLabel("Player tag", { exact: true }).fill(tag);
     await page.getByLabel("API token", { exact: true }).fill(`VERIFY-${tag.slice(1)}`);
     lastLinkAttempt = Date.now();
     await page.getByRole("button", { name: "Link player" }).click();
@@ -147,5 +147,8 @@ export async function expectAccountButtonsRead(
   expect(Math.abs(middle(question) - middle(signIn))).toBeLessThanOrEqual(4);
   expect(question.x).toBeLessThan(signIn.x);
   expect(Math.min(create.height, signIn.height)).toBeGreaterThanOrEqual(44);
-  if (phone) expect(middle(signIn)).toBeGreaterThan(create.y + create.height);
+  // On a phone the pair may share Create account's line or wrap below it, but
+  // never runs off the screen.
+  if (phone)
+    expect(signIn.x + signIn.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 }

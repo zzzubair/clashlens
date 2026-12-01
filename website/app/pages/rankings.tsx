@@ -234,7 +234,7 @@ export default function Rankings() {
                   {live ? (
                     <span className="rk-updated">
                       {newest && now !== null && now - Date.parse(newest) <= 600_000 ? (
-                        <i className="rk-pip" aria-label="Live" />
+                        <i className="rk-pip" role="img" aria-label="Live" />
                       ) : null}
                       {newest ? (
                         <time dateTime={newest} title={formatTimestamp(newest)}>
@@ -300,6 +300,30 @@ export default function Rankings() {
 
       <div className={side ? "wrap" : "wrap rk-narrow"}>
         {d.error ? <Notice tone="bad">{d.error.error.message}</Notice> : null}
+        {earlyMs !== null && inputMs !== null && board ? (
+          <Notice>
+            <b>Incomplete:</b> no player updates were saved in the{" "}
+            {formatAge((earlyMs - inputMs) / 1000)} before this Reset. Newest:{" "}
+            <time dateTime={board.provenance.observedAt ?? ""}>
+              {formatTimestamp(board.provenance.observedAt ?? "")}
+            </time>
+            .
+          </Notice>
+        ) : null}
+        {live && board?.seasonResetPending ? (
+          <p className="t-small rk-note" role="status">
+            {num(board.seasonResetPending)} tracked{" "}
+            {board.seasonResetPending === 1 ? "player is" : "players are"} waiting for
+            their Season reset.
+          </p>
+        ) : null}
+        {/* The Season's last board shows Complete days' EODs, as the game's
+            Season-end result does. */}
+        {daily && Date.parse(daily.resetAt) === Date.parse(daily.seasonEndAt) ? (
+          <p className="t-small rk-note">
+            Complete days show trophies after the automatic defense loss.
+          </p>
+        ) : null}
         {d.pageUnavailableUrl ? (
           <div className="empty">
             <p className="t-title">
@@ -387,7 +411,7 @@ export default function Rankings() {
                           </th>
                         ) : null}
                         <th scope="col" className="c-gap">
-                          Behind
+                          To climb
                         </th>
                         <th scope="col" className="c-tr">
                           Trophies
@@ -545,7 +569,7 @@ function Row({
       }
       onClick={(e) => {
         if (
-          (e.target as HTMLElement).closest("a, button") ||
+          (e.target as HTMLElement).closest("a, button, summary, details") ||
           window.getSelection()?.toString()
         )
           return;
@@ -706,6 +730,11 @@ function SearchHits({
 /** Trophies needed for each place, as one curve: places on a log scale
  *  from 1st to 10,000th, so the steep parts show where places are expensive.
  *  This page's places are the gold stretch. */
+/**
+ * The price of a place: each target place beside the trophies it takes now,
+ * your next target marked. Phones and iPads show the four round targets in a
+ * row; desktop lists every one beside the board.
+ */
 function Ladder({
   rungs,
   entries,
@@ -716,89 +745,31 @@ function Ladder({
   me: { tag: string; rank: number } | null;
 }) {
   if (rungs.length < 3) return null;
-  const maxRank = Math.max(...rungs.map((r) => r.top), entries.at(-1)!.rank);
-  const lx = (rank: number) => (Math.log10(rank) / Math.log10(maxRank)) * 100;
-  const all = [
-    ...rungs.map((r) => r.trophies),
-    entries[0].trophies,
-    entries.at(-1)!.trophies,
-  ];
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const ly = (t: number) => 100 - ((t - lo) / Math.max(1, hi - lo)) * 100;
-  const pts = [...rungs].sort((a, b) => a.top - b.top);
+  // First place is the board's own first row.
+  const pts = [...rungs].filter((r) => r.top > 1).sort((a, b) => a.top - b.top);
+  // Your next target: the widest place you're not yet inside.
+  const target = me ? [...pts].reverse().find((r) => r.top < me.rank) : undefined;
   const mine = me ? entries.find((e) => e.tag === me.tag) : undefined;
+  const toGo = target && mine ? Math.max(0, target.trophies - mine.trophies) : null;
   return (
-    <figure className="ladder" aria-labelledby="ladder-cap">
-      <figcaption id="ladder-cap" className="ladder-cap">
-        <span className="t-title">Price of a place</span>
-        <span className="t-small">
-          Trophies at each place now. Places {num(entries[0].rank)}–
-          {num(entries.at(-1)!.rank)} in gold.
-        </span>
-      </figcaption>
-      <div className="ladder-plot">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <polyline
-            className="ladder-line"
-            points={pts.map((r) => `${lx(r.top)},${ly(r.trophies)}`).join(" ")}
-          />
-        </svg>
+    <section className="ladder" aria-labelledby="ladder-h">
+      <h2 id="ladder-h" className="t-title ladder-h">
+        Price of a place
+      </h2>
+      <ol className="ladder-list">
         {pts.map((r) => (
-          <div
+          <li
             key={r.top}
-            className={`ladder-pt${[1, 10, 100, 1000, 10000].includes(r.top) ? " major" : ""}`}
-            style={{ left: `${lx(r.top)}%`, top: `${ly(r.trophies)}%` }}
+            className={`${[10, 100, 1000, 10000].includes(r.top) ? "" : "minor"}${r === target ? " is-target" : ""}`}
           >
-            <span className="ladder-tr">{num(r.trophies)}</span>
-          </div>
+            <span className="t-small">Top {num(r.top)}</span>
+            <b className="t-num">{num(r.trophies)}</b>
+            {r === target && toGo !== null ? (
+              <span className="t-small ladder-go">{num(toGo)} to go</span>
+            ) : null}
+          </li>
         ))}
-        <div
-          className="ladder-span"
-          style={{
-            left: `${lx(entries[0].rank)}%`,
-            width: `${Math.max(1.5, lx(entries.at(-1)!.rank) - lx(entries[0].rank))}%`,
-          }}
-        />
-        {mine ? (
-          <div
-            className="ladder-me"
-            style={{ left: `${lx(mine.rank)}%`, top: `${ly(mine.trophies)}%` }}
-          />
-        ) : null}
-        <div className="ladder-x" aria-hidden="true">
-          {pts.map((r) => (
-            <span
-              key={r.top}
-              className={[1, 10, 100, 1000, 10000].includes(r.top) ? "major" : ""}
-              style={{ left: `${lx(r.top)}%` }}
-            >
-              {r.top === 1 ? "1st" : num(r.top)}
-            </span>
-          ))}
-        </div>
-      </div>
-      <ol className="ladder-strip" aria-hidden="true">
-        {pts
-          .filter((r) => [10, 100, 1000, 10000].includes(r.top))
-          .map((r) => (
-            <li key={r.top}>
-              <span className="t-small">Top {num(r.top)}</span>
-              <b className="t-num">{num(r.trophies)}</b>
-            </li>
-          ))}
       </ol>
-      <table className="sr">
-        <caption>Trophies at each place</caption>
-        <tbody>
-          {pts.map((r) => (
-            <tr key={r.top}>
-              <th scope="row">Place {r.top}</th>
-              <td>{r.trophies}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </figure>
+    </section>
   );
 }

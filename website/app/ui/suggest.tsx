@@ -87,6 +87,7 @@ export function SuggestField({
   useEffect(() => setActive(-1), [query]);
 
   const shown = open && query.trim().length >= 2;
+  const listed = shown && result.state === "done" && rows.length > 0;
   return (
     <div
       className="suggest"
@@ -109,9 +110,10 @@ export function SuggestField({
         enterKeyHint="search"
         maxLength={100}
         autoFocus={autoFocus}
-        aria-controls={`${id}-matches`}
-        aria-expanded={shown}
-        aria-activedescendant={active >= 0 ? `${id}-m${active}` : undefined}
+        aria-controls={listed ? `${id}-list` : undefined}
+        aria-activedescendant={
+          active >= 0 ? `${id}-m${active}` : listed ? `${id}-all` : undefined
+        }
         onChange={(e) => {
           setQuery(e.target.value);
           setOpen(true);
@@ -138,6 +140,9 @@ export function SuggestField({
         <div
           id={`${id}-matches`}
           className="suggest-pop search-dropdown"
+          // Keeps the field focused through a tap, so the list doesn't close
+          // before a phone delivers the tap to the player.
+          onMouseDown={(e) => e.preventDefault()}
           role="region"
           aria-label="Player and profile search suggestions"
           aria-busy={result.state === "busy"}
@@ -160,7 +165,18 @@ export function SuggestField({
           ) : result.state !== "done" ? (
             <p className="search-hint">Searching…</p>
           ) : (
-            <div role="listbox" aria-label="Matches">
+            <div id={`${id}-list`} role="listbox" aria-label="Matches">
+              {/* What Enter opens, shown picked until the arrow keys pick a player. */}
+              <Link
+                id={`${id}-all`}
+                role="option"
+                aria-selected={active === -1}
+                className="search-hit search-all"
+                to={`/search?q=${encodeURIComponent(query.trim())}`}
+                onClick={() => setOpen(false)}
+              >
+                Every result for “{query.trim()}”
+              </Link>
               {players.map((p, i) => (
                 <Link
                   key={p.tag}

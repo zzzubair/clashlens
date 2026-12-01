@@ -56,15 +56,17 @@ test("Live keeps its way to page 1 when Reset makes the open page unavailable", 
     history.pushState(null, "", "/leaderboards/tracked?view=live&page=2");
     dispatchEvent(new PopStateEvent("popstate"));
   });
-  await expect(page.locator(".rankings-page")).toContainText("6,400");
+  await expect(page.locator(".rk-table")).toContainText("6,400");
   expired = true;
   await page.clock.runFor(30_000);
-  await expect(page.getByText("This standings page is unavailable")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Go to page 1" })).toHaveAttribute(
+  await expect(page.getByText("This page is past the end of the board.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to the top" })).toHaveAttribute(
     "href",
     "/leaderboards/tracked?view=live&page=1",
   );
-  await expect(page.getByText("Loading the new Season's rankings…")).not.toBeVisible();
+  // The page settles on that answer rather than staying busy.
+  await expect(page.locator(".rk-board[aria-busy=true]")).toHaveCount(0);
+  await expect(page.locator(".loading-bar")).toHaveCount(0);
 });
 
 const BEFORE = "2026-10-05T04:59:30Z";
@@ -108,7 +110,7 @@ for (const view of ["list", "comparison"] as const) {
         ? "/account/watchlists"
         : `/account/watchlists/${comparison.groupId}`;
     const routeId =
-      view === "list" ? "routes/account.groups" : "routes/account.groups.$groupId";
+      view === "list" ? "pages/watchlists" : "routes/account.groups.$groupId";
     const key = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
     const data: GroupsLoaderData | GroupCompareLoaderData =
       view === "list"
@@ -173,11 +175,7 @@ for (const view of ["list", "comparison"] as const) {
             .getByRole("list", { name: "Players in Season watch" })
             .getByRole("listitem")
             .filter({ hasText: "#2PP" })
-            .locator(".group-member-detail")
-        : page
-            .getByRole("row")
-            .filter({ hasText: "#2PP" })
-            .locator('[data-label="Trophies now"]');
+        : page.locator(".cp-row").filter({ hasText: "#2PP" }).locator("td.c-trophies");
     await expect(trophies).toContainText("6,400");
     expect(reads).toBe(1);
 
@@ -186,9 +184,10 @@ for (const view of ["list", "comparison"] as const) {
     await expect(trophies).toContainText("6,400");
     expect(reads).toBe(1);
     await page.clock.fastForward(14 * 86_400_000);
-    await expect(trophies).toHaveText("Waiting for this player's Season reset");
+    await expect(trophies).toContainText("Season reset pending");
+    await expect(trophies).not.toContainText("6,400");
     await expect.poll(() => reads).toBe(2);
-    await expect(trophies).toHaveText("Waiting for this player's Season reset");
+    await expect(trophies).toContainText("Season reset pending");
     expectNoPageErrors(errors);
   });
 }
@@ -266,14 +265,17 @@ for (const path of ["/", "/leaderboards/tracked?view=live&page=1", "/players/%23
       history.pushState(null, "", path);
       dispatchEvent(new PopStateEvent("popstate"));
     }, path);
+    // The player's score area keeps "Last saved: 6,400" while it waits, so
+    // only the live number itself is checked there.
     const trophies = player
-      ? page.locator(".player-trophy-count")
-      : page.locator(path === "/" ? ".home-leaderboard" : ".rankings-page");
+      ? page.locator(".pl-score .pl-trophies")
+      : page.locator(path === "/" ? "section.fp-top" : "main.rk");
     await expect(trophies).toContainText("6,400");
     stage = "held";
     await page.clock.runFor(30_000);
     await expect.poll(() => reads).toBe(1);
-    await expect(trophies).not.toContainText("6,400");
+    if (player) await expect(trophies).toHaveCount(0);
+    else await expect(trophies).not.toContainText("6,400");
     stage = "waiting";
     const waitingResponse = page.waitForResponse((response) =>
       response.url().includes(dataPath.split("?")[0]),
@@ -281,11 +283,13 @@ for (const path of ["/", "/leaderboards/tracked?view=live&page=1", "/players/%23
     release();
     await waitingResponse;
     if (player) {
-      await expect(trophies).toContainText("Waiting for this player's Season reset");
+      await expect(page.locator(".pl-score")).toContainText(
+        "Waiting for this player’s Season reset",
+      );
       await expect(page.locator(".player-updated")).toHaveAttribute("datetime", AFTER);
     } else
       await expect(
-        page.getByText("Loading the new Season's rankings…"),
+        page.getByText("Loading the new Season’s rankings…"),
       ).not.toBeVisible();
     stage = "recovered";
     await page.clock.runFor(90_000);

@@ -73,8 +73,7 @@
 .race[data-lit] .race-line:not(.lit) {
   stroke-width: 1.5;
 }
-.race-key,
-.race-tip {
+.race-key {
   display: none;
 }
 .race-focus {
@@ -200,7 +199,7 @@
   text-decoration: underline;
 }
 .is-you .cp-name {
-  color: var(--you);
+  color: var(--you-ink);
 }
 .cp-status {
   display: block;
@@ -253,13 +252,7 @@ td.sorted .cp-big {
   gap: 4px 12px;
 }
 .cp-keys {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   margin-top: 14px;
-}
-.cp-keys svg {
-  color: var(--gold);
 }
 
 @media (max-width: 899px) {
@@ -314,26 +307,8 @@ td.sorted .cp-big {
   .race-x {
     margin-right: 0;
   }
-  /* The line's own label gives name and gain; the line above keeps the gap. */
-  .race-end,
-  .race-focus > b.t-num,
-  .race-focus > .cp-key {
+  .race-end {
     display: none;
-  }
-  .race-tip {
-    display: block;
-    position: absolute;
-    right: 0;
-    max-width: 75%;
-    padding: 2px 0 2px 6px;
-    background: var(--bg);
-    font: 700 14px/1.25 var(--f-ui);
-    text-align: right;
-    transform: translateY(calc(-100% - 6px));
-    pointer-events: none;
-  }
-  .race-tip.under {
-    transform: translateY(8px);
   }
   .race-key {
     display: grid;

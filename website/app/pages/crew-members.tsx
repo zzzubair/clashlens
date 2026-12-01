@@ -11,14 +11,7 @@ import { leftDate } from "../lib/left-legend";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import { PageHead } from "../ui/page-head";
 import { Notice, num } from "../ui/parts";
-import {
-  Confirm,
-  Crest,
-  crewCount,
-  FormResult,
-  roleWord,
-  useSubmitting,
-} from "../ui/crew";
+import { Confirm, crewCount, FormResult, roleWord, useSubmitting } from "../ui/crew";
 import "./crews.css";
 
 export { loader, action } from "./data/crew-members.server";
@@ -110,7 +103,6 @@ function Member({
   return (
     <li className="mb">
       <div className="mb-top">
-        <Crest name={member.displayName} size={44} />
         <span className="cf-who">
           <Link
             className="t-title"

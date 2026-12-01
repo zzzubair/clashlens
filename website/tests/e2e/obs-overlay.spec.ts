@@ -44,8 +44,8 @@ test("a streamer sets up the Stream overlay, OBS shows it live at stream size, a
     await page.locator(".obs-shape", { hasText: "Slim strip" }).click();
     await expect(page.getByLabel("Width")).toHaveValue("1110", { timeout: 1_000 });
   }).toPass();
-  await page.getByRole("button", { name: "▶ Start demo" }).click();
-  await expect(page.getByRole("button", { name: "■ Stop demo" })).toBeVisible();
+  await page.getByRole("button", { name: "Start demo" }).click();
+  await expect(page.getByRole("button", { name: "Stop demo" })).toBeVisible();
   await expect(saved).toHaveText("Saved. Your overlay in OBS updates within 3 seconds.");
 
   // OBS: a browser source the size of the whole stream, with nothing signed in.
@@ -58,7 +58,8 @@ test("a streamer sets up the Stream overlay, OBS shows it live at stream size, a
   await source.goto(new URL(firstLink).pathname);
   const overlay = source.locator(".obs-overlay");
   await expect(overlay).toHaveClass(/ov-strip/);
-  await expect(source.locator(".site-header")).toHaveCount(0);
+  await expect(source.getByRole("banner")).toHaveCount(0);
+  await expect(source.locator("nav.tabbar")).toHaveCount(0);
   await expect(source.locator("footer")).toHaveCount(0);
   expect(
     await source.evaluate(() => getComputedStyle(document.body).backgroundColor),
@@ -74,7 +75,7 @@ test("a streamer sets up the Stream overlay, OBS shows it live at stream size, a
   // A change on the account page reaches OBS within a few seconds.
   await page.locator(".obs-seg label", { hasText: "Dark" }).click();
   await expect(overlay).toHaveClass(/ov-dark-text/, { timeout: 8_000 });
-  await page.getByRole("button", { name: "■ Stop demo" }).click();
+  await page.getByRole("button", { name: "Stop demo" }).click();
   await expect(source.locator(".ov-name")).not.toHaveText("Demo player", {
     timeout: 8_000,
   });
@@ -178,8 +179,12 @@ test("a streamer sets up the Stream overlay, OBS shows it live at stream size, a
     expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
   // Scrolled up from below, as a thumb brings it out from under the preview
-  // that stays at the top.
-  await popup.evaluate((node) => node.scrollIntoView({ block: "end" }));
+  // that stays at the top, to just above the bottom tab bar.
+  await popup.evaluate((node) => {
+    node.scrollIntoView({ block: "end" });
+    const bar = document.querySelector("nav.tabbar")?.getBoundingClientRect();
+    if (bar && bar.height > 0) scrollBy(0, bar.height + 8);
+  });
   const popupBox = (await popup.boundingBox())!;
   const popupChoice = popup.getByRole("checkbox");
   const popupWasOn = await popupChoice.isChecked();

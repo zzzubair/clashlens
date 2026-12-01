@@ -73,73 +73,48 @@
 .rk-side {
   margin-top: 28px;
 }
-/* The price of a place as targets: one row above the board on phones and iPads, a block under the curve on desktop. */
-.ladder-strip {
+/* Price of a place: four round targets in a row on phones and iPads, every
+   target as a list beside the board on desktop. */
+.ladder {
+  display: grid;
+  gap: 10px;
+}
+.ladder-wait {
+  height: 64px;
+}
+.ladder-list {
   display: grid;
   grid-template-columns: repeat(4, max-content);
   gap: 10px clamp(14px, 4vw, 32px);
 }
-.ladder-strip li {
+.ladder-list li {
   display: grid;
   gap: 2px;
 }
-.ladder-strip b {
+.ladder-list li.minor {
+  display: none;
+}
+.ladder-list b {
   font-size: clamp(18px, 5vw, 22px);
 }
-@media (max-width: 1099px) {
-  .rk-side .ladder {
-    gap: 10px;
-  }
-  .rk-side .ladder-cap .t-small,
-  .rk-side .ladder-tr {
-    display: none;
-  }
-  .rk-side .ladder-plot {
-    height: 96px;
-    margin: 4px 16px 34px 4px;
-  }
-  .rk-side .ladder-cap .t-title {
-    font-size: 18px;
-  }
-  .rk-side .ladder-wait {
-    height: 200px;
-  }
+.ladder-list li.is-target b,
+.ladder-go {
+  color: var(--you-ink);
 }
-/* Phones: the targets row only, so the first places show right under the filters. */
 @media (max-width: 699px) {
-  .rk-side .ladder-plot {
-    display: none;
-  }
-  .rk-side .ladder-wait {
-    height: 64px;
-  }
   .rk-side {
     margin-top: 20px;
   }
 }
-/* No curve beside it (At Reset, other pages): one centred column, so names
-   and totals stay close and no side of the page sits empty. */
-.wrap.rk-narrow {
-  max-width: calc(860px + 2 * var(--gutter));
+/* No ladder beside it (At Reset, other pages): one narrower column, so names
+   and totals stay close, starting at the same left edge as every page. */
+.wrap.rk-narrow > * {
+  max-width: 860px;
 }
 @media (min-width: 1100px) {
   .rk-grid:has(> .rk-side) {
-    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-columns: minmax(0, 1fr) 300px;
     align-items: start;
-  }
-  .ladder-strip {
-    grid-template-columns: repeat(2, max-content);
-    gap: 14px 40px;
-  }
-  .ladder-strip b {
-    font-size: 28px;
-  }
-  .rk-side .ladder-plot {
-    height: 240px;
-  }
-  /* The targets row under the curve already gives these numbers. */
-  .rk-side .ladder-tr {
-    display: none;
   }
   .rk-side {
     order: 2;
@@ -147,99 +122,26 @@
     top: calc(var(--bar-h) + 24px);
     margin-top: 40px;
   }
-}
-
-/* ---------- ladder: price of a place ---------- */
-.ladder {
-  display: grid;
-  gap: 18px;
-}
-.ladder-wait {
-  height: 220px;
-}
-.ladder-cap {
-  display: grid;
-  gap: 6px;
-}
-.ladder-plot {
-  position: relative;
-  height: 170px;
-  margin: 26px 20px 40px 18px;
-}
-.ladder-plot svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.ladder-line {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 2.5;
-  vector-effect: non-scaling-stroke;
-}
-.ladder-span {
-  position: absolute;
-  bottom: -2px;
-  height: 6px;
-  background: var(--gold);
-}
-.ladder-pt {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  margin: -4px 0 0 -4px;
-  background: var(--ink);
-}
-.ladder-tr {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%) rotate(-50deg);
-  transform-origin: 50% 100%;
-  display: none;
-  font: 600 12px/1 var(--f-ui);
-  white-space: nowrap;
-}
-.ladder-pt.major .ladder-tr {
-  display: block;
-  background: var(--bg);
-  padding: 0 2px;
-  transform: translateX(-30%);
-}
-.ladder-me {
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  background: var(--you);
-}
-.ladder-x {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 12px);
-  height: 18px;
-}
-.ladder-x span {
-  position: absolute;
-  transform: translateX(-50%);
-  font: 500 12px/1 var(--f-ui);
-  color: var(--muted);
-  white-space: nowrap;
-  display: none;
-}
-.ladder-x span.major {
-  display: block;
-}
-.ladder-x::after {
-  content: "place";
-  position: absolute;
-  right: -20px;
-  top: 20px;
-  font: 500 12px/1 var(--f-ui);
-  color: var(--muted);
+  .ladder-list {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .ladder-list li,
+  .ladder-list li.minor {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    gap: 0 12px;
+    padding: 7px 0;
+  }
+  .ladder-list b {
+    font-size: 24px;
+    text-align: right;
+  }
+  .ladder-go {
+    grid-column: 1 / -1;
+    text-align: right;
+  }
 }
 
 /* ---------- board ---------- */
@@ -298,7 +200,7 @@
   color: inherit;
 }
 .rk-you {
-  color: var(--you);
+  color: var(--you-ink);
 }
 .c-rank {
   width: 92px;
@@ -330,7 +232,7 @@
   text-align: right;
 }
 .c-gap {
-  width: 70px;
+  width: 84px;
   text-align: right;
 }
 .c-tr {
@@ -498,4 +400,9 @@
   display: block;
   color: var(--muted);
   white-space: nowrap;
+}
+
+.rk-note {
+  margin-top: 16px;
+  margin-bottom: 12px;
 }
