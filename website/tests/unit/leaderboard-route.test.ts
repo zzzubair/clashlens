@@ -60,6 +60,7 @@ vi.mock("../../app/server/actions.server", async (importOriginal) => ({
 
 import { loader } from "../../app/pages/data/rankings.server";
 import Leaderboard from "../../app/pages/rankings";
+import { PythonApiError } from "../../app/services/python-response.server";
 
 const board: TrackedLeaderboard = {
   kind: "tracked-leaderboard",
@@ -168,4 +169,164 @@ it("takes a plain number in Live's search as a rank, and #130 as a tag", async (
   });
   for (const typed of ["%23130", "0"]) await load(`view=live&page=1&q=${typed}`);
   expect(mocks.searchLeaderboard.mock.calls).toEqual([["#130"], ["0"]]);
+});
+
+const loadBoard = (query: string) =>
+  loader({
+    request: new Request(`https://clashlens.example/leaderboards/tracked?${query}`),
+  } as Parameters<typeof loader>[0]);
+
+type BoardData = Exclude<Awaited<ReturnType<typeof loader>>, { init: unknown }>;
+
+/** The loader's data and status, whether it answered plainly or through data(). */
+async function boardData(query: string) {
+  const result = (await loadBoard(query)) as object;
+  if ("init" in result && "data" in result) {
+    const wrapped = result as { data: BoardData; init: { status?: number } | null };
+    return { data: wrapped.data, status: wrapped.init?.status ?? 200 };
+  }
+  return { data: result as BoardData, status: 200 };
+}
+
+const linked = {
+  clan: null,
+  reason: null,
+  trophies: null,
+  seasonResetPending: false,
+  league: null,
+  today: null,
+};
+
+it("reads the asked page of the Live board, 50 ranks a page", async () => {
+  const { data } = await boardData("view=live&page=3");
+  expect(data.leaderboard?.entries.map((entry) => entry.rank)).toEqual([101]);
+  expect(mocks.getTrackedLeaderboard).toHaveBeenCalledWith(
+    50,
+    "live",
+    100,
+    undefined,
+    undefined,
+  );
+});
+
+it("opens the page holding a rank asked for, with that row picked", async () => {
+  const jump = await loadBoard("view=live&rank=101").catch((cause: unknown) => cause);
+  expect((jump as Response).headers.get("Location")).toBe(
+    "/leaderboards/tracked?view=live&page=3&rank=101",
+  );
+  expect((await boardData("view=live&page=3&rank=101")).data.focusRank).toBe(101);
+  for (const bad of ["rank=0", "rank=-3", "rank=abc", "rank=1e3", "rank=5&q=Nova"])
+    await expect(loadBoard(`view=live&page=1&${bad}`)).rejects.toMatchObject({
+      status: 422,
+    });
+});
+
+it("keeps a rank asked for past the board's end, with a way to page one", async () => {
+  mocks.getTrackedLeaderboard.mockRejectedValue(new PythonApiError(404, {}));
+  const { data, status } = await boardData("view=live&page=200&rank=9999");
+  expect(status).toBe(404);
+  expect(data).toMatchObject({
+    leaderboard: null,
+    focusRank: 9999,
+    pageUnavailableUrl: "/leaderboards/tracked?view=live&page=1",
+  });
+});
+
+it.each([
+  ["view=live&page=999", "/leaderboards/tracked?view=live&page=1"],
+  [
+    "view=daily&season=1785714000&day=21&page=999",
+    "/leaderboards/tracked?view=daily&season=1785714000&day=21&page=1",
+  ],
+])(
+  "offers page one for an unavailable page, keeping its view: %s",
+  async (query, url) => {
+    mocks.getTrackedLeaderboard.mockRejectedValue(new PythonApiError(404, {}));
+    const { data, status } = await boardData(query);
+    expect(status).toBe(404);
+    expect(data).toMatchObject({
+      leaderboard: null,
+      error: null,
+      pageUnavailableUrl: url,
+    });
+  },
+);
+
+it("keeps a service failure an error, not a missing page", async () => {
+  mocks.getTrackedLeaderboard.mockRejectedValue(new PythonApiError(503, {}));
+  const { data, status } = await boardData("view=live&page=3");
+  expect(status).toBe(200);
+  expect(data.leaderboard).toBeNull();
+  expect(data.error).not.toBeNull();
+  expect(data.pageUnavailableUrl).toBeNull();
+});
+
+it("reads the newest Daily board once, then names its Season and day", async () => {
+  const fixture = structuredClone(board);
+  fixture.view = "daily";
+  fixture.daily = {
+    officialSeasonId: "1791176400",
+    dayNumber: 7,
+    resetAt: "2026-10-12T05:00:00Z",
+    seasonStartAt: "2026-10-05T05:00:00Z",
+    seasonEndAt: "2026-11-02T05:00:00Z",
+    previousSnapshot: null,
+    nextSnapshot: null,
+  };
+  mocks.getTrackedLeaderboard.mockResolvedValue(fixture);
+  const explicit = "/leaderboards/tracked?view=daily&season=1791176400&day=7&page=2";
+  const { data, status } = await boardData("view=daily&page=2");
+  expect(status).toBe(200);
+  expect(data.leaderboard?.daily?.resetAt).toBe("2026-10-12T05:00:00Z");
+  expect(data.latestDailyUrl).toBe(explicit);
+  expect(mocks.getTrackedLeaderboard).toHaveBeenCalledTimes(1);
+  expect(mocks.getTrackedLeaderboard).toHaveBeenCalledWith(
+    50,
+    "daily",
+    50,
+    undefined,
+    undefined,
+  );
+  // An address that already names the day needs nothing more.
+  const named = await boardData(explicit.split("?")[1]!);
+  expect(named.data.latestDailyUrl).toBeNull();
+});
+
+it("finds a signed-in Clasher's place from the player their dashboard leads with", async () => {
+  mocks.readLoginIdentity.mockResolvedValue({ provider: "google", providerSubject: "1" });
+  mocks.getPublicUser.mockResolvedValue({
+    username: "nova",
+    displayName: "Nova",
+    // The dashboard leads with the first one being tracked, so Jump to me
+    // goes there too, whichever is the Discord bot's default.
+    verifiedPlayers: [
+      { ...linked, tag: "#8QU8J9LP", name: "Gone", state: "not_in_legend", rank: null },
+      { ...linked, tag: "#2PP", name: "Nova", state: "tracking", rank: 101 },
+      { ...linked, tag: "#9PJYL8RQ0", name: "Alt", state: "tracking", rank: 102 },
+    ],
+  });
+  const { data } = await boardData("view=live&page=3");
+  expect(mocks.getPublicUser).toHaveBeenCalledWith("nova");
+  expect(data.me).toEqual({ tag: "#2PP", rank: 101 });
+});
+
+it("finds no place when signed out, off the board, or when the read fails", async () => {
+  expect((await boardData("view=live&page=3")).data.me).toBeNull();
+  expect(mocks.getAccount).not.toHaveBeenCalled();
+  mocks.readLoginIdentity.mockResolvedValue({ provider: "google", providerSubject: "1" });
+  mocks.getPublicUser.mockResolvedValue({
+    username: "nova",
+    displayName: "Nova",
+    verifiedPlayers: [
+      { ...linked, tag: "#9PJYL8RQ0", name: "Gone", state: "not_in_legend", rank: null },
+    ],
+  });
+  const off = await boardData("view=live&page=3");
+  expect(off.status).toBe(200);
+  expect(off.data.me).toBeNull();
+  // A failed read of their players never stops the board.
+  mocks.getPublicUser.mockRejectedValue(new PythonApiError(503, {}));
+  const failed = await boardData("view=live&page=3");
+  expect(failed.data.leaderboard).not.toBeNull();
+  expect(failed.data.me).toBeNull();
 });
