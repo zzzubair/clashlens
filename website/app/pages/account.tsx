@@ -1,5 +1,5 @@
 import { useLoaderData } from "react-router";
-import type { AccountLoaderData } from "../routes/account";
+import type { AccountLoaderData } from "./data/account.server";
 import { PageHead } from "../ui/page-head";
 import { Notice } from "../ui/parts";
 

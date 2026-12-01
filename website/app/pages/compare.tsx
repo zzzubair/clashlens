@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLoaderData, useLocation, useNavigate } from "react-router";
-import type { GroupCompareLoaderData } from "../routes/account.groups.$groupId";
+import type { GroupCompareLoaderData } from "./data/compare.server";
 import type { ComparedPlayer, DayResult, MemberStatus } from "../lib/group-comparison";
 import { formatAge } from "../lib/age-format";
 import { dayRange } from "../lib/date-format";

@@ -11,7 +11,7 @@ import {
   useSubmit,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
-import type { loader as armiesLoader } from "../routes/army-analytics";
+import type { loader as armiesLoader } from "./data/armies.server";
 import type { Route } from "./+types/armies";
 import {
   battles,

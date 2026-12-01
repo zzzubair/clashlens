@@ -1,5 +1,5 @@
 import { Form, Link, useActionData, useLoaderData } from "react-router";
-import type { UnlinkPlayerLoaderData } from "../routes/account.players.$tag.unlink";
+import type { UnlinkPlayerLoaderData } from "./data/unlink.server";
 import type { HandOverCrew } from "../services/unlink-player.server";
 import { usePendingForm } from "../lib/pending-form";
 import { PageHead } from "../ui/page-head";

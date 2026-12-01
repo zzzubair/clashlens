@@ -1,5 +1,5 @@
 import { Form, Link, useLoaderData, useLocation, useNavigation } from "react-router";
-import type { SearchLoaderData } from "../routes/search";
+import type { SearchLoaderData } from "./data/search.server";
 import type { SearchResponse } from "../lib/contracts";
 import { canonicalPlayerPath, noMatchHint, possiblePlayerTag } from "../lib/player-tag";
 import { Notice, num } from "../ui/parts";

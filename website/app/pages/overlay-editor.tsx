@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLoaderData } from "react-router";
-import type { ObsOverlayLoaderData } from "../routes/account.obs-overlay";
+import type { ObsOverlayLoaderData } from "./data/overlay-editor.server";
 import {
   OVERLAY_FONTS,
   type OverlayAccount,

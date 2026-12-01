@@ -8,7 +8,7 @@ import {
 import type {
   AddToGroupActionData,
   AddToGroupLoaderData,
-} from "../routes/account.groups.add";
+} from "./data/watchlist-add.server";
 import { addToGroupPath, canonicalPlayerPath } from "../lib/player-tag";
 import { usePendingForm } from "../lib/pending-form";
 import { PageHead } from "../ui/page-head";

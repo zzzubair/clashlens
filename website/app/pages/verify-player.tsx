@@ -3,7 +3,7 @@ import { Form, Link, useActionData, useLoaderData } from "react-router";
 import type {
   VerifyPlayerActionData,
   VerifyPlayerLoaderData,
-} from "../routes/account.verify-player";
+} from "./data/verify-player.server";
 import type { VerificationStatus } from "../lib/account-contracts";
 import { usePendingForm } from "../lib/pending-form";
 import { PageHead } from "../ui/page-head";

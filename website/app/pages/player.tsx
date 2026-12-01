@@ -17,7 +17,7 @@ import type {
   RankedDaySummary,
   SummarizedSeasonRef,
 } from "../lib/contracts";
-import type { PlayerLoaderData } from "../routes/player";
+import type { PlayerLoaderData } from "./data/player.server";
 import type { LiveRankRead } from "../components/PlayerHeading";
 import { pageMeta } from "../lib/blog";
 import { copyArmyLink, clanProfileLink, playerProfileLink } from "../lib/game-links";

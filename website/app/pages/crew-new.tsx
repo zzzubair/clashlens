@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
-import type { NewCrewActionData, NewCrewLoaderData } from "../routes/crews.new";
+import type { NewCrewActionData, NewCrewLoaderData } from "./data/crew-new.server";
 import { canJoin, type LinkedAccount } from "../lib/crew-contracts";
 import { usePendingForm } from "../lib/pending-form";
 import { PageHead } from "../ui/page-head";

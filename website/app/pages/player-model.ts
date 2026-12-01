@@ -32,7 +32,7 @@ import {
   type LookupWait,
 } from "../lib/player-refresh";
 import { inGap, logGaps, gapLabel } from "../lib/season-shape";
-import type { PlayerLoaderData } from "../routes/player";
+import type { PlayerLoaderData } from "./data/player.server";
 
 let documentReload: "unread" | "read" = "unread";
 

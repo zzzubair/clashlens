@@ -7,7 +7,7 @@ import {
   useRouteLoaderData,
   useSearchParams,
 } from "react-router";
-import type { LinkedDay, UserLoaderData } from "../routes/users.$username";
+import type { LinkedDay, UserLoaderData } from "./data/profile.server";
 import type { LinkedPlayerCard } from "../lib/account-contracts";
 import type { RootLoaderData } from "../lib/root-data";
 import { LOOKUP_MESSAGES, lookupExplanation } from "../lib/player-lookup-text";
