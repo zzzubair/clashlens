@@ -8,7 +8,7 @@ test("army analytics loads the real backend's current honest state", async ({ pa
   expect([200, 404]).toContain(response?.status());
   await expect(
     page.getByRole("heading", {
-      name: /^(What wins in Legends|What Legends bring)$/,
+      name: /^(What Legends attack with|What Legends bring)$/,
       level: 1,
     }),
   ).toBeVisible();

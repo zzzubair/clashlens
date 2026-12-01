@@ -72,6 +72,9 @@
   display: block;
   flex: none;
   object-fit: contain;
+  border-radius: var(--n);
+  corner-shape: notch;
+  background: var(--sky-3);
 }
 
 /* ---------- win ladder: every army against the average, one block a point ---------- */
@@ -87,18 +90,19 @@
 }
 .ld-head,
 .ld-row {
-  --blk: 26px;
+  /* Blocks grow to fill the ladder's width, so the meter is the widest thing in a row. */
+  --name: 14em;
+  --blk: clamp(
+    26px,
+    (100cqw - 48px - var(--name) - 8.5em - 20px - 72px - 32px) / (2 * var(--span)) - 4px,
+    56px
+  );
   /* The meter's lane is exactly wide enough for the longest run either side. */
   --lane: calc(2 * var(--span) * (var(--blk) + 4px) + 12px);
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) var(--lane) 8.5em 20px;
+  grid-template-columns: 48px var(--name) var(--lane) 8.5em 20px;
   column-gap: 18px;
   align-items: center;
-}
-/* Names sit close to their meters: the ladder keeps to a readable width. */
-.ld-head,
-.ld-rows {
-  max-width: 900px;
 }
 .ld-head {
   margin: 0;
@@ -181,7 +185,8 @@
 .ld-meter {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 4px minmax(0, 1fr);
-  height: var(--blk);
+  --tall: min(var(--blk), 36px);
+  height: var(--tall);
 }
 .ld-l,
 .ld-r {
@@ -200,9 +205,9 @@
 .ld-l i,
 .ld-r i {
   flex: none;
-  width: var(--blk);
-  height: calc(var(--blk) * (0.55 + 0.12 * var(--i)));
-  max-height: var(--blk);
+  width: calc(var(--blk) * var(--w, 1));
+  height: calc(var(--tall) * (0.55 + 0.12 * var(--i)));
+  max-height: var(--tall);
 }
 .ld-l i {
   background: var(--ruby);
@@ -261,7 +266,7 @@
 @container (max-width: 760px) {
   .ld-head,
   .ld-row {
-    --blk: 16px;
+    --blk: clamp(16px, (100cqw - 72px) / (2 * var(--span)) - 4px, 30px);
     grid-template-columns: 44px minmax(0, 1fr) auto 20px;
     column-gap: 12px;
     row-gap: 8px;

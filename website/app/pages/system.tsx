@@ -88,7 +88,6 @@ function LadderDemo() {
 
 const COLOURS: Array<[string, string]> = [
   ["--sky", "Sky"],
-  ["--sky-2", "Sky, lower"],
   ["--sky-3", "Sky, lowest"],
   ["--sky-4", "Horizon"],
   ["--ground", "Ground"],

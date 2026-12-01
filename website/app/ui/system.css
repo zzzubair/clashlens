@@ -51,7 +51,6 @@
   /* The dawn sky: its top colour, three lighter bands toward the horizon,
      and the ink that reads on every one of them. */
   --sky: #3ba1e3;
-  --sky-2: #74c3f2;
   --sky-3: #b4e2fa;
   --sky-4: #ffb8a3;
   --on-sky: #06192b;
@@ -118,7 +117,6 @@
   --muted: #a2b7c9;
   --track: #1a2d46;
   --sky: #10265a;
-  --sky-2: #173576;
   --sky-3: #214a92;
   --sky-4: #8e4a62;
   --on-sky: #eaf4fc;

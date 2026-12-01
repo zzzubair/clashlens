@@ -476,7 +476,7 @@ body:has(.tabbar) .foot {
   left: 0;
   right: 0;
   bottom: 0;
-  height: min(86%, 360px);
+  height: 120px;
   display: flex;
   flex-direction: column;
   pointer-events: none;
@@ -484,9 +484,6 @@ body:has(.tabbar) .foot {
 .sky-band {
   flex: 1 1 0;
   min-height: 8px;
-}
-.sky-band.b2 {
-  background: var(--sky-2);
 }
 .sky-band.b3 {
   background: var(--sky-3);

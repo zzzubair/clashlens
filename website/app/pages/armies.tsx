@@ -347,7 +347,7 @@ export default function ArmiesPage() {
               </Link>
             </nav>
             <h1 className="t-display">
-              {armyTypes ? "What wins in Legends" : "What Legends bring"}
+              {armyTypes ? "What Legends attack with" : "What Legends bring"}
             </h1>
             {armyTypes && analytics ? (
               // The title's question, answered before anything else.
@@ -436,9 +436,6 @@ export default function ArmiesPage() {
           </div>
           {podium.length === 3 ? (
             <div className="ar-pd">
-              <p className="ar-pd-cap t-small">
-                Most used {armyTypes ? "armies" : "units"}, by share of attacks
-              </p>
               <Podium
                 label={`Most used ${armyTypes ? "armies" : "units"}`}
                 places={podium.map((r, i) => ({

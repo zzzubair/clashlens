@@ -54,14 +54,6 @@
   display: grid;
   gap: 10px;
 }
-/* The caption sits on a plate of sky, clear of the dither behind it. */
-.ar-pd-cap {
-  justify-self: start;
-  margin: 0;
-  padding: 2px 6px;
-  background: var(--sky);
-  font-weight: 650;
-}
 /* Armies stand on their blocks. */
 .ar-head .pd-top {
   min-height: 72px;
@@ -82,7 +74,10 @@
   margin-top: 20px;
 }
 .ar-units {
+  flex-wrap: wrap;
+  row-gap: 0;
   margin-top: 20px;
+  overflow: visible;
 }
 
 /* ---------- table ---------- */

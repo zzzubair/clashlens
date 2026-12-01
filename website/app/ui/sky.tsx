@@ -159,8 +159,6 @@ export function Sky({
       {hero ? <Clouds /> : null}
       {hero ? (
         <div className="sky-bands" aria-hidden="true">
-          <DitherEdge color="var(--sky-2)" step={3} />
-          <i className="sky-band b2" />
           <DitherEdge color="var(--sky-3)" step={3} />
           <i className="sky-band b3" />
           <DitherEdge color="var(--sky-4)" step={3} />

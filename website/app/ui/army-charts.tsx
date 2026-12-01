@@ -89,25 +89,25 @@ export function Face({ unitKey, size = 40 }: { unitKey: string; size?: number })
   );
 }
 
-/** The Armies page's answer in a sentence: the best 3-star army, and the most used. */
+/** "1 in 4": how often an army is picked, in words a Clasher says. */
+const oneIn = (v: number) => `1 in ${Math.max(1, Math.round(1 / v))}`;
+
+/** The Armies page's answer in a sentence: the most used army, and the best 3-star one. */
 export function LadderAnswer({ rows: all }: { rows: ArmyRow[] }) {
   const rows = all.filter((r) => r.usageRate >= 0.005);
   if (rows.length < 3) return null;
   const of100 = (row: ArmyRow) => Math.round(starRate(row, 3) * 100);
   const best = [...rows].sort((a, b) => starRate(b, 3) - starRate(a, 3))[0];
   const most = [...rows].sort((a, b) => b.usageRate - a.usageRate)[0];
-  return (
+  return best === most ? (
     <>
-      <b>{best.label}</b> lands 3 stars in {of100(best)} of every 100 attacks, more than
-      any other army.
-      {best === most ? (
-        <> It is also the most used.</>
-      ) : (
-        <>
-          {" "}
-          The most used, <b>{most.label}</b>, lands {of100(most)}.
-        </>
-      )}
+      <b>{most.label}</b> is in {oneIn(most.usageRate)} attacks and lands 3 stars in{" "}
+      {of100(most)} of every 100, more than any other army.
+    </>
+  ) : (
+    <>
+      <b>{most.label}</b> is in {oneIn(most.usageRate)} attacks. <b>{best.label}</b> lands
+      3 stars most: {of100(best)} in every 100, to {most.label}’s {of100(most)}.
     </>
   );
 }
@@ -120,8 +120,18 @@ const gapWords = (gap: number) => {
     : `${points} ${gap > 0 ? "above" : "below"} average`;
 };
 
-/** "1 in 4": how often an army is picked, in words a Clasher says. */
-const oneIn = (v: number) => `1 in ${Math.max(1, Math.round(1 / v))}`;
+/** One block a point, the last cut to its fraction, so 1.2 and 1.9 differ. */
+function Blocks({ points }: { points: number }) {
+  if (points <= 0) return null;
+  const whole = Math.floor(points);
+  const part = points - whole;
+  return Array.from({ length: whole + (part >= 0.1 ? 1 : 0) }, (_, i) => (
+    <i
+      key={i}
+      style={{ "--i": i, "--w": i < whole ? 1 : part.toFixed(2) } as CSSProperties}
+    />
+  ));
+}
 
 /** The win ladder: every army against the average 3-star rate. Each block is
  *  one point better (green, right) or worse (red, left); tap a row for more. */
@@ -168,8 +178,8 @@ export function WinLadder({
     .filter((r) => r.usageRate >= 0.005)
     .sort((a, b) => starRate(b, 3) - starRate(a, 3));
   if (rows.length < 3) return null;
-  const points = (row: ArmyRow) => Math.round((starRate(row, 3) - avg) * 100);
-  const span = Math.max(3, ...rows.map((row) => Math.abs(points(row))));
+  const points = (row: ArmyRow) => (starRate(row, 3) - avg) * 100;
+  const span = Math.max(3, ...rows.map((row) => Math.ceil(Math.abs(points(row)))));
   return (
     <figure
       ref={figure}
@@ -197,7 +207,7 @@ export function WinLadder({
                 type="button"
                 className="ld-row"
                 aria-expanded={open}
-                aria-label={`${row.label}: ${Math.round(rate * 100)} of 100 attacks land 3 stars, ${Math.abs(d)} ${d < 0 ? "below" : "above"} average; used in ${oneIn(row.usageRate)} attacks`}
+                aria-label={`${row.label}: ${Math.round(rate * 100)} of 100 attacks land 3 stars, ${gapWords(rate - avg)}; used in ${oneIn(row.usageRate)} attacks`}
                 onClick={() => onPick(open ? null : row.key)}
               >
                 <Face unitKey={row.key} size={48} />
@@ -207,15 +217,11 @@ export function WinLadder({
                 </span>
                 <span className="ld-meter" aria-hidden="true">
                   <span className="ld-l">
-                    {Array.from({ length: Math.max(0, -d) }, (_, i) => (
-                      <i key={i} style={{ "--i": i } as CSSProperties} />
-                    ))}
+                    <Blocks points={-d} />
                   </span>
                   <span className="ld-mid" />
                   <span className="ld-r">
-                    {Array.from({ length: Math.max(0, d) }, (_, i) => (
-                      <i key={i} style={{ "--i": i } as CSSProperties} />
-                    ))}
+                    <Blocks points={d} />
                   </span>
                 </span>
                 <span className="ld-rate">
