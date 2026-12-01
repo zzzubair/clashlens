@@ -1,0 +1,34 @@
+/* The way into Season Wrapped from the player page and the dashboard. */
+.wrapped-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.75rem;
+  align-items: baseline;
+  margin-top: 1rem;
+  padding: 0.85rem 1.1rem;
+  border: 1px solid var(--cl-action-border);
+  border-radius: var(--cl-card-radius);
+  color: var(--cl-ink);
+  background: var(--cl-action-soft);
+  text-decoration: none;
+}
+
+.wrapped-link:hover {
+  background: var(--cl-fill-hover);
+}
+
+.wrapped-link-title {
+  font-family: var(--cl-font-score);
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.wrapped-link-dates {
+  color: var(--cl-muted);
+}
+
+.wrapped-link-arrow {
+  margin-left: auto;
+  color: var(--cl-action-text);
+  font-weight: 700;
+}

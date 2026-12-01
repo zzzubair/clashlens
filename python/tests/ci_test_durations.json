@@ -104,6 +104,8 @@
   "test_season_detail_retirement_postgres.py": 4.18,
   "test_season_finalization_guard.py": 0.0,
   "test_season_finalization_guard_postgres.py": 2.93,
+  "test_season_wrapped.py": 0.05,
+  "test_season_wrapped_postgres.py": 4.4,
   "test_snapshot_publication_postgres.py": 2.68,
   "test_source_observation_contract.py": 0.0,
   "test_spool.py": 1.71,

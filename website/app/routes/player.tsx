@@ -38,6 +38,7 @@ import { SeasonHeatMap, heatDays } from "../components/SeasonSummary";
 import { SelectedSeason } from "../components/SelectedSeason";
 import { TagSearchAgain } from "../components/TagSearchAgain";
 import { TrophyLine } from "../components/TrophyLine";
+import { WrappedLink } from "../components/WrappedLink";
 import detailsStyles from "../details.css?url";
 import { pageMeta } from "../lib/blog";
 import type {
@@ -121,6 +122,8 @@ export interface PlayerLoaderData {
   liveRank?: Promise<LiveRankRead | null>;
   // The site's public address, for absolute links in link previews.
   origin?: string;
+  // When the server read the page, which decides the Seasons that have ended.
+  loadedAtMs?: number;
 }
 
 export async function loader({
@@ -279,6 +282,7 @@ export async function loader({
     liveRank,
     crews: await Promise.race([crews, null]),
     origin: await origin,
+    loadedAtMs: Date.now(),
   };
 }
 
@@ -407,6 +411,15 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         currentAvailable={currentAvailable}
       />
     );
+  const wrappedLink =
+    data.requestedTag && data.loadedAtMs ? (
+      <WrappedLink
+        tag={data.requestedTag}
+        seasons={data.seasons}
+        selectedSeason={data.selectedSeason}
+        nowMs={data.loadedAtMs}
+      />
+    ) : null;
   const allHistory = seasonExpired ? [] : selectPlayerHistory(player);
   // A partial Season's log: one row for each stretch with no Legend I
   // battles, in place of its days.
@@ -659,6 +672,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         {data.selectedSeason === null && current && shape ? (
           <SeasonStory shape={shape} />
         ) : null}
+        {wrappedLink}
         {data.selectedSeason !== null ? (
           <SelectedSeason
             seasonId={data.selectedSeason}
@@ -826,6 +840,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         <SeasonsError tag={trackedPlayer.tag} selectedSeason={data.selectedSeason} />
       ) : null}
       {data.selectedSeason === null && shape ? <SeasonStory shape={shape} /> : null}
+      {wrappedLink}
       {data.selectedSeason !== null ? (
         <SelectedSeason
           seasonId={data.selectedSeason}

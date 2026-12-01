@@ -1,0 +1,450 @@
+import { PassThrough } from "node:stream";
+import { createElement, type ReactElement } from "react";
+import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
+import {
+  MemoryRouter,
+  createStaticHandler,
+  createStaticRouter,
+  StaticRouterProvider,
+} from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ requestJson: vi.fn() }));
+
+vi.mock("../../app/services/python-transport.server", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../app/services/python-transport.server")>();
+  return { ...actual, requestJson: mocks.requestJson };
+});
+vi.mock("../../app/server/public-origin.server", () => ({
+  getPublicOrigin: async () => "https://clashlens.example",
+}));
+
+import { WrappedLink } from "../../app/components/WrappedLink";
+import type { SummarizedSeasonRef } from "../../app/lib/contracts";
+import {
+  localHours,
+  percent,
+  seasonMonth,
+  storyArc,
+  storySlides,
+  wrappedEntry,
+  wrappedPath,
+} from "../../app/lib/wrapped";
+import { posterDescription, posterFacts } from "../../app/lib/wrapped-poster";
+import PlayerWrappedRoute, {
+  loader,
+  meta,
+  type WrappedLoaderData,
+} from "../../app/routes/player-wrapped";
+import { PythonApiError } from "../../app/services/python-response.server";
+import { mapWrapped } from "../../app/services/wrapped.server";
+import { wrappedPayload } from "../fixtures/season-wrapped";
+
+const TAG = "#2PP";
+const SEASON = "1783918800";
+const ENDED = Date.parse("2026-08-10T05:00:00Z");
+
+function seasonRef(overrides: Partial<SummarizedSeasonRef> = {}): SummarizedSeasonRef {
+  return {
+    seasonId: SEASON,
+    seasonStart: "2026-07-13T05:00:00+00:00",
+    seasonEnd: "2026-08-10T05:00:00+00:00",
+    lastDayStart: "2026-08-09T05:00:00+00:00",
+    dayCount: 28,
+    coverageState: "partial",
+    daysObserved: 27,
+    daysMissing: 1,
+    source: "tracked_summary",
+    officialHistory: {
+      observedAt: "2026-08-10T12:00:00Z",
+      eodTrophies: 8893,
+      finalPlacement: 1234,
+    },
+    ...overrides,
+  };
+}
+
+const waitingRef = (overrides: Partial<SummarizedSeasonRef> = {}) =>
+  seasonRef({
+    officialHistory: {
+      observedAt: "2026-08-10T12:00:00Z",
+      eodTrophies: 8893,
+      finalPlacement: null,
+    },
+    ...overrides,
+  });
+
+/** The Python answer while the official final rank is still to come. */
+function waitingPayload() {
+  const payload = wrappedPayload() as Record<string, unknown>;
+  return {
+    kind: payload.kind,
+    tag: payload.tag,
+    name: payload.name,
+    clan: payload.clan,
+    seasons: [],
+    waiting: payload.seasons,
+    season: null,
+  };
+}
+
+function load(url = `https://clashlens.example/players/%232PP/wrapped`) {
+  return loader({ request: new Request(url), params: { tag: TAG } } as never);
+}
+
+async function renderRoute(data: WrappedLoaderData, search = ""): Promise<string> {
+  const handler = createStaticHandler([
+    { path: "/players/:tag/wrapped", Component: PlayerWrappedRoute, loader: () => data },
+  ]);
+  const context = await handler.query(
+    new Request(`https://clashlens.example/players/%232PP/wrapped${search}`),
+  );
+  if (context instanceof Response) throw new Error("unexpected route response");
+  const router = createStaticRouter(handler.dataRoutes, context);
+  const html = await renderAll(createElement(StaticRouterProvider, { router, context }));
+  return html.replaceAll("<!-- -->", "");
+}
+
+function renderAll(element: ReactElement): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const sink = new PassThrough();
+    let html = "";
+    sink.on("data", (chunk) => (html += chunk));
+    sink.on("end", () => resolve(html));
+    const { pipe } = renderToPipeableStream(element, {
+      onAllReady: () => pipe(sink),
+      onShellError: reject,
+    });
+  });
+}
+
+const link = (
+  seasons: SummarizedSeasonRef[],
+  selectedSeason: string | null,
+  nowMs: number,
+) =>
+  renderToStaticMarkup(
+    createElement(
+      MemoryRouter,
+      null,
+      createElement(WrappedLink, { tag: TAG, seasons, selectedSeason, nowMs }),
+    ),
+  );
+
+beforeEach(() => {
+  mocks.requestJson.mockReset();
+});
+
+describe("reading the Python answer", () => {
+  it("keeps every card's numbers from the real answer", () => {
+    const wrapped = mapWrapped(wrappedPayload(), TAG);
+    const story = wrapped.story!;
+    expect(wrapped.seasons.map((season) => season.seasonId)).toEqual([SEASON]);
+    expect(story.season.officialFinalRank).toBe(1234);
+    expect(story.season.trackedFinalRank).toBe(4);
+    expect(story.season.finalTrophies).toBe(8893);
+    expect(story.season.days).toHaveLength(28);
+    expect(story.season.days[8]?.state).toBe("unplayed");
+    expect(story.season.days[11]?.state).toBe("missing");
+    expect(story.season.attackStars).toEqual([3, 5, 44, 142]);
+    expect(story.league.finalTrophies?.beatsPercent).toBe(90);
+    expect(story.detail?.attackHoursUtc[21]).toBe(72);
+    expect(story.armies?.offense[0]?.variant?.name).toBe("Revenge Thrower");
+    expect(story.persona.name).toBe("Brick Wall");
+  });
+
+  it("rejects an answer that would draw wrong cards", () => {
+    type Payload = {
+      kind: unknown;
+      tag: unknown;
+      season: { official_final_rank: unknown; days: unknown[] };
+      league: { offense: { beats_percent: unknown } };
+      detail: { attack_hours_utc: unknown };
+    };
+    const broken = [
+      (payload: Payload) => (payload.kind = "player"),
+      (payload: Payload) => (payload.tag = "#9PP"),
+      (payload: Payload) => (payload.season.official_final_rank = null),
+      (payload: Payload) => payload.season.days.pop(),
+      (payload: Payload) => (payload.league.offense.beats_percent = 101),
+      (payload: Payload) => (payload.detail.attack_hours_utc = [1, 2]),
+    ];
+    for (const breakIt of broken) {
+      const payload = wrappedPayload() as unknown as Payload;
+      breakIt(payload);
+      expect(() => mapWrapped(payload, TAG)).toThrow(PythonApiError);
+    }
+  });
+
+  it("reads a Season still waiting for its official final rank as no story", () => {
+    const wrapped = mapWrapped(waitingPayload(), TAG);
+    expect(wrapped.story).toBeNull();
+    expect(wrapped.seasons).toEqual([]);
+    expect(wrapped.waiting.map((season) => season.seasonId)).toEqual([SEASON]);
+  });
+});
+
+describe("which Seasons Wrapped covers", () => {
+  it("needs a tracked, ended Season with the official final rank saved", () => {
+    const after = ENDED + 3_600_000;
+    expect(wrappedEntry([seasonRef()], after)?.seasonId).toBe(SEASON);
+    expect(wrappedEntry([waitingRef()], after)).toBeNull();
+    expect(wrappedEntry([seasonRef({ officialHistory: null })], after)).toBeNull();
+    expect(wrappedEntry([seasonRef()], ENDED - 1)).toBeNull();
+    expect(
+      wrappedEntry([seasonRef({ source: "official_league_history" })], after),
+    ).toBeNull();
+    const older = seasonRef({
+      seasonId: "1781499600",
+      seasonStart: "2026-06-15T05:00:00+00:00",
+      seasonEnd: "2026-07-13T05:00:00+00:00",
+    });
+    expect(wrappedEntry([older, seasonRef()], after)?.seasonId).toBe(SEASON);
+    expect(wrappedEntry([older, waitingRef()], after)?.seasonId).toBe("1781499600");
+  });
+
+  it("shows the entry link only once the official final rank is saved", () => {
+    const after = ENDED + 86_400_000;
+    const shown = link([seasonRef()], null, after);
+    expect(shown).toContain(`href="${wrappedPath(TAG, SEASON).replace("&", "&amp;")}"`);
+    expect(shown).toContain("Season Wrapped");
+    expect(link([waitingRef()], null, after)).toBe("");
+    expect(link([waitingRef()], SEASON, after)).toBe("");
+    // A past Season on screen keeps its link; the current Season's page
+    // offers only one that ended in the last 28 days.
+    expect(link([seasonRef()], SEASON, ENDED + 60 * 86_400_000)).toContain(
+      "Season Wrapped",
+    );
+    expect(link([seasonRef()], null, ENDED + 29 * 86_400_000)).toBe("");
+  });
+});
+
+describe("the Wrapped page", () => {
+  it("opens a full-screen story with a bar for every slide", async () => {
+    mocks.requestJson.mockResolvedValue(wrappedPayload());
+    const data = await load();
+    expect(mocks.requestJson).toHaveBeenCalledWith("/v1/players/%232PP/wrapped", {
+      method: "GET",
+    });
+    const html = await renderRoute(data);
+    expect(html).toContain('class="wr-deck"');
+    expect(html).toContain("Your July Season");
+    expect(html).toContain("Start your Wrapped →");
+    expect(html).toContain("26 Legend days. 388 battles.");
+    expect(
+      [...html.matchAll(/aria-label="Slide (\d+) of 8: ([^"]+)"/g)].map((m) => m[2]),
+    ).toEqual([
+      "Your Season",
+      "Your Season&#x27;s arc",
+      "Where you landed",
+      "On the attack",
+      "Holding the line",
+      "Signature army",
+      "Your danger hour",
+      "Your Legend Persona",
+    ]);
+    expect(html).toContain(
+      `href="/players/%232PP/wrapped?season=${SEASON}&amp;view=all"`,
+    );
+    expect(html).toContain('aria-label="Close Season Wrapped"');
+    expect(html).toContain('src="/audio/wrapped-theme.mp3"');
+    expect(html).toContain('aria-label="Mute music"');
+    expect(html).not.toContain("Not published yet");
+  });
+
+  it("shows every slide's numbers on the All numbers view", async () => {
+    mocks.requestJson.mockResolvedValue(wrappedPayload());
+    const html = await renderRoute(await load(), `?season=${SEASON}&view=all`);
+    expect(html).not.toContain('class="wr-deck"');
+    for (const text of [
+      "#1,234",
+      "official final rank",
+      "8,893 trophies · Higher than 90% of players",
+      "Your highest place on the Clash Lens board came on Day",
+      "142",
+      "three-star attacks",
+      "Including 1 perfect +320 day!",
+      "Best brick-wall day: only 0 lost in 8 defenses on Day 20.",
+      "Revenge Thrower",
+      "Your danger hour",
+      "Brick Wall",
+      "You lost 16.2 trophies a defense, fewer than 90% of players.",
+      "Copy link",
+      "Download image (PNG)",
+      "Play the story",
+    ])
+      expect(html).toContain(text);
+    expect(html).not.toContain("Replay story");
+    expect(html).not.toContain("no longer kept");
+    expect(html).not.toMatch(/tracked (Legends|players)/);
+    expect(html).toContain("on Clash Lens&#x27;s last Daily board.");
+  });
+
+  it("drops only the detail slides once battle detail is retired", async () => {
+    mocks.requestJson.mockResolvedValue({
+      ...wrappedPayload(),
+      detail: null,
+      armies: null,
+    });
+    const data = await load();
+    const deck = await renderRoute(data);
+    expect(deck).toContain("Slide 6 of 6: Your Legend Persona");
+    expect(deck).not.toContain("Signature army");
+    const html = await renderRoute(data, "?view=all");
+    expect(html).toContain("#1,234");
+    expect(html).toContain("Attack times, armies and opponents are no longer kept");
+    expect(html).not.toContain("Your danger hour");
+    expect(html).not.toContain("Revenge Thrower");
+  });
+
+  it("waits for the official final rank instead of drawing cards", async () => {
+    mocks.requestJson.mockResolvedValue(waitingPayload());
+    const data = await load(
+      `https://clashlens.example/players/%232PP/wrapped?season=${SEASON}`,
+    );
+    expect(mocks.requestJson).toHaveBeenCalledWith(
+      `/v1/players/%232PP/wrapped?season=${SEASON}`,
+      { method: "GET" },
+    );
+    const html = await renderRoute(data);
+    expect(html).toContain("Season Wrapped isn&#x27;t ready yet");
+    expect(html).toContain("Waiting for your official final rank from Clash of Clans.");
+    expect(html).not.toContain("wr-deck");
+    expect(html).not.toContain("wr-big");
+    expect(html).not.toContain("#1,234");
+    expect(html).not.toContain("Not published yet");
+    expect(html).not.toContain("Download image");
+  });
+
+  it("says when a player has no finished Season or the Season is unknown", async () => {
+    mocks.requestJson.mockResolvedValue({ ...waitingPayload(), waiting: [] });
+    expect(await renderRoute(await load())).toContain("No Season Wrapped yet");
+
+    mocks.requestJson.mockImplementation(async () => {
+      throw new PythonApiError(404, { error: "season_not_found" });
+    });
+    const data = await load(`https://clashlens.example/players/%232PP/wrapped?season=1`);
+    expect(data.missing).toBe("season");
+    expect(await renderRoute(data)).toContain("Season not found");
+  });
+
+  it("sends the canonical address and a preview naming the Season", async () => {
+    await expect(
+      load("https://clashlens.example/players/2pp/wrapped"),
+    ).rejects.toMatchObject({
+      status: 301,
+    });
+    mocks.requestJson.mockResolvedValue(wrappedPayload());
+    const data = await load();
+    const tags = meta({ loaderData: data } as never) as Record<string, string>[];
+    expect(tags).toContainEqual({
+      title: "#2PP's Season Wrapped · 13 Jul – 9 Aug 2026 · Clash Lens",
+    });
+    expect(tags).toContainEqual(
+      expect.objectContaining({
+        property: "og:description",
+        content: expect.stringContaining("Finished #1,234 on 8,893 trophies."),
+      }),
+    );
+  });
+});
+
+describe("the story's arc", () => {
+  const season = () => mapWrapped(wrappedPayload(), TAG).story!.season;
+
+  it("tells a comeback from the Season's low on the board to the final Reset", () => {
+    const base = season();
+    const days = base.days.map((day) => ({
+      ...day,
+      resetRank: day.day === 10 ? 10_321 : day.day === 28 ? 982 : 2_000,
+    }));
+    expect(storyArc({ ...base, days, trackedFinalRank: 982 })).toEqual({
+      kind: "comeback",
+      lowRank: 10_321,
+      lowDay: 10,
+      finalRank: 982,
+      climbed: 9_339,
+    });
+    // A climb under 500 places is the best place held instead.
+    const small = days.map((day) => ({
+      ...day,
+      resetRank: day.day === 10 ? 1_400 : 982,
+    }));
+    expect(storyArc({ ...base, days: small, trackedFinalRank: 982 })).toEqual({
+      kind: "peak",
+      rank: 982,
+      day: 1,
+    });
+  });
+
+  it("falls back to the best Legend day without board places", () => {
+    const base = season();
+    const days = base.days.map((day) => ({ ...day, resetRank: null }));
+    expect(storyArc({ ...base, days, trackedFinalRank: null })).toEqual({
+      kind: "best-day",
+      day: 20,
+      netChange: 298,
+    });
+    expect(seasonMonth(base)).toBe("July");
+  });
+
+  it("leaves out slides whose numbers are unknown", () => {
+    const story = mapWrapped(wrappedPayload(), TAG).story!;
+    expect(storySlides(story)).toHaveLength(8);
+    expect(storySlides({ ...story, detail: null, armies: null })).toEqual([
+      "opening",
+      "arc",
+      "finish",
+      "offense",
+      "defense",
+      "persona",
+    ]);
+  });
+});
+
+describe("Wrapped numbers", () => {
+  it("moves attack hours into the viewer's time zone", () => {
+    const hours = Array.from({ length: 24 }, (_, hour) => (hour === 21 ? 5 : 0));
+    expect(localHours(hours, 0)[21]).toBe(5);
+    expect(localHours(hours, 330)[2]).toBe(5);
+    expect(localHours(hours, -300)[16]).toBe(5);
+  });
+
+  it("never rounds a share up and draws the poster from the same story", () => {
+    expect(percent(0.899)).toBe("89%");
+    expect(percent(1)).toBe("100%");
+    const wrapped = mapWrapped(wrappedPayload(), TAG);
+    const story = wrapped.story!;
+    const facts = posterFacts(wrapped, story);
+    expect(facts).toMatchObject({
+      tag: TAG,
+      badge: "JUL 2026 WRAPPED",
+      rank: "#1,234",
+      trophies: "8,893",
+      top: "TOP 10% OF PLAYERS",
+      ribbon: [
+        `${percent(story.league.offense!.yours!)} 3★`,
+        "−16.2 a defense",
+        "+298 best day",
+        "Revenge Thrower",
+      ],
+    });
+    // One mark per Legend day, with the best day lit once.
+    expect(facts.days).toHaveLength(story.season.days.length);
+    expect(facts.days.filter((day) => day.best)).toHaveLength(1);
+    expect(facts.days.filter((day) => day.perfect)).toHaveLength(
+      story.season.rhythm.perfectDays.length,
+    );
+    expect(posterDescription(facts)).toContain(
+      "Brick Wall. Official final rank #1,234 on 8,893 trophies. Top 10% of players.",
+    );
+    // Only the top half gets a "top" badge; a raw link never reaches it.
+    const low = {
+      ...story.league,
+      finalTrophies: { ...story.league.finalTrophies!, beatsPercent: 40 },
+    };
+    expect(posterFacts(wrapped, { ...story, league: low }).top).toBeNull();
+    expect(JSON.stringify(facts)).not.toMatch(/https?:|season=/);
+  });
+});
