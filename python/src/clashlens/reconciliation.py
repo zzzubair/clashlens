@@ -776,7 +776,10 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
         final_trophies=final_trophies, end_before_loss=end_before_loss,
         # A reading during the day that contradicts it leaves no end to prove.
         end_proof=None if during is not None and during.reading is not None else proof_rule,
-        ledger=ledger if automatic_value_known or dropped else None,
+        # A dropped day's readings prove only its own end: a reading side
+        # resting on an old reading that lags its battles can match readings
+        # still lagging them.
+        ledger=ledger if automatic_value_known else None,
     )
 
     return ReconciliationResult(
@@ -875,9 +878,7 @@ def _reset_total(
     battles and its newest trustworthy reading at or before the Reset;
     ``end_proof`` is the rule the day's own end was judged by, ``None``
     when none was, and ``ledger`` what a reading may show from the end
-    Reset on, ``None`` when the automatic loss is not known, unless only
-    because the player dropped out of Legend I
-    (``loss_rule.dropped_without_defense``)."""
+    Reset on, ``None`` when the automatic loss is not known."""
     official = data.end_baseline_evidence.get("official_final_trophies")
     old = max((reading for reading in data.readings if reading.read_at <= data.ranked_day.end
                and not reading.confirm_only), key=lambda reading: reading.read_at,

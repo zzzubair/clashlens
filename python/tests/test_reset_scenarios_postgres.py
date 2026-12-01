@@ -340,7 +340,7 @@ def test_dropping_out_of_legend_i_keeps_sundays_confirmed_total(
     proving the Reset total, and the first board confirmed it. From 05:23
     its profile read Legend II, and once the new week was recorded below
     Legend I the day's automatic loss had no basis: the saved result lost
-    its proof and the entry turned uncertain at the same 3,816, as 54 did
+    its proof and the entry turned uncertain at the same 3,816, as 44 did
     that day. The loss is still unknown, so the day stays Partial with no
     EOD and the Reset reading as its next start, but the total at 05:00 was
     proven before it, and stays so. LAGGING, last read at 01:20, has a Reset
@@ -370,7 +370,7 @@ def test_dropping_out_of_legend_i_keeps_sundays_confirmed_total(
         story.wait(timedelta(hours=1))
         unfinished = story.unfinished_jobs()
         days = {tag: story.saved_day(tag, sunday) for tag in story.players}
-        totals = {tag: story.reset_total(tag, sunday) for tag in story.players}
+        totals = {tag: _reset_total(connection_info, tag, sunday) for tag in story.players}
         newest = _marks(story.served_board())
 
     assert unfinished == []
@@ -383,7 +383,8 @@ def test_dropping_out_of_legend_i_keeps_sundays_confirmed_total(
     assert days == {DROPPED_SUNDAY: dropped_day, LAGGING: {**dropped_day, "next_start": 3804}}
     # The stored Reset total keeps its proof, so the board keeps its mark.
     assert newest == first
-    assert totals == {DROPPED_SUNDAY: (3816, True), LAGGING: (3816, False)}
+    assert {tag: (total["value"], total["proven"]) for tag, total in totals.items()} == {
+        DROPPED_SUNDAY: (3816, True), LAGGING: (3816, False)}
 
 
 def _marks(board: dict[str, object] | None) -> dict[str, tuple[int, str]]:

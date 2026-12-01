@@ -1014,7 +1014,8 @@ def test_a_dropped_sunday_proves_its_reset_total_as_before_the_drop() -> None:
     04:40: a 05:06 reading of 3,820 is stale, and the 05:08 reading proves
     3,860. Once the new week drops the player out of Legend I, the automatic
     loss is unknown, but the Reset total is proven as before, setting the
-    stale reading aside. Without its start, or with a start a reading
+    stale reading aside, and only the day's own end is proven, not old
+    readings still lagging an attack. Without its start, or with a start a reading
     during the day contradicts, the day leaves no end to prove, so readings
     lagging the day's attack prove nothing. Nor does a day whose loss is
     unknown for another reason: with a defense and no day before, any loss
@@ -1044,8 +1045,18 @@ def test_a_dropped_sunday_proves_its_reset_total_as_before_the_drop() -> None:
             "attack", "offense", 40, battle_timestamp=at - timedelta(minutes=30)),),
         readings=(read(at - timedelta(minutes=20), 3800),))
 
-    before, after, unstarted, contradicted = (reconcile_ranked_day(item) for item in (
-        week, dropped, no_start, replace(no_start, start_trophies=3850)))
+    # From 5,000, an attack for 40 at 04:15 that 04:56 and 05:06 readings
+    # still lack: those two match each other, but only the 05:10 reading
+    # proves the day's end.
+    lagging = replace(
+        dropped, start_trophies=5000, next_start_trophies=5040,
+        contributions=(BattleContribution(
+            "attack", "offense", 40, battle_timestamp=at - timedelta(minutes=45)),),
+        readings=tuple(read(at + timedelta(minutes=minutes), trophies)
+                       for minutes, trophies in ((-4, 5000), (6, 5000), (10, 5040))))
+
+    before, after, unstarted, contradicted, lagged = (reconcile_ranked_day(item) for item in (
+        week, dropped, no_start, replace(no_start, start_trophies=3850), lagging))
 
     assert before.state == "Complete"
     assert after.state == "Partial"
@@ -1058,6 +1069,8 @@ def test_a_dropped_sunday_proves_its_reset_total_as_before_the_drop() -> None:
     assert unstarted.formula_components["reset_total"]["proven"] is False
     assert contradicted.state == "Inconsistent"
     assert contradicted.formula_components["reset_total"]["proven"] is False
+    lagged_total = lagged.formula_components["reset_total"]
+    assert (lagged_total["value"], lagged_total["proven"]) == (5040, True)
     # 5,200 + 4 x 35 - 20 = 5,320 before a loss the day before would set: a
     # 05:16 reading of 5,180 may show it landed, or credits still lagging.
     midweek = reconcile_ranked_day(_input(
