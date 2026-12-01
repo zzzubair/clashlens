@@ -29,6 +29,8 @@ import { Sky } from "../ui/sky";
 import { Icon } from "../ui/icons";
 import { IconButton, Notice, num } from "../ui/parts";
 import { ArmyDrawing, RowArt } from "../ui/army-art";
+import { MedalKey, MedalStrip, WinMap } from "../ui/army-charts";
+import { PixelStar, Podium } from "../ui/pixel";
 import { LocalTimestamp } from "../components/Provenance";
 import "./armies.css";
 
@@ -273,6 +275,11 @@ export default function ArmiesPage() {
         trophyCount
       : null;
   const scale = usageScale(Math.max(0, ...rows.map((r) => r.usageRate)));
+  // The podium: the three most used, whatever the list is sorted by.
+  const podium = [...rows]
+    .filter((r) => !leftover(r))
+    .sort((a, b) => b.usageRate - a.usageRate)
+    .slice(0, 3);
   const listKey = `${category} ${population} ${requestedSeason}`;
   const collapsed = rows.length > FIRST_ROWS + 5 && allKey !== listKey;
   const opened = rows.find((r) => r.key === openKey && namedVariants(r));
@@ -314,8 +321,9 @@ export default function ArmiesPage() {
 
   return (
     <main id="main-content" tabIndex={-1} className="ar">
-      <Sky>
+      <Sky hero>
         <div className="wrap ar-head">
+          <div className="ar-lead">
           <nav className="switch" aria-label="Armies view">
             <Link
               to={query({ category: "army-types", population: null, recent: null })}
@@ -422,6 +430,25 @@ export default function ArmiesPage() {
               {navigation.state !== "idle" ? <span role="status">Updating…</span> : null}
             </p>
           ) : null}
+          </div>
+          {podium.length === 3 ? (
+            <Podium
+              label={`Most used ${armyTypes ? "armies" : "units"}`}
+              places={podium.map((r, i) => ({
+                key: r.key,
+                title: r.label,
+                value: pct(r.usageRate),
+                note: (
+                  <>
+                    <PixelStar /> {pct(starRate(r, 3))}
+                  </>
+                ),
+                art: <RowArt unitKey={r.key} />,
+                onOpen: namedVariants(r) ? () => open(r.key) : () => setPicked(r.key),
+                label: `${i + 1}. ${r.label}: ${pct(r.usageRate)} of attacks, ${pct(starRate(r, 3))} 3-star`,
+              }))}
+            />
+          ) : null}
         </div>
       </Sky>
 
@@ -504,6 +531,7 @@ export default function ArmiesPage() {
                 avg={avgThree}
                 scale={scale}
                 onOpen={open}
+                canOpen={(r) => namedVariants(r) > 0}
                 lit={lit}
                 picked={picked}
                 onPick={setPicked}
@@ -548,6 +576,7 @@ export default function ArmiesPage() {
                 ) : null}
               </div>
             </div>
+            <MedalKey />
             {untracked.length && !historical ? (
               <p className="t-small">Days not tracked: {dayList(untracked)}.</p>
             ) : null}
@@ -805,7 +834,10 @@ function Row({
       case "three-star-rate":
         return (
           <>
-            <span className="t-num">{pct(starRate(row, 3))}</span>
+            <span className="ar-medal">
+              <span className="t-num">{pct(starRate(row, 3))}</span>
+              <MedalStrip row={row} avg={leftover(row) ? null : avgThree} />
+            </span>
             {armies ? null : <Battles count={starCount(row, 3)} />}
             {avgThree !== null && !leftover(row) ? (
               <Diff
@@ -917,239 +949,6 @@ function Row({
         </td>
       ) : null}
     </tr>
-  );
-}
-
-const NAME_H = 17;
-const DOT = 9;
-
-/** Each name's offset from its dot's corner, for the names that find a clear spot. */
-function placeNames(
-  points: Array<{ key: string; label: string; x: number; y: number }>,
-  size: { w: number; h: number },
-  line: number,
-) {
-  type Box = { l: number; t: number; r: number; b: number };
-  const hits = (a: Box, b: Box) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
-  const at = points.map((p) => ({
-    ...p,
-    px: (p.x / 100) * size.w,
-    py: (p.y / 100) * size.h,
-  }));
-  const taken: Box[] = at.map(({ px, py }) => ({
-    l: px - DOT,
-    t: py - DOT,
-    r: px + DOT,
-    b: py + DOT,
-  }));
-  // The dashed average line runs the plot's width; no name sits on it.
-  const ly = (line / 100) * size.h;
-  taken.push({ l: -Infinity, t: ly - 3, r: Infinity, b: ly + 3 });
-  const placed = new Map<string, { left: number; top: number }>();
-  for (const { key, label, px, py } of at) {
-    // About 7 pixels a letter at the names' 13px size, plus padding.
-    const w = label.length * 7 + 6;
-    const spots: Box[] = [
-      { l: px + 11, t: py - NAME_H / 2, r: 0, b: 0 },
-      { l: px - 11 - w, t: py - NAME_H / 2, r: 0, b: 0 },
-      { l: px - w / 2, t: py - 11 - NAME_H, r: 0, b: 0 },
-      { l: px - w / 2, t: py + 11, r: 0, b: 0 },
-      { l: px - 4, t: py - 11 - NAME_H, r: 0, b: 0 },
-      { l: px - 4, t: py + 11, r: 0, b: 0 },
-      { l: px + 4 - w, t: py - 11 - NAME_H, r: 0, b: 0 },
-      { l: px + 4 - w, t: py + 11, r: 0, b: 0 },
-      // Corners, for dots crowded on every side.
-      { l: px + 8, t: py - 8 - NAME_H, r: 0, b: 0 },
-      { l: px + 8, t: py + 8, r: 0, b: 0 },
-      { l: px - 8 - w, t: py - 8 - NAME_H, r: 0, b: 0 },
-      { l: px - 8 - w, t: py + 8, r: 0, b: 0 },
-    ].map((s) => ({ ...s, r: s.l + w, b: s.t + NAME_H }));
-    const spot = spots.find(
-      (s) =>
-        s.l >= -36 &&
-        s.r <= size.w + 8 &&
-        s.t >= -6 &&
-        s.b <= size.h + 6 &&
-        !taken.some((t) => hits(s, t)),
-    );
-    if (!spot) continue;
-    taken.push(spot);
-    // The name sits inside its dot's button, whose corner is 7px up and left of the point.
-    placed.set(key, { left: spot.l - (px - 7), top: spot.t - (py - 7) });
-  }
-  return placed;
-}
-
-/** Usage across, 3-star rate up: the popular armies to the right, the ones that land triples on top. */
-function WinMap({
-  rows: all,
-  avg,
-  scale,
-  onOpen,
-  lit,
-  picked,
-  onPick,
-}: {
-  rows: ArmyRow[];
-  avg: number;
-  scale: number;
-  onOpen: (key: string) => void;
-  lit: string | null;
-  picked: string | null;
-  onPick: (key: string | null) => void;
-}) {
-  // The plot's size in pixels, so names can be placed clear of each other.
-  const plot = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 900, h: 380 });
-  useEffect(() => {
-    const el = plot.current;
-    if (!el) return;
-    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
-    read();
-    const watch = new ResizeObserver(read);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  // Armies under half a percent of attacks have too few battles for a fair rate.
-  const rows = all.filter((r) => r.usageRate >= 0.005);
-  if (rows.length < 3) return null;
-  const rates = rows.map((r) => starRate(r, 3));
-  const lo = Math.max(0, Math.floor((Math.min(...rates, avg) - 0.02) * 20) / 20);
-  const hi = Math.min(1, Math.ceil((Math.max(...rates, avg) + 0.02) * 20) / 20);
-  const y = (v: number) => (1 - (v - lo) / (hi - lo)) * 100;
-  const x = (v: number) => (v / scale) * 100;
-  // Name the standouts first: the most used army and the best and worst 3-star rates, then the next most used.
-  const byUse = [...rows].sort((a, b) => b.usageRate - a.usageRate);
-  const byRate = [...rows].sort((a, b) => starRate(b, 3) - starRate(a, 3));
-  const order = [
-    ...new Set(
-      [byUse[0], byRate[0], byRate[byRate.length - 1], ...byUse.slice(1)].map(
-        (r) => r.key,
-      ),
-    ),
-  ];
-  const focus = lit ?? picked;
-  // An army under the cutoff still shows while its row is lit or picked: hollow, held inside the plot.
-  const extra = rows.some((r) => r.key === focus)
-    ? null
-    : (all.find((r) => r.key === focus && r.usageCount > 0) ?? null);
-  const shown = rows.find((r) => r.key === focus) ?? extra;
-  const inside = (v: number) => Math.min(100, Math.max(0, y(v)));
-  // Each name takes the first spot beside its dot (right, left, above, below)
-  // that stays inside the plot and clear of the average line, every dot and every name placed
-  // before it, standouts first; a name with no clear spot is left off, and its
-  // dot still names its army on tap.
-  const places = placeNames(
-    order.map((key) => {
-      const r = rows.find((row) => row.key === key)!;
-      return { key, label: r.label, x: x(r.usageRate), y: y(starRate(r, 3)) };
-    }),
-    size,
-    y(avg),
-  );
-  return (
-    <figure
-      className="wm"
-      aria-label={`Each army by how often it is used and how often it lands 3 stars. Average 3-star rate ${pct(avg)}.`}
-    >
-      <figcaption className="wm-cap">
-        {/* The chart's answer, said first. */}
-        <p className="wm-answer">
-          <b>{byRate[0].label}</b> lands 3 stars most often: {pct(starRate(byRate[0], 3))}
-          {byRate[0] === byUse[0] ? (
-            <>, and it is the most used army.</>
-          ) : (
-            <>
-              , in {pct(byRate[0].usageRate)} of attacks. The most used,{" "}
-              <b>{byUse[0].label}</b> ({pct(byUse[0].usageRate)}), lands{" "}
-              {pct(starRate(byUse[0], 3))}.
-            </>
-          )}
-        </p>
-        <span className="t-label">3-star rate</span>
-        <span className="t-small">
-          Green above the dashed average of {pct(avg)}, red below. Armies with at least
-          0.5% of attacks
-        </span>
-      </figcaption>
-      <div className="wm-plot" ref={plot}>
-        {/* The average's number sits in the axis gutter, clear of the dots. */}
-        <span className="wm-avg" style={{ top: `${y(avg)}%` }}>
-          <span className="t-small">{pct(avg)}</span>
-        </span>
-        <span className="wm-y t-small" style={{ top: 0 }}>
-          {Math.round(hi * 100)}%
-        </span>
-        <span className="wm-y t-small" style={{ top: "100%" }}>
-          {Math.round(lo * 100)}%
-        </span>
-        {rows.map((r) => {
-          const rate = starRate(r, 3);
-          const tone = rate > avg ? "good" : rate < avg ? "bad" : "";
-          const on = r.key === lit || r.key === picked;
-          return (
-            <button
-              key={r.key}
-              type="button"
-              className={`wm-dot ${tone}${on ? " lit" : ""}`}
-              style={{ left: `${x(r.usageRate)}%`, top: `${y(rate)}%` }}
-              aria-label={`${r.label}: ${pct(r.usageRate)} of attacks, ${pct(rate)} 3-star`}
-              aria-pressed={r.key === picked}
-              onClick={() => onPick(r.key === picked ? null : r.key)}
-            >
-              {places.has(r.key) && !on ? (
-                <span className="wm-name" style={places.get(r.key)}>
-                  {r.label}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-        {extra ? (
-          <span
-            className="wm-dot wm-few lit"
-            style={{
-              left: `${x(extra.usageRate)}%`,
-              top: `${inside(starRate(extra, 3))}%`,
-            }}
-            aria-hidden="true"
-          />
-        ) : null}
-        {shown ? (
-          <div
-            className={`wm-pop${x(shown.usageRate) > 55 ? " flip" : ""}${inside(starRate(shown, 3)) > 60 ? " up" : ""}`}
-            style={{
-              left: `${x(shown.usageRate)}%`,
-              top: `${inside(starRate(shown, 3))}%`,
-            }}
-            role="status"
-          >
-            <b>{shown.label}</b>
-            <span>
-              {pct(starRate(shown, 3))} 3-star, {pct(shown.usageRate)} of attacks
-            </span>
-            <span>
-              {num(shown.usageCount)} battles
-              {shown === extra ? ", too few to place fairly" : ""}
-            </span>
-            {namedVariants(shown) && shown.key === picked ? (
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => onOpen(shown.key)}
-              >
-                Variants
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-      <div className="wm-x t-small">
-        <span>0%</span>
-        <span className="t-label">Usage</span>
-        <span>{Math.round(scale * 100)}%</span>
-      </div>
-    </figure>
   );
 }
 

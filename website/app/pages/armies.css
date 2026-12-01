@@ -1,14 +1,19 @@
 .ar-head {
   display: grid;
+  gap: 32px;
+  padding-top: 14px;
+}
+.ar-lead {
+  display: grid;
   gap: 16px;
-  padding-block: 14px 8px;
+  align-content: start;
 }
 .ar-head .switch > a {
   color: var(--on-sky);
   font-weight: 550;
 }
 .ar-head .switch > a[aria-current="page"] {
-  font-weight: 700;
+  font-weight: 750;
 }
 .ar-filters {
   display: flex;
@@ -16,8 +21,9 @@
   gap: 8px;
 }
 .ar-filters .select {
-  background-color: var(--bg);
-  min-height: 44px;
+  min-height: 46px;
+  width: auto;
+  font-weight: 650;
 }
 .ar-meta {
   display: flex;
@@ -28,15 +34,36 @@
 .ar-meta b {
   font-weight: 750;
 }
+/* Armies stand on their blocks. */
+.ar-head .pd-top {
+  min-height: 72px;
+  margin-bottom: 0;
+}
+.ar-head .pd-top .row-art img {
+  width: 76px;
+  height: 76px;
+}
+.ar-head .pd-top .row-art img + img {
+  margin-left: -30px;
+}
+@media (max-width: 599px) {
+  .ar-head .pd-top .row-art img {
+    width: 58px;
+    height: 58px;
+  }
+  .ar-head .pd-top .row-art img + img {
+    margin-left: -24px;
+  }
+}
 @media (min-width: 900px) {
   .ar-head {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(400px, 0.9fr);
+    gap: 56px;
     align-items: end;
-    padding-top: 24px;
+    padding-top: 28px;
   }
-  .ar-head .switch,
-  .ar-head h1 {
-    grid-column: 1 / -1;
+  .ar-lead {
+    padding-bottom: 72px;
   }
 }
 .ar-body > .notice {
@@ -44,140 +71,6 @@
 }
 .ar-units {
   margin-top: 20px;
-}
-
-/* ---------- win map: usage across, 3-star up ---------- */
-.wm-cap {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-}
-.wm-cap .t-small {
-  color: var(--muted);
-}
-.wm {
-  margin: 36px 0 0;
-  display: grid;
-  gap: 8px;
-}
-.wm-plot {
-  position: relative;
-  height: clamp(240px, 42vw, 400px);
-  margin: 8px 12px 0 40px;
-  background:
-    linear-gradient(var(--track), var(--track)) left / 2px 100% no-repeat,
-    linear-gradient(var(--track), var(--track)) bottom / 100% 2px no-repeat;
-}
-.wm-avg {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 0;
-  border-top: 2px dashed var(--muted);
-}
-.wm-avg span {
-  position: absolute;
-  left: -46px;
-  width: 40px;
-  top: -9px;
-  text-align: right;
-  font-weight: 700;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.wm-y {
-  position: absolute;
-  left: -40px;
-  width: 34px;
-  text-align: right;
-  transform: translateY(-50%);
-  color: var(--muted);
-}
-.wm-dot {
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  padding: 0;
-  border: 0;
-  background: var(--ink);
-  /* A ring of page colour keeps touching dots apart. */
-  box-shadow: 0 0 0 2px var(--bg);
-  cursor: pointer;
-}
-.wm-dot.good {
-  background: var(--grass);
-}
-.wm-dot.bad {
-  background: var(--ruby);
-}
-.wm-dot:disabled {
-  cursor: default;
-}
-.wm-dot:hover:not(:disabled) {
-  transform: scale(1.35);
-}
-tr.lit {
-  background: var(--field);
-}
-.wm-pop {
-  position: absolute;
-  z-index: 3;
-  display: grid;
-  gap: 2px;
-  justify-items: start;
-  width: max-content;
-  max-width: 220px;
-  margin: 14px 0 0 14px;
-  padding: 8px 10px;
-  background: var(--ink);
-  color: var(--bg);
-  font: 500 13.5px/1.3 var(--f-ui);
-}
-.wm-pop b {
-  font-weight: 700;
-}
-.wm-pop .link-btn {
-  color: inherit;
-}
-.wm-pop.flip {
-  transform: translateX(-100%);
-  margin-left: -14px;
-}
-.wm-pop.up {
-  transform: translateY(-100%);
-  margin-top: -14px;
-}
-.wm-pop.flip.up {
-  transform: translate(-100%, -100%);
-}
-.wm-dot.wm-few {
-  background: var(--bg);
-  box-shadow: inset 0 0 0 3px var(--ink);
-  pointer-events: none;
-}
-.wm-dot.lit {
-  z-index: 2;
-  transform: scale(1.5);
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-.wm-name {
-  position: absolute;
-  font: 650 13px/15px var(--f-ui);
-  color: var(--ink);
-  white-space: nowrap;
-  pointer-events: none;
-  background: var(--bg);
-  padding: 1px 3px;
-}
-.wm-x {
-  display: flex;
-  justify-content: space-between;
-  margin-left: 40px;
-  margin-right: 12px;
-  color: var(--muted);
 }
 
 /* ---------- table ---------- */
@@ -282,21 +175,25 @@ tr.lit {
 .row-art img + img {
   margin-left: -12px;
 }
-.ar-usage {
+.ar-usage,
+.ar-medal {
   display: inline-grid;
-  grid-template-columns: 52px 90px;
+  grid-template-columns: 52px 96px;
   gap: 10px;
   align-items: center;
 }
 .ar-bar {
   display: block;
-  height: 10px;
+  height: 12px;
   background: var(--track);
 }
 .ar-bar i {
   display: block;
   height: 100%;
-  background: var(--ink);
+  background: var(--s1);
+}
+.ar-table-head + .medal-key {
+  margin-bottom: 6px;
 }
 .ar-diff {
   display: inline-block;
@@ -431,8 +328,12 @@ tr.lit {
     margin-left: 38px;
   }
   .ar-table .ar-bar,
-  .ar-table .ar-diff {
+  .ar-table .ar-diff,
+  .ar-table .medals {
     display: none;
+  }
+  .ar-medal {
+    display: block;
   }
   /* Each number carries its own label: the header row scrolls out of view. */
   .ar-table td[data-label]::before {
@@ -511,13 +412,6 @@ button.ar-v[aria-expanded="true"] .t-small {
   gap: 8px;
 }
 @media (max-width: 699px) {
-  /* Phones: a short chart, so the list starts on the first screen. */
-  .wm {
-    margin-top: 20px;
-  }
-  .wm-plot {
-    height: 190px;
-  }
   .ar-table-head {
     margin-top: 28px;
   }
@@ -531,10 +425,3 @@ button.ar-v[aria-expanded="true"] .t-small {
   background: var(--muted);
 }
 
-.wm-answer {
-  flex: 1 0 100%;
-  margin-bottom: 6px;
-  text-wrap: pretty;
-  color: var(--ink);
-  font: 600 16.5px/1.4 var(--f-ui);
-}

@@ -410,6 +410,56 @@ dialog.search-sheet[open] {
 .dither-edge {
   display: block;
   margin-top: -1px;
+  flex: none;
+}
+/* The dawn: bands pale toward the horizon under the content, which sits on top. */
+.sky-hero {
+  display: flex;
+  flex-direction: column;
+}
+.sky-bands {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: min(86%, 360px);
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.sky-band {
+  flex: 1 1 0;
+  min-height: 8px;
+}
+.sky-band.b2 {
+  background: var(--sky-2);
+}
+.sky-band.b3 {
+  background: var(--sky-3);
+}
+.sky-band.b4 {
+  flex: 0 0 18px;
+  background: var(--sky-4);
+}
+.sky-clouds {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% - 40px);
+  height: 160px;
+}
+.cloud-top {
+  fill: #ffffff;
+}
+.cloud-base {
+  fill: #d7eefc;
+}
+:root[data-theme="dark"] .sky-clouds {
+  display: none;
+}
+.sky-hero > .sky-content {
+  padding-bottom: 48px;
 }
 .sky .t-small,
 .sky .t-label,
@@ -676,9 +726,4 @@ dialog.search-sheet[open] {
 }
 /* Stars stop short of the words: a halo of night sky round the header's text
    hides any star under or touching a letter. */
-:root[data-theme="dark"] .sky-content {
-  text-shadow:
-    0 0 3px var(--sky),
-    0 0 6px var(--sky),
-    0 0 10px var(--sky);
-}
+

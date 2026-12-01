@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { num, signed } from "./parts";
+import { PixelStar } from "./pixel";
 
 /* Chart grammar used everywhere:
    - green is trophies won (attacks), red is trophies lost (defenses),
@@ -75,25 +76,23 @@ export function Slots({
   for (let i = 0; i < 8; i++) {
     const s = slots[i];
     if (s) {
-      const strength = Math.min(1, Math.abs(s.trophies) / 40);
       cells.push(
-        <li
-          key={i}
-          className={`slot ${side}`}
-          style={{ "--k": strength.toFixed(2) } as CSSProperties}
-          title={s.label}
-        >
-          {size === "lg" ? <span className="slot-n">{signed(s.trophies)}</span> : null}
+        <li key={i} className={`slot ${side}`} title={s.label}>
           {size === "lg" ? (
-            <span className="slot-s" aria-hidden="true">
-              {"★".repeat(s.stars)}
-            </span>
+            <>
+              <span className="slot-n">{signed(s.trophies)}</span>
+              <span className="slot-s" aria-hidden="true">
+                {[0, 1, 2].map((k) => (
+                  <PixelStar key={k} on={k < s.stars} />
+                ))}
+              </span>
+            </>
           ) : null}
         </li>,
       );
     } else {
       cells.push(
-        <li key={i} className={`slot free${i < filled + pending ? " dither" : ""}`} />,
+        <li key={i} className={`slot free${i < filled + pending ? " soon" : ""}`} />,
       );
     }
   }
@@ -137,15 +136,19 @@ export function RangeMeter({
   };
   const a = invert ? high : low;
   const b = invert ? low : high;
+  // The likely range, dithered (an estimate), densest in its middle half.
+  const q1 = a + (b - a) * 0.25;
+  const q3 = a + (b - a) * 0.75;
+  const span = (from: number, to: number, cls: string) => (
+    <i className={`range-span ${cls}`} style={{ left: pos(from), width: `calc(${pos(to)} - ${pos(from)})` }} />
+  );
   return (
     <div className="range" role="img" aria-label={label}>
-      <div className="range-track" />
-      <div
-        className="range-span dither-gold"
-        style={{ left: pos(a), width: `calc(${pos(b)} - ${pos(a)})` }}
-      />
+      <i className="range-track dz-1" />
+      {span(a, b, "dz-1")}
+      {span(q1, q3, "dz-2")}
       {mid !== null && mid !== undefined ? (
-        <div className="range-mid" style={{ left: pos(mid) }} />
+        <i className="range-mid" style={{ left: pos(mid) }} />
       ) : null}
     </div>
   );

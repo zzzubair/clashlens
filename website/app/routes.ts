@@ -59,6 +59,8 @@ export default [
   route("crews/join/:code", "pages/crew-join.tsx"),
   route("users/:username", "pages/profile.tsx"),
   route("privacy", "pages/privacy.tsx"),
+  // The living design system; its loader answers 404 in production.
+  route("dev/system", "pages/system.tsx"),
   route("about", "routes/about.ts"),
   route("sitemap.xml", "routes/sitemap.ts"),
   route("healthz", "routes/healthz.ts"),

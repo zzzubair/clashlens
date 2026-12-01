@@ -29,9 +29,20 @@
   --ink: #0d2135;
   --muted: #536a7e;
   --track: #cde1ed;
-  /* The one sky colour, and the text that sits on it. */
+  /* The dawn sky: its top colour, three lighter bands toward the horizon,
+     and the ink that reads on every one of them. */
   --sky: #3ba1e3;
+  --sky-2: #74c3f2;
+  --sky-3: #b4e2fa;
+  --sky-4: #ffb8a3;
   --on-sky: #06192b;
+  /* Podium blocks: first, second, third, and the lighter top of each. */
+  --gold-top: #ffd36b;
+  --silver: #b7c7d8;
+  --silver-top: #dfe8f1;
+  --bronze: #d9834a;
+  --bronze-top: #f2ab78;
+  --on-medal: #1d1300;
   /* Meaning colours. */
   --grass: #237a1e; /* trophies won, attacks */
   --ruby: #c42a40; /* trophies lost, defenses */
@@ -52,6 +63,8 @@
   --s8: #d63b91;
 
   --r: 3px;
+  /* Corners: one pixel step cut from every solid block. */
+  --n: 3px;
   --gutter: 16px;
   --max: 1320px;
   --bar-h: 60px;
@@ -78,8 +91,17 @@
   --ink: #eaf4fc;
   --muted: #a2b7c9;
   --track: #1a2d46;
-  --sky: #174591;
+  --sky: #142f73;
+  --sky-2: #2a3a9e;
+  --sky-3: #4c2f9c;
+  --sky-4: #8a2d86;
   --on-sky: #eaf4fc;
+  --gold-top: #ffdc85;
+  --silver: #a9bbcf;
+  --silver-top: #d3dfeb;
+  --bronze: #e0884c;
+  --bronze-top: #f5b183;
+  --on-medal: #1d1300;
   --grass: #5ed357;
   --ruby: #ff5c70;
   --gold: #ffc23a;
@@ -255,7 +277,8 @@ main {
   min-height: 44px;
   padding: 0 18px;
   border: 0;
-  border-radius: var(--r);
+  border-radius: var(--n);
+  corner-shape: notch;
   background: var(--btn-bg);
   color: var(--btn-ink);
   font: 650 14.5px/1 var(--f-ui);
@@ -312,7 +335,8 @@ main {
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: var(--r);
+  border-radius: var(--n);
+  corner-shape: notch;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -379,7 +403,8 @@ main {
   padding: 0 14px;
   border: 0;
   border-bottom: 2px solid var(--muted);
-  border-radius: var(--r);
+  border-radius: var(--n);
+  corner-shape: notch;
   background: var(--field);
   color: var(--ink);
   font: 500 16px/1 var(--f-ui);
@@ -657,27 +682,8 @@ dialog.sheet[open] {
 }
 .stars {
   display: inline-flex;
-  gap: 1px;
-}
-.stars i {
-  width: 8px;
-  height: 8px;
-  background: var(--track);
-  clip-path: polygon(
-    50% 0,
-    63% 35%,
-    100% 38%,
-    72% 61%,
-    81% 100%,
-    50% 78%,
-    19% 100%,
-    28% 61%,
-    0 38%,
-    37% 35%
-  );
-}
-.stars i.on {
-  background: var(--gold);
+  gap: 2px;
+  vertical-align: -1px;
 }
 .who {
   display: grid;
@@ -825,4 +831,36 @@ kbd {
 }
 .t-display.fit-s {
   font-size: clamp(22px, 4.2vw, 52px);
+}
+
+/* Browsers without notched corners get square ones, never round. */
+@supports not (corner-shape: notch) {
+  :root {
+    --n: 0px;
+  }
+}
+
+/* ---------- dither: any solid fill, thinned by a 4×4 Bayer pattern of 3px pixels.
+   Dithered marks are estimates, or what is still to come. ---------- */
+.dz-1,
+.dz-2,
+.dz-3 {
+  -webkit-mask-size: 12px 12px;
+  mask-size: 12px 12px;
+}
+.dz-1 {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h3v3H0zM6 0h3v3H6zM0 6h3v3H0zM6 6h3v3H6z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h3v3H0zM6 0h3v3H6zM0 6h3v3H0zM6 6h3v3H6z'/%3E%3C/svg%3E");
+}
+.dz-2 {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h3v3H0zM6 0h3v3H6zM3 3h3v3H3zM9 3h3v3H9zM0 6h3v3H0zM6 6h3v3H6zM3 9h3v3H3zM9 9h3v3H9z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h3v3H0zM6 0h3v3H6zM3 3h3v3H3zM9 3h3v3H9zM0 6h3v3H0zM6 6h3v3H6zM3 9h3v3H3zM9 9h3v3H9z'/%3E%3C/svg%3E");
+}
+.dz-3 {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h12v3H0zM3 3h3v3H3zM9 3h3v3H9zM0 6h12v3H0zM3 9h3v3H3zM9 9h3v3H9z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h12v3H0zM3 3h3v3H3zM9 3h3v3H9zM0 6h12v3H0zM3 9h3v3H3zM9 9h3v3H9z'/%3E%3C/svg%3E");
+}
+.dz-fine {
+  -webkit-mask-size: 8px 8px;
+  mask-size: 8px 8px;
 }

@@ -80,7 +80,7 @@ function Stars() {
   const stars = [];
   for (let i = 0; i < 46; i++) {
     const x = rand() * 100;
-    const y = rand() * 92;
+    const y = rand() * 48;
     const big = rand() > 0.86;
     stars.push(
       <rect
@@ -106,9 +106,30 @@ function Stars() {
   );
 }
 
-/** The masthead pages open with: content on solid sky (day blue, or night
- *  with stars). Only the hero pages (front page, player, home) dither down
- *  into the page; the rest end in a short straight band. */
+// Pixel clouds for the day sky: a few rows of whole pixels each.
+const CLOUD = "M5 0h6v1H5zM3 1h10v1H3zM2 2h14v1H2zM0 3h20v1H0zM0 4h22v1H0z";
+const CLOUD_BASE = "M1 5h20v1H1z";
+function Clouds() {
+  return (
+    <svg className="sky-clouds" width="100%" height="100%" aria-hidden="true" focusable="false">
+      {[
+        { x: "6%", y: 26, s: 4 },
+        { x: "71%", y: 14, s: 5 },
+        { x: "88%", y: 92, s: 3 },
+      ].map((c, i) => (
+        <svg key={i} x={c.x} y={c.y} width={22 * c.s} height={6 * c.s} viewBox="0 0 22 6" shapeRendering="crispEdges" overflow="visible">
+          <path d={CLOUD} className="cloud-top" />
+          <path d={CLOUD_BASE} className="cloud-base" />
+        </svg>
+      ))}
+    </svg>
+  );
+}
+
+/** The masthead pages open with. A plain one is the sky's top colour. A
+ *  `hero` one is a whole dawn: it pales through dithered bands toward a gold
+ *  horizon, then dithers down into the page, and what stands at its foot
+ *  (a podium) stands on that ground. */
 export function Sky({
   children,
   className = "",
@@ -121,8 +142,19 @@ export function Sky({
   return (
     <div className={`sky${hero ? " sky-hero" : ""} ${className}`}>
       <Stars />
+      {hero ? (
+        <div className="sky-bands" aria-hidden="true">
+          <Clouds />
+          <DitherEdge color="var(--sky-2)" step={3} />
+          <i className="sky-band b2" />
+          <DitherEdge color="var(--sky-3)" step={3} />
+          <i className="sky-band b3" />
+          <DitherEdge color="var(--sky-4)" step={3} />
+          <i className="sky-band b4" />
+          <DitherEdge />
+        </div>
+      ) : null}
       <div className="sky-content">{children}</div>
-      {hero ? <DitherEdge /> : null}
     </div>
   );
 }

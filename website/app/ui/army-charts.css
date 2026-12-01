@@ -1,0 +1,259 @@
+/* ---------- medal strip: how an army's attacks end ---------- */
+.medals {
+  position: relative;
+  display: flex;
+  height: 12px;
+  min-width: 80px;
+  background: var(--track);
+}
+.medals > i {
+  display: block;
+  height: 100%;
+}
+.m3 {
+  background: var(--gold);
+}
+.m2 {
+  background: var(--silver);
+}
+.m1 {
+  background: var(--bronze);
+}
+.m-avg {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.medal-key {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+}
+.medal-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.medal-key i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+}
+.medal-key .m-avg {
+  position: static;
+  width: 3px;
+  height: 14px;
+  margin: 0 2px 0 4px;
+}
+
+/* ---------- an army's face: its troop on a plate ---------- */
+.face {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+
+/* ---------- win map: usage across, 3-star up, each army as itself ---------- */
+.wm {
+  margin: 40px 0 0;
+  display: grid;
+  gap: 14px;
+}
+.wm-answer {
+  max-width: 44ch;
+  text-wrap: pretty;
+  font: 700 clamp(19px, 2.2vw, 24px) / 1.3 var(--f-display);
+  letter-spacing: -0.015em;
+}
+.wm-answer b {
+  font-weight: 800;
+  color: var(--violet);
+}
+.wm-frame {
+  position: relative;
+  padding: 26px var(--r-pad, 20px) 0 48px;
+}
+.wm-axis-y {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-weight: 650;
+  color: var(--muted);
+}
+.wm-plot {
+  position: relative;
+  height: clamp(260px, 40vw, 420px);
+  background:
+    linear-gradient(var(--track), var(--track)) left / 2px 100% no-repeat,
+    linear-gradient(var(--track), var(--track)) bottom / 100% 2px no-repeat;
+}
+/* The average: a pixel-dashed line, labelled on both sides. */
+.wm-avg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-top: -1px;
+  background: repeating-linear-gradient(90deg, var(--ink) 0 6px, transparent 6px 12px);
+}
+.wm-avg-n {
+  position: absolute;
+  left: -48px;
+  width: 42px;
+  top: -9px;
+  text-align: right;
+  font-weight: 750;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.wm-zone {
+  position: absolute;
+  right: 0;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.wm-zone.up {
+  bottom: 6px;
+  color: var(--grass);
+}
+.wm-zone.down {
+  top: 6px;
+  color: var(--ruby);
+}
+.wm-y {
+  position: absolute;
+  left: -48px;
+  width: 40px;
+  text-align: right;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.wm-dot {
+  position: absolute;
+  z-index: 1;
+  width: calc(2 * var(--r));
+  height: calc(2 * var(--r));
+  margin: calc(-1 * var(--r)) 0 0 calc(-1 * var(--r));
+  padding: 0;
+  border: 0;
+  border-radius: var(--n);
+  corner-shape: notch;
+  background: var(--ink);
+  /* A ring of page colour keeps touching faces apart. */
+  box-shadow: 0 0 0 2px var(--bg);
+  cursor: pointer;
+  transition: transform 140ms var(--ease);
+}
+.wm-dot.good {
+  background: var(--grass);
+}
+.wm-dot.bad {
+  background: var(--ruby);
+}
+/* The plate shows round the face: green above the average, red below. */
+.wm-dot .face {
+  width: 100%;
+  height: 100%;
+  padding: 3px;
+}
+@media (hover: hover) {
+  .wm-dot:hover {
+    z-index: 2;
+    transform: translateY(-3px);
+  }
+}
+.wm-dot.lit {
+  z-index: 2;
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.wm-dot.wm-few {
+  background: var(--muted);
+  pointer-events: none;
+}
+.wm-name {
+  position: absolute;
+  font: 650 13px/15px var(--f-ui);
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+  padding: 1px 3px;
+  background: var(--bg);
+}
+.wm-pop {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  width: max-content;
+  min-width: 190px;
+  max-width: 240px;
+  margin: calc(var(--r) + 8px) 0 0 calc(var(--r) + 8px);
+  padding: 10px 12px 12px;
+  border-radius: var(--n);
+  corner-shape: notch;
+  background: var(--ink);
+  color: var(--bg);
+  font: 550 13.5px/1.3 var(--f-ui);
+}
+.wm-pop b {
+  font: 700 15px/1.2 var(--f-ui);
+}
+.wm-pop .medals {
+  width: 100%;
+  background: #33465c;
+}
+.wm-pop .m-avg {
+  background: var(--bg);
+}
+.wm-pop .muted {
+  color: inherit;
+}
+.wm-pop .btn {
+  --btn-bg: var(--bg);
+  --btn-ink: var(--ink);
+  margin-top: 2px;
+}
+.wm-pop.flip {
+  transform: translateX(-100%);
+  margin-left: calc(-1 * var(--r) - 8px);
+}
+.wm-pop.up {
+  transform: translateY(-100%);
+  margin-top: calc(-1 * var(--r) - 8px);
+}
+.wm-pop.flip.up {
+  transform: translate(-100%, -100%);
+}
+.wm-x {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-left: 48px;
+  margin-right: 20px;
+  color: var(--muted);
+}
+@media (max-width: 699px) {
+  .wm {
+    margin-top: 28px;
+  }
+  .wm-plot {
+    height: 240px;
+  }
+  .wm-frame {
+    padding-right: 8px;
+  }
+  .wm-x {
+    margin-right: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-dot {
+    transition: none;
+  }
+}

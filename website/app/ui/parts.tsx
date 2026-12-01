@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { Icon, type IconName } from "./icons";
+import { StarRow } from "./pixel";
 
 const NUM = new Intl.NumberFormat("en-GB");
 
@@ -43,18 +44,9 @@ export function Delta({
   return <span className={`delta ${tone} ${className}`}>{signed(value, empty)}</span>;
 }
 
-export function Stars({ count, of = 3 }: { count: number; of?: number }) {
-  return (
-    <span
-      className="stars"
-      role="img"
-      aria-label={`${count} star${count === 1 ? "" : "s"}`}
-    >
-      {Array.from({ length: of }, (_, i) => (
-        <i key={i} className={i < count ? "on" : ""} />
-      ))}
-    </span>
-  );
+/** Stars won out of three, as pixel stars. */
+export function Stars({ count }: { count: number; of?: number }) {
+  return <StarRow count={count} />;
 }
 
 export function playerPath(tag: string, search = ""): string {
