@@ -540,7 +540,7 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
     );
   const stats = player.battleStatistics?.season ?? null;
   // Before the first finished day: one line and the Season menu, no empty section.
-  if (!(stats && stats.daysSaved > 0) && !data.seasonsError)
+  if (stats && stats.daysSaved === 0 && !data.seasonsError)
     return (
       <div className="band is-empty pl-season-line">
         <p className="t-small">No finished Legend days yet this Season.</p>
@@ -627,7 +627,11 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
           ) : null}
         </div>
       ) : (
-        <p className="t-small">No finished Legend days yet this Season.</p>
+        <p className="t-small">
+          {stats
+            ? "No finished Legend days yet this Season."
+            : "Season numbers aren’t available right now."}
+        </p>
       )}
     </section>
   );

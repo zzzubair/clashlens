@@ -3,13 +3,6 @@
   gap: 18px;
   padding-block: 18px 6px;
 }
-.rk-head .switch > a {
-  color: inherit;
-  opacity: 0.72;
-}
-.rk-head .switch > a[aria-current="page"] {
-  opacity: 1;
-}
 .rk-title {
   display: grid;
   gap: 10px;
