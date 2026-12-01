@@ -54,6 +54,14 @@
   display: grid;
   gap: 10px;
 }
+.ar-pd-cap {
+  margin: 0;
+}
+.ar-head .pd-value small {
+  display: block;
+  margin-top: 2px;
+  font: 650 13px/1.2 var(--f-ui);
+}
 /* Armies stand on their blocks. */
 .ar-head .pd-top {
   min-height: 72px;
@@ -136,7 +144,10 @@
 .ar-table td.c-name {
   text-align: left;
   max-width: 0;
-  width: 40%;
+  width: 24%;
+}
+.ar-table td.c-usage-rate {
+  width: 36%;
 }
 .ar-table .c-n {
   width: 36px;
@@ -183,10 +194,15 @@
   margin-left: -12px;
 }
 .ar-usage {
-  display: inline-grid;
-  grid-template-columns: 52px 120px;
+  display: grid;
+  grid-template-columns: 52px minmax(140px, 1fr);
   gap: 10px;
   align-items: center;
+}
+/* In the list a bar stands alone: no empty track behind it. */
+.ar-table .medal-bar {
+  height: 20px;
+  background: none;
 }
 .ar-table-head + .medal-key {
   margin-bottom: 6px;
@@ -234,6 +250,13 @@
 }
 .ar-how .lede {
   margin-top: 8px;
+}
+
+/* On an iPad the gaps from average move to More columns, giving their room to the usage bars. */
+@media (min-width: 700px) and (max-width: 1099px) {
+  .ar-table:not([data-more]) .ar-diff {
+    display: none;
+  }
 }
 
 /* Phones: name on one line, its numbers in a row beneath with small labels. */

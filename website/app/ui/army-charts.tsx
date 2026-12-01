@@ -112,12 +112,10 @@ export function LadderAnswer({ rows: all }: { rows: ArmyRow[] }) {
   );
 }
 
-/** "1.8 below average": a row's gap from the average 3-star rate, in points. */
+/** "−1.8 vs average": a row's gap from the average 3-star rate, in points. */
 const gapWords = (gap: number) => {
   const points = Math.abs(gap * 100).toFixed(1);
-  return points === "0.0"
-    ? "at average"
-    : `${points} ${gap > 0 ? "above" : "below"} average`;
+  return points === "0.0" ? "at average" : `${gap > 0 ? "+" : "−"}${points} vs average`;
 };
 
 /** One block a point, the last cut to its fraction, so 1.2 and 1.9 differ. */

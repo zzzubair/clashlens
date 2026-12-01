@@ -172,6 +172,18 @@
   margin-left: -2px;
   background: var(--ink);
 }
+.range {
+  margin-bottom: 22px;
+}
+.range-end {
+  position: absolute;
+  top: 30px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.range-end.r {
+  transform: translateX(-100%);
+}
 
 /* ---------- path chart ---------- */
 .path {

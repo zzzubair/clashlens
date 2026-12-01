@@ -267,13 +267,6 @@ export default function ArmiesPage() {
   const attacks = rows.reduce((t, r) => t + r.usageCount, 0);
   const avgThree =
     armyTypes && attacks ? rows.reduce((t, r) => t + starCount(r, 3), 0) / attacks : null;
-  const trophyRows = rows.filter((r) => r.averageTrophies != null);
-  const trophyCount = trophyRows.reduce((t, r) => t + r.usageCount, 0);
-  const avgTrophies =
-    armyTypes && trophyCount
-      ? trophyRows.reduce((t, r) => t + (r.averageTrophies ?? 0) * r.usageCount, 0) /
-        trophyCount
-      : null;
   const scale = usageScale(Math.max(0, ...rows.map((r) => r.usageRate)));
   // The podium: the three most used, whatever the list is sorted by.
   const podium = [...rows]
@@ -436,12 +429,20 @@ export default function ArmiesPage() {
           </div>
           {podium.length === 3 ? (
             <div className="ar-pd">
+              <p className="ar-pd-cap t-label">
+                Most used {armyTypes ? "armies" : "units"}
+              </p>
               <Podium
                 label={`Most used ${armyTypes ? "armies" : "units"}`}
                 places={podium.map((r, i) => ({
                   key: r.key,
                   title: r.label,
-                  value: pct(r.usageRate),
+                  value: (
+                    <>
+                      {pct(r.usageRate)}
+                      <small>of attacks</small>
+                    </>
+                  ),
                   note: (
                     <>
                       <PixelStar /> {pct(starRate(r, 3))} 3-star
@@ -592,7 +593,7 @@ export default function ArmiesPage() {
               note={
                 avgThree === null
                   ? undefined
-                  : "+ and − beside a number: against the average of every attack"
+                  : "+ and − beside a 3-star rate: against the average of every attack"
               }
             />
             {untracked.length && !historical ? (
@@ -641,7 +642,6 @@ export default function ArmiesPage() {
                       columns={visible}
                       sort={sort.column}
                       avgThree={avgThree}
-                      avgTrophies={avgTrophies}
                       scale={scale}
                       hidden={collapsed && i >= FIRST_ROWS}
                       armies={armyTypes}
@@ -708,7 +708,7 @@ export default function ArmiesPage() {
               </dl>
               <p className="lede">
                 {armyTypes
-                  ? `Every attack counts, even when its army could not be read. Differences beside 3-star and trophies per attack are against the average of every attack here: ${avgThree === null ? "–" : pct(avgThree)} 3-star${avgTrophies === null ? "" : `, ${avgTrophies.toFixed(1)} trophies`}.`
+                  ? `Every attack counts, even when its army could not be read. Differences beside a 3-star rate are against the average of every attack here: ${avgThree === null ? "–" : pct(avgThree)}.`
                   : "Attacks missing opponent or army details are left out."}
                 {(analytics.armyStates.partial ?? 0) > 0
                   ? ` ${num(analytics.armyStates.partial)} armies are only partly readable; their known units count.`
@@ -785,17 +785,9 @@ function Th({
   );
 }
 
-function Diff({
-  value,
-  clear,
-  unit,
-}: {
-  value: number;
-  clear: number;
-  unit: "pts" | "";
-}) {
-  const shownValue =
-    unit === "pts" ? Math.round(value * 1000) / 10 : Math.round(value * 10) / 10;
+/** A 3-star rate's gap from the average, in points. */
+function Diff({ value, clear }: { value: number; clear: number }) {
+  const shownValue = Math.round(value * 1000) / 10;
   const tone = Math.abs(shownValue) >= clear ? (shownValue > 0 ? "up" : "down") : "muted";
   return (
     <span className={`ar-diff ${tone}`}>
@@ -820,7 +812,6 @@ function Row({
   columns,
   sort,
   avgThree,
-  avgTrophies,
   scale,
   hidden,
   armies,
@@ -833,7 +824,6 @@ function Row({
   columns: Column[];
   sort: Column;
   avgThree: number | null;
-  avgTrophies: number | null;
   scale: number;
   hidden: boolean;
   armies: boolean;
@@ -859,7 +849,6 @@ function Row({
               <Diff
                 value={starRate(row, 3) - avgThree}
                 clear={Math.round(avgThree * 50) / 10}
-                unit="pts"
               />
             ) : null}
           </>
@@ -870,13 +859,6 @@ function Row({
         ) : (
           <>
             <span className="t-num">{row.averageTrophies.toFixed(1)}</span>
-            {avgTrophies !== null && !leftover(row) ? (
-              <Diff
-                value={row.averageTrophies - avgTrophies}
-                clear={Math.round(avgTrophies * 0.5) / 10}
-                unit=""
-              />
-            ) : null}
           </>
         );
       case "two-star-rate":

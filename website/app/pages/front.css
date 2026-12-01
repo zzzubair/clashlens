@@ -124,8 +124,3 @@
   color: var(--violet);
   margin-left: 6px;
 }
-.fp-range {
-  display: flex;
-  justify-content: space-between;
-  color: var(--muted);
-}

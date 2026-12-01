@@ -198,10 +198,6 @@ export function FrontPage({ data }: { data: FrontData }) {
                   invert
                   label="Projected place 1,140, likely between 1,105 and 1,190"
                 />
-                <p className="fp-range t-small">
-                  <span>#1,190</span>
-                  <span>#1,105</span>
-                </p>
               </div>
             </figure>
             {data.loginAvailable ? (

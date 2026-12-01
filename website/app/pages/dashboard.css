@@ -203,11 +203,6 @@
   color: var(--violet);
   margin-left: 6px;
 }
-.db-range {
-  display: flex;
-  justify-content: space-between;
-  color: var(--muted);
-}
 @media (min-width: 1000px) {
   .db-day {
     grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);

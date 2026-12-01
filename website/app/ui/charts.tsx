@@ -153,6 +153,13 @@ export function RangeMeter({
       {mid !== null && mid !== undefined ? (
         <i className="range-mid" style={{ left: pos(mid) }} />
       ) : null}
+      {/* The range's two places, under its own ends rather than the track's. */}
+      <span className="range-end t-small" style={{ left: pos(a) }}>
+        #{num(a)}
+      </span>
+      <span className="range-end r t-small" style={{ left: pos(b) }}>
+        #{num(b)}
+      </span>
     </div>
   );
 }
