@@ -66,17 +66,11 @@
 .ld-head,
 .ld-row {
   /* Blocks grow until the longest run, with its rate at the tip, reaches the edge. */
-  --name: 12.5em;
   --tip: 112px;
-  --blk: clamp(
-    4px,
-    ((100cqw - 48px - var(--name) - 20px - 74px) / 2 - var(--tip) - 12px) / var(--span) -
-      4px,
-    72px
-  );
-  --tall: min(var(--blk), 36px);
+  --blk: clamp(4px, ((100cqw - 58px) / 2 - var(--tip) - 18px) / var(--span) - 4px, 72px);
+  --tall: clamp(20px, var(--blk), 36px);
   display: grid;
-  grid-template-columns: 48px var(--name) minmax(0, 1fr) 20px;
+  grid-template-columns: minmax(0, 1fr) 20px;
   column-gap: 18px;
   align-items: center;
 }
@@ -87,8 +81,28 @@
   font-weight: 650;
 }
 .ld-head > span {
-  grid-column: 3;
+  grid-column: 1;
   grid-row: 1;
+}
+/* Wide: the picture and name stand inside the meter, against the average line. */
+.ld-row > .face,
+.ld-row > .ld-name {
+  display: none;
+}
+.ld-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 8px;
+}
+.ld-l .ld-who {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+.ld-who .face {
+  width: 48px;
+  height: 48px;
 }
 .ld-worse {
   justify-self: start;
@@ -138,10 +152,6 @@ button.ld-row {
 button.ld-row:active,
 .ld-rows > li.lit .ld-row {
   background: var(--track);
-}
-.ld-row .face {
-  width: 48px;
-  height: 48px;
 }
 .ld-name {
   display: grid;
@@ -278,10 +288,17 @@ button.ld-row:active,
   .ld-mid {
     margin: -8px 0;
   }
-  .ld-row .face {
+  .ld-row > .face {
+    display: block;
     grid-row: 1 / 3;
     width: 44px;
     height: 44px;
+  }
+  .ld-row > .ld-name {
+    display: grid;
+  }
+  .ld-who {
+    display: none;
   }
 }
 @media (max-width: 699px) {

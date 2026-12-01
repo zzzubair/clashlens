@@ -617,6 +617,8 @@ dialog.sheet {
   max-height: min(86dvh, 760px);
   padding: 0;
   border: 0;
+  border-radius: 6px;
+  corner-shape: notch;
   background: var(--bg);
   color: var(--ink);
 }
@@ -628,6 +630,7 @@ dialog.sheet[open] {
 }
 @media (max-width: 699px) {
   dialog.sheet {
+    border-radius: 6px 6px 0 0;
     margin: auto 0 0;
     width: 100%;
     max-width: 100%;
@@ -643,12 +646,15 @@ dialog.sheet[open] {
     opacity: 0;
   }
 }
+/* A sheet opens under its own strip of sky. */
 .sheet-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 14px 6px 20px;
+  padding: 14px 14px 14px 20px;
+  background: var(--sky);
+  color: var(--on-sky);
 }
 .sheet-body {
   padding: 12px 20px 22px;

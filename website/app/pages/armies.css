@@ -87,6 +87,13 @@
   margin-top: 20px;
   overflow: visible;
 }
+/* On a phone the six unit types sit in two even rows of three. */
+@media (max-width: 699px) {
+  .ar-units {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+  }
+}
 
 /* ---------- table ---------- */
 .ar-table-head {
@@ -117,7 +124,8 @@
   text-align: right;
   white-space: nowrap;
 }
-.ar-table th.c-name {
+.ar-table th.c-name,
+.ar-table th.c-usage-rate {
   text-align: left;
 }
 .ar-th {
@@ -199,10 +207,18 @@
   gap: 10px;
   align-items: center;
 }
-/* In the list a bar stands alone: no empty track behind it. */
+/* In the list a bar stands alone, cut into pixel blocks like the ladder's. */
 .ar-table .medal-bar {
   height: 20px;
   background: none;
+}
+.ar-table .medal-bar > span,
+.ar-split .medal-bar > span {
+  mask: repeating-linear-gradient(90deg, #000 0 10px, transparent 10px 12px);
+}
+/* Every army's art takes the same slot, so the names line up. */
+.ar-table .row-art {
+  width: 60px;
 }
 .ar-table-head + .medal-key {
   margin-bottom: 6px;
@@ -378,6 +394,18 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
+}
+/* A label that wraps keeps its number on the same line as the others. */
+.ar-stats > div {
+  display: grid;
+  grid-template-rows: 1fr auto;
+}
+.ar-split {
+  display: grid;
+  gap: 10px;
+}
+.ar-split .medal-bar {
+  height: 24px;
 }
 .ar-variants {
   display: grid;

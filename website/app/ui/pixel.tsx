@@ -146,28 +146,32 @@ export function RungList({
         <span className="rh-tr">Trophies</span>
       </p>
       <ol className="rungs" start={start} onKeyDown={onKeyDown}>
-        {rungs.map((r) => (
-          <li key={r.key}>
-            <Link to={r.to} prefetch="intent" className="rung">
-              <span className="rung-n t-num">{r.rank}</span>
-              <span className="rung-name ellipsis">{r.name}</span>
-              <span className="rung-change">{r.change}</span>
-              <span className="rung-tr t-num">{num(r.trophies)}</span>
-              <span
-                className="rung-rail"
-                aria-hidden="true"
-                style={{ "--at": `${at(r.trophies)}%` } as CSSProperties}
-              >
-                <i className="rung-bar" />
-                {/* The gap says its own size, inside it. */}
-                <span className="rung-gap t-small">
-                  {top > r.trophies ? `${num(top - r.trophies)} behind` : "level"}
+        {rungs.map((r) => {
+          const behind = top > r.trophies ? `${num(top - r.trophies)} behind` : "level";
+          // A gap too narrow for its label has the label beside the rail instead.
+          const tight = 100 - at(r.trophies) < 30;
+          return (
+            <li key={r.key}>
+              <Link to={r.to} prefetch="intent" className="rung">
+                <span className="rung-n t-num">{r.rank}</span>
+                <span className="rung-name ellipsis">{r.name}</span>
+                <span className="rung-change">{r.change}</span>
+                <span className="rung-tr t-num">{num(r.trophies)}</span>
+                <span
+                  className="rung-rail"
+                  aria-hidden="true"
+                  style={{ "--at": `${at(r.trophies)}%` } as CSSProperties}
+                >
+                  <i className="rung-bar" />
+                  {/* The gap says its own size, inside it when it fits. */}
+                  <span className="rung-gap t-small">{tight ? null : behind}</span>
+                  <i className="rung-goal" />
                 </span>
-                <i className="rung-goal" />
-              </span>
-            </Link>
-          </li>
-        ))}
+                {tight ? <span className="rung-behind t-small">{behind}</span> : null}
+              </Link>
+            </li>
+          );
+        })}
       </ol>
     </div>
   );

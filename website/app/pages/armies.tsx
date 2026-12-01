@@ -29,7 +29,13 @@ import { Sky } from "../ui/sky";
 import { Icon } from "../ui/icons";
 import { IconButton, Notice, num } from "../ui/parts";
 import { ArmyDrawing, RowArt } from "../ui/army-art";
-import { LadderAnswer, MedalBar, MedalKey, WinLadder } from "../ui/army-charts";
+import {
+  LadderAnswer,
+  MedalBar,
+  MedalKey,
+  starShares,
+  WinLadder,
+} from "../ui/army-charts";
 import { PixelStar, Podium } from "../ui/pixel";
 import { LocalTimestamp } from "../components/Provenance";
 import "./armies.css";
@@ -148,11 +154,6 @@ function nextSort(column: Column, sort: Sort): Sort {
     };
   return { column, direction: column === "name" ? "ascending" : "descending" };
 }
-/** The usage bars' full track: the top share rounded up to a clean number. */
-function usageScale(top: number) {
-  const step = top <= 0.1 ? 0.01 : top <= 0.5 ? 0.05 : 0.1;
-  return Math.min(1, Math.ceil(top / step - 1e-9) * step) || 1;
-}
 function dayList(days: number[]) {
   const runs: string[] = [];
   for (let first = 0; first < days.length;) {
@@ -209,6 +210,7 @@ export default function ArmiesPage() {
 
   const [chosen, setChosen] = useState<Sort | null>(null);
   const [allKey, setAllKey] = useState<string | null>(null);
+  const [fewKey, setFewKey] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [lit, setLit] = useState<string | null>(null);
   const navigationType = useNavigationType();
@@ -266,7 +268,8 @@ export default function ArmiesPage() {
   const attacks = rows.reduce((t, r) => t + r.usageCount, 0);
   const avgThree =
     armyTypes && attacks ? rows.reduce((t, r) => t + starCount(r, 3), 0) / attacks : null;
-  const scale = usageScale(Math.max(0, ...rows.map((r) => r.usageRate)));
+  // The most used army's bar fills the column.
+  const scale = Math.max(0, ...rows.map((r) => r.usageRate)) || 1;
   // The podium: the three most used, whatever the list is sorted by.
   const podium = [...rows]
     .filter((r) => !leftover(r))
@@ -274,6 +277,11 @@ export default function ArmiesPage() {
     .slice(0, 3);
   const listKey = `${category} ${population} ${requestedSeason}`;
   const collapsed = rows.length > FIRST_ROWS + 5 && allKey !== listKey;
+  // Armies under half a percent of attacks wait at the foot of the list, folded.
+  const isFew = (r: ArmyRow) => armyTypes && r.usageRate < 0.005 && !leftover(r);
+  const listed = [...rows.filter((r) => !isFew(r)), ...rows.filter(isFew)];
+  const fewCount = listed.filter(isFew).length;
+  const showFew = fewKey === listKey;
   const opened = rows.find((r) => r.key === openKey && namedVariants(r));
   const open = (key: string) =>
     navigate(`${location.pathname}${location.search}`, {
@@ -585,14 +593,7 @@ export default function ArmiesPage() {
                 ) : null}
               </div>
             </div>
-            <MedalKey
-              few={rows.some((r) => r.usageRate < 0.005 && !leftover(r))}
-              note={
-                avgThree === null
-                  ? undefined
-                  : "+ and − beside a 3-star rate: against the average of every attack"
-              }
-            />
+            <MedalKey few={showFew && fewCount > 0} />
             {untracked.length && !historical ? (
               <p className="t-small">Days not tracked: {dayList(untracked)}.</p>
             ) : null}
@@ -631,7 +632,7 @@ export default function ArmiesPage() {
                       </td>
                     </tr>
                   ) : null}
-                  {rows.map((r, i) => (
+                  {listed.map((r, i) => (
                     <Row
                       key={r.key}
                       row={r}
@@ -640,7 +641,7 @@ export default function ArmiesPage() {
                       sort={sort.column}
                       avgThree={avgThree}
                       scale={scale}
-                      hidden={collapsed && i >= FIRST_ROWS}
+                      hidden={(collapsed && i >= FIRST_ROWS) || (isFew(r) && !showFew)}
                       armies={armyTypes}
                       onOpen={namedVariants(r) ? () => open(r.key) : undefined}
                       onLight={setLit}
@@ -659,7 +660,16 @@ export default function ArmiesPage() {
                 Show all {num(rows.length)}
               </button>
             ) : null}
-            {collapsed ? (
+            {fewCount && !showFew ? (
+              <button
+                type="button"
+                className="btn ar-all"
+                onClick={() => setFewKey(listKey)}
+              >
+                Show {fewCount} rarely used {fewCount === 1 ? "army" : "armies"}
+              </button>
+            ) : null}
+            {collapsed || fewCount ? (
               // Without JavaScript every row shows.
               <noscript>
                 <style>
@@ -960,7 +970,6 @@ function ArmySheet({
   useEffect(() => {
     if (ref.current && !ref.current.open) ref.current.showModal();
   }, []);
-  const top = Math.max(0, ...variants.map((v) => v.usageRate));
   return (
     <dialog
       ref={ref}
@@ -1003,15 +1012,25 @@ function ArmySheet({
             <dd className="stat-v">{num(row.usageCount)}</dd>
           </div>
         </dl>
-        <p className="t-small">
-          2-star {formatRate(starRate(row, 2))}, 1-star {formatRate(starRate(row, 1))}
-          {row.averageDestruction != null
-            ? `, ${row.averageDestruction.toFixed(1)}% destruction`
-            : ""}
-          {row.averageMissTrophies == null
-            ? ""
-            : `, ${row.averageMissTrophies.toFixed(1)} trophies when short of 3 stars`}
-        </p>
+        <div className="ar-split">
+          <MedalBar row={row} scale={row.usageRate || 1} />
+          <MedalKey shares={starShares(row)} />
+        </div>
+        {row.averageDestruction != null || row.averageMissTrophies != null ? (
+          <p className="t-small">
+            {[
+              row.averageDestruction != null
+                ? `${row.averageDestruction.toFixed(1)}% destruction`
+                : null,
+              row.averageMissTrophies != null
+                ? `${row.averageMissTrophies.toFixed(1)} trophies when short of 3 stars`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            .
+          </p>
+        ) : null}
         <h3 className="t-heading">Variants by hero equipment</h3>
         <ol className="ar-variants">
           {variants.map((v) => {
@@ -1020,7 +1039,7 @@ function ArmySheet({
               <>
                 <span className="ar-v-name">{v.label}</span>
                 <span className="t-num ar-v-share">{formatRate(v.usageRate)}</span>
-                <MedalBar row={v} scale={top || 1} />
+                <MedalBar row={v} scale={1} />
                 <span className="t-small ar-v-stats">
                   3-star {formatRate(starRate(v, 3))}
                   {v.averageTrophies != null

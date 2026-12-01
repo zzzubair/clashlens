@@ -40,23 +40,30 @@ export function MedalBar({ row, scale }: { row: ArmyRow; scale: number }) {
   );
 }
 
-/** The key under a medal strip: what each colour means. */
-export function MedalKey({ few = false, note }: { few?: boolean; note?: string }) {
+/** The key to a medal bar: what each colour means, with each share when given. */
+export function MedalKey({
+  few = false,
+  shares,
+}: {
+  few?: boolean;
+  shares?: [number, number, number, number];
+}) {
+  const share = (i: number) =>
+    shares ? <b className="t-num">{pct(shares[i])}</b> : null;
   return (
     <span className="medal-key t-small">
       <span>
-        <i className="m3" /> 3 stars
+        <i className="m3" /> 3 stars {share(0)}
       </span>
       <span>
-        <i className="m2" /> 2
+        <i className="m2" /> 2 {share(1)}
       </span>
       <span>
-        <i className="m1" /> 1
+        <i className="m1" /> 1 {share(2)}
       </span>
       <span>
-        <i className="m0" /> 0
+        <i className="m0" /> 0 {share(3)}
       </span>
-      {note ? <span>{note}</span> : null}
       {few ? (
         <span className="mk-few">Grey: under 0.5% of attacks, too few to rate</span>
       ) : null}
@@ -169,22 +176,44 @@ export function WinLadder({
               </span>
             </span>
           );
+          const name = (
+            <span className="ld-name">
+              <b>{row.label}</b>
+              <span>{oneIn(row.usageRate)} attacks</span>
+            </span>
+          );
+          // Wide, the army stands against the average line, its run on the other side.
+          const who = (
+            <span className="ld-who">
+              <Face unitKey={row.key} size={48} />
+              {name}
+            </span>
+          );
           const face = (
             <>
               <Face unitKey={row.key} size={48} />
-              <span className="ld-name">
-                <b>{row.label}</b>
-                <span>{oneIn(row.usageRate)} attacks</span>
-              </span>
+              {name}
               <span className="ld-meter" aria-hidden="true">
                 <span className="ld-l">
-                  <Blocks points={-d} />
-                  {d < 0 ? rateIn("ld-tip") : null}
+                  {d < 0 ? (
+                    <>
+                      <Blocks points={-d} />
+                      {rateIn("ld-tip")}
+                    </>
+                  ) : (
+                    who
+                  )}
                 </span>
                 <span className="ld-mid" />
                 <span className="ld-r">
-                  <Blocks points={d} />
-                  {d >= 0 ? rateIn("ld-tip") : null}
+                  {d >= 0 ? (
+                    <>
+                      <Blocks points={d} />
+                      {rateIn("ld-tip")}
+                    </>
+                  ) : (
+                    who
+                  )}
                 </span>
               </span>
               {rateIn("ld-rate")}

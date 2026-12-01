@@ -263,6 +263,14 @@
   font-weight: 650;
   white-space: nowrap;
 }
+.rung-behind {
+  grid-column: 3 / 5;
+  align-self: center;
+  margin-top: 8px;
+  text-align: right;
+  font-weight: 650;
+  white-space: nowrap;
+}
 .rung-rail > .rung-goal {
   right: -1px;
   top: -4px;
