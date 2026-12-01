@@ -5,7 +5,7 @@ import { DISCORD_INVITE_URL } from "../lib/discord";
 import { Icon } from "./icons";
 import { IconButton, ago, useNow } from "./parts";
 import { suggestionMatches, useSuggestions } from "./suggest";
-import { DitherEdge } from "./sky";
+import { Ground } from "./sky";
 
 const THEME_KEY = "clashlens-theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -432,8 +432,8 @@ export function UpdatesLine({ status }: { status: RootLoaderData["updateStatus"]
 export function SiteFoot({ analyticsButton }: { analyticsButton: React.ReactNode }) {
   return (
     <footer className="foot">
-      {/* The page ends the way it starts: on the sky, dithered in from the page. */}
-      <DitherEdge flip />
+      {/* The page starts on the sky and ends on the ground. */}
+      <Ground />
       <div className="wrap foot-in">
         <img
           src="/images/clashlens-wordmark.svg"

@@ -6,7 +6,7 @@ import { RowArt } from "../ui/army-art";
 import { Icon } from "../ui/icons";
 import { Delta, IconButton } from "../ui/parts";
 import { PixelStar, Podium, RungList, StarRow } from "../ui/pixel";
-import { Sky } from "../ui/sky";
+import { Ground, Sky } from "../ui/sky";
 import type { ArmyRow } from "../lib/army-stats";
 import "./system.css";
 
@@ -91,6 +91,7 @@ const COLOURS: Array<[string, string]> = [
   ["--sky-2", "Sky, lower"],
   ["--sky-3", "Sky, lowest"],
   ["--sky-4", "Horizon"],
+  ["--ground", "Ground"],
   ["--grass", "Won, attacks"],
   ["--ruby", "Lost, defenses"],
   ["--gold", "Totals, 3 stars"],
@@ -310,6 +311,17 @@ export default function SystemPage() {
                 ),
               )}
             </span>
+          </div>
+        </section>
+
+        <section className="ds-sec" id="ground">
+          <h2 className="t-title">Ground</h2>
+          <p className="ds-say">
+            The sky's other end: every page stands on grass, with a few trees. Fewer on a
+            phone.
+          </p>
+          <div className="ds-ground">
+            <Ground />
           </div>
         </section>
 

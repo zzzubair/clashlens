@@ -55,6 +55,13 @@
   --sky-3: #b4e2fa;
   --sky-4: #ffb8a3;
   --on-sky: #06192b;
+  /* The ground the page ends on: grass, its lit tufts, and a few trees. */
+  --ground: #5cb04a;
+  --ground-top: #86d064;
+  --tree: #2f8a3c;
+  --tree-top: #4aa94c;
+  --trunk: #7d5232;
+  --on-ground: #06192b;
   /* Podium blocks: first, second, third, and the lighter top of each. */
   --gold-top: #ffd36b;
   --silver: #b7c7d8;
@@ -115,6 +122,12 @@
   --sky-3: #214a92;
   --sky-4: #8e4a62;
   --on-sky: #eaf4fc;
+  --ground: #0f2b2a;
+  --ground-top: #1b4440;
+  --tree: #12322f;
+  --tree-top: #1f4944;
+  --trunk: #3a2a24;
+  --on-ground: #eaf4fc;
   --gold-top: #f8cf6e;
   --silver: #97aac0;
   --silver-top: #bccbdb;

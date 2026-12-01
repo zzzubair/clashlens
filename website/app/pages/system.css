@@ -155,3 +155,13 @@
   height: 64px;
   background: currentColor;
 }
+
+.ds-ground {
+  padding-bottom: 32px;
+  background: linear-gradient(transparent 0 72px, var(--ground) 72px);
+}
+@media (max-width: 699px) {
+  .ds-ground {
+    background: linear-gradient(transparent 0 56px, var(--ground) 56px);
+  }
+}

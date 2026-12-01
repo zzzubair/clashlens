@@ -300,8 +300,49 @@ dialog.search-sheet[open] {
 /* ---------- footer ---------- */
 .foot {
   margin-top: 96px;
-  background: var(--sky);
-  color: var(--on-sky);
+  background: linear-gradient(transparent 0 72px, var(--ground) 72px);
+  color: var(--on-ground);
+}
+/* The ground: trees stand on a strip of grass; the footer sits in the field below. */
+.ground {
+  position: relative;
+  height: 72px;
+}
+.tree {
+  position: absolute;
+  bottom: 8px;
+}
+.tree-top {
+  fill: var(--tree);
+}
+.tree-lit {
+  fill: var(--tree-top);
+}
+.tree-trunk {
+  fill: var(--trunk);
+}
+.grass {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: block;
+}
+.grass-lit {
+  fill: var(--ground-top);
+}
+.grass-fill {
+  fill: var(--ground);
+}
+@media (max-width: 699px) {
+  .ground {
+    height: 56px;
+  }
+  .foot {
+    background: linear-gradient(transparent 0 56px, var(--ground) 56px);
+  }
+  .tree.wide {
+    display: none;
+  }
 }
 .foot a,
 .foot button {
@@ -315,7 +356,7 @@ body:has(.tabbar) .foot {
 .foot-in {
   display: grid;
   gap: 18px 28px;
-  padding-block: 28px 40px;
+  padding-block: 20px 40px;
   grid-template-columns: auto 1fr;
   align-items: center;
 }
