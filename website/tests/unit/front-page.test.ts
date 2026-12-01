@@ -427,6 +427,66 @@ describe("search loading", () => {
     expect(html).toContain("Open #CURRY2");
   });
 
+  it("keeps a letter-only word a name search and offers it as a player tag", async () => {
+    const searchPlayers = vi.fn().mockResolvedValue({ ...search, query: "YQQ" });
+    mocks.createPythonClient.mockReturnValue({ searchPlayers });
+    const loaded = await searchLoader({
+      request: new Request("https://clashlens.example/search?q=YQQ"),
+      context: visitor("203.0.113.9"),
+    } as never);
+    expect(loaded).not.toBeInstanceOf(Response);
+    expect(searchPlayers).toHaveBeenCalledTimes(1);
+    const html = (await renderHome(loaded, "?q=YQQ")).replaceAll("<!-- -->", "");
+    expect(html).toContain('href="/players/%23YQQ"');
+    expect(html).toContain("Open #YQQ");
+
+    const name = (
+      await renderHome(
+        {
+          leaderboard: null,
+          query: "Ali",
+          error: null,
+          search: { ...search, query: "Ali" },
+        },
+        "?q=Ali",
+      )
+    ).replaceAll("<!-- -->", "");
+    expect(name).not.toContain("Open #");
+  });
+
+  it("keeps the exact player tag link when another player's name matches the tag", async () => {
+    const html = await renderHome(
+      {
+        leaderboard: null,
+        query: "#2PP",
+        error: null,
+        search: {
+          query: "#2PP",
+          exactTag: "#2PP",
+          users: [],
+          results: [{ tag: "#2PY", name: "#2PP", clan: "Test clan", trophies: 5000 }],
+        },
+      },
+      "?q=%232PP",
+    );
+    expect(html).toContain('href="/players/%232PP"');
+    expect(html).not.toContain('href="/players/%232PY"');
+  });
+
+  it("says a complete #tag with letters the game never uses is not a tag", async () => {
+    const query = "#ZZZZZZZZ";
+    const html = (
+      await renderHome(
+        { leaderboard: null, query, error: null, search: { ...search, query } },
+        "?q=%23ZZZZZZZZ",
+      )
+    ).replaceAll("<!-- -->", "");
+    expect(html).toContain(
+      "#ZZZZZZZZ is not a Clash of Clans player tag. Tags use only 0, 2, 8, 9 and the letters P, Y, L, Q, G, R, J, C, U and V.",
+    );
+    expect(html).not.toContain("Enter a full #tag");
+  });
+
   it("shows a failed search as an error", async () => {
     mocks.createPythonClient.mockReturnValue({
       searchPlayers: vi
