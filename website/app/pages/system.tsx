@@ -179,7 +179,7 @@ export default function SystemPage() {
           <RungList
             start={4}
             top={LEADERS[0].trophies}
-            topLabel="#1 5,634"
+            topLabel="Leader 5,634"
             rungs={LEADERS.slice(3).map((e, i) => ({
               key: e.tag,
               to: "#rungs",

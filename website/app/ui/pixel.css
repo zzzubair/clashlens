@@ -232,15 +232,16 @@
   font-weight: 700;
   text-align: right;
 }
-/* The rail spans the name column: blue is the trophies a player has, the quiet
-   track the gap still to close to the leader's gold line. Dither stays for estimates. */
+/* The rail runs under the name: blue blocks are the trophies a
+   player has, the track after them the gap still to close to the leader's gold
+   line, with its size written inside. */
 .rung-rail {
   grid-column: 2;
   position: relative;
-  height: 12px;
+  height: 22px;
   margin-top: 8px;
 }
-.rung-rail > i {
+.rung-rail > * {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -248,12 +249,19 @@
 .rung-bar {
   left: 0;
   width: var(--at);
-  background: var(--s1);
+  background: repeating-linear-gradient(90deg, var(--s1) 0 14px, transparent 14px 18px);
 }
 .rung-gap {
   left: var(--at);
   right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px;
   background: var(--track);
+  color: var(--ink);
+  font-weight: 650;
+  white-space: nowrap;
 }
 .rung-rail > .rung-goal {
   right: -1px;
@@ -261,15 +269,6 @@
   bottom: -4px;
   width: 4px;
   background: var(--gold);
-}
-.rung-behind {
-  grid-column: 3 / 5;
-  align-self: center;
-  margin-top: 8px;
-  text-align: right;
-  color: var(--muted);
-  font-weight: 600;
-  white-space: nowrap;
 }
 @media (hover: hover) {
   .rung:hover {

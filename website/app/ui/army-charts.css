@@ -65,17 +65,18 @@
 }
 .ld-head,
 .ld-row {
-  /* Blocks grow to fill the ladder's width, so the meter is the widest thing in a row. */
-  --name: 14em;
+  /* Blocks grow until the longest run, with its rate at the tip, reaches the edge. */
+  --name: 12.5em;
+  --tip: 112px;
   --blk: clamp(
-    26px,
-    (100cqw - 48px - var(--name) - 8.5em - 20px - 72px - 32px) / (2 * var(--span)) - 4px,
-    56px
+    4px,
+    ((100cqw - 48px - var(--name) - 20px - 74px) / 2 - var(--tip) - 12px) / var(--span) -
+      4px,
+    72px
   );
-  /* The meter's lane is exactly wide enough for the longest run either side. */
-  --lane: calc(2 * var(--span) * (var(--blk) + 4px) + 12px);
+  --tall: min(var(--blk), 36px);
   display: grid;
-  grid-template-columns: 48px var(--name) var(--lane) 8.5em 20px;
+  grid-template-columns: 48px var(--name) minmax(0, 1fr) 20px;
   column-gap: 18px;
   align-items: center;
 }
@@ -101,19 +102,17 @@
   justify-self: end;
   color: var(--grass);
 }
-.ld-head > .ld-rate-h {
-  grid-column: 4;
-  justify-self: end;
-  white-space: nowrap;
+.ld-head > .ld-rate-h,
+.ld-row > .ld-rate {
+  display: none;
 }
 .ld-rows {
   display: grid;
-  gap: 2px;
 }
 .ld-row {
   width: 100%;
-  min-height: 72px;
-  padding: 10px;
+  min-height: 76px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--n);
   corner-shape: notch;
@@ -157,18 +156,19 @@ button.ld-row:active,
   font: 550 14px/1.2 var(--f-ui);
   color: var(--muted);
 }
-/* The meter: a black average line, blocks stepping out from it. */
+/* The meter: one unbroken average line down every row, blocks stepping out from it
+   and the rate at the tip of each run. */
 .ld-meter {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 4px minmax(0, 1fr);
-  --tall: min(var(--blk), 36px);
-  height: var(--tall);
+  align-self: stretch;
 }
 .ld-l,
 .ld-r {
   display: flex;
-  align-items: end;
+  align-items: center;
   gap: 4px;
+  min-width: 0;
 }
 .ld-l {
   flex-direction: row-reverse;
@@ -192,28 +192,35 @@ button.ld-row:active,
   background: var(--grass);
 }
 .ld-mid {
-  margin: -8px 0;
   background: var(--ink);
 }
+.ld-tip,
 .ld-rate {
   display: grid;
-  justify-items: end;
   gap: 3px;
   line-height: 1;
 }
+.ld-tip {
+  margin: 0 6px;
+}
+.ld-l .ld-tip {
+  justify-items: end;
+}
+.ld-tip b,
 .ld-rate b {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 800;
 }
+.ld-tip span,
 .ld-rate span {
   font: 650 12.5px/1.2 var(--f-ui);
   white-space: nowrap;
   color: var(--muted);
 }
-.ld-rate .up {
+.ld-row .up {
   color: var(--grass);
 }
-.ld-rate .down {
+.ld-row .down {
   color: var(--ruby);
 }
 /* The arrow says a row opens, the same arrow as the table's. */
@@ -222,16 +229,28 @@ button.ld-row:active,
   place-items: center;
   color: var(--muted);
 }
+/* Narrow: the rate moves to the row's corner and the meter runs under the name. */
 @container (max-width: 760px) {
   .ld-head,
   .ld-row {
-    --blk: clamp(16px, (100cqw - 72px) / (2 * var(--span)) - 4px, 30px);
+    --blk: clamp(4px, (100cqw - 72px) / (2 * var(--span)) - 4px, 30px);
     grid-template-columns: 44px minmax(0, 1fr) auto 20px;
     column-gap: 12px;
     row-gap: 8px;
   }
   .ld-head {
     padding: 0 8px;
+  }
+  .ld-head > .ld-rate-h,
+  .ld-row > .ld-rate {
+    display: grid;
+    justify-items: end;
+  }
+  .ld-tip {
+    display: none;
+  }
+  .ld-rows {
+    gap: 2px;
   }
   /* The face spans both lines; the meter runs under the name, beside it. */
   .ld-head > span,
@@ -242,10 +261,22 @@ button.ld-row:active,
   .ld-head > .ld-rate-h {
     grid-row: 1;
     justify-self: end;
+    white-space: nowrap;
   }
   .ld-row {
     min-height: 0;
     padding: 10px 8px;
+  }
+  .ld-row .ld-meter {
+    align-self: auto;
+    height: var(--tall);
+  }
+  .ld-l,
+  .ld-r {
+    align-items: end;
+  }
+  .ld-mid {
+    margin: -8px 0;
   }
   .ld-row .face {
     grid-row: 1 / 3;

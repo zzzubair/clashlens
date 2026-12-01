@@ -118,8 +118,8 @@ export type Rung = {
 };
 
 /** Ranking rows as a race to first: each rail is one shared trophy scale
- *  ending at the leader's total (the gold line). The mark is the player;
- *  the dithered stretch is the climb still between them and first. */
+ *  ending at the leader's total (the gold line). The blue blocks are the
+ *  player; the track after them is the climb still to first, labelled. */
 export function RungList({
   rungs,
   top,
@@ -159,11 +159,11 @@ export function RungList({
                 style={{ "--at": `${at(r.trophies)}%` } as CSSProperties}
               >
                 <i className="rung-bar" />
-                <i className="rung-gap" />
+                {/* The gap says its own size, inside it. */}
+                <span className="rung-gap t-small">
+                  {top > r.trophies ? `${num(top - r.trophies)} behind` : "level"}
+                </span>
                 <i className="rung-goal" />
-              </span>
-              <span className="rung-behind t-small">
-                {top > r.trophies ? `${num(top - r.trophies)} behind` : "level"}
               </span>
             </Link>
           </li>

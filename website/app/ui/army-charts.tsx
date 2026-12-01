@@ -159,6 +159,16 @@ export function WinLadder({
           const d = points(row);
           const rate = starRate(row, 3);
           const opens = canOpen(row);
+          // The rate and its gap: at the tip of the run, or in the corner when narrow.
+          // Each row says its own gap, so it reads after the header scrolls away.
+          const rateIn = (className: string) => (
+            <span className={className}>
+              <b className="t-num">{pct(rate)}</b>
+              <span className={d > 0 ? "up" : d < 0 ? "down" : undefined}>
+                {gapWords(rate - avg)}
+              </span>
+            </span>
+          );
           const face = (
             <>
               <Face unitKey={row.key} size={48} />
@@ -169,19 +179,15 @@ export function WinLadder({
               <span className="ld-meter" aria-hidden="true">
                 <span className="ld-l">
                   <Blocks points={-d} />
+                  {d < 0 ? rateIn("ld-tip") : null}
                 </span>
                 <span className="ld-mid" />
                 <span className="ld-r">
                   <Blocks points={d} />
+                  {d >= 0 ? rateIn("ld-tip") : null}
                 </span>
               </span>
-              <span className="ld-rate">
-                <b className="t-num">{pct(rate)}</b>
-                {/* Each row says its own gap, so it reads after the header scrolls away. */}
-                <span className={d > 0 ? "up" : d < 0 ? "down" : undefined}>
-                  {gapWords(rate - avg)}
-                </span>
-              </span>
+              {rateIn("ld-rate")}
               <span className="ld-chev" aria-hidden="true">
                 {opens ? <Icon name="right" /> : null}
               </span>

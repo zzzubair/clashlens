@@ -142,7 +142,7 @@ export function FrontPage({ data }: { data: FrontData }) {
             <RungList
               start={podium ? 4 : 1}
               top={top[0].trophies}
-              topLabel={`#1 ${num(top[0].trophies)}`}
+              topLabel={`Leader ${num(top[0].trophies)}`}
               onKeyDown={(e) => moveFocusWithArrows(e, ".rungs a")}
               rungs={rest.map((e) => ({
                 key: e.tag,
