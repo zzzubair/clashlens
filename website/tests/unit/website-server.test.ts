@@ -127,6 +127,12 @@ beforeEach(async () => {
           },
         },
       },
+      form: {
+        id: "form",
+        parentId: "root",
+        path: "form",
+        module: { default: () => null, action: () => ({ saved: true }) },
+      },
       refresh: {
         id: "refresh",
         parentId: "root",
@@ -304,6 +310,36 @@ function refresh(peer: string, headers: Record<string, string>) {
     request.end("idempotencyKey=11111111-1111-4111-8111-111111111111");
   });
 }
+
+it.each(["/form", "/form.data"])(
+  "accepts a page form post at %s from the https public origin behind the http proxy",
+  async (path) => {
+    const post = (origin: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const request = httpRequest(
+          {
+            hostname: "127.0.0.1",
+            port,
+            path,
+            method: "POST",
+            headers: {
+              Host: "clashlens.example",
+              Origin: origin,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+          },
+          (response) => {
+            response.resume();
+            response.on("end", () => resolve(response.statusCode));
+          },
+        );
+        request.on("error", reject);
+        request.end("intent=save");
+      });
+    expect(await post("https://clashlens.example")).toBe(200);
+    expect(await post("https://other.example")).toBe(400);
+  },
+);
 
 it("uses the real socket peer and rejects forged headers on a direct HTTP connection", async () => {
   for (let index = 0; index < 7; index++) {
