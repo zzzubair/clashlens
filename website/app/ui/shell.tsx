@@ -3,8 +3,8 @@ import { Form, Link, useLocation, useNavigate, useNavigation } from "react-route
 import type { RootLoaderData } from "../lib/root-data";
 import { DISCORD_INVITE_URL } from "../lib/discord";
 import { Icon } from "./icons";
-import { IconButton, num, playerPath, ago, useNow } from "./parts";
-import { useSuggestions } from "./suggest";
+import { IconButton, ago, useNow } from "./parts";
+import { suggestionMatches, useSuggestions } from "./suggest";
 
 const THEME_KEY = "clashlens-theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -177,15 +177,14 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const navigate = useNavigate();
   const now = useNow(60_000);
   const result = useSuggestions(query);
-  const players = result.data?.search?.results ?? [];
-  const users = result.data?.search?.users ?? [];
-  const rows: Array<{ href: string; key: string }> = [
-    ...players.map((p) => ({ href: playerPath(p.tag), key: p.tag })),
-    ...users.map((u) => ({
-      href: `/users/${encodeURIComponent(u.username)}`,
-      key: `@${u.username}`,
-    })),
-  ];
+  const rows =
+    query.trim().length >= 2 && (result.state === "done" || result.state === "error")
+      ? suggestionMatches(result.data, query, now)
+      : [];
+  const named =
+    (result.data?.search?.results.length ?? 0) +
+      (result.data?.search?.users.length ?? 0) >
+    0;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -203,7 +202,7 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
     event.preventDefault();
     const pick = active >= 0 ? rows[active] : undefined;
     onClose();
-    if (pick && result.state === "done") navigate(pick.href);
+    if (pick) navigate(pick.href);
     else if (query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`);
   };
 
@@ -264,11 +263,12 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
           <p className="search-hint">
             Search is not answering. Press Enter to try the full search.
           </p>
-        ) : rows.length === 0 && result.state === "done" ? (
+        ) : result.state === "done" && !named ? (
           <p className="search-hint">
             No tracked player matches. Press Enter to check the game.
           </p>
-        ) : (
+        ) : null}
+        {query.trim().length >= 2 && result.state !== "idle" ? (
           <div id="search-results-list" role="listbox" aria-label="Matches">
             {/* What Enter opens, shown picked until the arrow keys pick a player. */}
             <Link
@@ -282,55 +282,22 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
             >
               Every result for “{query.trim()}”
             </Link>
-            {players.map((p, i) => (
+            {rows.map((m, i) => (
               <Link
-                key={p.tag}
+                key={m.key}
                 id={`sr-${i}`}
                 role="option"
                 aria-selected={i === active}
                 className="search-hit"
-                to={playerPath(p.tag)}
+                to={m.href}
                 onClick={onClose}
                 onMouseEnter={() => setActive(i)}
               >
-                <span className="who">
-                  <span className="who-name">{p.name || p.tag}</span>
-                  <span className="t-tag ellipsis">
-                    {p.tag}
-                    {p.clan ? ` · ${p.clan}` : ""}
-                  </span>
-                </span>
-                <span className="t-num search-tr">{num(p.trophies)}</span>
-                <span className="t-small search-age">
-                  {ago(p.freshness?.observedAt, now)}
-                </span>
+                {m.body}
               </Link>
             ))}
-            {users.map((u, j) => {
-              const i = players.length + j;
-              return (
-                <Link
-                  key={u.username}
-                  id={`sr-${i}`}
-                  role="option"
-                  aria-selected={i === active}
-                  className="search-hit"
-                  to={`/users/${encodeURIComponent(u.username)}`}
-                  onClick={onClose}
-                  onMouseEnter={() => setActive(i)}
-                >
-                  <span className="who">
-                    <span className="who-name">{u.displayName}</span>
-                    <span className="t-tag">@{u.username}</span>
-                  </span>
-                  <span className="t-small">
-                    {u.linkedPlayerCount} player{u.linkedPlayerCount === 1 ? "" : "s"}
-                  </span>
-                </Link>
-              );
-            })}
           </div>
-        )}
+        ) : null}
       </div>
     </dialog>
   );

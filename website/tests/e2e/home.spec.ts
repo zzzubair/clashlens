@@ -1,4 +1,4 @@
-import type { FrontPageData } from "../../app/components/FrontPage";
+import type { FrontPageData } from "../../app/lib/dashboard-data";
 import { decodePageData, encodePageData } from "./helpers/player-page";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 

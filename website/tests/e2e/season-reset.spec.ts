@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { FrontPageData } from "../../app/components/FrontPage";
+import type { FrontPageData } from "../../app/lib/dashboard-data";
 import type { GroupsLoaderData } from "../../app/pages/data/watchlists.server";
 import type { GroupCompareLoaderData } from "../../app/pages/data/compare.server";
 import type { PlayerLoaderData } from "../../app/pages/data/player.server";

@@ -1,9 +1,20 @@
-import type { FrontPageData } from "../components/FrontPage";
 import type { OwnerChoices } from "../components/ViewAs";
 import type { LinkedPlayerCard } from "./account-contracts";
 import type { PlayerPage, WebsiteErrorResponse } from "./contracts";
 import type { DashboardSettings } from "./dashboard";
 import type { CardReads } from "./dashboard-cards";
+
+/** How many of the top players the signed-out front page lists. */
+export const FRONT_PAGE_PLAYERS = 10;
+
+/** What `/` reads for anyone not signed in. */
+export interface FrontPageData {
+  loginAvailable: boolean;
+  /** Off, the page leaves out what an account adds. */
+  dashboardEnabled: boolean;
+  leaderboard: import("./contracts").TrackedLeaderboard | null;
+  error: WebsiteErrorResponse | null;
+}
 
 export type DashboardLoaderData =
   | ({ kind: "signed-out" } & FrontPageData)

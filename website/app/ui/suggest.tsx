@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import type { PlayerSearchLoaderData } from "../lib/player-search-data";
+import {
+  loadPlayerSuggestions,
+  type PlayerSearchLoaderData,
+} from "../lib/player-search-data";
+import { possiblePlayerTag } from "../lib/player-tag";
 import { ago, num, playerPath, useNow } from "./parts";
 
 export type Suggest = {
@@ -21,20 +25,11 @@ export function useSuggestions(query: string, retry = 0): Suggest {
     // A new query never shows the last one's matches.
     setState({ state: "busy", data: null });
     const timer = setTimeout(() => {
-      fetch(`/resources/players/search?q=${encodeURIComponent(q)}`, {
-        signal: controller.signal,
-      })
-        .then(async (r) => {
-          const data = (await r.json()) as PlayerSearchLoaderData;
-          setState({
-            state: r.ok && !data.error && data.search ? "done" : "error",
-            data,
-          });
-        })
-        .catch((e: unknown) => {
-          if ((e as Error).name !== "AbortError")
-            setState({ state: "error", data: null });
-        });
+      // Slow, failed or foreign replies answer as Search unavailable.
+      void loadPlayerSuggestions(q, controller.signal).then((data) => {
+        if (data)
+          setState({ state: !data.error && data.search ? "done" : "error", data });
+      });
     }, 180);
     return () => {
       clearTimeout(timer);
@@ -42,6 +37,70 @@ export function useSuggestions(query: string, retry = 0): Suggest {
     };
   }, [query, retry]);
   return state;
+}
+
+export type Match = { key: string; href: string; body: ReactNode };
+
+/**
+ * The rows under a search box: the typed text as a player tag when it could
+ * be one (even when name search fails), then matching players, then users.
+ */
+export function suggestionMatches(
+  data: PlayerSearchLoaderData | null,
+  query: string,
+  now: number | null,
+): Match[] {
+  const players = data?.search?.results ?? [];
+  const users = data?.search?.users ?? [];
+  const tag = possiblePlayerTag(query);
+  return [
+    ...(tag && !players.some((p) => p.tag === tag)
+      ? [
+          {
+            key: "tag",
+            href: playerPath(tag),
+            body: (
+              <span className="who">
+                <span className="who-name">Open {tag}</span>
+                <span className="t-tag">Player tag</span>
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...players.map((p) => ({
+      key: p.tag,
+      href: playerPath(p.tag),
+      body: (
+        <>
+          <span className="who">
+            <span className="who-name">{p.name || p.tag}</span>
+            <span className="t-tag ellipsis">
+              {p.tag}
+              {p.clan ? ` · ${p.clan}` : ""}
+            </span>
+          </span>
+          <span className="t-num search-tr">{num(p.trophies)}</span>
+          <span className="t-small search-age">{ago(p.freshness?.observedAt, now)}</span>
+        </>
+      ),
+    })),
+    ...users.map((u) => ({
+      key: `@${u.username}`,
+      href: `/users/${encodeURIComponent(u.username)}`,
+      body: (
+        <>
+          <span className="who">
+            <span className="who-name">{u.displayName}</span>
+            <span className="t-tag">@{u.username}</span>
+          </span>
+          <span className="t-small">
+            {u.linkedPlayerCount} player{u.linkedPlayerCount === 1 ? "" : "s"}
+          </span>
+        </>
+      ),
+    })),
+  ];
 }
 
 /**
@@ -69,12 +128,14 @@ export function SuggestField({
   const navigate = useNavigate();
   const now = useNow(60_000);
   const result = useSuggestions(open ? query : "", retry);
-  const players = result.data?.search?.results ?? [];
-  const users = result.data?.search?.users ?? [];
-  const rows = [
-    ...players.map((p) => playerPath(p.tag)),
-    ...users.map((u) => `/users/${encodeURIComponent(u.username)}`),
-  ];
+  const matches =
+    result.state === "done" || result.state === "error"
+      ? suggestionMatches(result.data, query, now)
+      : [];
+  const rows = matches.map((m) => m.href);
+  const named =
+    (result.data?.search?.results.length ?? 0) > 0 ||
+    (result.data?.search?.users.length ?? 0) > 0;
 
   // Typed before hydration: pick it up, once, on the first render in the browser.
   useEffect(() => {
@@ -87,7 +148,7 @@ export function SuggestField({
   useEffect(() => setActive(-1), [query]);
 
   const shown = open && query.trim().length >= 2;
-  const listed = shown && result.state === "done" && rows.length > 0;
+  const listed = shown && rows.length > 0;
   return (
     <div
       className="suggest"
@@ -158,13 +219,14 @@ export function SuggestField({
                 Try again
               </button>
             </p>
-          ) : result.state === "done" && rows.length === 0 ? (
+          ) : result.state === "done" && !named ? (
             <p className="search-hint">
               No tracked player matches. Enter checks the game.
             </p>
           ) : result.state !== "done" ? (
             <p className="search-hint">Searching…</p>
-          ) : (
+          ) : null}
+          {listed ? (
             <div id={`${id}-list`} role="listbox" aria-label="Matches">
               {/* What Enter opens, shown picked until the arrow keys pick a player. */}
               <Link
@@ -177,50 +239,21 @@ export function SuggestField({
               >
                 Every result for “{query.trim()}”
               </Link>
-              {players.map((p, i) => (
+              {matches.map((m, i) => (
                 <Link
-                  key={p.tag}
+                  key={m.key}
                   id={`${id}-m${i}`}
                   role="option"
                   aria-selected={i === active}
                   className="search-hit"
-                  to={playerPath(p.tag)}
+                  to={m.href}
                   onClick={() => setOpen(false)}
                 >
-                  <span className="who">
-                    <span className="who-name">{p.name || p.tag}</span>
-                    <span className="t-tag ellipsis">
-                      {p.tag}
-                      {p.clan ? ` · ${p.clan}` : ""}
-                    </span>
-                  </span>
-                  <span className="t-num search-tr">{num(p.trophies)}</span>
-                  <span className="t-small search-age">
-                    {ago(p.freshness?.observedAt, now)}
-                  </span>
-                </Link>
-              ))}
-              {users.map((u, j) => (
-                <Link
-                  key={u.username}
-                  id={`${id}-m${players.length + j}`}
-                  role="option"
-                  aria-selected={players.length + j === active}
-                  className="search-hit"
-                  to={`/users/${encodeURIComponent(u.username)}`}
-                  onClick={() => setOpen(false)}
-                >
-                  <span className="who">
-                    <span className="who-name">{u.displayName}</span>
-                    <span className="t-tag">@{u.username}</span>
-                  </span>
-                  <span className="t-small">
-                    {u.linkedPlayerCount} player{u.linkedPlayerCount === 1 ? "" : "s"}
-                  </span>
+                  {m.body}
                 </Link>
               ))}
             </div>
-          )}
+          ) : null}
         </div>
       ) : null}
     </div>

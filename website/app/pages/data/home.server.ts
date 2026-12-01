@@ -3,7 +3,7 @@ import { data, redirect } from "react-router";
 import { getTrackedLeaderboard } from "../../services/leaderboard.server";
 import { getPlayer } from "../../services/players.server";
 import { getPublicUser } from "../../services/public-user.server";
-import { FRONT_PAGE_PLAYERS } from "../../components/FrontPage";
+import { FRONT_PAGE_PLAYERS } from "../../lib/dashboard-data";
 import type { LinkedPlayerCard } from "../../lib/account-contracts";
 import type { Calendar, WebsiteErrorResponse } from "../../lib/contracts";
 import {
