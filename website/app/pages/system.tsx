@@ -54,8 +54,8 @@ const army = (key: string, label: string, usage: number, stars: number[]): ArmyR
 });
 const ARMIES = [
   army("army-type:3", "Thrower", 0.27, [12, 30, 220, 738]),
-  army("army-type:5", "Hydra", 0.235, [15, 34, 260, 691]),
-  army("army-type:12", "Super Bowler", 0.218, [14, 31, 258, 697]),
+  army("army-type:4", "Hydra", 0.235, [15, 34, 260, 691]),
+  army("army-type:5", "Super Bowler", 0.218, [14, 31, 258, 697]),
 ];
 
 const COLOURS: Array<[string, string]> = [
@@ -167,13 +167,13 @@ export default function SystemPage() {
           <RungList
             start={4}
             top={LEADERS[0].trophies}
+            topLabel="#1 5,634"
             rungs={LEADERS.slice(3).map((e, i) => ({
               key: e.tag,
               to: "#rungs",
               rank: i + 4,
               name: e.name,
               trophies: e.trophies,
-              start: e.trophies - e.change,
               change: <Delta value={e.change} />,
             }))}
           />

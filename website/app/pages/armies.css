@@ -25,6 +25,13 @@
   width: auto;
   font-weight: 650;
 }
+.ar-all {
+  display: inline-flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 4px;
+  font-weight: 750;
+}
 .ar-meta {
   display: flex;
   flex-wrap: wrap;
@@ -175,10 +182,9 @@
 .row-art img + img {
   margin-left: -12px;
 }
-.ar-usage,
-.ar-medal {
+.ar-usage {
   display: inline-grid;
-  grid-template-columns: 52px 96px;
+  grid-template-columns: 52px 120px;
   gap: 10px;
   align-items: center;
 }
@@ -327,24 +333,19 @@
   .ar-table td.c-name + td {
     margin-left: 38px;
   }
-  .ar-table .ar-bar,
-  .ar-table .ar-diff,
-  .ar-table .medals {
+  .ar-table .ar-diff {
     display: none;
   }
-  .ar-medal {
-    display: block;
-  }
-  /* Each number carries its own label: the header row scrolls out of view. */
-  .ar-table td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    margin-bottom: 2px;
-    color: var(--muted);
-    font: 600 11.5px/1.2 var(--f-ui);
+  /* Usage gets twice the room, so its medal bar reads on a phone. */
+  .ar-table thead th.c-usage-rate,
+  .ar-table tr td.c-usage-rate:not(.c-n):not(.c-go) {
+    flex-grow: 2.2;
   }
   .ar-usage {
-    display: block;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+    padding-right: 6px;
   }
 }
 
@@ -421,6 +422,21 @@ button.ar-v[aria-expanded="true"] .t-small {
   color: var(--muted);
 }
 .ar-table tr.is-few .ar-bar i,
-:root[data-theme="dark"] .ar-table tr.is-few .ar-bar i {
+.ar-table tr.is-few .medal-bar i {
   background: var(--muted);
+}
+/* iPad: shorter bars, so names keep their room. */
+@media (min-width: 700px) and (max-width: 1099px) {
+  .ar-usage {
+    grid-template-columns: 48px 64px;
+    gap: 8px;
+  }
+  .ar-table td.c-name {
+    width: auto;
+    max-width: none;
+    min-width: 150px;
+  }
+  .ar-table td {
+    padding: 8px 5px;
+  }
 }

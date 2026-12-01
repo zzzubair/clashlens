@@ -109,36 +109,39 @@ export type Rung = {
   rank: number;
   name: string;
   trophies: number;
-  /** Trophies at the day's start; the rest of the rail is today, dithered. */
-  start?: number | null;
   change?: ReactNode;
 };
 
-/** A ranking row whose rail is a bar: trophies above the Season's 5,000 start,
- *  against the leader's. Solid up to where the day began, dithered for today. */
+/** Ranking rows as a race to first: each rail is one shared trophy scale
+ *  ending at the leader's total (the gold line). The mark is the player;
+ *  the dithered stretch is the climb still between them and first. */
 export function RungList({
   rungs,
   top,
-  floor = 5000,
+  topLabel,
   start,
   onKeyDown,
 }: {
   rungs: Rung[];
-  /** The leader's trophies: a full rail. */
+  /** The leader's trophies: the right end of every rail. */
   top: number;
-  floor?: number;
+  topLabel: string;
   start?: number;
   onKeyDown?: React.KeyboardEventHandler<HTMLOListElement>;
 }) {
-  const span = Math.max(1, top - floor);
-  const at = (v: number) => Math.max(0, Math.min(1, (v - floor) / span)) * 100;
+  const low = Math.min(top, ...rungs.map((r) => r.trophies));
+  const floor = low - Math.max(4, (top - low) * 0.15);
+  const at = (v: number) =>
+    Math.max(0, Math.min(1, (v - floor) / Math.max(1, top - floor))) * 100;
   return (
-    <ol className="rungs" start={start} onKeyDown={onKeyDown}>
-      {rungs.map((r) => {
-        const now = at(r.trophies);
-        const begin = r.start == null ? now : at(r.start);
-        const lo = Math.min(now, begin);
-        return (
+    <div className="rungs-wrap">
+      <p className="rungs-head t-small" aria-hidden="true">
+        <span className="rh-top">{topLabel}</span>
+        <span className="rh-today">Today</span>
+        <span className="rh-tr">Trophies</span>
+      </p>
+      <ol className="rungs" start={start} onKeyDown={onKeyDown}>
+        {rungs.map((r) => (
           <li key={r.key}>
             <Link to={r.to} prefetch="intent" className="rung">
               <span className="rung-n t-num">{r.rank}</span>
@@ -148,21 +151,17 @@ export function RungList({
               <span
                 className="rung-rail"
                 aria-hidden="true"
-                style={
-                  {
-                    "--lo": `${lo}%`,
-                    "--hi": `${Math.max(now, begin)}%`,
-                  } as CSSProperties
-                }
+                style={{ "--at": `${at(r.trophies)}%` } as CSSProperties}
               >
                 <i className="rung-track" />
-                <i className="rung-solid" />
-                <i className="rung-today" />
+                <i className="rung-gap dz-2" />
+                <i className="rung-mark" />
+                <i className="rung-goal" />
               </span>
             </Link>
           </li>
-        );
-      })}
-    </ol>
+        ))}
+      </ol>
+    </div>
   );
 }

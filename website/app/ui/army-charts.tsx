@@ -38,8 +38,24 @@ export function MedalStrip({ row, avg }: { row: ArmyRow; avg?: number | null }) 
   );
 }
 
+/** A usage bar split by how its attacks ended: its length is the army's share of
+ *  attacks (of `scale`), its gold, silver and bronze the 3, 2 and 1-star shares. */
+export function MedalBar({ row, scale }: { row: ArmyRow; scale: number }) {
+  const [three, two, one, zero] = starShares(row);
+  return (
+    <span className="medal-bar" aria-hidden="true">
+      <span style={{ width: `${Math.min(1, row.usageRate / scale) * 100}%` }}>
+        <i className="m3" style={{ flexGrow: three }} />
+        <i className="m2" style={{ flexGrow: two }} />
+        <i className="m1" style={{ flexGrow: one }} />
+        <i className="m0" style={{ flexGrow: zero }} />
+      </span>
+    </span>
+  );
+}
+
 /** The key under a medal strip: what each colour means. */
-export function MedalKey() {
+export function MedalKey({ few = false }: { few?: boolean }) {
   return (
     <span className="medal-key t-small">
       <span>
@@ -52,8 +68,11 @@ export function MedalKey() {
         <i className="m1" /> 1
       </span>
       <span>
-        <i className="m-avg" /> average
+        <i className="m0" /> 0
       </span>
+      {few ? (
+        <span className="mk-few">Grey: under 0.5% of attacks, too few to rate</span>
+      ) : null}
     </span>
   );
 }
@@ -156,6 +175,20 @@ export function WinMap({
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
+  // An open card closes on Escape or a tap anywhere outside the chart.
+  const figure = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!picked) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onPick(null);
+    const tap = (e: PointerEvent) =>
+      figure.current?.contains(e.target as Node) || onPick(null);
+    document.addEventListener("keydown", key);
+    document.addEventListener("pointerdown", tap);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", tap);
+    };
+  }, [picked, onPick]);
   // Armies under half a percent of attacks have too few battles for a fair rate.
   const rows = all.filter((r) => r.usageRate >= 0.005);
   if (rows.length < 3) return null;
@@ -193,6 +226,7 @@ export function WinMap({
   );
   return (
     <figure
+      ref={figure}
       className="wm"
       style={{ "--r": `${r}px` } as CSSProperties}
       aria-label={`Each army by how often it is used and how often it lands 3 stars. Average 3-star rate ${pct(avg)}.`}

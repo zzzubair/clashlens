@@ -442,12 +442,14 @@ dialog.search-sheet[open] {
   flex: 0 0 18px;
   background: var(--sky-4);
 }
+/* Two small clouds in the clear strip between the top bar and the page's title. */
 .sky-clouds {
   position: absolute;
+  z-index: -1;
   left: 0;
   right: 0;
-  bottom: calc(100% - 40px);
-  height: 160px;
+  top: 0;
+  height: 60px;
 }
 .cloud-top {
   fill: #ffffff;

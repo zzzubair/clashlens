@@ -119,9 +119,8 @@ function Clouds() {
       focusable="false"
     >
       {[
-        { x: "6%", y: 26, s: 4 },
-        { x: "71%", y: 14, s: 5 },
-        { x: "88%", y: 92, s: 3 },
+        { x: "44%", y: 6, s: 4 },
+        { x: "80%", y: 24, s: 3 },
       ].map((c, i) => (
         <svg
           key={i}
@@ -157,9 +156,9 @@ export function Sky({
   return (
     <div className={`sky${hero ? " sky-hero" : ""} ${className}`}>
       <Stars />
+      {hero ? <Clouds /> : null}
       {hero ? (
         <div className="sky-bands" aria-hidden="true">
-          <Clouds />
           <DitherEdge color="var(--sky-2)" step={3} />
           <i className="sky-band b2" />
           <DitherEdge color="var(--sky-3)" step={3} />

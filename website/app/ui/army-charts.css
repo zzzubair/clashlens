@@ -19,6 +19,23 @@
 .m1 {
   background: var(--bronze);
 }
+.m0 {
+  background: var(--ruby);
+}
+.medal-bar {
+  display: block;
+  height: 14px;
+  background: var(--track);
+}
+.medal-bar > span {
+  display: flex;
+  height: 100%;
+  min-width: 3px;
+}
+.medal-bar i {
+  flex-basis: 0;
+  min-width: 0;
+}
 .m-avg {
   position: absolute;
   top: -4px;

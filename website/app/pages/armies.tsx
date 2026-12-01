@@ -29,7 +29,7 @@ import { Sky } from "../ui/sky";
 import { Icon } from "../ui/icons";
 import { IconButton, Notice, num } from "../ui/parts";
 import { ArmyDrawing, RowArt } from "../ui/army-art";
-import { MedalKey, MedalStrip, WinMap } from "../ui/army-charts";
+import { MedalBar, MedalKey, WinMap } from "../ui/army-charts";
 import { PixelStar, Podium } from "../ui/pixel";
 import { LocalTimestamp } from "../components/Provenance";
 import "./armies.css";
@@ -372,25 +372,20 @@ export default function ArmiesPage() {
               {params.get("sort") ? (
                 <input type="hidden" name="sort" value={params.get("sort")!} />
               ) : null}
-              <label className="ar-field">
-                <span className="sr">Players</span>
-                <select
-                  className="select"
-                  name="population"
-                  defaultValue={allPlayers ? "all" : population}
-                  disabled={allPlayers}
-                >
-                  {allPlayers ? (
-                    <option value="all">All players</option>
-                  ) : (
-                    TOPS.map((n) => (
+              {allPlayers ? (
+                <span className="ar-field ar-all">All players</span>
+              ) : (
+                <label className="ar-field">
+                  <span className="sr">Players</span>
+                  <select className="select" name="population" defaultValue={population}>
+                    {TOPS.map((n) => (
                       <option key={n} value={`top-${n}`}>
                         Top {num(n)} players
                       </option>
-                    ))
-                  )}
-                </select>
-              </label>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="ar-field">
                 <span className="sr">Season</span>
                 <select className="select" name="season" defaultValue={requestedSeason}>
@@ -557,15 +552,18 @@ export default function ArmiesPage() {
                     ))}
                   </select>
                 </label>
-                <IconButton
-                  icon={sort.direction === "ascending" ? "up" : "down"}
-                  label={
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  aria-label={
                     sort.direction === "ascending"
                       ? "Lowest first, switch to highest first"
                       : "Highest first, switch to lowest first"
                   }
                   onClick={() => setChosen(nextSort(sort.column, sort))}
-                />
+                >
+                  {sort.direction === "ascending" ? "Lowest first" : "Highest first"}
+                </button>
                 {armyTypes ? (
                   <button
                     type="button"
@@ -578,7 +576,7 @@ export default function ArmiesPage() {
                 ) : null}
               </div>
             </div>
-            <MedalKey />
+            <MedalKey few={rows.some((r) => r.usageRate < 0.005 && !leftover(r))} />
             {untracked.length && !historical ? (
               <p className="t-small">Days not tracked: {dayList(untracked)}.</p>
             ) : null}
@@ -828,18 +826,13 @@ function Row({
         return (
           <span className="ar-usage">
             <span className="t-num">{pct(row.usageRate)}</span>
-            <span className="ar-bar" aria-hidden="true">
-              <i style={{ width: `${(row.usageRate / scale) * 100}%` }} />
-            </span>
+            <MedalBar row={row} scale={scale} />
           </span>
         );
       case "three-star-rate":
         return (
           <>
-            <span className="ar-medal">
-              <span className="t-num">{pct(starRate(row, 3))}</span>
-              <MedalStrip row={row} avg={leftover(row) ? null : avgThree} />
-            </span>
+            <span className="t-num">{pct(starRate(row, 3))}</span>
             {armies ? null : <Battles count={starCount(row, 3)} />}
             {avgThree !== null && !leftover(row) ? (
               <Diff
@@ -922,12 +915,7 @@ function Row({
         </span>
       </td>
       {columns.map((c) => (
-        <td
-          key={c}
-          className={`c-${c}${c === sort ? " sorted" : ""}`}
-          // Phones label each number in its row: the header row scrolls away.
-          data-label={c === "average-trophies" ? "Trophies" : COLUMNS[c].label}
-        >
+        <td key={c} className={`c-${c}${c === sort ? " sorted" : ""}`}>
           {cell(c)}
         </td>
       ))}

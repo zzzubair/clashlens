@@ -142,6 +142,7 @@ export function FrontPage({ data }: { data: FrontData }) {
             <RungList
               start={podium ? 4 : 1}
               top={top[0].trophies}
+              topLabel={`#1 ${num(top[0].trophies)}`}
               onKeyDown={(e) => moveFocusWithArrows(e, ".rungs a")}
               rungs={rest.map((e) => ({
                 key: e.tag,
@@ -149,7 +150,6 @@ export function FrontPage({ data }: { data: FrontData }) {
                 rank: e.rank,
                 name: e.name,
                 trophies: e.trophies,
-                start: e.todayChange == null ? null : e.trophies - e.todayChange,
                 change: <Delta value={e.todayChange} empty="" />,
               }))}
             />
