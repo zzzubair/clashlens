@@ -11,7 +11,13 @@ import {
   StaticRouterProvider,
 } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mapGroupComparison, type GroupComparison } from "../../app/lib/group-comparison";
+import {
+  leaders,
+  mapGroupComparison,
+  sortPlayers,
+  type CompareSort,
+  type GroupComparison,
+} from "../../app/lib/group-comparison";
 
 const mocks = vi.hoisted(() => ({
   requireLogin: vi.fn(),
@@ -264,3 +270,66 @@ async function renderComparison(comparison: GroupComparison, sort = "trophies") 
     }),
   ).replaceAll("<!-- -->", "");
 }
+
+describe("group comparison order", () => {
+  const names = (comparison: GroupComparison, sort: CompareSort) =>
+    sortPlayers(comparison.players, sort).map((p) => p.name);
+  const leading = (comparison: GroupComparison, sort: CompareSort) =>
+    [...leaders(comparison.players, sort)].map(
+      (tag) => comparison.players.find((p) => p.tag === tag)?.name,
+    );
+
+  it("sorts by and crowns the biggest total gain, the number shown", () => {
+    // Ace gained +280 over 7 counted days, 40 a day; Bea +150 over 3, 50 a
+    // day. Ace's total is bigger, so Ace leads Gain.
+    const comparison = mapGroupComparison(
+      payload([
+        player({ tag: "#2QQ", name: "Bea", net: 150, net_per_day: 50, counted_days: 3 }),
+        player({ tag: "#2PP", name: "Ace", net: 280, net_per_day: 40, counted_days: 7 }),
+      ]),
+    );
+    if (comparison === null) throw new Error("the payload should map");
+    expect(names(comparison, "net")).toEqual(["Ace", "Bea"]);
+    expect(leading(comparison, "net")).toEqual(["Ace"]);
+  });
+
+  it("sorts a measure by the number it shows and marks who leads it", () => {
+    const attack = (threeStars: number, stars: number) => ({
+      count: 4,
+      stars,
+      destruction: 360,
+      three_stars: threeStars,
+      trophies: 120,
+      days: 1,
+    });
+    // Ace triples more often; Bea gets more stars an attack and gains more;
+    // Cy, the Clasher's own player outside the list, has no attacks.
+    const comparison = mapGroupComparison(
+      payload([
+        player({
+          tag: "#2QQ",
+          name: "Bea",
+          attack: attack(2, 10),
+          net: 60,
+          net_per_day: 20,
+        }),
+        player({ tag: "#2PP", name: "Ace", attack: attack(3, 9), net_per_day: 10 }),
+        player({
+          tag: "#2RR",
+          name: "Cy",
+          you: true,
+          in_group: false,
+          attack: { ...attack(0, 0), count: 0 },
+        }),
+      ]),
+    );
+    if (comparison === null) throw new Error("the payload should map");
+    // Attack sorts by the share of triples it shows, not the stars beside it,
+    // and a player with no attacks goes last.
+    expect(names(comparison, "attack")).toEqual(["Ace", "Bea", "Cy"]);
+    expect(leading(comparison, "attack")).toEqual(["Ace"]);
+    expect(leading(comparison, "net")).toEqual(["Bea"]);
+    // Both held every defense, so no one leads defense.
+    expect(leading(comparison, "defense")).toEqual([]);
+  });
+});

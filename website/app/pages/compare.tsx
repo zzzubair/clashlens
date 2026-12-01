@@ -1,7 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLoaderData, useLocation, useNavigate } from "react-router";
 import type { GroupCompareLoaderData } from "./data/compare.server";
-import type { ComparedPlayer, DayResult, MemberStatus } from "../lib/group-comparison";
+import {
+  leaders,
+  sortPlayers,
+  type ComparedPlayer,
+  type DayResult,
+  type MemberStatus,
+} from "../lib/group-comparison";
 import { formatAge } from "../lib/age-format";
 import { dayRange } from "../lib/date-format";
 import { leftLine } from "../lib/left-legend";
@@ -43,42 +49,6 @@ const STATUS: Record<MemberStatus, string> = {
   failed: "Lookup failed; open the player to retry",
 };
 
-/** What an order ranks by, bigger first, then average stars to break a tie. */
-function rankBy(p: ComparedPlayer, sort: SortKey): [number, number] | null {
-  const { attack, defense } = p;
-  if (sort === "trophies") return p.trophies === null ? null : [p.trophies, 0];
-  if (sort === "net") return p.net === null ? null : [p.net, 0];
-  if (sort === "attack")
-    return attack.count === 0
-      ? null
-      : [attack.threeStars / attack.count, attack.stars / attack.count];
-  return defense.count === 0
-    ? null
-    : [1 - defense.starCounts[3] / defense.count, -defense.stars / defense.count];
-}
-const byRank = (a: [number, number], b: [number, number]) => b[0] - a[0] || b[1] - a[1];
-function sortPlayers(players: ComparedPlayer[], sort: SortKey) {
-  return [...players].sort((l, r) => {
-    const a = rankBy(l, sort);
-    const b = rankBy(r, sort);
-    if (a === null || b === null)
-      return a === b ? l.tag.localeCompare(r.tag) : a === null ? 1 : -1;
-    return byRank(a, b) || l.tag.localeCompare(r.tag);
-  });
-}
-/** Who leads a measure, ties included; nobody when all tie or fewer than two have one. */
-function leaders(players: ComparedPlayer[], sort: SortKey) {
-  const ranked = players.flatMap((p) => {
-    const rank = rankBy(p, sort);
-    return rank === null ? [] : [{ tag: p.tag, rank }];
-  });
-  const best = ranked.reduce<[number, number] | null>(
-    (top, e) => (top === null || byRank(e.rank, top) < 0 ? e.rank : top),
-    null,
-  );
-  const top = ranked.filter((e) => best !== null && byRank(e.rank, best) === 0);
-  return new Set(top.length === ranked.length ? [] : top.map((e) => e.tag));
-}
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 

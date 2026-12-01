@@ -294,3 +294,43 @@ function isNullableCount(value: unknown): value is number | null {
 function isNullableNumber(value: unknown): value is number | null {
   return value === null || (typeof value === "number" && Number.isFinite(value));
 }
+
+/** The orders the comparison table can sort by. */
+export type CompareSort = "trophies" | "net" | "attack" | "defense";
+
+/** What an order ranks by, bigger first, then average stars to break a tie. */
+function rankBy(p: ComparedPlayer, sort: CompareSort): [number, number] | null {
+  const { attack, defense } = p;
+  if (sort === "trophies") return p.trophies === null ? null : [p.trophies, 0];
+  if (sort === "net") return p.net === null ? null : [p.net, 0];
+  if (sort === "attack")
+    return attack.count === 0
+      ? null
+      : [attack.threeStars / attack.count, attack.stars / attack.count];
+  return defense.count === 0
+    ? null
+    : [1 - defense.starCounts[3] / defense.count, -defense.stars / defense.count];
+}
+const byRank = (a: [number, number], b: [number, number]) => b[0] - a[0] || b[1] - a[1];
+export function sortPlayers(players: ComparedPlayer[], sort: CompareSort) {
+  return [...players].sort((l, r) => {
+    const a = rankBy(l, sort);
+    const b = rankBy(r, sort);
+    if (a === null || b === null)
+      return a === b ? l.tag.localeCompare(r.tag) : a === null ? 1 : -1;
+    return byRank(a, b) || l.tag.localeCompare(r.tag);
+  });
+}
+/** Who leads a measure, ties included; nobody when all tie or fewer than two have one. */
+export function leaders(players: ComparedPlayer[], sort: CompareSort) {
+  const ranked = players.flatMap((p) => {
+    const rank = rankBy(p, sort);
+    return rank === null ? [] : [{ tag: p.tag, rank }];
+  });
+  const best = ranked.reduce<[number, number] | null>(
+    (top, e) => (top === null || byRank(e.rank, top) < 0 ? e.rank : top),
+    null,
+  );
+  const top = ranked.filter((e) => best !== null && byRank(e.rank, best) === 0);
+  return new Set(top.length === ranked.length ? [] : top.map((e) => e.tag));
+}
