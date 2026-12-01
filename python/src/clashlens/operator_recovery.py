@@ -19,7 +19,7 @@ from .job_contracts import (
     PROCESSING_VERSION,
     PYTHON_BACKFILL_PRIORITY,
 )
-from .profile import RENAMED_LEGEND_TIERS, RENAMED_TIER_PARSER_VERSION
+from .profile import LEGEND_I_TIER_ID, RENAMED_LEGEND_TIERS, RENAMED_TIER_PARSER_VERSION
 
 _INTEGRITY_FAILURES = {
     "archive_catalogue_contradiction",
@@ -461,36 +461,77 @@ def _request_replay(
         entry.update(outcome="refused", reason=f"replay_request_{_text(status)}")
 
 
-# Each Reset pair's saved profile whose result, its newest processing
-# outcome's, was kept uncertain only because it named a renamed Legend tier,
-# not yet asked to be re-read.
-_RENAMED_TIER_READINGS = """
-    SELECT DISTINCT work.profile_observation_id
-    FROM collector_reset_sweeps AS sweep
-    JOIN collector_work AS work
-      ON work.sweep_id = sweep.id AND work.kind = 'reset_baseline'
+# The saved profile response {reading}'s result, its newest processing
+# outcome's, kept uncertain only because it named a renamed Legend tier of
+# %(tier_ids)s and %(tier_names)s, the response not yet asked to be re-read.
+_KEPT_UNCERTAIN = """
     CROSS JOIN LATERAL (
         SELECT outcome.parser_version
         FROM observation_processing_outcomes AS outcome
-        WHERE outcome.observation_id = work.profile_observation_id
+        WHERE outcome.observation_id = {reading}
           AND outcome.processing_version = %(processing)s
         ORDER BY outcome.id DESC
         LIMIT 1
     ) AS outcome
     JOIN player_profile_effects AS effect
-      ON effect.observation_id = work.profile_observation_id
+      ON effect.observation_id = {reading}
      AND effect.parser_version = outcome.parser_version
     JOIN player_profile_versions AS profile ON profile.id = effect.profile_version_id
-    WHERE sweep.boundary_at = %(reset)s
-      AND profile.eligibility_reason = 'known_tier_name_conflict'
+    WHERE profile.eligibility_reason = 'known_tier_name_conflict'
       AND (profile.league_tier_id, profile.league_tier_name) IN (
           SELECT * FROM unnest(%(tier_ids)s::bigint[], %(tier_names)s::text[]))
       AND NOT EXISTS (
           SELECT FROM python_replay_requests AS request
-          WHERE request.observation_id = work.profile_observation_id
-            AND request.target_parser_version = %(new)s)
+          WHERE request.observation_id = {reading}
+            AND request.target_parser_version = %(new)s)"""
+# Each Reset pair's saved profile so kept uncertain.
+_RENAMED_TIER_READINGS = """
+    SELECT DISTINCT work.profile_observation_id
+    FROM collector_reset_sweeps AS sweep
+    JOIN collector_work AS work
+      ON work.sweep_id = sweep.id AND work.kind = 'reset_baseline'
+    {kept}
+      AND sweep.boundary_at = %(reset)s
     ORDER BY 1
-"""
+""".format(kept=_KEPT_UNCERTAIN.format(reading="work.profile_observation_id"))
+# The newest saved profile before the Reset of each member its newest board
+# left off for their profile (none accepted, or the newest accepted naming a
+# lower league or an older Season), when it is so kept uncertain. A board
+# ranks a member by their newest accepted profile before the Reset, or one
+# who has not played yet by their newest profile at 5,000, so on 17 to 19
+# November 2026 it left off 2,539, 1,973 and 1,008 such members, most with
+# Complete days: their readings before the Reset were taken under the new
+# name, and only the Reset pairs' were re-read.
+_LEFT_OFF_READINGS = """
+    SELECT DISTINCT newest.id
+    FROM (
+        SELECT generation.snapshot_manifest_id
+        FROM boundary_publication_generations AS generation
+        WHERE generation.boundary_at = %(reset)s
+          AND generation.snapshot_manifest_id IS NOT NULL
+          AND generation.snapshot_state <> 'superseded'
+        ORDER BY generation.generation DESC
+        LIMIT 1
+    ) AS board
+    CROSS JOIN LATERAL boundary_publication_manifest_entries(
+        board.snapshot_manifest_id) AS member
+    CROSS JOIN LATERAL (
+        SELECT response.id
+        FROM collector_observations AS response
+        WHERE response.player_id = member.player_id
+          AND response.endpoint = 'profile'
+          AND response.response_completed_at <= %(reset)s
+          AND EXISTS (
+              SELECT FROM player_profile_effects AS saved
+              WHERE saved.observation_id = response.id)
+        ORDER BY response.response_completed_at DESC, response.id DESC
+        LIMIT 1
+    ) AS newest
+    {kept}
+      AND member.input_identity->>'snapshot_quality'
+          IN ('conflicting', 'invalid', 'season_reset_pending')
+    ORDER BY 1
+""".format(kept=_KEPT_UNCERTAIN.format(reading="newest.id"))
 _REREAD_BATCH = 500
 
 
@@ -503,7 +544,9 @@ def reread_reset_profiles(
     apply: bool = False,
 ) -> dict[str, Any]:
     """Preview or queue a re-read of each Reset pair's saved profile that
-    profile parser v3 kept uncertain because it named a renamed Legend tier.
+    profile parser v3 kept uncertain because it named a renamed Legend tier,
+    and of each Reset board member's newest profile before the Reset so kept
+    uncertain for naming Legend I "Legend League I" (``_LEFT_OFF_READINGS``).
 
     From 16 November 2026, 12:31 UTC, until the fix deployed on 18 November
     at 10:03 UTC, v3 kept every profile naming "Legend League I", II or III
@@ -514,7 +557,11 @@ def reread_reset_profiles(
     who asked and why, as ``replay_failed_jobs`` does. Its replay saves the
     reading's new result beside the old one and checks the Reset pair again,
     which recalculates the day the Reset ended, and a day it changes then
-    corrects its board as any changed day does. The jobs run at backfill
+    corrects its board as any changed day does. Once a member's reading
+    before the Reset is re-read it ranks them, and
+    ``republish-current-season --boards`` lists the board for a rebuild
+    (``boundary_manifest.accepted_since``, ``unplayed_profiles``) when no
+    changed day has rebuilt it since. The jobs run at backfill
     priority, so they wait while live work is behind. Readings are asked
     for 500 a transaction; a reading already asked for is not listed again,
     so a run that stopped can simply be run again. A preview asks the replay
@@ -522,6 +569,7 @@ def reread_reset_profiles(
     """
     _check_audit(operator, reason)
     tiers = sorted(RENAMED_LEGEND_TIERS.items())
+    legend_i = [(LEGEND_I_TIER_ID, RENAMED_LEGEND_TIERS[LEGEND_I_TIER_ID])]
     report: dict[str, Any] = {
         "applied": apply,
         "outcome": "replay_enqueued" if apply else "preview",
@@ -530,25 +578,32 @@ def reread_reset_profiles(
         "resets": [],
     }
     for reset in dict.fromkeys(resets):
+        found: dict[str, list[int]] = {}
         with connection.transaction():
             connection.execute("SET LOCAL statement_timeout = '30s'")
-            readings = [
-                int(row[0])
-                for row in connection.execute(
-                    _RENAMED_TIER_READINGS,
-                    {
-                        "reset": reset,
-                        "processing": PROCESSING_VERSION,
-                        "new": RENAMED_TIER_PARSER_VERSION,
-                        "tier_ids": [tier_id for tier_id, _name in tiers],
-                        "tier_names": [name for _tier_id, name in tiers],
-                    },
-                ).fetchall()
-            ]
+            for key, query, named in (
+                ("readings", _RENAMED_TIER_READINGS, tiers),
+                ("left_off_readings", _LEFT_OFF_READINGS, legend_i),
+            ):
+                found[key] = [
+                    int(row[0])
+                    for row in connection.execute(
+                        query,
+                        {
+                            "reset": reset,
+                            "processing": PROCESSING_VERSION,
+                            "new": RENAMED_TIER_PARSER_VERSION,
+                            "tier_ids": [tier_id for tier_id, _name in named],
+                            "tier_names": [name for _tier_id, name in named],
+                        },
+                    ).fetchall()
+                ]
+        readings = list(dict.fromkeys(found["readings"] + found["left_off_readings"]))
         refused: Counter[str] = Counter()
         refused_ids: list[int] = []
         job_ids: list[int] = []
-        entry = {"reset": reset.isoformat(), "readings": len(readings)}
+        entry = {"reset": reset.isoformat(),
+                 **{key: len(ids) for key, ids in found.items()}}
         report["resets"].append(entry)
         for start in range(0, len(readings), _REREAD_BATCH):
             try:

@@ -1396,12 +1396,21 @@ A job can be accepted once; nothing undoes an acceptance.
 `--reread-reset` (repeatable, a Reset at 05:00:00 UTC, with a `--reason`)
 asks the same function to re-read, under profile parser v4, each of that
 Reset's pair profiles whose saved result was kept uncertain only for naming a
-renamed Legend tier (see [domain rules](domain.md#identity-and-eligibility)).
+renamed Legend tier (see [domain rules](domain.md#identity-and-eligibility)),
+and, for each player that Reset's newest board left off for their profile,
+their newest profile before the Reset when it was kept uncertain only for
+naming Legend I "Legend League I" (`left_off_readings`). On 17 to 19 November
+2026 those boards left off 2,539, 1,973 and 1,008 such players, most with
+Complete days, as a board ranks a player by their newest accepted profile
+before the Reset, or by their newest profile at 5,000 when they have not
+played yet.
 Parser v4 is v3 as fixed on 18 November 2026: a saved response keeps one
 result for each parser name, so a re-read under v3 would keep the old one.
 The re-read saves the new result beside the old, checks the Reset pair again
 and recalculates the Legend day it ended; a day that changes corrects its
-board as any changed day does. Its jobs run at backfill priority, so they
+board as any changed day does. A board left unchanged otherwise is rebuilt by
+`republish-current-season --boards queue` once the re-reads have run (see
+[operating](operating.md)). Its jobs run at backfill priority, so they
 wait while live work is behind. It asks 500 readings a transaction, never
 lists a reading already asked for, and counts refused readings by reason
 (exit status 1), so a run that stopped can simply be run again. Transport failures

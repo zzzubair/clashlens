@@ -822,6 +822,7 @@ def test_an_operator_rebuild_of_the_seasons_last_board(
                     "generation": 1,
                     "profile_not_found": 1,
                     "late_battles": 0,
+                    "profiles_accepted": 0,
                     "reordered": False,
                     "members_changed": 0,
                     "official_order": 0,
