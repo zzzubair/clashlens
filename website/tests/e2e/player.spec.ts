@@ -337,12 +337,24 @@ test("player page holds worst-case player data on a phone", async ({ page }) => 
   await seasonMenu.selectOption({ index: 1 });
   const finish = page.locator(".season-summary");
   await expect(finish.getByText("6,498", { exact: true })).toBeVisible();
+  // The rank as a Clasher reads it, with any text the stylesheet draws first.
+  const shownRank = () =>
+    finish
+      .locator(".season-summary-headline dd")
+      .first()
+      .evaluate(
+        (dd) =>
+          getComputedStyle(dd, "::before").content.replace(/^none$|^normal$|"/g, "") +
+          dd.textContent,
+      );
+  await expect.poll(shownRank).toBe("#13,204");
   await finish.getByText("Stars and averages").click();
   await expect(page.getByText("Stars unknown for 1 attack.")).toBeVisible();
   await expectUsableLayout(page);
 
   await seasonMenu.selectOption("");
   await expect(page.getByRole("heading", { name: "xXDragonSlayerX" })).toBeVisible();
+  await expect.poll(shownRank).toMatch(/^(#[\d,]+|[^#\d][^#]*)$/);
   await expect(page.getByText("Count unknown", { exact: true })).toHaveCount(2);
   await expect(page.locator(".log-day strong", { hasText: "−1,288" })).toBeVisible();
   await expect(page.getByText("1,284 days ago", { exact: true })).toBeVisible();

@@ -109,7 +109,7 @@ describe("supplied Season summary rendering", () => {
       }),
     );
     expect(html).toContain('aria-live="polite">7 Legend I days</p>');
-    expect(html).toMatch(/Rank when they left<\/dt><dd[^>]*>12,411/);
+    expect(html).toMatch(/Rank when they left<\/dt><dd[^>]*>#12,411/);
     expect(html).toMatch(/Trophies when they left<\/dt><dd[^>]*>4,684/);
   });
   it.each([
@@ -200,7 +200,7 @@ describe("supplied Season summary rendering", () => {
       },
     };
     const html = render(facts, [day]);
-    expect(html).toContain("<dt>Reset rank</dt><dd>1,042</dd>");
+    expect(html).toContain("<dt>Reset rank</dt><dd>#1,042</dd>");
     expect(html).toMatch(
       /<dt>Reset trophies<\/dt><dd>5,000<span class="day-mark" title="Calculated">/,
     );
@@ -230,7 +230,7 @@ describe("supplied Season summary rendering", () => {
     const older = ended("2026-10-03T05:00:00Z", 5100, 1042);
     const newest = ended("2026-10-04T05:00:00Z", 4101, null);
     const html = render({ ...stats(), resetDayStart: older.start }, [newest, older]);
-    expect(html).toContain("<dt>Reset rank</dt><dd>1,042</dd>");
+    expect(html).toContain("<dt>Reset rank</dt><dd>#1,042</dd>");
     expect(html).toMatch(/<dt>Reset trophies<\/dt><dd>5,100<span/);
     expect(html).not.toContain("4,101");
   });
