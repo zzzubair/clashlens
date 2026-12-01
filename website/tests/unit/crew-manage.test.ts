@@ -70,6 +70,7 @@ import {
 } from "../../app/pages/data/crew-settings.server";
 import CrewSettingsRoute from "../../app/pages/crew-settings";
 import {
+  type JoinLoaderData,
   action as joinAction,
   loader as joinLoader,
 } from "../../app/pages/data/crew-join.server";
@@ -879,4 +880,85 @@ describe("linking an account from an invite", () => {
       expect(response.headers.get("Location")).toBe("/account?linked=%232PP");
     },
   );
+});
+
+describe("join by invite data", () => {
+  const join = async () =>
+    unwrap<JoinLoaderData>(
+      await joinLoader(get(`/crews/join/${CODE}`, { code: CODE }) as never),
+    );
+
+  it("answers a malformed code, or crews switched off, as a missing page", async () => {
+    const malformed = unwrap<JoinLoaderData>(
+      await joinLoader(get("/crews/join/short", { code: "short" }) as never),
+    );
+    expect([malformed.status, malformed.data.invite]).toEqual([404, null]);
+    vi.stubEnv("CLASHLENS_CREWS_ENABLED", "false");
+    const off = await thrown(() =>
+      joinLoader(get(`/crews/join/${CODE}`, { code: CODE }) as never),
+    );
+    expect((off as { init: { status: number } }).init.status).toBe(404);
+    expect(mocks.requestJson).not.toHaveBeenCalled();
+  });
+
+  it("keeps the form's key when Join is sent with no picks", async () => {
+    const { status, data } = unwrap<{ idempotencyKey: string; error: unknown }>(
+      await joinAction(post(`/crews/join/${CODE}`, {}, { code: CODE }) as never),
+    );
+    expect(status).toBe(400);
+    expect(data).toMatchObject({
+      error: "Pick at least one player.",
+      idempotencyKey: KEY,
+    });
+    expect(mocks.requestJson).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ state: "full" }, "full"],
+    [{ state: "limit", crew_count: 5 }, "limit"],
+    [{ accounts: [] }, "ok"],
+  ])("reads an invite with %o as %s, checking nothing more", async (overrides, state) => {
+    mocks.requestJson.mockResolvedValue(invitePayload(overrides));
+    const { status, data } = await join();
+    expect(status).toBe(200);
+    expect(data.invite?.state).toBe(state);
+    expect(mocks.requestJson).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a link that doesn't work doesn't work, and an ended one has ended", async () => {
+    mocks.requestJson.mockResolvedValueOnce({
+      kind: "crew-invite",
+      state: "invalid",
+      in_crew: false,
+      crew_count: 0,
+      accounts: [],
+    });
+    const invalid = await join();
+    expect([invalid.status, invalid.data.invite?.state]).toEqual([404, "invalid"]);
+    mocks.requestJson.mockResolvedValueOnce({
+      kind: "crew-invite",
+      state: "ended",
+      crew_id: CREW_ID,
+      name: "Night Owls",
+      in_crew: false,
+      crew_count: 0,
+      accounts: [],
+    });
+    const ended = await join();
+    expect(ended.status).toBe(200);
+    expect(ended.data.invite).toMatchObject({
+      state: "ended",
+      crewId: CREW_ID,
+      name: "Night Owls",
+    });
+  });
+
+  it("reads the crew before sign-in, without checking any account", async () => {
+    mocks.readLoginIdentity.mockResolvedValue(null);
+    mocks.requestJson.mockResolvedValue(invitePayload({ accounts: [] }));
+    const { data } = await join();
+    expect(mocks.requestJson.mock.calls[0]![0]).toBe(`/v1/crew-invites/${CODE}`);
+    expect(mocks.checkPlayerTag).not.toHaveBeenCalled();
+    expect(data).toMatchObject({ signedIn: false, invite: { name: "Night Owls" } });
+  });
 });
