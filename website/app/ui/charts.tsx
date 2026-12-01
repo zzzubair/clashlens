@@ -113,6 +113,116 @@ export function Slots({
   );
 }
 
+/** A day's eight battles on one side as small tiles in time order, each the
+ *  medal of its stars (gold 3, silver 2, bronze 1, ruby 0); battles not
+ *  fought are the track. Down a column of days they show a Season's form. */
+export function StarTiles({
+  events,
+  side,
+}: {
+  events: Array<{ stars: number; battleTimestamp: string }>;
+  side: "attack" | "defense";
+}) {
+  const sorted = [...events]
+    .sort((a, b) => Date.parse(a.battleTimestamp) - Date.parse(b.battleTimestamp))
+    .slice(0, 8);
+  const three = sorted.filter((e) => e.stars === 3).length;
+  return (
+    <span
+      className={`star-tiles ${side}`}
+      role="img"
+      aria-label={
+        sorted.length
+          ? `${sorted.length} ${side === "attack" ? "attacks" : "defenses"}, ${three} with 3 stars${side === "defense" ? " against" : ""}`
+          : `No ${side === "attack" ? "attacks" : "defenses"}`
+      }
+    >
+      {Array.from({ length: 8 }, (_, i) => {
+        const e = sorted[i];
+        return (
+          <i key={i} className={e ? `m${Math.max(0, Math.min(3, e.stars))}` : "free"} />
+        );
+      })}
+    </span>
+  );
+}
+
+const hh = (h: number) => `${String(h % 24).padStart(2, "0")}:00`;
+
+/** When a player's battles land across the Legend day, Reset to Reset:
+ *  attacks rise above the line, defenses hang below, one column an hour.
+ *  The sentence above names the busiest three hours of attacks. */
+export function BattleClock({
+  attacks,
+  defenses,
+}: {
+  attacks: string[];
+  defenses: string[];
+}) {
+  // Hours counted from the 05:00 UTC Reset, so a column is a place in the day.
+  const bucket = (times: string[]) => {
+    const out = Array<number>(24).fill(0);
+    for (const t of times) {
+      const ms = Date.parse(t);
+      if (Number.isFinite(ms)) out[(new Date(ms).getUTCHours() + 19) % 24] += 1;
+    }
+    return out;
+  };
+  const up = bucket(attacks);
+  const down = bucket(defenses);
+  const max = Math.max(1, ...up, ...down);
+  const total = attacks.length;
+  let peak = 0;
+  for (let i = 1; i < 24; i++) {
+    const at = (k: number) => up[k % 24] + up[(k + 1) % 24] + up[(k + 2) % 24];
+    if (at(i) > at(peak)) peak = i;
+  }
+  const inPeak = up[peak] + up[(peak + 1) % 24] + up[(peak + 2) % 24];
+  return (
+    <figure className="bclock">
+      {total ? (
+        <figcaption className="bclock-say">
+          <b>
+            {Math.round((inPeak / total) * 100)}% of attacks land {hh(peak + 5)}–
+            {hh(peak + 8)} UTC
+          </b>
+          , from {total} attacks.
+        </figcaption>
+      ) : null}
+      <div
+        className="bclock-plot"
+        role="img"
+        aria-label={`Battles by hour from the 05:00 UTC Reset: attacks ${up.join(", ")}; defenses ${down.join(", ")}`}
+      >
+        {up.map((a, i) => (
+          <span
+            key={i}
+            className={`bclock-col${i >= peak && i < peak + 3 ? " peak" : ""}`}
+          >
+            <i className="bc-up" style={{ height: `${(a / max) * 100}%` }} />
+            <i className="bc-down" style={{ height: `${(down[i] / max) * 100}%` }} />
+          </span>
+        ))}
+      </div>
+      <div className="bclock-axis t-small" aria-hidden="true">
+        <span>05:00</span>
+        <span>11:00</span>
+        <span>17:00</span>
+        <span>23:00</span>
+        <span>05:00</span>
+      </div>
+      <p className="bclock-key t-small" aria-hidden="true">
+        <span>
+          <i className="bc-up" /> attacks
+        </span>
+        <span>
+          <i className="bc-down" /> defenses
+        </span>
+      </p>
+    </figure>
+  );
+}
+
 /** Where one number sits in a low–high range, with an optional middle mark. */
 export function RangeMeter({
   low,
@@ -202,20 +312,24 @@ export function PathChart({
   const xPct = (i: number) => ((i + 0.5) / n) * 100;
   const yPct = (v: number) => (1 - (v - y0) / Math.max(1, y1 - y0)) * 100;
 
-  // One polyline per Season run so the line breaks at a Season start.
+  // One stepped run per Season, so the line breaks at a Season start. Each
+  // day is a flat step across its own column: a total held from one Reset
+  // to the next, drawn the way the game counts it.
   const runs = useMemo(() => {
-    const out: Array<Array<[number, number]>> = [];
-    let run: Array<[number, number]> = [];
+    const out: Array<Array<[number, number, number]>> = [];
+    let run: Array<[number, number, number]> = [];
     points.forEach((p, i) => {
-      if (p.seasonStart && run.length) {
+      if ((p.seasonStart || p.end === null) && run.length) {
         out.push(run);
         run = [];
       }
-      if (p.end !== null) run.push([xPct(i), yPct(p.end)]);
+      if (p.end !== null) run.push([(i / n) * 100, ((i + 1) / n) * 100, yPct(p.end)]);
     });
     if (run.length) out.push(run);
     return out;
   }, [points, y0, y1]);
+  const stepPath = (run: Array<[number, number, number]>) =>
+    run.map(([a, b, y], k) => `${k ? "L" : "M"}${a},${y}L${b},${y}`).join("");
 
   const ticks: number[] = [];
   const stepRaw = (y1 - y0) / 4;
@@ -252,7 +366,13 @@ export function PathChart({
           aria-hidden="true"
         >
           {runs.map((run, r) => (
-            <polyline key={r} points={run.map(([x, y]) => `${x},${y}`).join(" ")} />
+            <g key={r}>
+              <path
+                className="path-fill"
+                d={`${stepPath(run)}L${run[run.length - 1][1]},100L${run[0][0]},100Z`}
+              />
+              <path className="path-line" d={stepPath(run)} />
+            </g>
           ))}
         </svg>
         {points.map((p, i) =>

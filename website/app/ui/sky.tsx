@@ -140,7 +140,21 @@ function Clouds() {
   );
 }
 
-/** The masthead pages open with. A plain one is the sky's top colour. A
+/** The dawn's foot: dithered bands paling to a gold-pink line, then the page. */
+function Horizon({ className }: { className: string }) {
+  return (
+    <div className={className} aria-hidden="true">
+      <DitherEdge color="var(--sky-3)" step={3} />
+      <i className="sky-band b3" />
+      <DitherEdge color="var(--sky-4)" step={3} />
+      <i className="sky-band b4" />
+      <DitherEdge />
+    </div>
+  );
+}
+
+/** The masthead pages open with. A plain one is a band of sky ending on a
+ *  short dithered horizon. A
  *  `hero` one is a whole dawn: it pales through dithered bands toward a gold
  *  horizon, then dithers down into the page, and what stands at its foot
  *  (a podium) stands on that ground. */
@@ -157,16 +171,9 @@ export function Sky({
     <div className={`sky${hero ? " sky-hero" : ""} ${className}`}>
       <Stars />
       {hero ? <Clouds /> : null}
-      {hero ? (
-        <div className="sky-bands" aria-hidden="true">
-          <DitherEdge color="var(--sky-3)" step={3} />
-          <i className="sky-band b3" />
-          <DitherEdge color="var(--sky-4)" step={3} />
-          <i className="sky-band b4" />
-          <DitherEdge />
-        </div>
-      ) : null}
+      {hero ? <Horizon className="sky-bands" /> : null}
       <div className="sky-content">{children}</div>
+      {hero ? null : <Horizon className="sky-horizon" />}
     </div>
   );
 }

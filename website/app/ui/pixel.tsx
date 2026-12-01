@@ -115,6 +115,8 @@ export type Rung = {
   name: string;
   trophies: number;
   change?: ReactNode;
+  /** The signed-in player's own row: its blocks are orange. */
+  you?: boolean;
 };
 
 /** Ranking rows as a race to first: each rail is one shared trophy scale
@@ -126,7 +128,9 @@ export function RungList({
   topLabel,
   start,
   onKeyDown,
+  changeLabel = "Today",
 }: {
+  changeLabel?: string;
   rungs: Rung[];
   /** The leader's trophies: the right end of every rail. */
   top: number;
@@ -142,19 +146,23 @@ export function RungList({
     <div className="rungs-wrap">
       <p className="rungs-head t-small" aria-hidden="true">
         <span className="rh-top">{topLabel}</span>
-        <span className="rh-today">Today</span>
+        <span className="rh-today">{changeLabel}</span>
         <span className="rh-tr">Trophies</span>
       </p>
       <ol className="rungs" start={start} onKeyDown={onKeyDown}>
         {rungs.map((r) => {
-          const behind = top > r.trophies ? `${num(top - r.trophies)} behind` : "level";
+          // The leader's own rail is full: nothing to close, so no label.
+          const behind = top > r.trophies ? `${num(top - r.trophies)} behind` : "";
           // A gap too narrow for its label has the label beside the rail instead.
           const tight = 100 - at(r.trophies) < 30;
           return (
-            <li key={r.key}>
+            <li key={r.key} className={r.you ? "is-you" : undefined}>
               <Link to={r.to} prefetch="intent" className="rung">
                 <span className="rung-n t-num">{r.rank}</span>
-                <span className="rung-name ellipsis">{r.name}</span>
+                <span className="rung-name ellipsis">
+                  {r.name}
+                  {r.you ? <span className="sr"> (you)</span> : null}
+                </span>
                 <span className="rung-change">{r.change}</span>
                 <span className="rung-tr t-num">{num(r.trophies)}</span>
                 <span
@@ -177,6 +185,30 @@ export function RungList({
           );
         })}
       </ol>
+    </div>
+  );
+}
+
+/** A player's total as one gold step standing on the horizon, their place on
+ *  top of it, the way a podium shows first. */
+export function TrophyStep({
+  place,
+  value,
+  children,
+}: {
+  /** Above the step: the live place, or nothing. */
+  place?: ReactNode;
+  value: ReactNode;
+  /** Under the total: "trophies", today's change. */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="tstep">
+      <span className="tstep-place">{place}</span>
+      <span className="tstep-block">
+        <span className="tstep-value t-num">{value}</span>
+        <span className="tstep-sub">{children}</span>
+      </span>
     </div>
   );
 }

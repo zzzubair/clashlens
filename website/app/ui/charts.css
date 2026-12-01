@@ -21,6 +21,35 @@
     0 0 / 4px 4px;
 }
 
+/* ---------- medals: how a battle ended, gold 3 stars to ruby 0 ---------- */
+.m3 {
+  background: var(--gold);
+}
+.m2 {
+  background: var(--silver);
+}
+.m1 {
+  background: var(--bronze);
+}
+.m0 {
+  background: var(--ruby);
+}
+
+/* ---------- star tiles: a day's 8 battles on one side ---------- */
+.star-tiles {
+  display: inline-grid;
+  grid-template-columns: repeat(8, var(--st, 11px));
+  gap: 2px;
+  vertical-align: middle;
+}
+.star-tiles i {
+  height: var(--st, 11px);
+}
+/* A battle not fought yet: one small pixel in the middle of its place. */
+.star-tiles i.free {
+  background: radial-gradient(var(--muted) 0 0) center / 3px 3px no-repeat;
+}
+
 /* ---------- day bars ---------- */
 .daybars {
   display: inline-grid;
@@ -232,19 +261,28 @@
   height: 100%;
   overflow: visible;
 }
-.path-svg polyline {
+.path-svg {
+  shape-rendering: crispEdges;
+}
+/* Under the steps, the climb as solid ground: the page's track colour. */
+.path-fill {
+  fill: var(--track);
+}
+.path-line {
   fill: none;
   stroke: var(--ink);
-  stroke-width: 3;
+  stroke-width: 4;
   vector-effect: non-scaling-stroke;
   stroke-linejoin: miter;
+  stroke-linecap: square;
 }
+/* Each day's total is its step; the marker only shows the day in focus. */
 .path-dot {
   position: absolute;
   width: 8px;
   height: 8px;
   margin: -4px 0 0 -4px;
-  background: var(--ink);
+  background: transparent;
   pointer-events: none;
 }
 /* Today, still moving: hollow. */
@@ -256,7 +294,8 @@
   box-shadow: inset 0 0 0 3px var(--ink);
 }
 .path-dot.on {
-  background: var(--ink);
+  background: var(--gold);
+  box-shadow: 0 0 0 3px var(--ink);
   width: 12px;
   height: 12px;
   margin: -6px 0 0 -6px;
@@ -275,7 +314,7 @@
   padding: 0;
 }
 .path-col.on {
-  background: var(--track);
+  background: color-mix(in srgb, var(--gold) 22%, transparent);
 }
 .path-read {
   position: absolute;
@@ -377,21 +416,23 @@
   background: var(--track);
 }
 .meter > i {
+  --mc: var(--ink);
   position: absolute;
   inset: 0 auto 0 0;
-  background: var(--ink);
+  /* Cut into blocks, the track showing between them. */
+  background: repeating-linear-gradient(90deg, var(--mc) 0 8px, transparent 8px 10px);
 }
 .meter.sky > i {
-  background: var(--s1);
+  --mc: var(--s1);
 }
 .meter.grass > i {
-  background: var(--grass);
+  --mc: var(--grass);
 }
 .meter.gold > i {
-  background: var(--gold);
+  --mc: var(--gold);
 }
 .meter.violet > i {
-  background: var(--violet);
+  --mc: var(--violet);
 }
 .meter > b {
   position: absolute;
@@ -402,7 +443,7 @@
   background: var(--ink);
 }
 .meter.ruby > i {
-  background: var(--ruby);
+  --mc: var(--ruby);
 }
 :root[data-theme="dark"] .slot-s {
   background: #1a2d46;
@@ -412,4 +453,69 @@
 }
 :root[data-theme="dark"] .slot-s .pstar.on {
   fill: var(--gold);
+}
+
+/* ---------- battle clock: when battles land, Reset to Reset ---------- */
+.bclock {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.bclock-say {
+  font: 500 16px/1.4 var(--f-ui);
+}
+.bclock-plot {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  height: 132px;
+}
+.bclock-col {
+  display: grid;
+  grid-template-rows: 1fr 4px 1fr;
+}
+.bclock-col::before {
+  content: "";
+  grid-row: 2;
+  background: var(--ink);
+}
+.bclock-col .bc-up {
+  grid-row: 1;
+  align-self: end;
+  background: repeating-linear-gradient(0deg, var(--grass) 0 6px, transparent 6px 8px);
+}
+.bclock-col .bc-down {
+  grid-row: 3;
+  align-self: start;
+  background: repeating-linear-gradient(180deg, var(--ruby) 0 6px, transparent 6px 8px);
+}
+/* The busiest three hours: their stretch of the day line turns gold. */
+.bclock-col.peak::before {
+  background: var(--gold);
+  margin-block: -2px;
+}
+.bclock-axis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr) auto;
+  color: var(--muted);
+}
+.bclock-key {
+  display: flex;
+  gap: 16px;
+  color: var(--muted);
+}
+.bclock-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bclock-key i {
+  width: 12px;
+  height: 12px;
+}
+.bclock-key .bc-up {
+  background: var(--grass);
+}
+.bclock-key .bc-down {
+  background: var(--ruby);
 }

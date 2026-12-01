@@ -1,10 +1,18 @@
 import { data } from "react-router";
-import { RangeMeter, Slots, type Slot } from "../ui/charts";
+import {
+  BattleClock,
+  PathChart,
+  RangeMeter,
+  Slots,
+  StarTiles,
+  type PathPoint,
+  type Slot,
+} from "../ui/charts";
 import { MedalBar, MedalKey, starShares, WinLadder } from "../ui/army-charts";
 import { RowArt } from "../ui/army-art";
 import { Icon } from "../ui/icons";
 import { Delta, IconButton } from "../ui/parts";
-import { PixelStar, Podium, RungList, StarRow } from "../ui/pixel";
+import { PixelStar, Podium, RungList, StarRow, TrophyStep } from "../ui/pixel";
 import { Ground, Sky } from "../ui/sky";
 import type { ArmyRow } from "../lib/army-stats";
 import "./system.css";
@@ -84,6 +92,33 @@ const COLOURS: Array<[string, string]> = [
   ["--you", "You"],
   ["--s1", "Usage"],
 ];
+
+// Example days for the star tiles: [stars of each attack], [stars against].
+const DAYS: Array<[string, number[], number[]]> = [
+  ["29 Nov", [3, 3, 2, 3, 3, 3, 3, 3], [2, 3, 2, 2, 3, 2, 2, 3]],
+  ["28 Nov", [3, 2, 3, 3, 1, 3, 3, 2], [2, 2, 3, 1, 2, 3, 2, 2]],
+  ["27 Nov", [2, 2, 2, 3, 2, 2, 0, 2], [2, 2, 3, 1, 3, 3, 3, 2]],
+  ["26 Nov", [3, 3], []],
+];
+const at = (day: number, hour: number) =>
+  new Date(Date.UTC(2026, 10, day, hour, 10)).toISOString();
+// An example evening player: most attacks between 20:00 and 23:00 UTC.
+const CLOCK_ATTACKS = [
+  20, 21, 21, 22, 22, 22, 20, 21, 23, 21, 22, 6, 21, 20, 22, 21, 9, 22,
+].flatMap((h, i) => [at(1 + (i % 28), h)]);
+const CLOCK_DEFENSES = [2, 7, 9, 12, 13, 15, 16, 18, 19, 22, 1, 11, 14, 17].map((h, i) =>
+  at(1 + i, h),
+);
+const PATH: PathPoint[] = [
+  5018, 5031, 4962, 4970, 5040, 5026, 5072, 5090, 5068, 5121, 5146, 5162,
+].map((end, i) => ({
+  key: String(i),
+  label: `${18 + i} Nov`,
+  end,
+  gain: 280,
+  loss: -260,
+  net: 20,
+}));
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
@@ -259,6 +294,101 @@ export default function SystemPage() {
               </p>
             ))}
             <MedalKey />
+          </div>
+        </section>
+
+        <section className="ds-sec" id="step">
+          <h2 className="t-title">Trophy step</h2>
+          <p className="ds-say">
+            One player's total as a gold step on the horizon, their live place on top.
+          </p>
+          <div className="ds-step">
+            <TrophyStep place="#3" value="5,217">
+              <span>trophies</span>
+              <span>+217 today</span>
+            </TrophyStep>
+          </div>
+        </section>
+
+        <section className="ds-sec" id="plates">
+          <h2 className="t-title">Places and rails</h2>
+          <p className="ds-say">
+            First, second and third keep the podium's colours in any list. A thin rail
+            under a name runs to the leader's gold line; yours is orange.
+          </p>
+          <ol className="ds-plates">
+            {LEADERS.slice(0, 5).map((e, i) => (
+              <li key={e.tag} className={i === 2 ? "is-you" : undefined}>
+                <span className="t-num">
+                  {i < 3 ? <span className={`plate p${i + 1}`}>{i + 1}</span> : i + 1}
+                </span>
+                <span>
+                  <b>{e.name}</b>
+                  <span className="mini-rail">
+                    <i
+                      style={{ width: `${((e.trophies - 5350) / (5634 - 5350)) * 100}%` }}
+                    />
+                  </span>
+                </span>
+                <b className="t-num">{e.trophies.toLocaleString("en-GB")}</b>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="ds-sec" id="star-tiles">
+          <h2 className="t-title">A day in star tiles</h2>
+          <p className="ds-say">
+            Each battle is one tile in its medal: gold 3 stars down to ruby 0. Down a
+            column of days they show a Season's form; a dot is a battle still to come.
+          </p>
+          <div className="ds-days">
+            {DAYS.map(([d, a, def]) => (
+              <p key={d}>
+                <b>{d}</b>
+                <StarTiles
+                  side="attack"
+                  events={a.map((stars, i) => ({ stars, battleTimestamp: at(1, i) }))}
+                />
+                <StarTiles
+                  side="defense"
+                  events={def.map((stars, i) => ({ stars, battleTimestamp: at(1, i) }))}
+                />
+              </p>
+            ))}
+            <MedalKey />
+          </div>
+        </section>
+
+        <section className="ds-sec" id="clock">
+          <h2 className="t-title">Battle clock</h2>
+          <p className="ds-say">
+            When battles land, Reset to Reset, an hour a column. The sentence names the
+            busiest three hours; their stretch of the line turns gold.
+          </p>
+          <BattleClock attacks={CLOCK_ATTACKS} defenses={CLOCK_DEFENSES} />
+        </section>
+
+        <section className="ds-sec" id="path">
+          <h2 className="t-title">Trophy path</h2>
+          <p className="ds-say">
+            A total holds from one Reset to the next, so each day is a flat step.
+          </p>
+          <PathChart points={PATH} height={180} />
+        </section>
+
+        <section className="ds-sec" id="empty">
+          <h2 className="t-title">Nothing to show</h2>
+          <p className="ds-say">
+            A lens when there is nothing yet, a rain cloud when something failed.
+          </p>
+          <div className="ds-empty">
+            <div className="empty">
+              <p className="t-title">No standings yet.</p>
+            </div>
+            <div className="empty is-error">
+              <p className="t-title">Rankings could not be read.</p>
+            </div>
           </div>
         </section>
 

@@ -1,16 +1,5 @@
 /* ---------- medal bar: how an army's attacks end ---------- */
-.m3 {
-  background: var(--gold);
-}
-.m2 {
-  background: var(--silver);
-}
-.m1 {
-  background: var(--bronze);
-}
-.m0 {
-  background: var(--ruby);
-}
+/* The medal colours .m3 to .m0 live in charts.css, shared by every page. */
 .medal-bar {
   display: block;
   height: 14px;

@@ -691,11 +691,37 @@ dialog.sheet[open] {
   flex: none;
   margin-top: 1px;
 }
+/* Nothing to show (or something went wrong): a small pixel picture above
+   the words. A lens for empty, a rain cloud for errors. */
 .empty {
   display: grid;
   gap: 12px;
   justify-items: start;
   padding: 36px 0;
+}
+.empty::before {
+  content: "";
+  width: 64px;
+  height: 64px;
+  margin-bottom: 4px;
+  background: var(--s1);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath d='M4 0h5v1H4zM3 1h7v1H3zM2 2h3v1H2zM8 2h3v1H8zM1 3h2v1H1zM10 3h2v1H10zM0 4h3v1H0zM10 4h3v1H10zM0 5h2v1H0zM11 5h2v1H11zM0 6h2v1H0zM11 6h2v1H11zM0 7h2v1H0zM11 7h2v1H11zM0 8h3v1H0zM10 8h3v1H10zM1 9h2v1H1zM10 9h2v1H10zM2 10h3v1H2zM8 10h4v1H8zM3 11h7v1H3zM11 11h2v1H11zM4 12h5v1H4zM11 12h3v1H11zM12 13h3v1H12zM13 14h3v1H13zM14 15h2v1H14zM3 4h1v2H3zM4 3h2v1H4z'/%3E%3C/svg%3E")
+    0 0 / 64px 64px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath d='M4 0h5v1H4zM3 1h7v1H3zM2 2h3v1H2zM8 2h3v1H8zM1 3h2v1H1zM10 3h2v1H10zM0 4h3v1H0zM10 4h3v1H10zM0 5h2v1H0zM11 5h2v1H11zM0 6h2v1H0zM11 6h2v1H11zM0 7h2v1H0zM11 7h2v1H11zM0 8h3v1H0zM10 8h3v1H10zM1 9h2v1H1zM10 9h2v1H10zM2 10h3v1H2zM8 10h4v1H8zM3 11h7v1H3zM11 11h2v1H11zM4 12h5v1H4zM11 12h3v1H11zM12 13h3v1H12zM13 14h3v1H13zM14 15h2v1H14zM3 4h1v2H3zM4 3h2v1H4z'/%3E%3C/svg%3E")
+    0 0 / 64px 64px no-repeat;
+}
+.empty.is-error::before,
+.empty[role="alert"]::before {
+  background: var(--muted);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath d='M5 1h5v1H5zM3 2h9v1H3zM2 3h12v1H2zM1 4h14v2H1zM0 6h16v2H0zM1 8h14v1H1zM3 11h1v2H3zM7 10h1v2H7zM11 11h1v2H11zM5 13h1v2H5zM9 13h1v2H9z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath d='M5 1h5v1H5zM3 2h9v1H3zM2 3h12v1H2zM1 4h14v2H1zM0 6h16v2H0zM1 8h14v1H1zM3 11h1v2H3zM7 10h1v2H7zM11 11h1v2H11zM5 13h1v2H5zM9 13h1v2H9z'/%3E%3C/svg%3E");
+}
+/* A one-line empty (a title on its own) keeps the picture small. */
+p.empty::before {
+  width: 32px;
+  height: 32px;
+  -webkit-mask-size: 32px 32px;
+  mask-size: 32px 32px;
 }
 
 /* ---------- small data atoms ---------- */
