@@ -73,10 +73,10 @@ export async function createWebsiteServer(
   publicOrigin = process.env.CLASHLENS_PUBLIC_ORIGIN,
 ) {
   // ops allows an unset origin (no sign-in); such a host is never the live site.
-  const live =
-    !!publicOrigin?.trim() &&
-    loadPublicOrigin(publicOrigin, process.env.NODE_ENV === "production").origin ===
-      LIVE_ORIGIN.origin;
+  const origin = publicOrigin?.trim()
+    ? loadPublicOrigin(publicOrigin, process.env.NODE_ENV === "production")
+    : undefined;
+  const live = origin?.origin === LIVE_ORIGIN.origin;
   // Only files found in the built public directory can be served. No request
   // pathname is ever resolved against the filesystem, and symlinks are excluded.
   const files = new Map<string, string>();
@@ -94,7 +94,11 @@ export async function createWebsiteServer(
   if (typeof entry.getLoadContext !== "function")
     throw new Error("Missing socket context adapter");
   const listener = createRequestListener({
-    build,
+    // HTTPS ends at the proxy, so a page request reaches React Router as
+    // http:// while the browser's Origin says https://. React Router 8.4+
+    // refuses that form post unless the host is allowed; each action still
+    // checks the exact public origin itself.
+    build: origin ? { ...build, allowedActionOrigins: [origin.host] } : build,
     getLoadContext: entry.getLoadContext,
   });
   const handleRequest: RequestListener = async (request, response) => {
