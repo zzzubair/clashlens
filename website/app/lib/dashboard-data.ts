@@ -1,7 +1,7 @@
 import type { FrontPageData } from "../components/FrontPage";
 import type { OwnerChoices } from "../components/ViewAs";
 import type { LinkedPlayerCard } from "./account-contracts";
-import type { PlayerPage, WebsiteErrorResponse } from "./contracts";
+import type { PlayerPage, SummarizedSeasonRef, WebsiteErrorResponse } from "./contracts";
 import type { DashboardSettings } from "./dashboard";
 import type { CardReads } from "./dashboard-cards";
 
@@ -30,6 +30,10 @@ export type DashboardLoaderData =
       viewAs?: { tag: string; name: string | null } | "not-found" | null;
       /** The owner's own pin and Discord switches; null for anyone else. */
       ownerChoices?: OwnerChoices | null;
+      /** The selected player's Seasons, for Season Wrapped; null unread. */
+      wrappedSeasons?: Promise<SummarizedSeasonRef[] | null> | null;
+      /** When the server read the page. */
+      loadedAtMs?: number;
     };
 
 export interface DashboardActionData {

@@ -1,0 +1,461 @@
+/* ---------- Season Wrapped: one finished Season, card by card ---------- */
+.wr-page {
+  display: grid;
+  gap: 1rem;
+  width: min(100% - 2rem, 44rem);
+}
+
+.wr-picker {
+  justify-self: end;
+}
+
+.wr-card,
+.wr-hero {
+  padding: 1.4rem 1.5rem;
+  border: 1px solid var(--cl-card-line);
+  border-radius: var(--cl-card-radius);
+  background: var(--cl-surface);
+  box-shadow: var(--cl-card-drop);
+}
+
+.wr-hero {
+  background:
+    linear-gradient(180deg, var(--cl-action-soft), transparent 70%), var(--cl-surface);
+}
+
+.wr-hero h1 {
+  margin: 0.2rem 0 0;
+  font-family: var(--cl-font-score);
+  font-size: clamp(2.4rem, 9vw, 3.8rem);
+  font-weight: 800;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.wr-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.4rem 0 0;
+  color: var(--cl-muted);
+}
+
+.wr-kicker {
+  margin: 0;
+  color: var(--cl-accent);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wr-headline {
+  margin: 0.3rem 0 0;
+  font-family: var(--cl-font-score);
+  font-size: clamp(1.8rem, 6vw, 2.5rem);
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.wr-line {
+  margin: 0.35rem 0 0;
+  color: var(--cl-muted);
+}
+
+.wr-persona {
+  display: grid;
+  gap: 0.15rem;
+  margin-top: 1.1rem;
+  padding: 0.9rem 1rem;
+  border: 2px solid var(--cl-action);
+  border-radius: var(--cl-radius);
+}
+
+.wr-persona-label {
+  color: var(--cl-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.wr-persona strong {
+  font-family: var(--cl-font-score);
+  font-size: 1.9rem;
+  line-height: 1.05;
+  color: var(--cl-action-text);
+}
+
+.wr-finals,
+.wr-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.1rem 0 0;
+}
+
+.wr-finals dt,
+.wr-facts dt {
+  color: var(--cl-muted);
+  font-size: 0.82rem;
+}
+
+.wr-finals dd,
+.wr-facts dd {
+  margin: 0.1rem 0 0;
+  font-family: var(--cl-font-score);
+  font-size: 1.7rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.wr-facts dd {
+  font-size: 1.35rem;
+}
+
+.wr-finals dt[title] {
+  text-decoration: underline dotted;
+  cursor: help;
+}
+
+.wr-note {
+  margin: 0.8rem 0 0;
+  color: var(--cl-muted);
+  font-size: 0.9rem;
+}
+
+.wr-retired {
+  text-align: center;
+}
+
+.wr-compare {
+  margin: 0.6rem 0 0;
+  color: var(--cl-muted);
+  font-size: 0.92rem;
+}
+
+/* ---------- Charts ---------- */
+.wr-chart {
+  margin: 1rem 0 0;
+}
+
+.wr-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.wr-bar {
+  fill: var(--cl-muted);
+  opacity: 0.32;
+}
+
+.wr-bar-you {
+  fill: var(--cl-action);
+  opacity: 1;
+}
+
+.wr-average line {
+  stroke: var(--cl-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.wr-average text,
+.wr-axis {
+  fill: var(--cl-muted);
+  font-size: 13px;
+}
+
+.wr-you {
+  fill: var(--cl-action-text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.wr-zero {
+  stroke: var(--cl-outline);
+}
+
+.wr-day-up {
+  fill: var(--cl-positive);
+}
+
+.wr-day-down {
+  fill: var(--cl-negative);
+}
+
+.wr-day-best,
+.wr-day-worst {
+  stroke: var(--cl-ink);
+  stroke-width: 2;
+}
+
+.wr-day-unplayed {
+  fill: var(--cl-raised);
+}
+
+.wr-day-missing {
+  fill: none;
+  stroke: var(--cl-outline);
+  stroke-dasharray: 3 2;
+}
+
+.wr-day-outside {
+  fill: var(--cl-panel);
+}
+
+.wr-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--cl-muted);
+  font-size: 0.85rem;
+}
+
+.wr-key li::before {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+  vertical-align: -0.05rem;
+  content: "";
+}
+
+.wr-key-up::before {
+  background: var(--cl-positive);
+}
+
+.wr-key-down::before {
+  background: var(--cl-negative);
+}
+
+.wr-key-unplayed::before {
+  background: var(--cl-raised);
+}
+
+.wr-key-missing::before {
+  border: 1px dashed var(--cl-outline);
+}
+
+.wr-key-outside::before {
+  background: var(--cl-panel);
+  border: 1px solid var(--cl-border);
+}
+
+.wr-stars {
+  display: flex;
+  overflow: hidden;
+  min-height: 1.6rem;
+  margin-top: 0.8rem;
+  border-radius: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.wr-stars span {
+  display: grid;
+  place-items: center;
+  min-width: 2px;
+}
+
+.wr-star-3 {
+  color: var(--cl-on-action);
+  background: var(--cl-star);
+}
+
+.wr-star-2 {
+  color: var(--cl-on-action);
+  background: var(--cl-star-2);
+}
+
+.wr-star-1 {
+  color: var(--cl-ink);
+  background: var(--cl-star-1);
+}
+
+.wr-star-0 {
+  color: var(--cl-muted);
+  background: var(--cl-star-empty);
+}
+
+/* ---------- Armies and moments ---------- */
+.wr-armies,
+.wr-moments {
+  display: grid;
+  gap: 0.7rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wr-armies li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 5.5rem;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.wr-army-name,
+.wr-army-rate {
+  display: grid;
+  font-weight: 650;
+}
+
+.wr-army-name small,
+.wr-army-rate small {
+  color: var(--cl-muted);
+  font-weight: 500;
+}
+
+.wr-army-rate {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.wr-army-share {
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--cl-raised);
+}
+
+.wr-army-share span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cl-action);
+}
+
+.wr-moments li {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.wr-moments span {
+  color: var(--cl-muted);
+}
+
+/* ---------- Poster: night colours in both themes, like the image ---------- */
+.wr-poster {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.wr-poster-card {
+  padding: 1.6rem 1.5rem 1.2rem;
+  border-top: 6px solid var(--cl-brand-orange);
+  border-radius: var(--cl-card-radius);
+  color: #f5eee7;
+  background: var(--cl-brand-night);
+}
+
+.wr-poster-kicker {
+  margin: 0;
+  color: var(--cl-brand-yellow);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.wr-poster h2 {
+  margin: 0.3rem 0 0;
+  color: #f5eee7;
+  font-family: var(--cl-font-score);
+  font-size: clamp(2rem, 8vw, 3rem);
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.wr-poster-persona {
+  margin: 0.9rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border: 2px solid var(--cl-brand-orange);
+  border-radius: var(--cl-radius);
+}
+
+.wr-poster-persona strong {
+  display: block;
+  color: var(--cl-brand-orange);
+  font-family: var(--cl-font-score);
+  font-size: 1.5rem;
+  text-transform: uppercase;
+}
+
+.wr-poster-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin: 1.1rem 0 0;
+}
+
+.wr-poster-stats dt {
+  color: #b3a79c;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.wr-poster-stats dd {
+  margin: 0;
+  font-family: var(--cl-font-score);
+  font-size: 1.8rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.wr-poster-mark {
+  margin: 1rem 0 0;
+  color: #b3a79c;
+  font-size: 0.85rem;
+}
+
+.wr-share {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.wr-share-status {
+  color: var(--cl-muted);
+  font-size: 0.9rem;
+}
+
+.wr-empty h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.wr-empty p {
+  margin: 0.6rem 0 0;
+}
+
+@media (max-width: 30rem) {
+  .wr-card,
+  .wr-hero {
+    padding: 1.1rem 1rem;
+  }
+
+  .wr-armies li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  /* Charts shrink to about half their drawn size on a phone. */
+  .wr-average text,
+  .wr-axis {
+    font-size: 22px;
+  }
+
+  .wr-you {
+    font-size: 24px;
+  }
+
+  .wr-army-share {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

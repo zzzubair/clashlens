@@ -1,7 +1,8 @@
 import type { DashboardLoaderData, DashboardActionData } from "../lib/dashboard-data";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import {
+  Await,
   Link,
   data,
   redirect,
@@ -13,7 +14,7 @@ import {
 } from "react-router";
 import { BattleStatistics } from "../components/BattleStatistics";
 import { getTrackedLeaderboard } from "../services/leaderboard.server";
-import { getPlayer } from "../services/players.server";
+import { getPlayer, getPlayerSeasons } from "../services/players.server";
 import { getPublicUser } from "../services/public-user.server";
 
 import { Dashboard } from "../components/DashboardGrid";
@@ -22,6 +23,7 @@ import { ErrorNotice } from "../components/ErrorNotice";
 import { FRONT_PAGE_PLAYERS, FrontPage } from "../components/FrontPage";
 import { SeasonStory } from "../components/SeasonStory";
 import { ViewAsBar, ViewAsForm } from "../components/ViewAs";
+import { WrappedLink } from "../components/WrappedLink";
 import type { LinkedPlayerCard } from "../lib/account-contracts";
 import { publicPageMeta } from "../lib/blog";
 import type { Calendar, PlayerPage, WebsiteErrorResponse } from "../lib/contracts";
@@ -236,6 +238,9 @@ export async function loader({ request }: Route.LoaderArgs) {
             idempotencyKey,
           }
         : null,
+      // Streams in after the cards: a way into the newest Season Wrapped.
+      wrappedSeasons: selected ? getPlayerSeasons(selected.tag).catch(() => null) : null,
+      loadedAtMs: Date.now(),
     },
     { headers: NO_STORE },
   );
@@ -570,6 +575,22 @@ function SignedInDashboard({
             {retrying ? "Retrying…" : "Try again"}
           </button>
         </p>
+      ) : null}
+      {selected && !switching && loaderData.wrappedSeasons && loaderData.loadedAtMs ? (
+        <Suspense fallback={null}>
+          <Await resolve={loaderData.wrappedSeasons} errorElement={null}>
+            {(seasons) =>
+              seasons ? (
+                <WrappedLink
+                  tag={selected.tag}
+                  seasons={seasons}
+                  selectedSeason={null}
+                  nowMs={loaderData.loadedAtMs!}
+                />
+              ) : null
+            }
+          </Await>
+        </Suspense>
       ) : null}
       {selected === null ? (
         loaderData.playersUnavailable ? null : (
