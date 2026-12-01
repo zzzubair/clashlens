@@ -230,12 +230,6 @@
 .ar-table-head + .medal-key {
   margin-bottom: 6px;
 }
-.ar-diff {
-  display: inline-block;
-  min-width: 44px;
-  margin-left: 6px;
-  font: 650 12.5px/1 var(--f-ui);
-}
 .ar-all {
   margin-top: 14px;
 }
@@ -275,24 +269,11 @@
   margin-top: 8px;
 }
 
-/* On an iPad the gaps from average move to More columns, giving their room to the usage bars. */
-@media (min-width: 700px) and (max-width: 1099px) {
-  .ar-table:not([data-more]) .ar-diff {
-    display: none;
-  }
-}
-
 /* Phones: name on one line, its numbers in a row beneath with small labels. */
-.ar-short {
+.ar-of {
   display: none;
 }
 @media (max-width: 699px) {
-  .ar-long {
-    display: none;
-  }
-  .ar-short {
-    display: inline;
-  }
   .ar-scroll {
     overflow: visible;
   }
@@ -320,11 +301,20 @@
     padding: 0;
     text-align: left;
   }
-  .ar-table thead th.c-name + th {
+  /* Usage has its own line on a phone, so its label is in the line itself. */
+  .ar-table thead th.c-usage-rate {
+    display: none;
+  }
+  .ar-table thead th.c-usage-rate + th {
     margin-left: 38px;
   }
   .ar-table thead .ar-th {
     font-size: 12.5px;
+    text-align: left;
+  }
+  /* A long label wraps rather than running into the next. */
+  .ar-table thead th {
+    white-space: normal;
   }
   .ar-table tr {
     display: flex;
@@ -366,16 +356,19 @@
     flex: 0 0 100%;
     height: 0;
   }
-  .ar-table td.c-name + td {
+  /* Usage takes a full line under the name, so every bar's star split reads. */
+  .ar-table tr td.c-usage-rate:not(.c-n):not(.c-go) {
+    order: 1;
+    flex: 0 0 calc(100% - 38px);
     margin-left: 38px;
   }
-  .ar-table .ar-diff {
-    display: none;
+  .ar-table td.c-usage-rate + td {
+    margin-left: 38px;
   }
-  /* Usage gets twice the room, so its medal bar reads on a phone. */
-  .ar-table thead th.c-usage-rate,
-  .ar-table tr td.c-usage-rate:not(.c-n):not(.c-go) {
-    flex-grow: 2.2;
+  .ar-of {
+    display: inline;
+    font: 600 13px/1 var(--f-ui);
+    color: var(--muted);
   }
   /* A phone row keeps four numbers: the usage bar already shows the 2 and 1-star split. */
   .ar-table tr .c-two-star-rate:not(.c-n):not(.c-go),

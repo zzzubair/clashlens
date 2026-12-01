@@ -208,7 +208,10 @@ export default function ArmiesPage() {
       )
     : [];
 
-  const [chosen, setChosen] = useState<Sort | null>(null);
+  // A sort picked on Armies stays with Armies; Unit usage opens by usage.
+  const [choice, setChoice] = useState<{ category: string; sort: Sort } | null>(null);
+  const chosen = choice?.category === category ? choice.sort : null;
+  const setChosen = (sort: Sort | null) => setChoice(sort && { category, sort });
   const [allKey, setAllKey] = useState<string | null>(null);
   const [fewKey, setFewKey] = useState<string | null>(null);
   const [more, setMore] = useState(false);
@@ -634,7 +637,6 @@ export default function ArmiesPage() {
                       place={leftover(r) ? null : i + 1}
                       columns={visible}
                       sort={sort.column}
-                      avgThree={avgThree}
                       scale={scale}
                       hidden={(collapsed && i >= FIRST_ROWS) || (isFew(r) && !showFew)}
                       armies={armyTypes}
@@ -710,7 +712,7 @@ export default function ArmiesPage() {
               </dl>
               <p className="lede">
                 {armyTypes
-                  ? `Every attack counts, even when its army could not be read. Differences beside a 3-star rate are against the average of every attack here: ${avgThree === null ? "–" : pct(avgThree)}.`
+                  ? `Every attack counts, even when its army could not be read. The average 3-star rate of every attack here is ${avgThree === null ? "–" : pct(avgThree)}.`
                   : "Attacks missing opponent or army details are left out."}
                 {(analytics.armyStates.partial ?? 0) > 0
                   ? ` ${num(analytics.armyStates.partial)} armies are only partly readable; their known units count.`
@@ -771,31 +773,12 @@ function Th({
         data-column={column}
         onClick={() => onSort(nextSort(column, sort))}
       >
-        {column === "average-trophies" ? (
-          <>
-            <span className="ar-long">{COLUMNS[column].label}</span>
-            <span className="ar-short">Trophies</span>
-          </>
-        ) : (
-          COLUMNS[column].label
-        )}
+        {COLUMNS[column].label}
         {on ? (
           <Icon name={sort.direction === "ascending" ? "up" : "down"} size={14} />
         ) : null}
       </button>
     </th>
-  );
-}
-
-/** A 3-star rate's gap from the average, in points. */
-function Diff({ value, clear }: { value: number; clear: number }) {
-  const shownValue = Math.round(value * 1000) / 10;
-  const tone = Math.abs(shownValue) >= clear ? (shownValue > 0 ? "up" : "down") : "muted";
-  return (
-    <span className={`ar-diff ${tone}`}>
-      {shownValue > 0 ? "+" : shownValue < 0 ? "−" : "±"}
-      {Math.abs(shownValue).toFixed(1)}
-    </span>
   );
 }
 
@@ -813,7 +796,6 @@ function Row({
   place,
   columns,
   sort,
-  avgThree,
   scale,
   hidden,
   armies,
@@ -825,7 +807,6 @@ function Row({
   place: number | null;
   columns: Column[];
   sort: Column;
-  avgThree: number | null;
   scale: number;
   hidden: boolean;
   armies: boolean;
@@ -838,7 +819,10 @@ function Row({
       case "usage-rate":
         return (
           <span className="ar-usage">
-            <span className="t-num">{pct(row.usageRate)}</span>
+            <span className="t-num">
+              {pct(row.usageRate)}
+              <small className="ar-of"> of attacks</small>
+            </span>
             <MedalBar row={row} scale={scale} />
           </span>
         );
@@ -847,12 +831,6 @@ function Row({
           <>
             <span className="t-num">{pct(starRate(row, 3))}</span>
             {armies ? null : <Battles count={starCount(row, 3)} />}
-            {avgThree !== null && !leftover(row) ? (
-              <Diff
-                value={starRate(row, 3) - avgThree}
-                clear={Math.round(avgThree * 50) / 10}
-              />
-            ) : null}
           </>
         );
       case "average-trophies":
