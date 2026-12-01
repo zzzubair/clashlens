@@ -39,7 +39,16 @@ import { seasonDates } from "../lib/season-end";
 import { gapLabel, inGap, logGaps } from "../lib/season-shape";
 import { rankMoves } from "../lib/legend-log-data";
 import { Sky } from "../ui/sky";
-import { PathChart, Slots, type PathPoint, type Slot } from "../ui/charts";
+import { TrophyStep } from "../ui/pixel";
+import {
+  BattleClock,
+  PathChart,
+  Slots,
+  StarTiles,
+  type PathPoint,
+  type Slot,
+} from "../ui/charts";
+import { MedalKey } from "../ui/army-charts";
 import { Icon } from "../ui/icons";
 import {
   Delta,
@@ -218,23 +227,23 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
                 <p className="t-small">Last saved: {num(p.profile.trophies)}</p>
               </div>
             ) : (
-              <>
-                <span className="pl-trophies t-num">{num(p.profile.trophies)}</span>
-                <span className="pl-score-sub">
-                  <LiveRank rank={data.liveRank} tag={p.tag} />
-                  {today ? (
-                    <span>
-                      <Delta
-                        value={
-                          today.trophyChange ??
-                          sum(today.offenseEvents) + sum(today.defenseEvents)
-                        }
-                      />{" "}
-                      today
-                    </span>
-                  ) : null}
-                </span>
-              </>
+              <TrophyStep
+                place={<LiveRank rank={data.liveRank} tag={p.tag} />}
+                value={<span className="pl-trophies">{num(p.profile.trophies)}</span>}
+              >
+                <span>trophies</span>
+                {today ? (
+                  <span>
+                    <Delta
+                      value={
+                        today.trophyChange ??
+                        sum(today.offenseEvents) + sum(today.defenseEvents)
+                      }
+                    />{" "}
+                    today
+                  </span>
+                ) : null}
+              </TrophyStep>
             )}
           </div>
           <div className="pl-tools">
@@ -334,7 +343,10 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
 
         <div className={data.selectedSeason === null ? "pl-lower" : "pl-lower past"}>
           {data.selectedSeason === null ? (
-            <LogBand player={p} openDay={m.openDay} today={today} />
+            <div className="pl-left">
+              <LogBand player={p} openDay={m.openDay} today={today} />
+              <ClockBand player={p} />
+            </div>
           ) : null}
           <PastSeasons finishes={data.pastSeasons} />
         </div>
@@ -479,14 +491,35 @@ function StarSplit({
         {[3, 2, 1, 0].map((stars) => {
           const n = side.stars[stars] ?? 0;
           return n ? (
-            <span key={stars} style={{ flexGrow: n }} data-stars={stars}>
+            <span
+              key={stars}
+              className={`m${stars}`}
+              style={{ flexGrow: n }}
+              data-stars={stars}
+            >
               <b>{stars}★</b> {num(n)}
             </span>
           ) : null;
         })}
       </div>
+      <p className="t-small pl-split-say">{starSentence(side, tone)}</p>
     </div>
   );
+}
+
+/** The split in words a Clasher says: "5 in 8 attacks triple". */
+function starSentence(
+  side: NonNullable<PlayerPage["battleStatistics"]>["season"]["attack"],
+  tone: "up" | "down",
+) {
+  const three = side.stars[3] ?? 0;
+  if (!side.count) return "";
+  const share = three / side.count;
+  // The nearest "N in 8": a day has 8 of each.
+  const in8 = Math.round(share * 8);
+  return tone === "up"
+    ? `About ${in8} in 8 attacks triple.`
+    : `About ${8 - in8} in 8 defenses hold under 3 stars.`;
 }
 
 function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPage }) {
@@ -781,10 +814,8 @@ function PastLog({
     d.endTrophies !== null && d.eodState !== "accepted";
   const mostUnproven =
     summary.dailyEntries.filter(unproven).length > summary.dailyEntries.length / 2;
-  const max = Math.max(
-    1,
-    ...summary.dailyEntries.map((d) => Math.max(d.attackGain ?? 0, d.defenseLoss ?? 0)),
-  );
+  // Each day's net change from a centre line, so the big days stand out.
+  const max = Math.max(1, ...summary.dailyEntries.map((d) => Math.abs(d.netChange ?? 0)));
   const dayLink = (start: string) => {
     const next = new URLSearchParams(params);
     next.set("day", legendDayKey(start));
@@ -799,7 +830,7 @@ function PastLog({
       ) : null}
       <div className="pl-log-head t-small" aria-hidden="true">
         <span>Day</span>
-        <span>Won and lost</span>
+        <span>Net change</span>
         <span className="r">Net</span>
         <span className="r">End</span>
         <span className="r">Place</span>
@@ -820,14 +851,12 @@ function PastLog({
                   </span>
                 </span>
                 <span className="pl-day-bars" aria-hidden="true">
-                  <i
-                    className="won"
-                    style={{ width: `${((day.attackGain ?? 0) / max) * 50}%` }}
-                  />
-                  <i
-                    className="lost"
-                    style={{ width: `${((day.defenseLoss ?? 0) / max) * 50}%` }}
-                  />
+                  {day.netChange ? (
+                    <i
+                      className={day.netChange > 0 ? "won" : "lost"}
+                      style={{ width: `${(Math.abs(day.netChange) / max) * 50}%` }}
+                    />
+                  ) : null}
                 </span>
                 <span className="r">
                   <Delta value={day.netChange} />
@@ -894,10 +923,6 @@ function LogBand({
     () => days.findIndex((d) => legendDayKey(d.start) === openDay) >= 8,
   );
   const shown = showAll ? days : days.slice(0, 8);
-  const max = Math.max(
-    1,
-    ...days.map((d) => Math.max(d.offense.trophyGain ?? 0, d.defense.trophyLoss ?? 0)),
-  );
   if (!days.length) return null;
   return (
     <section className="band pl-log" aria-labelledby="pl-log-h">
@@ -905,11 +930,14 @@ function LogBand({
         <h2 id="pl-log-h" className="t-title">
           Day by day
         </h2>
-        <p className="t-small">Open a day for its battles</p>
+        <MedalKey />
       </div>
       <div className="pl-log-head t-small" aria-hidden="true">
         <span>Day</span>
-        <span>Won and lost</span>
+        <span className="pl-tiles-head">
+          <span>Attacks, stars won</span>
+          <span>Defenses, stars against</span>
+        </span>
         <span className="r">Net</span>
         <span className="r">End</span>
         <span className="r">Place</span>
@@ -920,7 +948,6 @@ function LogBand({
             key={d.start}
             day={d}
             before={days[days.indexOf(d) + 1]?.resetRank ?? null}
-            max={max}
             open={openDay === legendDayKey(d.start)}
             live={today?.start === d.start}
             units={player.armyUnits}
@@ -940,17 +967,42 @@ function LogBand({
   );
 }
 
+/** When this player's battles land, from the same days as the log. */
+function ClockBand({ player }: { player: PlayerPage }) {
+  const days = new Map<string, RankedDaySummary>();
+  for (const d of [
+    ...player.recentDays,
+    ...player.seasonDays,
+    ...(player.currentDay ? [player.currentDay] : []),
+  ])
+    days.set(d.start, d);
+  const all = [...days.values()];
+  const attacks = all.flatMap((d) => d.offenseEvents.map((e) => e.battleTimestamp));
+  const defenses = all.flatMap((d) => d.defenseEvents.map((e) => e.battleTimestamp));
+  // Too few battles say nothing about a habit.
+  if (attacks.length < 16) return null;
+  return (
+    <section className="band pl-clock" aria-labelledby="pl-clock-h">
+      <div className="band-head">
+        <h2 id="pl-clock-h" className="t-title">
+          Battle clock
+        </h2>
+        <p className="t-small">Last {all.length} days, hour by hour</p>
+      </div>
+      <BattleClock attacks={attacks} defenses={defenses} />
+    </section>
+  );
+}
+
 function DayRow({
   day,
   before,
-  max,
   open,
   live,
   units,
 }: {
   day: RankedDaySummary;
   before: number | null;
-  max: number;
   open: boolean;
   live: boolean;
   units?: PlayerPage["armyUnits"];
@@ -973,9 +1025,9 @@ function DayRow({
               {live ? "today" : day.dayNumber ? `Day ${day.dayNumber}` : ""}
             </span>
           </span>
-          <span className="pl-day-bars" aria-hidden="true">
-            <i className="won" style={{ width: `${(gain / max) * 50}%` }} />
-            <i className="lost" style={{ width: `${(lossAbs / max) * 50}%` }} />
+          <span className="pl-day-tiles">
+            <StarTiles events={day.offenseEvents} side="attack" />
+            <StarTiles events={day.defenseEvents} side="defense" />
           </span>
           <span className="r">
             {net === null ? (
@@ -1169,6 +1221,36 @@ function Battle({
   );
 }
 
+/** Each ended Season's global place as a bar: longer is higher, on a scale of
+ *  powers of ten (Top 1,000 to Top 10,000 is one step, as is 10,000 to
+ *  100,000), so a #1,815 and a #2,006,190 both read. The best finish is gold. */
+function FinishBars({ list }: { list: PastSeasonFinish[] }) {
+  const ranks = list.map((f) => f.globalRank).filter((r): r is number => !!r);
+  const worst = Math.max(10, ...ranks);
+  // The scale ends one power of ten past the lowest finish shown.
+  const floor = Math.log10(worst) + 1;
+  const best = ranks.length ? Math.min(...ranks) : null;
+  const len = (r: number) => `${Math.max(0.04, 1 - Math.log10(r) / floor) * 100}%`;
+  return (
+    <ol className="pl-finishes">
+      {list.map((f) => (
+        <li key={f.seasonId} className={f.globalRank === best ? "best" : undefined}>
+          <span className="t-small pl-fin-when">
+            {f.seasonStart ? seasonDates(f) : f.seasonId}
+          </span>
+          <span className="pl-fin-bar" aria-hidden="true">
+            {f.globalRank ? <i style={{ width: len(f.globalRank) }} /> : null}
+          </span>
+          <span className="t-num pl-fin-rank">
+            {f.globalRank ? `#${num(f.globalRank)}` : "–"}
+          </span>
+          <span className="t-num pl-fin-tr">{num(f.trophies)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function PastSeasons({ finishes }: { finishes?: Promise<PastSeasonFinish[] | null> }) {
   if (!finishes) return null;
   return (
@@ -1181,21 +1263,11 @@ function PastSeasons({ finishes }: { finishes?: Promise<PastSeasonFinish[] | nul
                 <h2 id="pl-ps-h" className="t-title">
                   Older finishes
                 </h2>
-                <p className="t-small">Official global results</p>
+                <p className="t-small">
+                  Official global places. Longer bar, better place.
+                </p>
               </div>
-              <ol className="pl-finishes">
-                {list.map((f) => (
-                  <li key={f.seasonId}>
-                    <span className="t-small">
-                      {f.seasonStart ? seasonDates(f) : f.seasonId}
-                    </span>
-                    <span className="t-num pl-fin-rank">
-                      {f.globalRank ? `#${num(f.globalRank)}` : "–"}
-                    </span>
-                    <span className="t-num">{num(f.trophies)}</span>
-                  </li>
-                ))}
-              </ol>
+              <FinishBars list={list} />
             </section>
           ) : null
         }
@@ -1251,7 +1323,13 @@ function LookupView({
           </div>
           {lookup?.profile ? (
             <div className="pl-score">
-              <span className="pl-trophies t-num">{num(lookup.profile.trophies)}</span>
+              <TrophyStep
+                value={
+                  <span className="pl-trophies">{num(lookup.profile.trophies)}</span>
+                }
+              >
+                <span>trophies</span>
+              </TrophyStep>
             </div>
           ) : null}
           <div className="pl-tools">

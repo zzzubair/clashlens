@@ -43,6 +43,8 @@ Use these exactly.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
 - **Win ladder**: the Armies page chart of each army's 3-star rate against the average, one block per point better (green, right) or worse (red, left).
+- **Battle clock**: the player page chart of the hours, counted from Reset, when a player's attacks (up) and defenses (down) land over their recent days, naming the 3 busiest hours.
+- **Price of a place**: the Rankings chart of the trophies it takes right now to hold each round place (Top 10, Top 100 and so on), one gold bar per place.
 
 ## Technical words
 
