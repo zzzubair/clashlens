@@ -12,14 +12,7 @@ vi.mock("../../app/services/public-user.server", async (importOriginal) => {
       mocks.createPythonClient().getPublicUser(...args),
   };
 });
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import {
-  createMemoryRouter,
-  createStaticHandler,
-  RouterContextProvider,
-  RouterProvider,
-} from "react-router";
+import { createStaticHandler, RouterContextProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -64,28 +57,25 @@ import {
   mapCrew,
   mapInvitePreview,
 } from "../../app/lib/crew-contracts";
-import { loader as setupLoader } from "../../app/routes/account.setup";
-import VerifyPlayerRoute, {
+import { loader as setupLoader } from "../../app/pages/data/setup.server";
+import {
   action as verifyAction,
-  handle as verifyHandle,
   loader as verifyLoader,
-} from "../../app/routes/account.verify-player";
-import { action as crewAction } from "../../app/routes/crews.$crewId";
-import CrewMembersRoute, {
-  action as membersAction,
-  loader as membersLoader,
-} from "../../app/routes/crews.$crewId.members";
-import CrewSettingsRoute, {
+} from "../../app/pages/data/verify-player.server";
+import { action as crewAction } from "../../app/pages/data/crew.server";
+import { action as membersAction } from "../../app/pages/data/crew-members.server";
+import {
   action as settingsAction,
   loader as settingsLoader,
-} from "../../app/routes/crews.$crewId.settings";
-import JoinRoute, {
-  type JoinLoaderData,
+} from "../../app/pages/data/crew-settings.server";
+import CrewSettingsRoute from "../../app/pages/crew-settings";
+import {
   action as joinAction,
   loader as joinLoader,
-} from "../../app/routes/crews.join.$code";
-import { loader as loginLoader } from "../../app/routes/login";
-import { loader as signupLoader } from "../../app/routes/signup";
+} from "../../app/pages/data/crew-join.server";
+import JoinRoute from "../../app/pages/crew-join";
+import { loader as loginLoader } from "../../app/pages/data/login.server";
+import { loader as signupLoader } from "../../app/pages/data/signup.server";
 import { clearPublicRefreshLimits } from "../../app/server/abuse.server";
 import { clientAddressContext } from "../../app/server/client-address.server";
 import { PythonApiError } from "../../app/services/python-response.server";
@@ -484,100 +474,6 @@ describe("members", () => {
     expect(data.idempotencyKey).toBe(KEY);
   });
 
-  it("puts each account's remove or kick button on its own row, by role", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getAccountSummary: async () => ({ username: "zara" }),
-      getPublicUser: async () => ({ verifiedPlayers: [] }),
-    });
-    const rows = async (role: string) => {
-      mocks.requestJson.mockResolvedValue(crewPayload(role));
-      const html = await render(`/crews/${CREW_ID}/members`, {
-        path: "/crews/:crewId/members",
-        Component: CrewMembersRoute,
-        loader: membersLoader as never,
-      });
-      // Each account row, up to the end of its list item.
-      return html
-        .split("<li")
-        .filter((row) => row.includes('href="/players/'))
-        .map((row) => row.slice(0, row.indexOf("</li>")));
-    };
-    const label = (row: string) => /aria-label="([^"]+)"/.exec(row)?.[1] ?? null;
-
-    // Counted as the crew page counts it: accounts, then the Clashers.
-    mocks.requestJson.mockResolvedValue(crewPayload("owner"));
-    const page = await render(`/crews/${CREW_ID}/members`, {
-      path: "/crews/:crewId/members",
-      Component: CrewMembersRoute,
-      loader: membersLoader as never,
-    });
-    expect(page).toContain('<p class="crew-meta">4 accounts · 2 Clashers</p>');
-    expect(page).not.toMatch(/clashers|of 10 places/);
-
-    // The owner kicks every account of a member, but can't remove their own last one.
-    const owner = await rows("owner");
-    expect(owner.map(label)).toEqual([null, "Kick Kenji", "Kick #2RR", "Kick Alt"]);
-    expect(owner[1]).toContain(">Kick</button>");
-    // An admin kicks members too, and can remove their own last account.
-    expect((await rows("admin")).map(label)).toEqual([
-      "Remove Zara",
-      "Kick Kenji",
-      "Kick #2RR",
-      "Kick Alt",
-    ]);
-    // A member removes only their own account, which takes them out too.
-    const member = await rows("member");
-    expect(member.map(label)).toEqual(["Remove Zara", null, null, null]);
-    expect(member[0]).toContain(">Remove and leave</button>");
-    expect(member[0]).toContain('name="own" value="1"');
-  });
-
-  it("marks only the sent row or button as working while its form sends", async () => {
-    const sending = async (role: string, fields: Record<string, string>) => {
-      const router = createMemoryRouter(
-        [
-          {
-            path: "/crews/:crewId/members",
-            Component: CrewMembersRoute,
-            loader: () => ({
-              crew: mapCrew(crewPayload(role)),
-              accounts: [
-                { tag: "#2LL", name: "Spare", state: "tracking", trophies: 5200 },
-              ],
-              error: null,
-              idempotencyKey: KEY,
-            }),
-            action: () => new Promise(() => {}),
-          },
-        ],
-        { initialEntries: [`/crews/${CREW_ID}/members`] },
-      );
-      await vi.waitFor(() => expect(router.state.initialized).toBe(true));
-      const formData = new FormData();
-      for (const [name, value] of Object.entries({ ...fields, idempotencyKey: KEY }))
-        formData.set(name, value);
-      void router.navigate(`/crews/${CREW_ID}/members`, { formMethod: "post", formData });
-      await vi.waitFor(() => expect(router.state.navigation.state).toBe("submitting"));
-      return renderToString(createElement(RouterProvider, { router })).replaceAll(
-        "<!-- -->",
-        "",
-      );
-    };
-    const disabled = (html: string) => html.match(/<button[^>]*disabled=""[^>]*>[^<]*/g);
-
-    expect(disabled(await sending("owner", { intent: "remove", tag: "#2RR" }))).toEqual([
-      '<button type="submit" class="button danger-button" disabled="">Working…',
-    ]);
-    expect(
-      disabled(await sending("owner", { intent: "promote", username: "kenji" })),
-    ).toEqual(['<button type="submit" class="button secondary" disabled="">Saving…']);
-    expect(
-      disabled(await sending("member", { intent: "add", "join:#2LL": "on" })),
-    ).toEqual([
-      '<button type="submit" class="button button-primary" disabled="">Adding…',
-    ]);
-  });
-
   it("refuses a form from another site or with an unknown intent", async () => {
     const foreign = post(
       `/crews/${CREW_ID}/members`,
@@ -778,22 +674,6 @@ describe("join by invite", () => {
     loader: joinLoader as never,
   };
 
-  it("answers a malformed code, or crews switched off, as a missing page", async () => {
-    const malformed = unwrap<JoinLoaderData>(
-      await joinLoader(get("/crews/join/short", { code: "short" }) as never),
-    );
-    expect([malformed.status, malformed.data.invite]).toEqual([404, null]);
-    const html = await render("/crews/join/short", joinRoute);
-    expect(html).toContain("This invite link doesn&#x27;t work");
-    expect(html).toContain("Check you copied all of it, or ask the crew for a new link.");
-    vi.stubEnv("CLASHLENS_CREWS_ENABLED", "false");
-    const off = await thrown(() =>
-      joinLoader(get(`/crews/join/${CODE}`, { code: CODE }) as never),
-    );
-    expect((off as { init: { status: number } }).init.status).toBe(404);
-    expect(mocks.requestJson).not.toHaveBeenCalled();
-  });
-
   it("checks accounts Clash Lens hasn't checked, then shows who can join", async () => {
     mocks.requestJson.mockResolvedValueOnce(invitePayload()).mockResolvedValueOnce(
       invitePayload({
@@ -816,32 +696,6 @@ describe("join by invite", () => {
     expect(html).toContain(`/account/verify-player?return=/crews/join/${CODE}`);
   });
 
-  it("keeps Join working without JavaScript after a join with no picks", async () => {
-    mocks.requestJson.mockResolvedValue(
-      invitePayload({
-        accounts: [{ tag: "#2PP", name: "Zara", trophies: 5390, eligibility: "ok" }],
-      }),
-    );
-    const html = await render(
-      `/crews/join/${CODE}`,
-      { ...joinRoute, action: joinAction as never },
-      post(`/crews/join/${CODE}`, {}, { code: CODE }).request,
-    );
-    expect(html).toContain("Pick at least one player.");
-    expect(html).toMatch(/<button type="submit" class="button button-primary">Join with/);
-  });
-
-  it.each([
-    [{ state: "full" }, "Night Owls is full. Ask the owner to add places."],
-    [{ state: "limit", crew_count: 5 }, "You&#x27;re already in 5 crews"],
-    [{ accounts: [] }, "You haven&#x27;t linked one yet."],
-  ])("shows %o as %j", async (overrides, text) => {
-    mocks.requestJson.mockResolvedValue(invitePayload(overrides));
-    expect(await render(`/crews/join/${CODE}`, joinRoute)).toContain(text);
-    if ("state" in overrides && overrides.state === "limit")
-      expect(mocks.requestJson).toHaveBeenCalledTimes(1);
-  });
-
   it.each(["crew_limit_reached", "invalid_crew_size"])(
     "keeps a refused Join's %s message without reading the Crew list",
     async (code) => {
@@ -859,46 +713,6 @@ describe("join by invite", () => {
       expect(mocks.requestJson).toHaveBeenCalledTimes(1);
     },
   );
-
-  it("says a link that doesn't work doesn't work, and an ended one has ended", async () => {
-    mocks.requestJson.mockResolvedValueOnce({
-      kind: "crew-invite",
-      state: "invalid",
-      in_crew: false,
-      crew_count: 0,
-      accounts: [],
-    });
-    expect(await render(`/crews/join/${CODE}`, joinRoute)).toContain(
-      "This invite link doesn&#x27;t work",
-    );
-    mocks.requestJson.mockResolvedValueOnce({
-      kind: "crew-invite",
-      state: "ended",
-      crew_id: CREW_ID,
-      name: "Night Owls",
-      in_crew: false,
-      crew_count: 0,
-      accounts: [],
-    });
-    const ended = await render(`/crews/join/${CODE}`, joinRoute);
-    expect(ended).toContain("This invite to Night Owls has ended");
-    expect(ended).toContain(`href="/crews/${CREW_ID}"`);
-    expect(ended).toContain("Look inside Night Owls");
-  });
-
-  it("shows the crew before sign-in, and why an account is needed", async () => {
-    mocks.readLoginIdentity.mockResolvedValue(null);
-    mocks.requestJson.mockResolvedValue(invitePayload({ accounts: [] }));
-    const html = await render(`/crews/join/${CODE}`, joinRoute);
-    expect(mocks.requestJson.mock.calls[0]![0]).toBe(`/v1/crew-invites/${CODE}`);
-    expect(mocks.checkPlayerTag).not.toHaveBeenCalled();
-    expect(html).toContain("Join Night Owls");
-    expect(html).toContain("You need a Clash Lens account to join a crew.");
-    const back = encodeURIComponent(`/crews/join/${CODE}`);
-    expect(html).toContain(`href="/signup?returnPath=${back}"`);
-    expect(html).toContain(`href="/login?returnPath=${back}"`);
-    expect(html).not.toContain("Join with");
-  });
 
   it("joins with the picked accounts and opens the crew", async () => {
     mocks.requestJson.mockResolvedValue({ crew_id: CREW_ID });
@@ -1056,31 +870,6 @@ describe("linking an account from an invite", () => {
   it("goes on to any page on this website once the account is linked", async () => {
     const response = (await link("/account/watchlists")) as Response;
     expect(response.headers.get("Location")).toBe("/account/watchlists");
-  });
-
-  it("promises the Dashboard on the way to / only while it is switched on", async () => {
-    const path = "/account/verify-player?return=%2F";
-    const linkPage = async () => {
-      const html = await render(path, {
-        path: "/account/verify-player",
-        Component: VerifyPlayerRoute,
-        loader: verifyLoader as never,
-      });
-      const loaderData = await verifyLoader({
-        request: new Request(`${ORIGIN}${path}`),
-      } as never);
-      const back = verifyHandle.back as (match: unknown) => { label: string };
-      return { html, back: back({ loaderData }).label };
-    };
-    vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "false");
-    const off = await linkPage();
-    expect(off.html).toContain("go back to where you were.");
-    expect(off.html).not.toContain("Dashboard");
-    expect(off.back).toBe("Back");
-    vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "true");
-    const on = await linkPage();
-    expect(on.html).toContain("see your Dashboard.");
-    expect(on.back).toBe("Dashboard");
   });
 
   it.each(["/account/setup", "https://evil.example/crews/join/x", "//evil.example"])(

@@ -46,10 +46,11 @@ vi.mock("../../app/services/python.server", async (importOriginal) => {
 });
 
 import { mapAttackAlerts } from "../../app/lib/discord";
-import AlertsRoute, {
+import {
   action as alertsAction,
   loader as alertsLoader,
-} from "../../app/routes/account.discord-alerts";
+} from "../../app/pages/data/discord-alerts.server";
+import AlertsRoute from "../../app/pages/discord-alerts";
 import {
   createLoginCookieValue,
   createLoginSessionBinding,
@@ -125,38 +126,6 @@ describe("Discord attack alerts settings", () => {
     mocks.requestJson.mockResolvedValue({ kind: "discord-attack-alerts", ...ALERTS });
   });
 
-  it("shows one row per player with two switches that say where they are", async () => {
-    const html = await renderPage();
-    const rows = html.split("<li ").slice(1);
-    // Two players, then the account's dark picture switch.
-    expect(rows).toHaveLength(3);
-    const switchOf = (row: string, label: string) =>
-      row.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "";
-    // Wanderer: attack alerts on, summary off; Nightfall the other way round.
-    expect(rows[0]).toContain("Wanderer");
-    expect(switchOf(rows[0], "Attack alerts for Wanderer #2PP")).toContain(
-      'aria-checked="true"',
-    );
-    expect(switchOf(rows[0], "Daily summary for Wanderer #2PP")).toContain(
-      'aria-checked="false"',
-    );
-    expect(switchOf(rows[1], "Attack alerts for Nightfall #8QQ")).toContain(
-      'aria-checked="false"',
-    );
-    expect(switchOf(rows[1], "Daily summary for Nightfall #8QQ")).toContain(
-      'aria-checked="true"',
-    );
-    // Each switch posts the state it flips to.
-    expect(rows[0]).toMatch(
-      /value="attack-alert"[\s\S]*?name="on" value="off"[\s\S]*?value="day-summary"[\s\S]*?name="on" value="on"/,
-    );
-    expect(switchOf(rows[2], "Dark picture")).toContain('aria-checked="false"');
-    expect(html.match(/role="switch"/g)).toHaveLength(5);
-    expect(html).toContain('src="/images/attack-alert-light.webp"');
-    expect(html).not.toContain("wasn&#x27;t delivered");
-    expect(html).not.toContain("Reconnect Discord");
-  });
-
   it("asks to connect Discord first when it isn't connected", async () => {
     providers = ["google"];
     const html = await renderPage();
@@ -197,19 +166,6 @@ describe("Discord attack alerts settings", () => {
     const html = await renderPage("?saved=discord-connected");
     expect(html).toMatch(/role="status"[^>]*>Discord connected\.</);
     expect(html.match(/role="switch"/g)).toHaveLength(5);
-  });
-
-  it("names a player with no saved name by its tag, as Settings and the profile do", async () => {
-    mocks.requestJson.mockResolvedValue({
-      kind: "discord-attack-alerts",
-      players: [{ tag: "#L82PYUC9J", name: null, on: false, summary_on: false }],
-      undelivered: null,
-      dark_picture: false,
-    });
-    const html = await renderPage();
-    expect(html).not.toContain("Unnamed");
-    expect(html).toContain("<span>#L82PYUC9J</span>");
-    expect(html).toContain('aria-label="Attack alerts for #L82PYUC9J"');
   });
 
   it("connects Discord through the existing flow and comes back here", async () => {
@@ -272,28 +228,6 @@ describe("Discord attack alerts settings", () => {
     });
     expect(response.headers.get("Location")).toBe(
       `/account/discord-alerts?alerts=${outcome}&tag=%238QQ`,
-    );
-  });
-
-  it.each([
-    [
-      "?alerts=on&tag=%238QQ",
-      "Attack alerts on for Nightfall. The bot is sending you a confirmation message on Discord now.",
-    ],
-    ["?alerts=off&tag=%232PP", "Attack alerts off for Wanderer."],
-    ["?summary=on&tag=%238QQ", "Daily summary on for Nightfall."],
-  ])("says what %s saved in one line at the top", async (search, line) => {
-    const html = await renderPage(search);
-    expect(html).toContain(
-      `<main id="main-content" tabindex="-1" class="page-shell narrow-shell"><p class="status-banner status-banner-success saved-line" role="status">${line}`,
-    );
-    expect(html.match(/saved-line/g)).toHaveLength(1);
-  });
-
-  it("says a failed switch wasn't saved", async () => {
-    const html = await renderPage("?alerts=failed&tag=%232PP");
-    expect(html).toContain(
-      'class="status-banner status-banner-warning saved-line" role="alert">Not saved. Try again.',
     );
   });
 

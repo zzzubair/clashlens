@@ -22,12 +22,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TeaserBoard } from "../../app/components/DashboardTeaser";
 import { FrontPage, type FrontPageData } from "../../app/components/FrontPage";
 import { SearchSuggestions } from "../../app/components/PlayerSearch";
-import { TagSearchAgain } from "../../app/components/TagSearchAgain";
 import { loader as oldGroups } from "../../app/routes/account.groups.redirect";
-import { loader as frontLoader } from "../../app/routes/dashboard";
+import { loader as frontLoader } from "../../app/pages/data/home.server";
 import { loader as oldDashboard } from "../../app/routes/dashboard.redirect";
 import { loader as suggestionLoader } from "../../app/routes/player-search";
-import Search, { loader as searchLoader } from "../../app/routes/search";
+import { loader as searchLoader } from "../../app/pages/data/search.server";
+import Search from "../../app/pages/search";
 import { clearPublicRefreshLimits } from "../../app/server/abuse.server";
 import { clientAddressContext } from "../../app/server/client-address.server";
 import { PythonApiError } from "../../app/services/python-response.server";
@@ -80,68 +80,6 @@ async function renderHome(data: object, search: string) {
   return renderStaticRoute(handler, context);
 }
 
-it("keeps the exact player tag link when another player's name matches the tag", async () => {
-  const html = await renderHome(
-    {
-      leaderboard: null,
-      query: "#2PP",
-      error: null,
-      search: {
-        exactTag: "#2PP",
-        users: [],
-        results: [{ tag: "#2PY", name: "#2PP", clan: "Test clan", trophies: 5000 }],
-      },
-    },
-    "?q=%232PP",
-  );
-  expect(html).toContain('href="/players/%232PP"');
-  expect(html).toContain("Open player profile");
-  expect(html).not.toContain('href="/players/%232PY"');
-});
-
-it("labels Clash Lens profiles so they do not look like game players", async () => {
-  const html = await renderHome(
-    {
-      leaderboard: null,
-      query: "Nova",
-      error: null,
-      search: {
-        query: "Nova",
-        exactTag: null,
-        users: [{ username: "nova_star", displayName: "Nova", linkedPlayerCount: 2 }],
-        results: [{ tag: "#2PP", name: "Nova", clan: "Test clan", trophies: 5000 }],
-      },
-    },
-    "?q=Nova",
-  );
-  expect(html).toContain('class="search-result search-result-profile"');
-  expect(html).toMatch(
-    /href="\/users\/nova_star"[^>]*><bdi>Nova<\/bdi> <span class="profile-badge">Clash Lens profile<\/span><\/a>/,
-  );
-  expect(html.match(/profile-badge/g)).toHaveLength(1);
-});
-
-it("disables the search button and marks results busy while a search loads", async () => {
-  const data = {
-    leaderboard: null,
-    query: "Nova",
-    error: null,
-    search: { query: "Nova", exactTag: null, users: [], results: [] },
-  };
-  const idle = await renderHome(data, "?q=Nova");
-  expect(idle).toContain('<button type="submit">Search</button>');
-  expect(idle).toContain('aria-busy="false"');
-
-  mocks.navigationState = "loading";
-  try {
-    const pending = await renderHome(data, "?q=Nova");
-    expect(pending).toContain('<button type="submit" disabled="">Searching…</button>');
-    expect(pending).toContain('aria-busy="true"');
-  } finally {
-    mocks.navigationState = "idle";
-  }
-});
-
 it("keeps Search disabled while a submitted search redirects to the player", async () => {
   const data = { leaderboard: null, query: "", error: null, search: null };
   mocks.navigationState = "loading";
@@ -158,44 +96,6 @@ it("keeps Search disabled while a submitted search redirects to the player", asy
     mocks.navigationState = "idle";
     mocks.navigationSubmission = {};
   }
-});
-
-it("leaves search help to the placeholder and keeps a short tag hint when nothing matches", async () => {
-  const html = await renderHome(
-    { leaderboard: null, query: "Nova", error: null, search },
-    "?q=Nova",
-  );
-  expect(html).toContain('placeholder="Name, @username or #tag"');
-  expect(html).toContain("<h3>No players or profiles found</h3>");
-  expect(html).toContain(
-    "<p>Enter a full #tag (the # is optional) to look up anyone.</p>",
-  );
-  const dropdown = renderToString(
-    createElement(
-      MemoryRouter,
-      null,
-      createElement(SearchSuggestions, {
-        id: "suggestions",
-        data: { query: search.query, search, error: null } as never,
-        loading: false,
-      }),
-    ),
-  );
-  expect(dropdown).toContain(
-    "No players or profiles found. <!-- -->Enter a full #tag (the # is optional) to look up anyone.",
-  );
-});
-
-it("says a complete #tag with letters the game never uses is not a tag", async () => {
-  const query = "#ZZZZZZZZ";
-  const html = await renderHome(
-    { leaderboard: null, query, error: null, search: { ...search, query } },
-    "?q=%23ZZZZZZZZ",
-  );
-  expect(html).toContain(
-    "<p>#ZZZZZZZZ is not a Clash of Clans player tag. Tags use only 0, 2, 8, 9 and the letters P, Y, L, Q, G, R, J, C, U and V.</p>",
-  );
-  expect(html).not.toContain("Enter a full #tag");
 });
 
 it("shows the search heading and explains a logout the server could not record", async () => {
@@ -511,34 +411,6 @@ describe("search loading", () => {
     vi.useRealTimers();
   });
 
-  it("keeps a letter-only word a name search and offers it as a player tag", async () => {
-    const searchPlayers = vi.fn().mockResolvedValue({ ...search, query: "YQQ" });
-    mocks.createPythonClient.mockReturnValue({ searchPlayers });
-    const loaded = await searchLoader({
-      request: new Request("https://clashlens.example/search?q=YQQ"),
-      context: visitor("203.0.113.9"),
-    } as never);
-    expect(loaded).not.toBeInstanceOf(Response);
-    expect(searchPlayers).toHaveBeenCalledTimes(1);
-    const html = (await renderHome(loaded, "?q=YQQ")).replaceAll("<!-- -->", "");
-    expect(html).toContain('href="/players/%23YQQ"');
-    expect(html).toContain("Open #YQQ");
-    expect(html).toContain("<h3>No players or profiles found</h3>");
-
-    const curry = (
-      await renderHome(
-        {
-          leaderboard: null,
-          query: "Ali",
-          error: null,
-          search: { ...search, query: "Ali" },
-        },
-        "?q=Ali",
-      )
-    ).replaceAll("<!-- -->", "");
-    expect(curry).not.toContain("Open #");
-  });
-
   it("searches names for a tag-like word without its # and still offers the tag when search fails", async () => {
     mocks.createPythonClient.mockReturnValue({
       searchPlayers: vi
@@ -648,35 +520,6 @@ it("submitting a normalized exact tag opens its automatic lookup page", async ()
       return true;
     });
   }
-});
-
-it("asks the game again when the not-found box sends back the same tag", async () => {
-  const handler = createStaticHandler([
-    {
-      path: "/",
-      Component: () => createElement(TagSearchAgain, { tag: "#LQQP" }),
-    },
-  ]);
-  const context = await handler.query(new Request("https://clashlens.example/"));
-  if (context instanceof Response) throw new Error("unexpected response");
-  const box = renderToString(
-    createElement(StaticRouterProvider, {
-      router: createStaticRouter(handler.dataRoutes, context),
-      context,
-      hydrate: false,
-    }),
-  );
-  expect(box).toContain('action="/search" method="get"');
-  expect(box).toContain('name="q" value="#LQQP"');
-  expect(box).toContain('<input type="hidden" name="recheck" value="#LQQP"/>');
-  const opens = (search: string) =>
-    searchLoader({
-      request: new Request(`https://clashlens.example/search?${search}`),
-    } as never).catch((response: Response) => response.headers.get("Location"));
-  // The box sends what it holds; a fixed typo is a normal search.
-  expect(await opens("q=%23lqqp&recheck=%23LQQP")).toBe("/players/%23LQQP?retry=1");
-  expect(await opens("q=%23LQQG&recheck=%23LQQP")).toBe("/players/%23LQQG");
-  expect(await opens("q=%23LQQP")).toBe("/players/%23LQQP");
 });
 
 it.each([

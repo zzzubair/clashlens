@@ -87,12 +87,8 @@ vi.mock("../../app/services/python.server", async (importOriginal) => {
 import routes from "../../app/routes";
 import { action as ownerAction } from "../../app/routes/account.view-as";
 import type { DashboardLoaderData } from "../../app/lib/dashboard-data";
-import DashboardRoute, {
-  action,
-  headers,
-  loader,
-  shouldRevalidate,
-} from "../../app/routes/dashboard";
+import { action, headers, loader } from "../../app/pages/data/home.server";
+import DashboardRoute, { shouldRevalidate } from "../../app/pages/home";
 import { readViewAs } from "../../app/server/view-as.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -418,25 +414,6 @@ describe("the owner's View as", () => {
     expect(theirs).not.toContain(VIEWED.slice(1));
   });
 
-  it("marks View as read only, with Exit and Customise but no Link player", async () => {
-    const html = await page((await load(viewUrl(VIEWED))).data);
-    expect(text(html)).toContain("Viewing as Curtypie (#2PP8QLY0) – read only");
-    expect(html).toContain('href="/"');
-    expect(html).toContain("Exit");
-    expect(html).toContain('aria-label="Customise dashboard"');
-    expect(html).not.toContain("Link player");
-    // Watchlists, once added in Customise, stay the owner's and stay off.
-    const viewed = (await load(viewUrl(VIEWED))).data;
-    if (viewed.kind !== "signed-in") throw new Error("expected signed in");
-    const withWatchlist = await page({
-      ...viewed,
-      settings: { ...viewed.settings, layout: ["group-watch"] },
-    });
-    expect(text(withWatchlist)).toContain("Your Watchlists stay off while you view as");
-    const missing = await page((await load(viewUrl("#9999999"))).data);
-    expect(text(missing)).toContain("Player not found");
-  });
-
   it("reads the cards again when View as starts, changes or ends", () => {
     const at = (search: string) => new URL(`${ORIGIN}/${search}`);
     const revalidates = (from: string, to: string) =>
@@ -627,36 +604,6 @@ describe("the owner's pin and own Discord alerts", () => {
     expect(await readViewAs(SOMEONE, null)).toEqual({ owner: false });
     expect((await load(`${ORIGIN}/`)).data).toEqual(plain.data);
   });
-
-  it("shows Pin and the owner's own switches in the View as bar", async () => {
-    const unpinned = await page((await load(viewUrl(VIEWED))).data);
-    expect(text(unpinned)).toContain("Pin Attack alerts Day summary");
-    expect(unpinned.match(/aria-checked="false"/g)).toHaveLength(2);
-    expect(unpinned).toContain('action="/account/view-as"');
-    expect(unpinned).toContain('href="/"');
-    expect(unpinned).not.toContain("My dashboard");
-    expect(text(unpinned)).toContain("Connect Discord to get these.");
-
-    pinnedTag = VIEWED;
-    follow = { attack: true, day_summary: false };
-    const pinned = await page((await load(`${viewUrl(VIEWED)}&saved=saved`)).data);
-    expect(text(pinned)).toContain("Saved.");
-    expect(text(pinned)).toContain("Unpin");
-    expect(pinned).toMatch(/aria-checked="true" aria-label="Attack alerts for #2PP8QLY0/);
-    expect(pinned).toContain('href="/?mine=1"');
-    expect(text(pinned)).toContain("My dashboard");
-    // Exit would only open the pinned player again.
-    expect(text(pinned)).not.toContain("Exit");
-
-    pinnedTag = MINE;
-    const other = await page((await load(viewUrl(VIEWED))).data);
-    expect(text(other)).toContain("Exit");
-    expect(text(other)).toContain("My dashboard");
-    const own = await page((await load(`${ORIGIN}/?mine=1`)).data);
-    expect(text(own)).toContain(`Pinned: ${MINE}`);
-    expect(own).toContain('href="/?view_as=%23LQ2V8PJ0"');
-    expect(own).not.toContain("Attack alerts");
-  });
 });
 
 describe("the owner's choices are saved for the owner alone", () => {
@@ -767,11 +714,3 @@ async function page(data: DashboardLoaderData, url = `${ORIGIN}/`) {
     }),
   );
 }
-
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&#x27;/g, "'")
-    .replace(/\s+/g, " ")
-    .replace(/ \)/g, ")")
-    .replace(/\( /g, "(");

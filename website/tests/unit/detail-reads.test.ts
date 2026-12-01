@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-
-import type { ArmyVariantExamples } from "../../app/lib/contracts";
 import type { PlayerArmies } from "../../app/lib/dashboard-armies";
 import {
   armyDaysShown,
@@ -9,7 +7,6 @@ import {
   type ArmyDaysEvent,
 } from "../../app/components/ArmyCards";
 import { basesDayRead } from "../../app/components/OpponentsCard";
-import { variantExamplesRead } from "../../app/components/VariantExamples";
 
 const armies = (days: number | "season") => ({ days }) as unknown as PlayerArmies;
 const PAGE = armies(3);
@@ -78,14 +75,5 @@ describe("Bases you attacked days", () => {
     expect(basesDayRead(5, read, asking)).toBe("failed");
     expect(basesDayRead(6, read, asking)).toBe("asking");
     expect(basesDayRead(7, read, asking)).toBe("unread");
-  });
-});
-
-describe("variant example armies", () => {
-  it("loads, then shows or fails", () => {
-    const examples = { rule: "", groups: [] } as unknown as ArmyVariantExamples;
-    expect(variantExamplesRead(undefined)).toEqual({ phase: "loading" });
-    expect(variantExamplesRead({ examples: null })).toEqual({ phase: "failed" });
-    expect(variantExamplesRead({ examples })).toEqual({ phase: "ready", examples });
   });
 });

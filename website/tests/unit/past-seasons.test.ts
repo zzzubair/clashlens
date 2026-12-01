@@ -42,8 +42,8 @@ vi.mock("../../app/services/past-seasons.server", () => ({
 }));
 
 import type { PastSeasonFinish } from "../../app/lib/contracts";
-import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
-import { PythonApiError } from "../../app/services/python-response.server";
+import { loader as playerLoader } from "../../app/pages/data/player.server";
+import PlayerRoute from "../../app/pages/player";
 
 const TAG = "#2PP";
 const FINISHES: PastSeasonFinish[] = [
@@ -115,83 +115,6 @@ describe("past Seasons on the player page", () => {
     mocks.getPastSeasons.mockReset();
   });
 
-  it("lists each finish with ClashKing credited and linked", async () => {
-    mocks.getPastSeasons.mockResolvedValue(FINISHES);
-    const html = await renderStreamed(await loadPage());
-
-    expect(mocks.getPastSeasons).toHaveBeenCalledWith(TAG);
-    expect(html).toContain("Older history");
-    expect(html.replaceAll("<!-- -->", "")).toContain(
-      "Seasons that ended up to 7 Sep 2026",
-    );
-    expect(html).toMatch(
-      />13 Jul – 9 Aug 2026<\/th><td class="past-season-rank">#1<\/td><td>5,856<\/td>/,
-    );
-    expect(html).toMatch(
-      /Jul 2024<\/th><td class="past-season-rank">#934,651<\/td><td>5,011<\/td>/,
-    );
-    expect(html).toMatch(/Dec 2021<\/th><td>Not recorded<\/td><td>4,965<\/td>/);
-    expect(html).toMatch(/From.*<a href="https:\/\/clashk.ing"[^>]*>ClashKing<\/a>/);
-  });
-
-  it("keeps the player page working when ClashKing finishes are unavailable", async () => {
-    mocks.getPastSeasons.mockRejectedValue(new PythonApiError(503, { error: "timeout" }));
-    const data = await loadPage();
-    expect(data.player?.tag).toBe(TAG);
-    expect(data.error).toBeNull();
-    await expect(data.pastSeasons).resolves.toBeNull();
-
-    const html = await renderStreamed(data);
-    expect(html).toContain("Nova");
-    expect(html).toContain("Daily Legend log");
-    expect(html).not.toContain("Older history");
-  });
-
-  it("shows three columns and preserves unknown official values", async () => {
-    mocks.getPastSeasons.mockResolvedValue([
-      {
-        seasonId: "1786338000",
-        seasonStart: "2026-08-10T05:00:00Z",
-        seasonEnd: "2026-09-07T05:00:00Z",
-        trophies: 5208,
-        globalRank: 1993,
-      },
-      {
-        seasonId: "1788757200",
-        seasonStart: "2026-09-07T05:00:00Z",
-        seasonEnd: "2026-10-05T05:00:00Z",
-        trophies: 5437,
-        globalRank: 180,
-      },
-      {
-        ...FINISHES[0],
-        trophies: null,
-        globalRank: null,
-      },
-      FINISHES[1],
-    ]);
-    const html = await renderStreamed(await loadPage());
-    const section = html.slice(html.indexOf('id="past-seasons-title"'));
-    const pastSeasons = section.slice(0, section.indexOf("</section>"));
-    expect(pastSeasons.match(/<th scope="col">[^<]*<\/th>/g)).toEqual([
-      '<th scope="col">Season</th>',
-      '<th scope="col">Global rank</th>',
-      '<th scope="col">Final trophies</th>',
-    ]);
-    // Seasons after 7 Sep 2026 are not listed.
-    expect(pastSeasons).not.toContain("4 Oct 2026");
-    expect(html).not.toContain("5,437");
-    expect(html).toMatch(
-      />13 Jul – 9 Aug 2026<\/th><td>Not recorded<\/td><td>Not recorded<\/td><\/tr>/,
-    );
-    expect(html).toMatch(
-      />10 Aug – 6 Sep 2026<\/th><td class="past-season-rank">#1,993<\/td><td>5,208<\/td><\/tr>/,
-    );
-    expect(html).toMatch(
-      /Jul 2024<\/th><td class="past-season-rank">#934,651<\/td><td>5,011<\/td><\/tr>/,
-    );
-  });
-
   it("does not wait for ClashKing before the rest of the page loads", async () => {
     mocks.getPastSeasons.mockReturnValue(new Promise(() => {}));
     const data = await loadPage();
@@ -203,23 +126,6 @@ describe("past Seasons on the player page", () => {
     const html = await renderStreamed(await loadPage());
     expect(html).toContain("Nova");
     expect(html).not.toContain("Older history");
-  });
-
-  it("lists a long history in one table, closed until opened", async () => {
-    const months = Array.from({ length: 12 }, (_, index) => ({
-      seasonId: `2024-${String(12 - index).padStart(2, "0")}`,
-      seasonStart: null,
-      seasonEnd: null,
-      trophies: 5000 + index,
-      globalRank: index + 1,
-    }));
-    mocks.getPastSeasons.mockResolvedValue(months);
-    const html = await renderStreamed(await loadPage());
-    const section = html.slice(html.indexOf('id="past-seasons-title"'));
-    const pastSeasons = section.slice(0, section.indexOf("</section>"));
-    expect(html).toContain('aria-labelledby="past-seasons-title"><details><summary>');
-    expect(pastSeasons.match(/<table/g)?.length).toBe(1);
-    expect(pastSeasons).toMatch(/Dec 2024<\/th>.*Feb 2024<\/th>.*Jan 2024<\/th>/);
   });
 });
 

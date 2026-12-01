@@ -24,7 +24,7 @@ import {
   type Choices,
   type Place,
   type SaveStatus,
-} from "../../app/routes/account.obs-overlay";
+} from "../../app/pages/overlay-editor";
 
 const PLACE: Place = { x: 100, y: 100, w: 400, h: 200, cw: 1920, ch: 1080, anchor: "tl" };
 

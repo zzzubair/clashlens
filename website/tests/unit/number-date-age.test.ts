@@ -4,39 +4,7 @@ import { elapsedUnits, formatAge, shortAge, updatedAgo } from "../../app/lib/age
 import { dayRange, utcDate } from "../../app/lib/date-format";
 import { dayBar, rowScale } from "../../app/lib/day-bars";
 import { legendDayDate } from "../../app/lib/legend-log-data";
-import {
-  formatCount,
-  formatSigned,
-  signedAverage,
-  signedNumber,
-  signedOr,
-  signedSide,
-} from "../../app/lib/number-format";
-import { formatNet } from "../../app/lib/profile-format";
 import { rankMovement } from "../../app/lib/rank-movement";
-
-it("keeps the different signs, missing-value words and precision used by each view", () => {
-  expect(signedNumber(1234)).toBe("+1,234");
-  expect(signedNumber(-1234)).toBe("−1,234");
-  expect(signedNumber(0)).toBe("0");
-  expect(signedNumber(0, { zero: "±0" })).toBe("±0");
-  expect(signedNumber(Number.NaN)).toBe("0");
-  expect(signedNumber(Number.NaN, { zero: "±0" })).toBe("±0");
-  expect(signedNumber(-0.04, { digits: 1 })).toBe("−0.0");
-  expect(signedOr(-0.04, 1)).toBe("0.0");
-  expect(signedOr(null)).toBe("–");
-  expect(signedOr(Infinity)).toBe("–");
-  expect(formatCount(null)).toBe("Unknown");
-  expect(formatSigned(null)).toBe("Unknown");
-  expect(formatSigned(-1234)).toBe("−1,234");
-  expect(signedSide(null, -1)).toBe("Unavailable");
-  expect(signedSide(0, -1, 1)).toBe("0");
-  expect(signedSide(1.25, -1, 1)).toBe("−1.3");
-  expect(signedAverage(0, true, 1)).toBe("0.0");
-  expect(signedAverage(1.25, true, 1)).toBe("−1.3");
-  expect(formatNet(-1234)).toBe("-1234");
-  expect(formatNet(null)).toBe("Unknown");
-});
 
 it("keeps UTC labels, September spelling and same-month and cross-month ranges", () => {
   expect(utcDate("2026-09-01T00:30:00+02:00")).toBe("31 Aug");

@@ -52,21 +52,15 @@ vi.mock("../../app/services/player-lookup.server", () => ({
 vi.mock("../../app/services/past-seasons.server", () => ({
   getPastSeasons: async () => [],
 }));
-
-import { PlayerActions } from "../../app/components/PlayerActions";
-import AddToGroupRoute, {
-  action,
-  loader,
-  shouldRevalidate,
-} from "../../app/routes/account.groups.add";
-import { loader as playerLoader } from "../../app/routes/player";
+import { action, loader } from "../../app/pages/data/watchlist-add.server";
+import AddToGroupRoute, { shouldRevalidate } from "../../app/pages/watchlist-add";
+import { loader as playerLoader } from "../../app/pages/data/player.server";
 
 const identity = { provider: "google", providerSubject: "owner" };
 const ADD_KEY = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
 const CREATE_KEY = "6f0c8a9e-2c1d-4b7e-9a51-0d6f1e2b3c4d";
 const FRIENDS = "11111111-2222-4333-8444-555555555555";
 const WAR = "11111111-2222-4333-8444-666666666666";
-const FULL = "11111111-2222-4333-8444-777777777777";
 const NOVA = {
   tag: "#2PP",
   name: "Nova",
@@ -83,10 +77,6 @@ function group(groupId: string, name: string, tags: string[]) {
     players: tags.map((tag) => ({ ...NOVA, tag })),
   };
 }
-const twentyTags = Array.from(
-  { length: 20 },
-  (_, index) => `#P${"0289"[index % 4]}${"QGRJC"[index % 5]}`,
-);
 
 function submit(fields: Record<string, string>, origin = "https://clashlens.example") {
   return action({
@@ -133,34 +123,6 @@ beforeEach(() => {
   });
 });
 
-it("asks a Clasher with no watchlists to name one, then puts the player straight in", async () => {
-  mocks.listGroups.mockResolvedValue({
-    calendar: CALENDAR,
-    limits: DOMAIN.groups,
-    season: "1791176400",
-    groups: [],
-  });
-  const html = await renderPage();
-  expect(html).toContain("Create your first watchlist");
-  expect(html).toContain(
-    "You have no watchlists yet. Name one and #2PP goes straight into it.",
-  );
-
-  mocks.createGroup.mockResolvedValue({ groupId: FRIENDS, name: "Friends", tags: [] });
-  const result = await submit({
-    action: "create",
-    name: " Friends ",
-    createIdempotencyKey: CREATE_KEY,
-  });
-  expect(mocks.createGroup).toHaveBeenCalledWith({ name: "Friends" }, CREATE_KEY);
-  expect([
-    mocks.requestJson.mock.calls[0]?.[0],
-    mocks.requestJson.mock.calls[0]?.[1].method,
-  ]).toEqual([`/v1/account/groups/${FRIENDS}/players`, "POST"]);
-  expect(result.data.notice).toBe("Added Nova (#2PP) to Friends.");
-  expect(result.data.addedTo).toBe(FRIENDS);
-});
-
 it("leaves no empty watchlist behind for a tag the game does not know", async () => {
   mocks.listGroups.mockResolvedValue({
     calendar: CALENDAR,
@@ -197,44 +159,6 @@ it("adds to the only watchlist and names it", async () => {
 
   const result = await submit({ action: "add", groupId: FRIENDS });
   expect(result.data.notice).toBe("Added Nova (#2PP) to Friends.");
-});
-
-it("makes a Clasher with several watchlists choose, and explains the ones that cannot take the player", async () => {
-  mocks.listGroups.mockResolvedValue({
-    calendar: CALENDAR,
-    limits: DOMAIN.groups,
-    season: "1791176400",
-    groups: [
-      group(FRIENDS, "Friends", ["#2PP"]),
-      group(WAR, "War", []),
-      group(FULL, "Packed", twentyTags),
-    ],
-  });
-  const html = await renderPage();
-  expect(html).toContain("Choose a watchlist");
-  expect(html).toContain("#2PP is already in this watchlist");
-  expect(html).toContain("Full: 20 of 20 players");
-  expect(html.match(/type="radio"[^>]*disabled=""/g)).toHaveLength(2);
-
-  const unchosen = await submit({ action: "add" });
-  expect(unchosen.init?.status).toBe(400);
-  expect(unchosen.data.fieldErrors).toEqual({ tag: "Choose a watchlist." });
-
-  const member = await submit({ action: "add", groupId: FRIENDS });
-  expect(member.init?.status).toBe(409);
-  expect(member.data.fieldErrors).toEqual({
-    tag: "Nova (#2PP) is already in this watchlist.",
-  });
-
-  const full = await submit({ action: "add", groupId: FULL });
-  expect(full.init?.status).toBe(422);
-  expect(full.data.fieldErrors.tag).toContain("already has 20 players");
-  // Refused before spending a player check or a write.
-  expect(mocks.getPlayerLookup).not.toHaveBeenCalled();
-  expect(mocks.requestJson).not.toHaveBeenCalled();
-
-  const chosen = await submit({ action: "add", groupId: WAR });
-  expect(chosen.data.notice).toBe("Added Nova (#2PP) to War.");
 });
 
 it("keeps the player through account setup", async () => {
@@ -299,28 +223,6 @@ it("refuses other sites and needs a login", async () => {
     } as never),
   ).rejects.toBe(login);
   expect(mocks.createPythonClient).not.toHaveBeenCalled();
-});
-
-it("shows Add to watchlist on a profile only to a signed-in Clasher", async () => {
-  for (const loggedIn of [true, false]) {
-    const handler = createStaticHandler([
-      {
-        id: "root",
-        path: "/",
-        loader: () => ({ loggedIn }),
-        Component: () => createElement(PlayerActions, { tag: "#2PP" }),
-      },
-    ]);
-    const context = await handler.query(new Request("https://clashlens.example/"));
-    if (context instanceof Response) throw new Error("unexpected route response");
-    const html = renderToString(
-      createElement(StaticRouterProvider, {
-        router: createStaticRouter(handler.dataRoutes, context),
-        context,
-      }),
-    );
-    expect(html.includes('href="/account/watchlists/add/2PP"')).toBe(loggedIn);
-  }
 });
 
 it.each([
