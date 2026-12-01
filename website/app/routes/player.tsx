@@ -14,6 +14,7 @@ import {
 import { getTrackedLeaderboard } from "../services/leaderboard.server";
 import {
   getPlayer,
+  getPlayerDay,
   getPlayerSeason,
   getPlayerSeasons,
   getRefreshStatus,
@@ -49,6 +50,7 @@ import type {
   RefreshError,
   RefreshStatus,
   RefreshWork,
+  SavedDayBattles,
   SummarizedSeasonRef,
   WebsiteErrorResponse,
 } from "../lib/contracts";
@@ -108,6 +110,8 @@ export interface PlayerLoaderData {
   selectedSeason: string | null;
   historical: HistoricalSeasonSummary | null;
   historicalError: WebsiteErrorResponse | null;
+  // A linked day of an ended Season: its saved battles, null when unread.
+  dayBattles?: SavedDayBattles | null;
   lookup: PlayerLookup | null;
   lookupError: WebsiteErrorResponse | null;
   // Streams in after the page; null when the history response is unavailable.
@@ -164,6 +168,13 @@ export async function loader({
   }
 
   const selectedSeason = readSeasonParam(url.searchParams.get("season"));
+  const linkedDay = validDay(url.searchParams.get("day"));
+  // An ended Season's linked day opens with its battles, read with the Season.
+  const savedDay = (day: string | null) =>
+    day === null ? Promise.resolve(null) : getPlayerDay(normalizedTag, day);
+  const chosenSeasonDay = Promise.allSettled([
+    savedDay(selectedSeason === null ? null : linkedDay),
+  ]);
   const workId = url.searchParams.get("refresh");
   const validWorkId = workId && /^[A-Za-z0-9_-]{1,128}$/.test(workId);
   const lookupClient = import("../services/player-lookup.server");
@@ -246,10 +257,13 @@ export async function loader({
     selectedSeason === null && /^\d{4}-\d{2}-\d{2}$/.test(day)
       ? seasonForDay(seasons, day)
       : null;
-  const [seasonResult] =
+  const [seasonResult, savedDayResult] =
     daySeason === null
-      ? [historicalResult]
-      : await Promise.allSettled([getPlayerSeason(normalizedTag, daySeason)]);
+      ? [historicalResult, ...(await chosenSeasonDay)]
+      : await Promise.allSettled([
+          getPlayerSeason(normalizedTag, daySeason),
+          savedDay(linkedDay),
+        ]);
   const historical = seasonResult.status === "fulfilled" ? seasonResult.value : null;
   const historicalError =
     seasonResult.status === "rejected" ? await safeError(seasonResult.reason) : null;
@@ -272,6 +286,8 @@ export async function loader({
     selectedSeason: selectedSeason ?? daySeason,
     historical,
     historicalError,
+    // Unread, the opened day reads it again in the browser.
+    dayBattles: savedDayResult.status === "fulfilled" ? savedDayResult.value : null,
     lookup,
     lookupError,
     pastSeasons,
@@ -448,28 +464,34 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
     (player?.currentDay && todayEnded && !player.currentDay.presentation!.live_routine
       ? legendDayKey(player.currentDay.start)
       : null);
-  // A linked day outside the current Season's log, such as an ended Season's,
-  // shows its battles from the days the page already has.
+  // A linked day outside the current Season's log shows its battles from the
+  // days the page already has; an ended Season's day list opens its own.
   const pastDayKey =
     data.selectedSeason !== null ||
     !history.some(({ day }) => legendDayKey(day.start) === selectedDay)
       ? selectedDay
       : null;
+  // Whether the ended Season's day list has a row for the linked day: a day
+  // in a stretch outside Legend I has none.
+  const pastShape =
+    data.historical?.source === "tracked_summary" ? data.historical.seasonShape : null;
+  const pastGaps = pastShape?.partial ? logGaps(pastShape) : [];
+  const seasonDay =
+    pastShape &&
+    data.historical!.dailyEntries.some(
+      (day) => legendDayKey(day.start) === pastDayKey && !inGap(pastGaps, pastShape, day),
+    );
   const pastDay = player
     ? savedDays(player).find((day) => legendDayKey(day.start) === pastDayKey)
     : undefined;
   const dayBattles =
-    pastDayKey &&
-    (pastDay ||
-      data.historical?.dailyEntries.some(
-        (day) => legendDayKey(day.start) === pastDayKey,
-      )) ? (
+    pastDayKey && pastDay && !seasonDay ? (
       <DayBattles day={pastDayKey} battles={pastDay} units={player?.armyUnits ?? {}} />
     ) : null;
   const linkedBattle = (
     <LinkedBattle
       log={data.selectedSeason === null ? history.map(({ day }) => day) : []}
-      day={pastDay}
+      day={seasonDay ? (data.dayBattles ?? undefined) : pastDay}
     />
   );
   useEffect(() => {
@@ -668,6 +690,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
             }
             listUnavailable={!!data.seasonsError}
             summary={data.historical}
+            dayBattles={data.dayBattles ?? null}
             error={data.historicalError}
             menu={seasonMenu(current !== null)}
           />
@@ -834,6 +857,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
           }
           listUnavailable={!!data.seasonsError}
           summary={data.historical}
+          dayBattles={data.dayBattles ?? null}
           error={data.historicalError}
           menu={seasonMenu(true)}
         />

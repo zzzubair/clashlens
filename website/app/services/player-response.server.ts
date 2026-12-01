@@ -22,6 +22,7 @@ import type {
   PlayerPage,
   RankedBattleEvent,
   RankedDaySummary,
+  SavedDayBattles,
   SeasonWeek,
   SummarizedSeasonRef,
 } from "../lib/contracts";
@@ -290,6 +291,56 @@ export function mapHistoricalSeason(payload: unknown): HistoricalSeasonSummary {
   };
 }
 
+// One saved battle, as the Legend log shows it.
+function mapEvent(value: unknown, lens: "offense" | "defense"): RankedBattleEvent {
+  if (
+    !isRecord(value) ||
+    !isString(value.battle_id) ||
+    value.battle_id.length === 0 ||
+    !isUtcTimestamp(value.battle_timestamp) ||
+    !isRecord(value.opponent) ||
+    !isCanonicalPlayerTag(value.opponent.tag) ||
+    !isNullableString(value.opponent.name) ||
+    !isInteger(value.destruction_percentage) ||
+    value.destruction_percentage < 0 ||
+    value.destruction_percentage > 100 ||
+    !isInteger(value.stars) ||
+    value.stars < 0 ||
+    value.stars > 3 ||
+    !isInteger(value.trophy_change) ||
+    (lens === "offense" && value.trophy_change < 0) ||
+    (lens === "defense" && value.trophy_change > 0)
+  )
+    malformed();
+  return {
+    battleId: value.battle_id,
+    battleTimestamp: value.battle_timestamp,
+    opponent: { tag: value.opponent.tag, name: value.opponent.name || null },
+    destructionPercentage: value.destruction_percentage,
+    stars: value.stars,
+    trophyChange: value.trophy_change,
+    perspectiveDisagreement: value.perspective_disagreement === true,
+    armyShareCode: isString(value.army_share_code) ? value.army_share_code : null,
+  };
+}
+
+/** An ended Season's day's saved battles, loaded when the day opens. */
+export function mapSavedDayBattles(payload: unknown): SavedDayBattles {
+  if (
+    !isRecord(payload) ||
+    !isString(payload.day) ||
+    !Array.isArray(payload.offense_events) ||
+    !Array.isArray(payload.defense_events)
+  )
+    malformed();
+  return {
+    day: payload.day,
+    offenseEvents: payload.offense_events.map((event) => mapEvent(event, "offense")),
+    defenseEvents: payload.defense_events.map((event) => mapEvent(event, "defense")),
+    armyUnits: mapArmyUnits(payload.army_units),
+  };
+}
+
 export function mapPlayerPage(
   payload: unknown,
   battles = true,
@@ -304,37 +355,6 @@ export function mapPlayerPage(
   )
     malformed();
   const screen = payload.screen_ready;
-  const mapEvent = (value: unknown, lens: "offense" | "defense"): RankedBattleEvent => {
-    if (
-      !isRecord(value) ||
-      !isString(value.battle_id) ||
-      value.battle_id.length === 0 ||
-      !isUtcTimestamp(value.battle_timestamp) ||
-      !isRecord(value.opponent) ||
-      !isCanonicalPlayerTag(value.opponent.tag) ||
-      !isNullableString(value.opponent.name) ||
-      !isInteger(value.destruction_percentage) ||
-      value.destruction_percentage < 0 ||
-      value.destruction_percentage > 100 ||
-      !isInteger(value.stars) ||
-      value.stars < 0 ||
-      value.stars > 3 ||
-      !isInteger(value.trophy_change) ||
-      (lens === "offense" && value.trophy_change < 0) ||
-      (lens === "defense" && value.trophy_change > 0)
-    )
-      malformed();
-    return {
-      battleId: value.battle_id,
-      battleTimestamp: value.battle_timestamp,
-      opponent: { tag: value.opponent.tag, name: value.opponent.name || null },
-      destructionPercentage: value.destruction_percentage,
-      stars: value.stars,
-      trophyChange: value.trophy_change,
-      perspectiveDisagreement: value.perspective_disagreement === true,
-      armyShareCode: isString(value.army_share_code) ? value.army_share_code : null,
-    };
-  };
   const mapDay = (value: unknown, reference?: "season" | "recent" | "current") => {
     if (
       !isRecord(value) ||

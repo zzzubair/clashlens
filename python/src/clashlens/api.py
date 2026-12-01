@@ -5,7 +5,7 @@ import json
 import time
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from threading import Lock
 from typing import Any, Literal, Protocol
 
@@ -534,6 +534,25 @@ def create_app(
         )
         if result is None:
             raise ApiError(404, "season_not_found")
+        return JSONResponse(status_code=200, content=json_safe(result))
+
+    @app.get("/v1/players/{tag}/days/{day}")
+    def player_day(tag: str, day: str, request: Request) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        normalized_tag = safe_tag(tag)
+        # A Legend day's YYYY-MM-DD key, as the website's day links name it.
+        try:
+            legend_day = date.fromisoformat(day) if len(day) == 10 else None
+        except ValueError:
+            legend_day = None
+        if legend_day is None:
+            raise ApiError(422, "invalid_request")
+        with production_database.pool.connection() as connection:
+            result = api_players.read_saved_day_battles(
+                connection, normalized_tag, legend_day
+            )
+        if result is None:
+            raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))
 
     @app.post("/v1/players/{tag}/refresh")

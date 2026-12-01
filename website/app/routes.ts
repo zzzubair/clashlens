@@ -11,6 +11,7 @@ export default [
   route("resources/players/:tag/armies", "routes/player-armies.ts"),
   route("resources/players/:tag/overlay", "routes/obs-overlay.player.ts"),
   route("resources/players/:tag/bases", "routes/player-bases.ts"),
+  route("resources/players/:tag/days/:day", "routes/player-day.ts"),
   route("leaderboards/tracked", "routes/tracked-leaderboard.tsx"),
   route("analytics/armies", "routes/army-analytics.tsx"),
   route("resources/analytics/armies/examples", "routes/army-variant-examples.ts"),

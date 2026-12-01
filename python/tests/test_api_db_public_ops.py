@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from api_db_public_ops_support import (
@@ -1244,5 +1244,84 @@ def test_player_page_shows_the_newest_copy_of_each_of_the_latest_28_days(
                 for day_number in range(30, 2, -1)
             }
             assert player["screen_ready"]["season_day_starts"] == [today.isoformat()]
+        finally:
+            database.close()
+
+
+def test_an_ended_day_opens_to_its_newest_saved_battles(database_url: str) -> None:
+    def battle(lens: str, battle_id: str, at: str, trophies: int, **more: object):
+        return {
+            "lens": lens, "battle_id": battle_id,
+            "battle_timestamp": f"2026-08-03T{at}:00Z",
+            "opponent": {"tag": "#9Q2", "name": "Rival"},
+            "destruction_percentage": 100, "stars": 3, "trophy_change": trophies,
+            **more,
+        }
+
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as connection_info:
+        database = ApiDatabase(connection_info)
+        try:
+            seed_profile(database, "#2PP", 6000)
+            with database.pool.connection() as connection:
+                player = connection.execute(
+                    "SELECT id FROM players WHERE normalized_tag = '#2PP'"
+                ).fetchone()[0]
+                # 3 August is saved twice; only its newest copy is shown. 4
+                # August is saved with no battles.
+                for start, version, battles in (
+                    (datetime(2026, 8, 3, 5, tzinfo=UTC), 1,
+                     [battle("offense", "old", "06:00", 40)]),
+                    (datetime(2026, 8, 3, 5, tzinfo=UTC), 2, [
+                        battle("defense", "d1", "09:00", -30),
+                        battle("offense", "a2", "08:00", 32,
+                               army_share_code="u10x132-2x7s1x10"),
+                        battle("offense", "a1", "07:00", 40),
+                        battle("offense", "a1", "07:00", 40),
+                        {"lens": "offense", "battle_id": "malformed"},
+                    ]),
+                    (datetime(2026, 8, 4, 5, tzinfo=UTC), 1, []),
+                ):
+                    connection.execute(
+                        """
+                        INSERT INTO api_player_daily_logs (
+                            player_id, ranked_day_start, ranked_day_end, version,
+                            state, coverage, adjustments, battles, partial_reasons
+                        ) VALUES (%s, %s, %s, %s, 'Complete', 'complete',
+                                  '[]'::jsonb, %s, '[]'::jsonb)
+                        """,
+                        (player, start, start + timedelta(days=1), version,
+                         Jsonb(battles)),
+                    )
+                connection.commit()
+
+            with database.pool.connection() as connection:
+                saved, empty, unsaved, last, unknown = (
+                    api_players.read_saved_day_battles(connection, tag, day)
+                    for tag, day in (
+                        ("#2PP", date(2026, 8, 3)),
+                        ("#2PP", date(2026, 8, 4)),
+                        ("#2PP", date(2026, 8, 5)),
+                        ("#2PP", date(9999, 12, 31)),
+                        ("#9Q2", date(2026, 8, 3)),
+                    )
+                )
+
+            assert saved is not None
+            assert saved["day"] == "2026-08-03"
+            # Play order, a repeat and a malformed entry left out, as the log.
+            assert [event["battle_id"] for event in saved["offense_events"]] == [
+                "a1", "a2",
+            ]
+            assert [event["battle_id"] for event in saved["defense_events"]] == ["d1"]
+            assert saved["defense_events"][0]["trophy_change"] == -30
+            assert saved["offense_events"][1]["army_share_code"] == "u10x132-2x7s1x10"
+            assert saved["army_units"]
+            for day in (empty, unsaved, last):
+                assert day is not None
+                assert (day["offense_events"], day["defense_events"]) == ([], [])
+                assert day["army_units"] == {}
+            assert unknown is None
         finally:
             database.close()
