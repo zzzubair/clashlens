@@ -271,6 +271,18 @@
   font-weight: 650;
   white-space: nowrap;
 }
+/* A phone's rail is too short to hold its label, so every label sits beside it. */
+.rung-behind:not(.tight) {
+  display: none;
+}
+@media (max-width: 699px) {
+  .rung-in {
+    display: none;
+  }
+  .rung-behind:not(.tight) {
+    display: block;
+  }
+}
 .rung-rail > .rung-goal {
   right: -1px;
   top: -4px;

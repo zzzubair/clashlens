@@ -226,6 +226,7 @@
 /* Every army's art takes the same slot, so the names line up. */
 .ar-table .row-art {
   width: 60px;
+  justify-content: center;
 }
 .ar-table-head + .medal-key {
   margin-bottom: 6px;
@@ -269,7 +270,7 @@
   margin-top: 8px;
 }
 
-/* Phones: name on one line, its numbers in a row beneath with small labels. */
+/* Phones: name on one line, its usage beneath, then its numbers, each labelled. */
 .ar-of {
   display: none;
 }
@@ -282,39 +283,14 @@
   .ar-table tbody {
     display: block;
   }
-  /* One row of labels, held under the top bar, instead of labels on every army. */
+  /* Each number carries its label, and the sort menu sorts, so the header row
+     is kept for screen readers only. */
   .ar-table thead {
-    position: sticky;
-    top: var(--bar-h);
-    z-index: 2;
-    background: var(--bg);
-  }
-  .ar-table thead tr {
-    padding: 8px 0;
-  }
-  .ar-table thead :is(.c-n, .c-name, .c-go) {
-    display: none;
-  }
-  .ar-table thead th {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 0;
-    text-align: left;
-  }
-  /* Usage has its own line on a phone, so its label is in the line itself. */
-  .ar-table thead th.c-usage-rate {
-    display: none;
-  }
-  .ar-table thead th.c-usage-rate + th {
-    margin-left: 38px;
-  }
-  .ar-table thead .ar-th {
-    font-size: 12.5px;
-    text-align: left;
-  }
-  /* A long label wraps rather than running into the next. */
-  .ar-table thead th {
-    white-space: normal;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
   }
   .ar-table tr {
     display: flex;
@@ -348,6 +324,7 @@
     min-width: 0;
     display: grid;
     align-content: start;
+    align-self: start;
     font-size: 15px;
   }
   .ar-table tr::after {
@@ -367,8 +344,9 @@
   }
   .ar-of {
     display: inline;
-    font: 600 13px/1 var(--f-ui);
+    font: 600 13px/1.2 var(--f-ui);
     color: var(--muted);
+    white-space: normal;
   }
   /* A phone row keeps four numbers: the usage bar already shows the 2 and 1-star split. */
   .ar-table tr .c-two-star-rate:not(.c-n):not(.c-go),
@@ -488,7 +466,7 @@ button.ar-v[aria-expanded="true"] .t-small {
 /* iPad: shorter bars, so names keep their room. */
 @media (min-width: 700px) and (max-width: 1099px) {
   .ar-usage {
-    grid-template-columns: 48px 64px;
+    grid-template-columns: 48px minmax(64px, 1fr);
     gap: 8px;
   }
   .ar-table td.c-name {

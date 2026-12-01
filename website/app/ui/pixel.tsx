@@ -164,10 +164,14 @@ export function RungList({
                 >
                   <i className="rung-bar" />
                   {/* The gap says its own size, inside it when it fits. */}
-                  <span className="rung-gap t-small">{tight ? null : behind}</span>
+                  <span className="rung-gap t-small">
+                    {tight ? null : <span className="rung-in">{behind}</span>}
+                  </span>
                   <i className="rung-goal" />
                 </span>
-                {tight ? <span className="rung-behind t-small">{behind}</span> : null}
+                <span className={`rung-behind t-small${tight ? " tight" : ""}`}>
+                  {behind}
+                </span>
               </Link>
             </li>
           );

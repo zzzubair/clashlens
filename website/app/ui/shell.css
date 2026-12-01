@@ -299,7 +299,7 @@ dialog.search-sheet[open] {
 
 /* ---------- footer ---------- */
 .foot {
-  margin-top: 96px;
+  margin-top: 48px;
   background: linear-gradient(transparent 0 72px, var(--ground) 72px);
   color: var(--on-ground);
 }

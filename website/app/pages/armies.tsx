@@ -900,6 +900,12 @@ function Row({
       {columns.map((c) => (
         <td key={c} className={`c-${c}${c === sort ? " sorted" : ""}`}>
           {cell(c)}
+          {/* On a phone each number carries its own label, under it. */}
+          {c === "usage-rate" ? null : (
+            <small className="ar-of" aria-hidden="true">
+              {COLUMNS[c].label}
+            </small>
+          )}
         </td>
       ))}
       {armies ? (
