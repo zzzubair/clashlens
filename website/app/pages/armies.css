@@ -214,10 +214,9 @@
   gap: 10px;
   align-items: center;
 }
-/* In the list a bar stands alone, cut into pixel blocks like the ladder's. */
+/* In the list a bar runs on its track, cut into pixel blocks like the ladder's. */
 .ar-table .medal-bar {
   height: 20px;
-  background: none;
 }
 .ar-table .medal-bar > span,
 .ar-split .medal-bar > span {

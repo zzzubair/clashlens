@@ -67,7 +67,7 @@
 .ld-row {
   /* Blocks grow until the longest run, with its rate at the tip, reaches the edge. */
   --tip: 112px;
-  --blk: clamp(4px, ((100cqw - 58px) / 2 - var(--tip) - 18px) / var(--span) - 4px, 72px);
+  --blk: clamp(4px, ((100cqw - 58px) / 2 - var(--tip) - 18px) / var(--span) - 4px, 120px);
   --tall: clamp(20px, var(--blk), 36px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 20px;
