@@ -594,3 +594,117 @@ describe("army analytics player groups", () => {
     }
   });
 });
+
+describe("army analytics loader reads", () => {
+  beforeEach(() => {
+    mocks.createPythonClient.mockReset();
+  });
+
+  const load = (query: string) =>
+    armyLoader({ request: requestFor(query), params: {} } as never);
+
+  it("asks for a chosen sort, or Usage by default, this Season and a past one", async () => {
+    const getArmyAnalytics = vi
+      .fn()
+      .mockResolvedValue(currentAnalytics("top-100", [1], 0));
+    const getArmySeasonSummary = vi
+      .fn()
+      .mockResolvedValue(currentAnalytics("all", [1], 0));
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics,
+      getArmySeasonSummary,
+      getArmySeasons: vi.fn().mockResolvedValue([]),
+    });
+    await load("season=current&sort=average-trophies&lens=defense");
+    const [current] = getArmyAnalytics.mock.lastCall as [URLSearchParams];
+    expect(current.get("category")).toBe("army-types");
+    expect(current.get("sort")).toBe("average-trophies");
+    expect(current.has("lens")).toBe(false);
+
+    await load("season=current&category=troops");
+    const [units] = getArmyAnalytics.mock.lastCall as [URLSearchParams];
+    expect(units.get("category")).toBe("troops");
+    expect(units.get("sort")).toBe("usage-rate");
+
+    await load(`season=${SEASON}&category=troops`);
+    const [pastSeason, pastUnits] = getArmySeasonSummary.mock.lastCall as [
+      string,
+      URLSearchParams,
+    ];
+    expect(pastSeason).toBe(SEASON);
+    expect(pastUnits.get("category")).toBe("troops");
+    expect(pastUnits.get("sort")).toBe("usage-rate");
+    // Only a past Season's Armies keep a Top N.
+    expect(pastUnits.has("population")).toBe(false);
+  });
+
+  it("says Armies are not available for a past Season with none saved, staying on Armies", async () => {
+    const getArmySeasonSummary = vi
+      .fn()
+      .mockRejectedValue(
+        new PythonApiError(404, { error: "army_analytics_unavailable" }),
+      );
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmySeasons: vi.fn().mockResolvedValue([SEASON_BOUNDS[SEASON]]),
+    });
+    const result = await load(`season=${SEASON}&category=army-types`);
+    const [, query] = getArmySeasonSummary.mock.calls[0] as [string, URLSearchParams];
+    expect(query.get("category")).toBe("army-types");
+    expect(query.get("population")).toBe("top-1000");
+    expect(result).toMatchObject({
+      init: { status: 404 },
+      data: {
+        analytics: null,
+        armiesNotAvailable: true,
+        historicalSummary: true,
+        requestedSeason: SEASON,
+        pastSeasons: [SEASON_BOUNDS[SEASON]],
+        error: {
+          error: { code: "unavailable", message: "No army types saved for this season." },
+        },
+      },
+    });
+  });
+
+  it("reads a past Season's Armies for the chosen Top N", async () => {
+    const analytics = currentAnalytics("top-200", [1, 2, 5], 0);
+    const getArmySeasonSummary = vi.fn().mockResolvedValue(analytics);
+    mocks.createPythonClient.mockReturnValue({
+      getArmySeasonSummary,
+      getArmySeasons: vi.fn().mockResolvedValue([SEASON_BOUNDS[SEASON]]),
+    });
+    const result = await load(`season=${SEASON}&population=top-200`);
+    const [season, query] = getArmySeasonSummary.mock.calls[0] as [
+      string,
+      URLSearchParams,
+    ];
+    expect(season).toBe(SEASON);
+    expect(query.get("category")).toBe("army-types");
+    expect(query.get("population")).toBe("top-200");
+    expect(result).toMatchObject({
+      analytics,
+      error: null,
+      historicalSummary: true,
+      requestedSeason: SEASON,
+      pastSeasons: [SEASON_BOUNDS[SEASON]],
+    });
+  });
+
+  it("lists only seasons that have army data, and none when that list fails", async () => {
+    const analytics = currentAnalytics("top-100", [1], 0);
+    const getArmySeasons = vi.fn().mockResolvedValue([]);
+    mocks.createPythonClient.mockReturnValue({
+      getArmyAnalytics: vi.fn().mockResolvedValue(analytics),
+      getArmySeasons,
+    });
+    expect(await load("season=current")).toMatchObject({ analytics, pastSeasons: [] });
+    getArmySeasons.mockResolvedValue([SEASON_BOUNDS[SEASON]]);
+    expect(await load("season=current")).toMatchObject({
+      analytics,
+      pastSeasons: [SEASON_BOUNDS[SEASON]],
+    });
+    getArmySeasons.mockRejectedValue(new Error("boom"));
+    expect(await load("season=current")).toMatchObject({ analytics, pastSeasons: [] });
+  });
+});
