@@ -77,6 +77,7 @@ vi.mock("../../app/services/public-user-days.server", () => ({
 import { loader } from "../../app/pages/data/profile.server";
 import UserRoute from "../../app/pages/profile";
 import { PythonApiError } from "../../app/services/python-response.server";
+import { CALENDAR } from "../fixtures/player-route-data";
 
 const data = {
   user: {
@@ -324,4 +325,87 @@ it("shows other visitors no Edit button and no tools", async () => {
   const html = await renderProfile("", data, "someone");
   for (const text of [">Edit<", "Your tools", "profile-tool"])
     expect(html).not.toContain(text);
+});
+
+const savedDay = (day: number, trophyChange: number | null, attacks = 8) => ({
+  day,
+  attacks,
+  defenses: 8,
+  trophyChange,
+  unplayed: false,
+  listed: true,
+});
+
+it("reads each linked player's Season heat map and Reset rank in one read", async () => {
+  const hour = 3_600_000;
+  const seasonStart = Date.now() - 53 * hour;
+  mocks.getPublicUserDays.mockResolvedValue({
+    calendar: {
+      ...CALENDAR,
+      season_start: new Date(seasonStart).toISOString(),
+      day_number: 3,
+    },
+    seasonStart: new Date(seasonStart).toISOString(),
+    players: [
+      {
+        tag: "#2PP",
+        resetRank: 1300,
+        seasonWeeks: [],
+        heatmapDayNumbers: [1, 2, 3],
+        days: [savedDay(1, -20), savedDay(2, 40), savedDay(3, null, 2)],
+      },
+    ],
+  });
+  const loaded = (await loadProfile()) as {
+    days?: Promise<
+      Record<
+        string,
+        {
+          resetRank: number | null;
+          season: {
+            start: number;
+            today: number;
+            days: { day: number; net: number | null }[];
+          } | null;
+        }
+      >
+    >;
+  };
+  const days = (await loaded.days)!;
+  expect(Object.keys(days)).toEqual(["#2PP"]);
+  expect(mocks.getPublicUserDays).toHaveBeenCalledTimes(1);
+  expect(mocks.getPublicUserDays).toHaveBeenCalledWith("nova88");
+  expect(client.getPlayer).not.toHaveBeenCalled();
+  expect(days["#2PP"]!.resetRank).toBe(1300);
+  expect(days["#2PP"]!.season).toMatchObject({ start: seasonStart, today: 3 });
+  expect(days["#2PP"]!.season!.days.map(({ day, net }) => [day, net])).toEqual([
+    [1, -20],
+    [2, 40],
+    [3, null],
+  ]);
+
+  mocks.getPublicUserDays.mockRejectedValue(new PythonApiError(503, { error: "x" }));
+  const failed = (await loadProfile()) as { days?: Promise<Record<string, unknown>> };
+  expect(await failed.days).toEqual({});
+});
+
+it("reads no Reset rank or heat map on a Season's Day 1, before its first Reset", async () => {
+  const start = Date.now() - 5 * 3_600_000;
+  mocks.getPublicUserDays.mockResolvedValue({
+    calendar: { ...CALENDAR, season_start: new Date(start).toISOString(), day_number: 1 },
+    seasonStart: new Date(start).toISOString(),
+    players: [
+      {
+        tag: "#2PP",
+        resetRank: null,
+        seasonWeeks: [],
+        heatmapDayNumbers: [],
+        days: [savedDay(1, null, 0)],
+      },
+    ],
+  });
+  const loaded = (await loadProfile()) as {
+    days?: Promise<Record<string, { resetRank: number | null; season: unknown }>>;
+  };
+  expect((await loaded.days)!["#2PP"]).toEqual({ resetRank: null, season: null });
 });
