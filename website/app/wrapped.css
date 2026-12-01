@@ -268,8 +268,9 @@
   background: var(--cl-star);
 }
 
+/* Black keeps 4.5:1 on the grey in both themes; the brand night is 4.35:1. */
 .wr-star-2 {
-  color: var(--cl-on-action);
+  color: #000;
   background: var(--cl-star-2);
 }
 
