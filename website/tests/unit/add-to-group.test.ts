@@ -247,3 +247,61 @@ it.each([
     expect(mocks.getPlayer).toHaveBeenCalledWith(tag);
   }
 });
+
+it("lets a Clasher with no watchlists name one, then puts the player straight in", async () => {
+  mocks.listGroups.mockResolvedValue({
+    calendar: CALENDAR,
+    limits: DOMAIN.groups,
+    season: "1791176400",
+    groups: [],
+  });
+  mocks.createGroup.mockResolvedValue({ groupId: FRIENDS, name: "Friends", tags: [] });
+  const result = await submit({
+    action: "create",
+    name: " Friends ",
+    createIdempotencyKey: CREATE_KEY,
+  });
+  expect(mocks.createGroup).toHaveBeenCalledWith({ name: "Friends" }, CREATE_KEY);
+  expect([
+    mocks.requestJson.mock.calls[0]?.[0],
+    mocks.requestJson.mock.calls[0]?.[1].method,
+  ]).toEqual([`/v1/account/groups/${FRIENDS}/players`, "POST"]);
+  expect(result.data.notice).toBe("Added Nova (#2PP) to Friends.");
+  expect(result.data.addedTo).toBe(FRIENDS);
+});
+
+it("makes a Clasher with several watchlists choose, and refuses ones that cannot take the player", async () => {
+  const FULL = "11111111-2222-4333-8444-777777777777";
+  const twentyTags = Array.from(
+    { length: 20 },
+    (_, index) => `#P${"0289"[index % 4]}${"QGRJC"[index % 5]}`,
+  );
+  mocks.listGroups.mockResolvedValue({
+    calendar: CALENDAR,
+    limits: DOMAIN.groups,
+    season: "1791176400",
+    groups: [
+      group(FRIENDS, "Friends", ["#2PP"]),
+      group(WAR, "War", []),
+      group(FULL, "Packed", twentyTags),
+    ],
+  });
+  const unchosen = await submit({ action: "add" });
+  expect(unchosen.init?.status).toBe(400);
+  expect(unchosen.data.fieldErrors).toEqual({ tag: "Choose a watchlist." });
+
+  const member = await submit({ action: "add", groupId: FRIENDS });
+  expect(member.init?.status).toBe(409);
+  expect(member.data.fieldErrors).toEqual({
+    tag: "Nova (#2PP) is already in this watchlist.",
+  });
+
+  const full = await submit({ action: "add", groupId: FULL });
+  expect(full.init?.status).toBe(422);
+  expect(full.data.fieldErrors.tag).toContain("already has 20 players");
+  expect(mocks.getPlayerLookup).not.toHaveBeenCalled();
+  expect(mocks.requestJson).not.toHaveBeenCalled();
+
+  const chosen = await submit({ action: "add", groupId: WAR });
+  expect(chosen.data.notice).toBe("Added Nova (#2PP) to War.");
+});

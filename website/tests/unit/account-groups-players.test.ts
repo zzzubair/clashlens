@@ -48,10 +48,11 @@ vi.mock("../../app/services/group-players.server", () => ({
   removeGroupPlayer: mocks.removeGroupPlayer,
 }));
 
-import { action } from "../../app/pages/data/watchlists.server";
+import { mapGroups } from "../../app/lib/account-contracts";
+import { action, loader } from "../../app/pages/data/watchlists.server";
 import GroupsRoute from "../../app/pages/watchlists";
 import { PythonApiError } from "../../app/services/python-response.server";
-import { worstGroups } from "../fixtures/worst-case-accounts";
+import { worstComparison, worstGroups } from "../fixtures/worst-case-accounts";
 
 const ORIGIN = "https://clashlens.example";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
@@ -303,3 +304,103 @@ async function renderGroups(
     }),
   ).replaceAll("<!-- -->", "");
 }
+
+describe("watchlist data", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getWebsiteConfig.mockReturnValue(loginConfig(ORIGIN));
+    mocks.requireLogin.mockResolvedValue(IDENTITY);
+    mocks.checkPlayerTag.mockResolvedValue({ tag: TAG, state: "tracking" });
+  });
+
+  it("explains a pending Season reset in both the add notice and the saved member", async () => {
+    mocks.listGroups.mockResolvedValue(groupWith([]));
+    mocks.addGroupPlayer.mockResolvedValue({
+      tag: TAG,
+      name: "Nova",
+      trophies: null,
+      state: "tracking",
+      seasonResetPending: true,
+    });
+    const added = await submit({ action: "add-player", tag: TAG });
+    expect(added.data.notice).toBe(
+      "Added Nova (#P0LQ2Y8). Waiting for this player's Season reset.",
+    );
+    const listed = mapGroups({
+      calendar: CALENDAR,
+      limits: DOMAIN.groups,
+      season: "1791176400",
+      groups: [
+        {
+          group_id: GROUP_ID,
+          name: "Clanmates",
+          tags: [TAG],
+          players: [
+            {
+              tag: TAG,
+              name: "Nova",
+              trophies: null,
+              state: "tracking",
+              season_reset_pending: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(listed?.groups[0]?.players[0]).toMatchObject({
+      trophies: null,
+      seasonResetPending: true,
+    });
+  });
+
+  it("reads each list's today and last 7 days, with the Clasher's own players marked", async () => {
+    const groups = worstGroups();
+    const [full] = groups;
+    const comparison = worstComparison(7);
+    comparison.players = [
+      { ...comparison.players[0]!, tag: full!.players[0]!.tag, name: "Theo", you: false },
+      {
+        ...comparison.players[1]!,
+        tag: "#2QQ",
+        name: "Ember",
+        you: true,
+        inGroup: false,
+        status: "tracking",
+        trophies: 6364,
+        seasonResetPending: false,
+        today: { net: -42, gained: 40, lost: 82, attacks: 1, defenses: 2 },
+      },
+    ];
+    comparison.players[0]!.today = {
+      net: 65,
+      gained: 105,
+      lost: 40,
+      attacks: 3,
+      defenses: 1,
+    };
+    mocks.listGroups.mockResolvedValue({
+      calendar: CALENDAR,
+      limits: DOMAIN.groups,
+      season: "1791176400",
+      groups,
+    });
+    mocks.getGroupComparison.mockImplementation(async (_, groupId: string) => {
+      if (groupId === full!.groupId) return comparison;
+      throw new PythonApiError(503, { error: "unavailable" });
+    });
+    const loaded = await loader({
+      request: new Request(`${ORIGIN}/account/watchlists`),
+    } as never);
+    // An empty list is not read; one that fails only loses its preview.
+    expect(mocks.getGroupComparison).toHaveBeenCalledTimes(2);
+    expect(mocks.getGroupComparison).toHaveBeenCalledWith(IDENTITY, full!.groupId, 7);
+    expect(Object.keys(loaded.previews ?? {})).toEqual([full!.groupId]);
+    expect(loaded.previewDays).toBe("30 Jul – 5 Aug");
+    const preview = loaded.previews![full!.groupId]!;
+    expect(preview.map(({ name, you, today }) => ({ name, you, today }))).toEqual([
+      { name: "Theo", you: false, today: 65 },
+      { name: "Ember", you: true, today: -42 },
+    ]);
+    expect(preview.every(({ days }) => days.length === 7)).toBe(true);
+  });
+});

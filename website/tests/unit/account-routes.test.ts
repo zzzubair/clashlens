@@ -482,6 +482,37 @@ describe("account routes", () => {
   });
 
   describe("account.groups", () => {
+    it("says the watchlists could not be read, then reads them again", async () => {
+      const original = client.listGroups;
+      client.listGroups = vi
+        .fn()
+        .mockRejectedValueOnce(new PythonApiError(503, { error: "unavailable" }))
+        .mockImplementation(original) as never;
+      const load = () =>
+        groupsLoader({ request: new Request(`${ORIGIN}/account/watchlists`) } as never);
+      const failed = await load();
+      expect(failed.error?.error.code).toBe("unavailable");
+      expect(failed.groups).toEqual([]);
+      const recovered = await load();
+      expect(recovered.error).toBeNull();
+    });
+
+    it("refuses an eleventh watchlist and says why", async () => {
+      client.createGroup = vi.fn(async () => {
+        throw new PythonApiError(422, { error: "group_limit_reached" });
+      });
+      const refused = await groupsAction({
+        request: formRequest("/account/watchlists", {
+          action: "create",
+          name: "Eleventh",
+          idempotencyKey: IDEMPOTENCY_KEY,
+        }),
+      } as never);
+      const { status, data } = dataOf<{ fieldErrors: { name?: string } }>(refused);
+      expect(status).toBe(422);
+      expect(data.fieldErrors.name).toContain("the most an account can have");
+    });
+
     it("loads watchlists with fresh per-group update and delete keys", async () => {
       client.listGroups = vi.fn(async () => ({
         season: "1791176400",
