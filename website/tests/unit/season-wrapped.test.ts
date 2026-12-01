@@ -248,6 +248,8 @@ describe("the Wrapped page", () => {
       `href="/players/%232PP/wrapped?season=${SEASON}&amp;view=all"`,
     );
     expect(html).toContain('aria-label="Close Season Wrapped"');
+    expect(html).toContain('src="/audio/wrapped-theme.mp3"');
+    expect(html).toContain('aria-label="Mute music"');
     expect(html).not.toContain("Not published yet");
   });
 

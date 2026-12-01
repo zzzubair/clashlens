@@ -36,6 +36,9 @@ const SECONDS: Partial<Record<SlideKey, number>> = {
 };
 // Pressing this long on the stage holds the slide instead of tapping on.
 const HOLD_MS = 250;
+// Official Clash of Clans Home Village theme from Supercell's Fan Kit.
+const MUSIC_SRC = "/audio/wrapped-theme.mp3";
+const MUSIC_VOLUME = 0.35;
 
 function subscribeMotion(change: () => void) {
   const query = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -79,6 +82,8 @@ export function WrappedDeck({
   const holding = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [playing, setPlaying] = useState(true);
   const [held, setHeld] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const still = useSyncExternalStore(
     subscribeMotion,
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -93,6 +98,49 @@ export function WrappedDeck({
   const seasonId = story.season.seasonId;
   const seconds = still ? undefined : SECONDS[slide];
   const running = seconds !== undefined && playing && !held && !hidden;
+
+  // Music starts on by default; browsers that block autoplay with sound
+  // unlock it on the first tap or key press unless the Clasher muted it.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = MUSIC_VOLUME;
+    if (!soundOn || hidden) {
+      audio.pause();
+      return;
+    }
+    let active = true;
+    const unlock = (event: Event) => {
+      if (!active) return;
+      const target = event.target as Element | null;
+      if (target?.closest("[data-sound-toggle]")) return;
+      void audio.play().catch(() => {});
+      stopListening();
+    };
+    const stopListening = () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
+    const attempt = audio.play();
+    if (attempt && typeof attempt.catch === "function") {
+      attempt.catch(() => {
+        if (!active) return;
+        window.addEventListener("pointerdown", unlock, true);
+        window.addEventListener("keydown", unlock, true);
+      });
+    }
+    return () => {
+      active = false;
+      stopListening();
+    };
+  }, [soundOn, hidden]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      audio?.pause();
+    };
+  }, []);
 
   function release() {
     if (holding.current) clearTimeout(holding.current);
@@ -155,6 +203,23 @@ export function WrappedDeck({
             {picker}
           </div>
           <div className="wr-chrome-side">
+            <audio ref={audioRef} src={MUSIC_SRC} loop preload="auto" />
+            <button
+              type="button"
+              className="wr-chip wr-play"
+              data-sound-toggle="true"
+              aria-label={soundOn ? "Mute music" : "Play music"}
+              aria-pressed={soundOn}
+              onClick={() => setSoundOn((on) => !on)}
+            >
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                {soundOn ? (
+                  <path d="M2 5.5h3l4-3.5v12L5 10.5H2v-5zm9.2-.7a4.5 4.5 0 0 1 0 6.4l-.9-.9a3.2 3.2 0 0 0 0-4.6l.9-.9zm2-2a7.3 7.3 0 0 1 0 10.4l-.9-.9a6 6 0 0 0 0-8.6l.9-.9z" />
+                ) : (
+                  <path d="M2 5.5h3l4-3.5v12L5 10.5H2v-5zm9.1.4L12.5 7.3l1.4-1.4.9.9-1.4 1.4 1.4 1.4-.9.9-1.4-1.4-1.4 1.4-.9-.9 1.4-1.4-1.4-1.4.9-.9z" />
+                )}
+              </svg>
+            </button>
             {seconds !== undefined ? (
               <button
                 type="button"

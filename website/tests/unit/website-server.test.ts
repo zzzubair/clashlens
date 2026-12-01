@@ -503,3 +503,24 @@ it("serves a host without a public origin as a closed, non-live site", async () 
   const robots = await getResponse("/robots.txt", "identity", "GET", "clashlens.net");
   expect(robots.body.toString()).toBe("User-agent: *\nDisallow: /\n");
 });
+
+it("serves audio files as audio/mpeg with byte-range support for mobile playback", async () => {
+  const bytes = Buffer.from("0123456789abcdef0123456789abcdef");
+  await mkdir(join(directory, "audio"), { recursive: true });
+  await writeFile(join(directory, "audio", "wrapped-theme.mp3"), bytes);
+  await startServer(undefined);
+  const partial = await fetch(`http://127.0.0.1:${port}/audio/wrapped-theme.mp3`, {
+    headers: { Range: "bytes=0-15" },
+  });
+  expect(partial.status).toBe(206);
+  expect(partial.headers.get("content-type")).toBe("audio/mpeg");
+  expect(partial.headers.get("accept-ranges")).toBe("bytes");
+  expect(partial.headers.get("content-range")).toBe(`bytes 0-15/${bytes.length}`);
+  expect(Buffer.from(await partial.arrayBuffer()).toString()).toBe("0123456789abcdef");
+
+  const invalid = await fetch(`http://127.0.0.1:${port}/audio/wrapped-theme.mp3`, {
+    headers: { Range: "bytes=999-1000" },
+  });
+  expect(invalid.status).toBe(416);
+  expect(invalid.headers.get("content-range")).toBe(`bytes */${bytes.length}`);
+});

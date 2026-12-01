@@ -41,6 +41,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
+  ".mp3": "audio/mpeg",
   ".txt": "text/plain",
   ".html": "text/html",
 };
@@ -157,15 +158,54 @@ export async function createWebsiteServer(
         "Cache-Control",
         pathname.startsWith("/assets/")
           ? "public, max-age=31536000, immutable"
-          : pathname.startsWith("/fonts/") || pathname.startsWith("/images/")
+          : pathname.startsWith("/fonts/") ||
+              pathname.startsWith("/images/") ||
+              pathname.startsWith("/audio/")
             ? "public, max-age=604800, stale-while-revalidate=86400"
             : "public, max-age=3600",
       );
       response.setHeader("ETag", etag);
-      response.setHeader("Content-Length", metadata.size);
+      response.setHeader("Accept-Ranges", "bytes");
       if (request.headers["if-none-match"] === etag) {
         response.writeHead(304).end();
         return;
+      }
+      const rangeHeader =
+        typeof request.headers.range === "string" ? request.headers.range : undefined;
+      let start = 0;
+      let end = metadata.size - 1;
+      let partial = false;
+      if (rangeHeader && metadata.size > 0) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        if (match && (match[1] !== "" || match[2] !== "")) {
+          if (match[1] === "") {
+            const suffix = Number(match[2]);
+            if (suffix <= 0) {
+              response
+                .writeHead(416, { "Content-Range": `bytes */${metadata.size}` })
+                .end();
+              return;
+            }
+            start = Math.max(0, metadata.size - suffix);
+          } else {
+            start = Number(match[1]);
+            end = match[2] === "" ? metadata.size - 1 : Number(match[2]);
+          }
+          if (start >= metadata.size || end < start) {
+            response
+              .writeHead(416, { "Content-Range": `bytes */${metadata.size}` })
+              .end();
+            return;
+          }
+          end = Math.min(end, metadata.size - 1);
+          partial = true;
+        }
+      }
+      const length = metadata.size === 0 ? 0 : end - start + 1;
+      response.setHeader("Content-Length", length);
+      if (partial) {
+        response.statusCode = 206;
+        response.setHeader("Content-Range", `bytes ${start}-${end}/${metadata.size}`);
       }
       if (request.method === "HEAD") {
         response.end();
@@ -174,7 +214,11 @@ export async function createWebsiteServer(
       const onError = (error: NodeJS.ErrnoException | null) => {
         if (error) response.destroy();
       };
-      pipeline(createReadStream(file), response, onError);
+      pipeline(
+        partial ? createReadStream(file, { start, end }) : createReadStream(file),
+        response,
+        onError,
+      );
     } catch {
       response.writeHead(500).end();
     }
