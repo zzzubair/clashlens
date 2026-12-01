@@ -927,6 +927,7 @@ const DOT = 9;
 function placeNames(
   points: Array<{ key: string; label: string; x: number; y: number }>,
   size: { w: number; h: number },
+  line: number,
 ) {
   type Box = { l: number; t: number; r: number; b: number };
   const hits = (a: Box, b: Box) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
@@ -941,6 +942,9 @@ function placeNames(
     r: px + DOT,
     b: py + DOT,
   }));
+  // The dashed average line runs the plot's width; no name sits on it.
+  const ly = (line / 100) * size.h;
+  taken.push({ l: -Infinity, t: ly - 3, r: Infinity, b: ly + 3 });
   const placed = new Map<string, { left: number; top: number }>();
   for (const { key, label, px, py } of at) {
     // About 7 pixels a letter at the names' 13px size, plus padding.
@@ -954,6 +958,11 @@ function placeNames(
       { l: px - 4, t: py + 11, r: 0, b: 0 },
       { l: px + 4 - w, t: py - 11 - NAME_H, r: 0, b: 0 },
       { l: px + 4 - w, t: py + 11, r: 0, b: 0 },
+      // Corners, for dots crowded on every side.
+      { l: px + 8, t: py - 8 - NAME_H, r: 0, b: 0 },
+      { l: px + 8, t: py + 8, r: 0, b: 0 },
+      { l: px - 8 - w, t: py - 8 - NAME_H, r: 0, b: 0 },
+      { l: px - 8 - w, t: py + 8, r: 0, b: 0 },
     ].map((s) => ({ ...s, r: s.l + w, b: s.t + NAME_H }));
     const spot = spots.find(
       (s) =>
@@ -1027,7 +1036,7 @@ function WinMap({
   const shown = rows.find((r) => r.key === focus) ?? extra;
   const inside = (v: number) => Math.min(100, Math.max(0, y(v)));
   // Each name takes the first spot beside its dot (right, left, above, below)
-  // that stays inside the plot and clear of every dot and every name placed
+  // that stays inside the plot and clear of the average line, every dot and every name placed
   // before it, standouts first; a name with no clear spot is left off, and its
   // dot still names its army on tap.
   const places = placeNames(
@@ -1036,6 +1045,7 @@ function WinMap({
       return { key, label: r.label, x: x(r.usageRate), y: y(starRate(r, 3)) };
     }),
     size,
+    y(avg),
   );
   return (
     <figure
