@@ -48,16 +48,18 @@
   flex: 1;
   min-width: 0;
 }
-.cr-meter {
-  display: block;
-  height: 6px;
-  max-width: 240px;
+.cr-seats {
+  display: grid;
+  grid-template-columns: repeat(25, 8px);
+  gap: 3px;
+  margin-top: 6px;
+}
+.cr-seats i {
+  height: 8px;
   background: var(--track);
 }
-.cr-meter i {
-  display: block;
-  height: 100%;
-  background: var(--ink);
+.cr-seats i.on {
+  background: var(--s1);
 }
 
 /* ---------- crew page ---------- */
@@ -98,12 +100,33 @@
   flex-wrap: wrap;
   gap: 8px 28px;
 }
+.cw-head.cw-podium .podium {
+  margin-top: 12px;
+}
 @media (min-width: 900px) {
-  .cw-head:has(.cw-tools) {
+  .cw-head.cw-podium {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 0.9fr);
+    grid-auto-rows: min-content;
+    column-gap: 56px;
+    padding-top: 26px;
+  }
+  .cw-head.cw-podium > :not(.podium) {
+    grid-column: 1;
+  }
+  .cw-head.cw-podium > .cday {
+    margin-bottom: 96px;
+  }
+  .cw-head.cw-podium .podium {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+    align-self: end;
+    margin-top: 0;
+  }
+  .cw-head:not(.cw-podium):has(.cw-tools) {
     grid-template-columns: 1fr auto;
     align-items: end;
   }
-  .cw-head:has(.cw-tools) > :not(.cw-id):not(.cw-tools) {
+  .cw-head:not(.cw-podium):has(.cw-tools) > :not(.cw-id):not(.cw-tools) {
     grid-column: 1 / -1;
   }
 }
@@ -138,13 +161,17 @@
   height: 12px;
 }
 .cday-bar i.up {
-  background: var(--grass);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--grass) 0 10px,
+    transparent 10px 12px
+  );
 }
 .cday-bar i.level {
   background: var(--bg);
 }
 .cday-bar i.down {
-  background: var(--ruby);
+  background: repeating-linear-gradient(90deg, var(--ruby) 0 10px, transparent 10px 12px);
 }
 
 /* tabs: phones only */
@@ -254,12 +281,8 @@
 .cb-rank {
   font-size: 17px;
 }
-.cb-rank.top {
-  font-size: 22px;
-  color: var(--gold);
-}
-:root:not([data-theme="dark"]) .cb-rank.top {
-  -webkit-text-stroke: 0.6px #8a5a00;
+.cb-rail {
+  margin: 6px 6px 2px 0;
 }
 .cb-who {
   display: grid;

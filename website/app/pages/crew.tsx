@@ -18,8 +18,10 @@ import {
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import type { action as crewAction } from "./data/crew.server";
 import { Sky } from "../ui/sky";
+import { Podium } from "../ui/pixel";
 import { Icon } from "../ui/icons";
-import { Notice } from "../ui/parts";
+import { Notice, num } from "../ui/parts";
+import { canonicalPlayerPath } from "../lib/player-tag";
 import {
   BoardList,
   boardCaption,
@@ -113,10 +115,29 @@ export default function CrewPage() {
       order={order}
     />
   );
+  // The crew's top three right now stand on its horizon.
+  const live = boards.boards.live.rows.flatMap((r) => (r.kind === "trophies" ? [r] : []));
+  const podium =
+    live.length >= 3
+      ? live.slice(0, 3).map((r, i) => {
+          const gap =
+            i === 0 ? r.trophies - live[1].trophies : live[0].trophies - r.trophies;
+          const note =
+            gap === 0 ? "level" : i === 0 ? `leads by ${num(gap)}` : `${num(gap)} behind`;
+          return {
+            key: r.tag,
+            to: canonicalPlayerPath(r.tag),
+            title: r.name ?? r.tag,
+            value: num(r.trophies),
+            note,
+            label: `${i + 1}. ${r.name ?? r.tag}, ${num(r.trophies)} trophies, ${note}`,
+          };
+        })
+      : null;
   return (
     <main id="main-content" tabIndex={-1} className="cw">
-      <Sky>
-        <div className="wrap cw-head">
+      <Sky hero={!!podium}>
+        <div className={`wrap cw-head${podium ? " cw-podium" : ""}`}>
           {params.get("saved") === "joined" && crew.myRole !== null ? (
             <p className="t-heading" role="status">
               You joined {crew.name}.
@@ -170,6 +191,7 @@ export default function CrewPage() {
             </div>
           )}
           <CrewDay live={boards.boards.live} />
+          {podium ? <Podium places={podium} label="Top 3 in the crew now" /> : null}
         </div>
       </Sky>
 

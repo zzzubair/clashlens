@@ -141,6 +141,15 @@ export function BoardList({
     back: { to: `${location.pathname}${location.search}`, label: backLabel },
   };
   const lead = rows[0]?.kind === "trophies" ? rows[0].trophies : null;
+  // Trophy boards draw each row's rail to the leader, from under the last shown.
+  const shown = rows.slice(0, limit);
+  const totals = shown.flatMap((r) => (r.kind === "trophies" ? [r.trophies] : []));
+  const low = totals.length ? Math.min(...totals) : 0;
+  const floor = lead === null ? 0 : low - Math.max(6, (lead - low) * 0.25);
+  const rail =
+    lead !== null && totals.length > 1
+      ? (t: number) => ((t - floor) / Math.max(1, lead - floor)) * 100
+      : null;
   return (
     <ol className="cb-rows">
       {rows.slice(0, limit).map((r, i) => {
@@ -148,16 +157,23 @@ export function BoardList({
         return (
           <li key={r.tag} className={r.you ? "is-you" : undefined}>
             <Link className="cb-row" to={canonicalPlayerPath(r.tag)} state={back}>
-              <span
-                className={`cb-rank t-num${i < 3 && board !== "worst_defenders" ? " top" : ""}`}
-              >
-                {i + 1}
+              <span className="cb-rank t-num">
+                {i < 3 && board !== "worst_defenders" ? (
+                  <span className={`plate p${i + 1}`}>{i + 1}</span>
+                ) : (
+                  i + 1
+                )}
               </span>
               <span className="cb-who">
                 <b className="ellipsis">{r.name ?? r.tag}</b>
                 {r.name ? <span className="sr">{r.tag}</span> : null}
                 {lead !== null && r.kind === "trophies" && lead > r.trophies ? (
                   <span className="t-small">{num(lead - r.trophies)} behind</span>
+                ) : null}
+                {lead !== null && r.kind === "trophies" && rail ? (
+                  <span className="mini-rail cb-rail" aria-hidden="true">
+                    <i style={{ width: `${rail(r.trophies)}%` }} />
+                  </span>
                 ) : null}
                 {r.kind === "average" ? (
                   <span className="t-small">
