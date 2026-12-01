@@ -39,7 +39,13 @@ function podiumPlaces(top: Entry[]) {
   return top.slice(0, 3).map((e, i) => {
     const gap = i === 0 ? e.trophies - top[1].trophies : top[0].trophies - e.trophies;
     const note =
-      i === 0 ? (gap ? `leads by ${num(gap)}` : "level") : gap ? `${num(gap)} behind` : "level";
+      i === 0
+        ? gap
+          ? `leads by ${num(gap)}`
+          : "level"
+        : gap
+          ? `${num(gap)} behind`
+          : "level";
     return {
       key: e.tag,
       to: playerPath(e.tag),
@@ -106,17 +112,12 @@ export function FrontPage({ data }: { data: FrontData }) {
               </button>
             </Form>
           </div>
-          {podium ? (
-            <Podium places={podiumPlaces(top)} label="Top 3 now" />
-          ) : null}
+          {podium ? <Podium places={podiumPlaces(top)} label="Top 3 now" /> : null}
         </div>
       </Sky>
 
       <div className="wrap fp-ground">
-        <section
-          className="fp-top"
-          aria-labelledby="fp-top-h"
-        >
+        <section className="fp-top" aria-labelledby="fp-top-h">
           <div className="fp-top-head">
             <h2 id="fp-top-h" className="t-title">
               {podium ? "Close behind" : "Top 10 now"}

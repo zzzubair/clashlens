@@ -52,7 +52,7 @@
   font: 650 16px/1.3 var(--f-ui);
 }
 .db-now-sub b {
-  font: 700 22px/1 var(--f-display);
+  font: 700 22px/1 var(--f-num);
 }
 .sky .db-now-sub .delta {
   color: inherit;

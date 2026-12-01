@@ -47,7 +47,7 @@
   color: inherit;
 }
 .pl-rank {
-  font: 700 22px/1 var(--f-display);
+  font: 700 22px/1 var(--f-num);
   text-decoration: none;
   letter-spacing: -0.02em;
 }

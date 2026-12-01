@@ -17,7 +17,10 @@ export function loader() {
 }
 
 export function meta() {
-  return [{ title: "Design system · Clash Lens" }, { name: "robots", content: "noindex" }];
+  return [
+    { title: "Design system · Clash Lens" },
+    { name: "robots", content: "noindex" },
+  ];
 }
 
 const ATTACKS: Slot[] = [
@@ -117,7 +120,8 @@ export default function SystemPage() {
         <section className="ds-sec" id="type">
           <h2 className="t-title">Type and numbers</h2>
           <p className="ds-say">
-            Unbounded for headings and every number, tabular. Instrument Sans for words.
+            Tomorrow for headings, Saira for every number (tabular), Reddit Sans for
+            words.
           </p>
           <div className="ds-type">
             <p className="t-display">5,634</p>
@@ -157,8 +161,8 @@ export default function SystemPage() {
         <section className="ds-sec" id="rungs">
           <h2 className="t-title">Ranking row</h2>
           <p className="ds-say">
-            Each row is a bar: trophies above the Season’s 5,000 against the leader.
-            Green is today. Hover, press and focus show on the row.
+            Each row is a bar: trophies above the Season’s 5,000 against the leader. Green
+            is today. Hover, press and focus show on the row.
           </p>
           <RungList
             start={4}
@@ -246,7 +250,10 @@ export default function SystemPage() {
             </button>
             <IconButton icon="search" label="Find a player" />
             <IconButton icon="down" label="Highest first" />
-            <input className="input ds-input" placeholder="Find a player by name or #tag" />
+            <input
+              className="input ds-input"
+              placeholder="Find a player by name or #tag"
+            />
             <select className="select ds-select" defaultValue="1000">
               <option value="1000">Top 1,000 players</option>
             </select>
@@ -257,9 +264,11 @@ export default function SystemPage() {
               <a href="#controls">Unit usage</a>
             </nav>
             <span className="ds-icons" aria-hidden="true">
-              {(["trophy", "sword", "shield", "clock", "users", "eye"] as const).map((n) => (
-                <Icon key={n} name={n} />
-              ))}
+              {(["trophy", "sword", "shield", "clock", "users", "eye"] as const).map(
+                (n) => (
+                  <Icon key={n} name={n} />
+                ),
+              )}
             </span>
           </div>
         </section>

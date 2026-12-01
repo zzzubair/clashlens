@@ -324,112 +324,114 @@ export default function ArmiesPage() {
       <Sky hero>
         <div className="wrap ar-head">
           <div className="ar-lead">
-          <nav className="switch" aria-label="Armies view">
-            <Link
-              to={query({ category: "army-types", population: null, recent: null })}
-              aria-current={armyTypes ? "page" : undefined}
-              preventScrollReset
-            >
-              Armies
-            </Link>
-            <Link
-              to={query({
-                category: "troops",
-                population: null,
-                recent: null,
-                sort:
-                  params.get("sort") === "average-trophies" ? null : params.get("sort"),
-              })}
-              aria-current={armyTypes ? undefined : "page"}
-              preventScrollReset
-            >
-              Unit usage
-            </Link>
-          </nav>
-          <h1 className="t-display">
-            {armyTypes ? "What wins in Legends" : "What Legends bring"}
-          </h1>
-          <Form
-            method="get"
-            ref={form}
-            replace
-            preventScrollReset
-            className="ar-filters"
-            aria-label="Army filters"
-            onChange={(e) =>
-              void submit(new FormData(e.currentTarget), {
-                method: "get",
-                replace: true,
-                preventScrollReset: true,
-              })
-            }
-          >
-            <input type="hidden" name="category" value={category} />
-            {snapshot ? <input type="hidden" name="recent" value="1" /> : null}
-            {params.get("saved") === "1" ? (
-              <input type="hidden" name="saved" value="1" />
-            ) : null}
-            {params.get("sort") ? (
-              <input type="hidden" name="sort" value={params.get("sort")!} />
-            ) : null}
-            <label className="ar-field">
-              <span className="sr">Players</span>
-              <select
-                className="select"
-                name="population"
-                defaultValue={allPlayers ? "all" : population}
-                disabled={allPlayers}
+            <nav className="switch" aria-label="Armies view">
+              <Link
+                to={query({ category: "army-types", population: null, recent: null })}
+                aria-current={armyTypes ? "page" : undefined}
+                preventScrollReset
               >
-                {allPlayers ? (
-                  <option value="all">All players</option>
-                ) : (
-                  TOPS.map((n) => (
-                    <option key={n} value={`top-${n}`}>
-                      Top {num(n)} players
+                Armies
+              </Link>
+              <Link
+                to={query({
+                  category: "troops",
+                  population: null,
+                  recent: null,
+                  sort:
+                    params.get("sort") === "average-trophies" ? null : params.get("sort"),
+                })}
+                aria-current={armyTypes ? undefined : "page"}
+                preventScrollReset
+              >
+                Unit usage
+              </Link>
+            </nav>
+            <h1 className="t-display">
+              {armyTypes ? "What wins in Legends" : "What Legends bring"}
+            </h1>
+            <Form
+              method="get"
+              ref={form}
+              replace
+              preventScrollReset
+              className="ar-filters"
+              aria-label="Army filters"
+              onChange={(e) =>
+                void submit(new FormData(e.currentTarget), {
+                  method: "get",
+                  replace: true,
+                  preventScrollReset: true,
+                })
+              }
+            >
+              <input type="hidden" name="category" value={category} />
+              {snapshot ? <input type="hidden" name="recent" value="1" /> : null}
+              {params.get("saved") === "1" ? (
+                <input type="hidden" name="saved" value="1" />
+              ) : null}
+              {params.get("sort") ? (
+                <input type="hidden" name="sort" value={params.get("sort")!} />
+              ) : null}
+              <label className="ar-field">
+                <span className="sr">Players</span>
+                <select
+                  className="select"
+                  name="population"
+                  defaultValue={allPlayers ? "all" : population}
+                  disabled={allPlayers}
+                >
+                  {allPlayers ? (
+                    <option value="all">All players</option>
+                  ) : (
+                    TOPS.map((n) => (
+                      <option key={n} value={`top-${n}`}>
+                        Top {num(n)} players
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+              <label className="ar-field">
+                <span className="sr">Season</span>
+                <select className="select" name="season" defaultValue={requestedSeason}>
+                  <option value="current">This Season</option>
+                  {[
+                    ...pastSeasons.map((s) => s.id),
+                    ...(requestedSeason !== "current" &&
+                    !pastSeasons.some((s) => s.id === requestedSeason)
+                      ? [requestedSeason]
+                      : []),
+                  ].map((id) => (
+                    <option key={id} value={id}>
+                      {seasonName(id)}
                     </option>
-                  ))
-                )}
-              </select>
-            </label>
-            <label className="ar-field">
-              <span className="sr">Season</span>
-              <select className="select" name="season" defaultValue={requestedSeason}>
-                <option value="current">This Season</option>
-                {[
-                  ...pastSeasons.map((s) => s.id),
-                  ...(requestedSeason !== "current" &&
-                  !pastSeasons.some((s) => s.id === requestedSeason)
-                    ? [requestedSeason]
-                    : []),
-                ].map((id) => (
-                  <option key={id} value={id}>
-                    {seasonName(id)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <noscript>
-              <button type="submit" className="btn btn-sm">
-                Apply
-              </button>
-            </noscript>
-          </Form>
-          {analytics ? (
-            <p className="ar-meta">
-              <span>
-                <b>
-                  {num(armyTypes ? analytics.totalAttacks : analytics.usableArmySample)}
-                </b>{" "}
-                attacks
-              </span>
-              <span>
-                {covered.length
-                  ? `Days ${dayList(covered)} of ${dayCount ?? "?"}`
-                  : `${analytics.selection.endDay - analytics.selection.startDay + 1} of ${dayCount ?? "?"} days`}
-              </span>
-              {navigation.state !== "idle" ? <span role="status">Updating…</span> : null}
-            </p>
-          ) : null}
+                  ))}
+                </select>
+              </label>
+              <noscript>
+                <button type="submit" className="btn btn-sm">
+                  Apply
+                </button>
+              </noscript>
+            </Form>
+            {analytics ? (
+              <p className="ar-meta">
+                <span>
+                  <b>
+                    {num(armyTypes ? analytics.totalAttacks : analytics.usableArmySample)}
+                  </b>{" "}
+                  attacks
+                </span>
+                <span>
+                  {covered.length
+                    ? `Days ${dayList(covered)} of ${dayCount ?? "?"}`
+                    : `${analytics.selection.endDay - analytics.selection.startDay + 1} of ${dayCount ?? "?"} days`}
+                </span>
+                {navigation.state !== "idle" ? (
+                  <span role="status">Updating…</span>
+                ) : null}
+              </p>
+            ) : null}
           </div>
           {podium.length === 3 ? (
             <Podium

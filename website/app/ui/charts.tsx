@@ -140,11 +140,14 @@ export function RangeMeter({
   const q1 = a + (b - a) * 0.25;
   const q3 = a + (b - a) * 0.75;
   const span = (from: number, to: number, cls: string) => (
-    <i className={`range-span ${cls}`} style={{ left: pos(from), width: `calc(${pos(to)} - ${pos(from)})` }} />
+    <i
+      className={`range-span ${cls}`}
+      style={{ left: pos(from), width: `calc(${pos(to)} - ${pos(from)})` }}
+    />
   );
   return (
     <div className="range" role="img" aria-label={label}>
-      <i className="range-track dz-1" />
+      <i className="range-track" />
       {span(a, b, "dz-1")}
       {span(q1, q3, "dz-2")}
       {mid !== null && mid !== undefined ? (

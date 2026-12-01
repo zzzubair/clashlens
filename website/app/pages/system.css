@@ -69,7 +69,9 @@
   font: 650 14px/1.2 var(--f-ui);
 }
 .ds-swatches code {
-  font: 500 12.5px/1.2 ui-monospace, monospace;
+  font:
+    500 12.5px/1.2 ui-monospace,
+    monospace;
   color: var(--muted);
 }
 .ds-type {

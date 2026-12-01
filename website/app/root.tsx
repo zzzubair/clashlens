@@ -128,7 +128,11 @@ function useBarePage(): boolean {
   return useMatches().some((match) => (match.handle as BareHandle | undefined)?.bare);
 }
 
-const FONT_FILES = ["/fonts/unbounded-latin.woff2", "/fonts/instrument-sans-latin.woff2"];
+const FONT_FILES = [
+  "/fonts/tomorrow-800-latin.woff2",
+  "/fonts/saira-latin.woff2",
+  "/fonts/reddit-sans-latin.woff2",
+];
 
 export function Layout({ children }: { children: ReactNode }) {
   if (useBarePage()) {

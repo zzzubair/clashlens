@@ -301,7 +301,7 @@
   top: 47%;
   text-align: center;
   color: rgb(255 255 255 / 0.55);
-  font: 800 60px/1 var(--f-display);
+  font: 800 60px/1 var(--f-num);
 }
 .obs-cam {
   position: absolute;
@@ -313,7 +313,7 @@
   height: 22%;
   background: #1d2a36;
   color: rgb(255 255 255 / 0.6);
-  font: 700 36px/1 var(--f-display);
+  font: 700 36px/1 var(--f-num);
 }
 .obs-canvas iframe {
   position: absolute;
@@ -569,7 +569,7 @@ span.obs-replace {
   font: 600 12.5px/1.2 var(--f-ui);
 }
 .obs-dim b {
-  font: 700 24px/1 var(--f-display);
+  font: 700 24px/1 var(--f-num);
   font-variant-numeric: tabular-nums;
 }
 .obs-steps {

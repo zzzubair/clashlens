@@ -44,7 +44,6 @@
   font-size: clamp(36px, 4.4vw, 56px);
   font-weight: 800;
   line-height: 1;
-  letter-spacing: -0.04em;
 }
 .pd-block {
   display: grid;
@@ -78,7 +77,6 @@
   font-size: clamp(22px, 2.4vw, 32px);
   font-weight: 800;
   line-height: 1.05;
-  letter-spacing: -0.03em;
 }
 .pd-note {
   display: inline-flex;
@@ -183,7 +181,7 @@
 .rung-track {
   left: 0;
   right: 0;
-  background: var(--muted);
+  background: var(--track);
 }
 .rung-solid {
   left: 0;

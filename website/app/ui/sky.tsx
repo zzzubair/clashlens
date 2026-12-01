@@ -111,13 +111,28 @@ const CLOUD = "M5 0h6v1H5zM3 1h10v1H3zM2 2h14v1H2zM0 3h20v1H0zM0 4h22v1H0z";
 const CLOUD_BASE = "M1 5h20v1H1z";
 function Clouds() {
   return (
-    <svg className="sky-clouds" width="100%" height="100%" aria-hidden="true" focusable="false">
+    <svg
+      className="sky-clouds"
+      width="100%"
+      height="100%"
+      aria-hidden="true"
+      focusable="false"
+    >
       {[
         { x: "6%", y: 26, s: 4 },
         { x: "71%", y: 14, s: 5 },
         { x: "88%", y: 92, s: 3 },
       ].map((c, i) => (
-        <svg key={i} x={c.x} y={c.y} width={22 * c.s} height={6 * c.s} viewBox="0 0 22 6" shapeRendering="crispEdges" overflow="visible">
+        <svg
+          key={i}
+          x={c.x}
+          y={c.y}
+          width={22 * c.s}
+          height={6 * c.s}
+          viewBox="0 0 22 6"
+          shapeRendering="crispEdges"
+          overflow="visible"
+        >
           <path d={CLOUD} className="cloud-top" />
           <path d={CLOUD_BASE} className="cloud-base" />
         </svg>

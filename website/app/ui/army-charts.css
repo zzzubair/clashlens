@@ -67,11 +67,9 @@
   max-width: 44ch;
   text-wrap: pretty;
   font: 700 clamp(19px, 2.2vw, 24px) / 1.3 var(--f-display);
-  letter-spacing: -0.015em;
 }
 .wm-answer b {
   font-weight: 800;
-  color: var(--violet);
 }
 .wm-frame {
   position: relative;

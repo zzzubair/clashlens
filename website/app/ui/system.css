@@ -5,23 +5,42 @@
    a touch of softness. */
 
 @font-face {
-  font-family: "Unbounded";
-  src: url("/fonts/unbounded-latin.woff2") format("woff2");
-  font-weight: 400 900;
+  font-family: "Tomorrow";
+  src: url("/fonts/tomorrow-600-latin.woff2") format("woff2");
+  font-weight: 600;
   font-display: swap;
 }
 @font-face {
-  font-family: "Instrument Sans";
-  src: url("/fonts/instrument-sans-latin.woff2") format("woff2");
-  font-weight: 400 700;
-  font-stretch: 75% 100%;
+  font-family: "Tomorrow";
+  src: url("/fonts/tomorrow-700-latin.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Tomorrow";
+  src: url("/fonts/tomorrow-800-latin.woff2") format("woff2");
+  font-weight: 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Saira";
+  src: url("/fonts/saira-latin.woff2") format("woff2");
+  font-weight: 500 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Reddit Sans";
+  src: url("/fonts/reddit-sans-latin.woff2") format("woff2");
+  font-weight: 400 800;
   font-display: swap;
 }
 
 :root {
   color-scheme: light;
-  --f-display: "Unbounded", "Instrument Sans", system-ui, sans-serif;
-  --f-ui: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Headings: Tomorrow. Every number: Saira, tabular. Words: Reddit Sans. */
+  --f-display: "Tomorrow", "Reddit Sans", system-ui, sans-serif;
+  --f-num: "Saira", "Reddit Sans", system-ui, sans-serif;
+  --f-ui: "Reddit Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   /* Day sky. Neutrals: page, field, ink, muted ink, chart track. */
   --bg: #e7f2fa;
@@ -91,29 +110,29 @@
   --ink: #eaf4fc;
   --muted: #a2b7c9;
   --track: #1a2d46;
-  --sky: #142f73;
-  --sky-2: #2a3a9e;
-  --sky-3: #4c2f9c;
-  --sky-4: #8a2d86;
+  --sky: #10265a;
+  --sky-2: #173576;
+  --sky-3: #214a92;
+  --sky-4: #8e4a62;
   --on-sky: #eaf4fc;
-  --gold-top: #ffdc85;
-  --silver: #a9bbcf;
-  --silver-top: #d3dfeb;
-  --bronze: #e0884c;
-  --bronze-top: #f5b183;
+  --gold-top: #f8cf6e;
+  --silver: #97aac0;
+  --silver-top: #bccbdb;
+  --bronze: #c97a45;
+  --bronze-top: #e09a68;
   --on-medal: #1d1300;
-  --grass: #5ed357;
-  --ruby: #ff5c70;
-  --gold: #ffc23a;
+  --grass: #4cc461;
+  --ruby: #f2596b;
+  --gold: #f2b636;
   --violet: #a08bff;
   --you: #ff9040;
   --you-ink: #ff9040;
   --on-solid: #08111c;
   --focus: #a08bff;
   --s1: #4cb3ff;
-  --s2: #ff5c70;
-  --s3: #5ed357;
-  --s4: #ffc23a;
+  --s2: #f2596b;
+  --s3: #4cc461;
+  --s4: #f2b636;
   --s5: #a08bff;
   --s6: #ff9040;
   --s7: #3cd2d6;
@@ -195,12 +214,10 @@ cite {
 /* ---------- type roles ---------- */
 .t-display {
   font: 800 clamp(34px, 7vw, 76px) / 0.98 var(--f-display);
-  letter-spacing: -0.02em;
 }
 /* Every section heading, on every page: one size, one weight. */
 .t-title {
   font: 700 clamp(19px, 2.2vw, 24px) / 1.15 var(--f-display);
-  letter-spacing: -0.015em;
 }
 .t-heading {
   font: 650 17px/1.25 var(--f-ui);
@@ -217,10 +234,9 @@ cite {
   color: var(--muted);
 }
 .t-num {
-  font-family: var(--f-display);
+  font-family: var(--f-num);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 .t-tag {
   font: 500 12.5px/1.25 var(--f-ui);
@@ -705,9 +721,8 @@ a.who-name:hover {
   align-content: start;
 }
 .stat-v {
-  font: 700 26px/1.05 var(--f-display);
+  font: 700 26px/1.05 var(--f-num);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
 }
 .stat-v.lg {
   font-size: clamp(40px, 6vw, 64px);

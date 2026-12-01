@@ -7,7 +7,8 @@ import "./pixel.css";
    the ranking row. The design-system page shows each one. */
 
 // A five-point star on a 5×5 grid, one path of whole pixels.
-const STAR = "M2 0h1v1H2zM0 1h5v1H0zM1 2h3v1H1zM1 3h1v1H1zM3 3h1v1H3zM0 4h1v1H0zM4 4h1v1H4z";
+const STAR =
+  "M2 0h1v1H2zM0 1h5v1H0zM1 2h3v1H1zM1 3h1v1H1zM3 3h1v1H3zM0 4h1v1H0zM4 4h1v1H4z";
 
 /** One star, earned (gold) or not (the track colour); `px` is one pixel's size. */
 export function PixelStar({ on = true, px = 2 }: { on?: boolean; px?: number }) {
@@ -29,7 +30,11 @@ export function PixelStar({ on = true, px = 2 }: { on?: boolean; px?: number }) 
 /** Three stars, `count` of them earned. */
 export function StarRow({ count, px = 2 }: { count: number; px?: number }) {
   return (
-    <span className="stars" role="img" aria-label={`${count} star${count === 1 ? "" : "s"}`}>
+    <span
+      className="stars"
+      role="img"
+      aria-label={`${count} star${count === 1 ? "" : "s"}`}
+    >
       {[0, 1, 2].map((i) => (
         <PixelStar key={i} on={i < count} px={px} />
       ))}
@@ -67,7 +72,12 @@ export function Podium({ places, label }: { places: PodiumPlace[]; label: string
                 <PodiumFace place={p} n={i + 1} />
               </Link>
             ) : (
-              <button type="button" className="pd-link" aria-label={p.label} onClick={p.onOpen}>
+              <button
+                type="button"
+                className="pd-link"
+                aria-label={p.label}
+                onClick={p.onOpen}
+              >
                 <PodiumFace place={p} n={i + 1} />
               </button>
             )}
@@ -138,9 +148,14 @@ export function RungList({
               <span
                 className="rung-rail"
                 aria-hidden="true"
-                style={{ "--lo": `${lo}%`, "--hi": `${Math.max(now, begin)}%` } as CSSProperties}
+                style={
+                  {
+                    "--lo": `${lo}%`,
+                    "--hi": `${Math.max(now, begin)}%`,
+                  } as CSSProperties
+                }
               >
-                <i className="rung-track dz-1" />
+                <i className="rung-track" />
                 <i className="rung-solid" />
                 <i className="rung-today" />
               </span>
