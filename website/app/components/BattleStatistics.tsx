@@ -57,7 +57,7 @@ export function BattleStatistics({
         left ? "Rank when they left" : "Reset rank",
         last?.resetRank == null
           ? "Not ranked yet"
-          : last.resetRank.toLocaleString("en-GB"),
+          : `#${last.resetRank.toLocaleString("en-GB")}`,
       ]}
       trophies={[
         left ? "Trophies when they left" : "Reset trophies",
