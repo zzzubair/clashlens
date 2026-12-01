@@ -94,11 +94,14 @@
   cursor: pointer;
   transition: stroke-width 120ms ease;
 }
-.race-line.you {
-  stroke-width: 4;
+/* One line at a time: the player read out above (picked, else you, else the
+   leader) in full colour, the rest thin and faded behind it. */
+.race-line:not(.focus) {
+  stroke-width: 2;
+  opacity: 0.45;
 }
-.race[data-lit] .race-line:not(.lit) {
-  stroke-width: 1.5;
+.race-line.focus {
+  stroke-width: 5;
 }
 .race-key {
   display: none;
@@ -115,9 +118,6 @@
 }
 .race-focus-name {
   overflow-wrap: anywhere;
-}
-.race-line.lit {
-  stroke-width: 5;
 }
 .race-end {
   position: absolute;

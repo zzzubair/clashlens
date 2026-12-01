@@ -615,7 +615,6 @@ function dayNotes(days: DayResult[]) {
   return parts.join(", ");
 }
 
-/** Each player's running total over the days compared; the lit or own line stands out. */
 /** One colour per player, kept whatever the sort: yours is orange, the rest take the series in list order. */
 const SERIES = [
   "var(--s1)",
@@ -653,6 +652,7 @@ function lostText(trophies: number) {
   return n === 0 ? "0" : `−${n.toLocaleString("en-US", { maximumFractionDigits: 1 })}`;
 }
 
+/** Each player's running gain over the days compared, one line read out at a time. */
 function Race({
   players,
   colors,
@@ -681,10 +681,7 @@ function Race({
   const n = dayStarts.length;
   const X = (i: number) => (i / n) * 100;
   const Y = (v: number) => (1 - (v - lo) / (hi - lo)) * 100;
-  // The lit line and yours draw last, on top.
-  const order = [...lines].sort(
-    (a, b) => Number(a.p.tag === lit || a.p.you) - Number(b.p.tag === lit || b.p.you),
-  );
+
   // Up to eight players each get a label; past that, the top three, you and the lit one.
   const top = new Set(
     [...lines]
@@ -703,6 +700,8 @@ function Race({
   const ranked = [...lines].sort((a, b) => (b.p.net ?? 0) - (a.p.net ?? 0));
   const focus =
     lines.find((l) => l.p.tag === lit) ?? lines.find((l) => l.p.you) ?? ranked[0]!;
+  // The read-out player's line draws last, on top; the rest step back.
+  const order = [...lines].sort((a, b) => Number(a === focus) - Number(b === focus));
   const lead = ranked[0]!.p.net ?? 0;
   const next = ranked.find((l) => l !== focus)!.p.net ?? 0;
   const mine = focus.p.net ?? 0;
@@ -736,8 +735,14 @@ function Race({
           {order.map(({ p, pts }) => (
             <polyline
               key={p.tag}
-              points={pts.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
-              className={`race-line${p.tag === lit ? " lit" : ""}${p.you ? " you" : ""}`}
+              // Pixel steps: each day's total held flat across its column.
+              points={[
+                `${X(0)},${Y(0)}`,
+                ...pts
+                  .slice(1)
+                  .flatMap((v, i) => [`${X(i)},${Y(v)}`, `${X(i + 1)},${Y(v)}`]),
+              ].join(" ")}
+              className={`race-line${p.tag === focus.p.tag ? " focus" : ""}${p.tag === lit ? " lit" : ""}`}
               style={{ stroke: colors.get(p.tag) }}
               onPointerEnter={() => onHover(p.tag)}
               onPointerLeave={() => onHover(null)}
