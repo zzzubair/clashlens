@@ -91,7 +91,7 @@ export function LinkedBattle({
           little longer.{" "}
           <button
             type="button"
-            className="button secondary"
+            className="btn btn-sm"
             onClick={() => {
               setChecksLeft(CHECKS);
               void revalidator.revalidate();

@@ -3,10 +3,22 @@
 
 .dither {
   --c: currentColor;
-  background: conic-gradient(var(--c) 25%, transparent 0 50%, var(--c) 0 75%, transparent 0) 0 0 / 4px 4px !important;
+  background: conic-gradient(
+      var(--c) 25%,
+      transparent 0 50%,
+      var(--c) 0 75%,
+      transparent 0
+    )
+    0 0 / 4px 4px !important;
 }
 .dither-gold {
-  background: conic-gradient(var(--gold) 25%, transparent 0 50%, var(--gold) 0 75%, transparent 0) 0 0 / 4px 4px;
+  background: conic-gradient(
+      var(--gold) 25%,
+      transparent 0 50%,
+      var(--gold) 0 75%,
+      transparent 0
+    )
+    0 0 / 4px 4px;
 }
 
 /* ---------- day bars ---------- */
@@ -52,7 +64,13 @@
   background: var(--track);
 }
 .daybars .db-up.dither::after {
-  background: conic-gradient(var(--grass) 25%, transparent 0 50%, var(--grass) 0 75%, transparent 0) 0 0 / 4px 4px;
+  background: conic-gradient(
+      var(--grass) 25%,
+      transparent 0 50%,
+      var(--grass) 0 75%,
+      transparent 0
+    )
+    0 0 / 4px 4px;
 }
 
 /* ---------- slots ---------- */
@@ -78,11 +96,15 @@
 .slot.defense {
   background: var(--ruby);
 }
-.slot.empty {
+.slot.free {
   background: var(--track);
 }
-.slot.empty.dither {
+.slot.free.dither {
   --c: var(--track);
+}
+.slots.lg {
+  max-width: 520px;
+  align-items: start;
 }
 .slots.lg .slot {
   aspect-ratio: 1 / 1.05;
@@ -105,7 +127,6 @@
   font-size: 8px;
   letter-spacing: 1px;
   line-height: 1;
-  opacity: 0.85;
 }
 
 /* ---------- range meter ---------- */
@@ -170,6 +191,10 @@
   left: 6px;
   color: var(--violet);
   white-space: nowrap;
+}
+.path-season.flip span {
+  left: auto;
+  right: 4px;
 }
 .path-svg {
   position: absolute;
@@ -251,45 +276,6 @@
 .path-read .muted {
   color: inherit;
 }
-.path-bars {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 2px;
-  height: 64px;
-  margin: 10px 0 0 44px;
-  position: relative;
-}
-.path-bars::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  border-top: 1px solid var(--track);
-}
-.path-bar {
-  display: grid;
-  grid-template-rows: 1fr 1fr;
-}
-.path-bar .pb-up {
-  align-self: end;
-  background: var(--grass);
-}
-.path-bar .pb-down {
-  align-self: start;
-  background: var(--ruby);
-}
-.path-bar.live .pb-up {
-  background: conic-gradient(var(--grass) 25%, transparent 0 50%, var(--grass) 0 75%, transparent 0) 0 0 / 4px 4px;
-}
-.path-bar.live .pb-down {
-  background: conic-gradient(var(--ruby) 25%, transparent 0 50%, var(--ruby) 0 75%, transparent 0) 0 0 / 4px 4px;
-}
-.path-bar.on {
-  outline: 1.5px solid var(--ink);
-  outline-offset: 1px;
-}
 .path-axis {
   display: grid;
   grid-auto-flow: column;
@@ -300,6 +286,11 @@
   white-space: nowrap;
   overflow: visible;
   width: 0;
+}
+.path-axis span:last-child {
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
 }
 
 /* ---------- crowd ---------- */
@@ -353,7 +344,7 @@
   position: relative;
   display: block;
   height: 10px;
-  background: var(--bg-2);
+  background: var(--track);
 }
 .meter > i {
   position: absolute;
@@ -379,4 +370,7 @@
   width: 2px;
   margin-left: -1px;
   background: var(--ink);
+}
+.meter.ruby > i {
+  background: var(--ruby);
 }

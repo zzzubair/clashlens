@@ -7,7 +7,17 @@ const LEVELS = [1, 2, 4, 6, 8, 10, 12, 14];
 
 /** A pixel-dithered edge where the sky meets the page: rows of the page
  *  colour getting denser until it is solid. */
-export function DitherEdge({ px = 3, step = 6, color = "var(--bg)", flip = false }: { px?: number; step?: number; color?: string; flip?: boolean }) {
+export function DitherEdge({
+  px = 3,
+  step = 6,
+  color = "var(--bg)",
+  flip = false,
+}: {
+  px?: number;
+  step?: number;
+  color?: string;
+  flip?: boolean;
+}) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const height = LEVELS.length * step;
   return (
@@ -22,17 +32,38 @@ export function DitherEdge({ px = 3, step = 6, color = "var(--bg)", flip = false
     >
       <defs>
         {LEVELS.map((level) => (
-          <pattern key={level} id={`${uid}-${level}`} width={px * 4} height={px * 4} patternUnits="userSpaceOnUse">
+          <pattern
+            key={level}
+            id={`${uid}-${level}`}
+            width={px * 4}
+            height={px * 4}
+            patternUnits="userSpaceOnUse"
+          >
             <g style={{ fill: color }}>
               {BAYER.map((t, i) =>
-                t < level ? <rect key={i} x={(i % 4) * px} y={Math.floor(i / 4) * px} width={px} height={px} /> : null,
+                t < level ? (
+                  <rect
+                    key={i}
+                    x={(i % 4) * px}
+                    y={Math.floor(i / 4) * px}
+                    width={px}
+                    height={px}
+                  />
+                ) : null,
               )}
             </g>
           </pattern>
         ))}
       </defs>
       {LEVELS.map((level, i) => (
-        <rect key={level} x="0" y={i * step} width="100%" height={step} fill={`url(#${uid}-${level})`} />
+        <rect
+          key={level}
+          x="0"
+          y={i * step}
+          width="100%"
+          height={step}
+          fill={`url(#${uid}-${level})`}
+        />
       ))}
     </svg>
   );
@@ -51,23 +82,47 @@ function Stars() {
     const x = rand() * 100;
     const y = rand() * 92;
     const big = rand() > 0.86;
-    stars.push(<rect key={i} x={`${x.toFixed(2)}%`} y={`${y.toFixed(2)}%`} width={big ? 3 : 2} height={big ? 3 : 2} />);
+    stars.push(
+      <rect
+        key={i}
+        x={`${x.toFixed(2)}%`}
+        y={`${y.toFixed(2)}%`}
+        width={big ? 3 : 2}
+        height={big ? 3 : 2}
+      />,
+    );
   }
   return (
-    <svg className="sky-stars" width="100%" height="100%" aria-hidden="true" focusable="false" shapeRendering="crispEdges">
+    <svg
+      className="sky-stars"
+      width="100%"
+      height="100%"
+      aria-hidden="true"
+      focusable="false"
+      shapeRendering="crispEdges"
+    >
       <g fill="#ffffff">{stars}</g>
     </svg>
   );
 }
 
-/** The masthead main pages open with: content on solid sky (day blue, or
- *  night with stars), dithering down into the page. */
-export function Sky({ children, className = "" }: { children: ReactNode; className?: string }) {
+/** The masthead pages open with: content on solid sky (day blue, or night
+ *  with stars). Only the hero pages (front page, player, home) dither down
+ *  into the page; the rest end in a short straight band. */
+export function Sky({
+  children,
+  className = "",
+  hero = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  hero?: boolean;
+}) {
   return (
-    <div className={`sky ${className}`}>
+    <div className={`sky${hero ? " sky-hero" : ""} ${className}`}>
       <Stars />
       <div className="sky-content">{children}</div>
-      <DitherEdge />
+      {hero ? <DitherEdge /> : null}
     </div>
   );
 }

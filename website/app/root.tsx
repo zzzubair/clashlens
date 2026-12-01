@@ -30,7 +30,14 @@ import {
   useRememberShownPage,
 } from "./lib/keep-page";
 import { NeedsAccount, type NeedsAccountData } from "./ui/gate";
-import { LoadingLine, SiteBar, SiteFoot, TabBar, UpdatesLine, themeScript } from "./ui/shell";
+import {
+  LoadingLine,
+  SiteBar,
+  SiteFoot,
+  TabBar,
+  UpdatesLine,
+  themeScript,
+} from "./ui/shell";
 import "./ui/system.css";
 import "./ui/shell.css";
 import "./ui/charts.css";
@@ -144,7 +151,10 @@ export function Layout({ children }: { children: ReactNode }) {
     <html lang="en" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1, viewport-fit=cover"
+        />
         <meta name="theme-color" content="#2f95dc" suppressHydrationWarning />
         <meta name="color-scheme" content="light dark" />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
@@ -152,7 +162,14 @@ export function Layout({ children }: { children: ReactNode }) {
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
         <link rel="manifest" href="/site.webmanifest" />
         {FONT_FILES.map((href) => (
-          <link key={href} rel="preload" href={href} as="font" type="font/woff2" crossOrigin="anonymous" />
+          <link
+            key={href}
+            rel="preload"
+            href={href}
+            as="font"
+            type="font/woff2"
+            crossOrigin="anonymous"
+          />
         ))}
         <Meta />
         <Links />
@@ -162,7 +179,11 @@ export function Layout({ children }: { children: ReactNode }) {
           Skip to main content
         </a>
         {children}
-        <SiteFoot analyticsButton={<AnalyticsChoicesButton>Analytics choices</AnalyticsChoicesButton>} />
+        <SiteFoot
+          analyticsButton={
+            <AnalyticsChoicesButton>Analytics choices</AnalyticsChoicesButton>
+          }
+        />
         <AnalyticsChoiceBanner />
         <Analytics />
         <ScrollRestoration />
@@ -202,7 +223,9 @@ export default function App() {
 function useDismissPopovers() {
   useEffect(() => {
     const close = (keep: Node | null) => {
-      for (const open of document.querySelectorAll<HTMLDetailsElement>("details.pop[open]")) {
+      for (const open of document.querySelectorAll<HTMLDetailsElement>(
+        "details.pop[open]",
+      )) {
         if (keep && open.contains(keep)) continue;
         open.open = false;
       }
@@ -245,7 +268,9 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       <main id="main-content" tabIndex={-1} role="alert">
         <div className="wrap gate">
           <p className="t-micro">{isNotFound ? "404" : "Error"}</p>
-          <h1 className="t-display">{isNotFound ? "Page not found" : "The page could not be loaded"}</h1>
+          <h1 className="t-display">
+            {isNotFound ? "Page not found" : "The page could not be loaded"}
+          </h1>
           <p className="lede">
             {isNotFound
               ? "This page doesn't exist."

@@ -69,7 +69,7 @@ function onClick(event: MouseEvent, shown: Selection | null) {
   });
 }
 
-// Only the Home and Rankings search forms; the header search is not counted.
+// Only the Home, Search and Rankings search forms; the header search is not counted.
 // The Armies page's phone Sort menu.
 function onChange(event: Event, shown: Selection | null) {
   const menu = event.target instanceof HTMLSelectElement ? event.target : null;
@@ -83,7 +83,11 @@ function onChange(event: Event, shown: Selection | null) {
 
 function onSubmit(event: SubmitEvent) {
   const form = event.target instanceof HTMLFormElement ? event.target : null;
-  if (form?.getAttribute("role") !== "search" || form.closest(".site-header")) return;
+  if (
+    form?.getAttribute("role") !== "search" ||
+    form.closest(".site-header, .search-sheet")
+  )
+    return;
   const value = form.querySelector<HTMLInputElement>('input[type="search"]')?.value ?? "";
   if (value.trim() === "") return;
   track("search_submitted", { source: currentRoute(), input: searchInput(value) });

@@ -1,0 +1,66 @@
+.sr-head {
+  display: grid;
+  gap: 18px;
+  padding-block: 28px 12px;
+}
+.sr-form {
+  display: flex;
+  gap: 6px;
+  width: min(100%, 620px);
+}
+.sr-form .input {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  font-size: 18px;
+}
+.sr-form .btn {
+  min-height: 56px;
+}
+/* One column: names and totals stay close enough to read across. */
+.sr-body {
+  max-width: 780px;
+  display: grid;
+  gap: 36px;
+  padding-block: 32px 24px;
+}
+.sr-body > .search-results {
+  display: grid;
+  gap: 36px;
+}
+.sr-group {
+  display: grid;
+  gap: 6px;
+}
+.sr-hit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 60px;
+  padding: 8px 8px;
+  text-decoration: none;
+}
+.sr-hit:hover {
+  background: var(--field);
+}
+.sr-hit:hover .sr-name {
+  color: var(--violet);
+}
+.sr-who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sr-who .t-small {
+  overflow-wrap: anywhere;
+}
+/* Names wrap in full: on a search page the whole name is the point. */
+.sr-name {
+  font: 700 18px/1.2 var(--f-ui);
+  overflow-wrap: anywhere;
+}
+.sr-side {
+  flex: none;
+  font-size: 18px;
+}

@@ -7,7 +7,12 @@ import { num, signed } from "./parts";
    - solid marks are proven numbers, dithered marks are estimates or
      results still coming in. */
 
-export type DayBar = { key: string; value: number | null; label: string; partial?: boolean };
+export type DayBar = {
+  key: string;
+  value: number | null;
+  label: string;
+  partial?: boolean;
+};
 
 /** Small signed bars, one per Legend day, on a shared zero line. */
 export function DayBars({
@@ -79,18 +84,29 @@ export function Slots({
           title={s.label}
         >
           {size === "lg" ? <span className="slot-n">{signed(s.trophies)}</span> : null}
-          {size === "lg" ? <span className="slot-s" aria-hidden="true">{"★".repeat(s.stars)}</span> : null}
+          {size === "lg" ? (
+            <span className="slot-s" aria-hidden="true">
+              {"★".repeat(s.stars)}
+            </span>
+          ) : null}
         </li>,
       );
     } else {
-      cells.push(<li key={i} className={`slot empty${i < filled + pending ? " dither" : ""}`} />);
+      cells.push(
+        <li key={i} className={`slot free${i < filled + pending ? " dither" : ""}`} />,
+      );
     }
   }
   return (
     <ol
       className={`slots ${size} ${side}`}
       aria-label={`${filled} of 8 ${side === "attack" ? "attacks" : "defenses"}${
-        filled ? `: ${slots.filter(Boolean).map((s) => `${signed(s!.trophies)} (${s!.stars} stars)`).join(", ")}` : ""
+        filled
+          ? `: ${slots
+              .filter(Boolean)
+              .map((s) => `${signed(s!.trophies)} (${s!.stars} stars)`)
+              .join(", ")}`
+          : ""
       }`}
     >
       {cells}
@@ -124,8 +140,13 @@ export function RangeMeter({
   return (
     <div className="range" role="img" aria-label={label}>
       <div className="range-track" />
-      <div className="range-span dither-gold" style={{ left: pos(a), width: `calc(${pos(b)} - ${pos(a)})` }} />
-      {mid !== null && mid !== undefined ? <div className="range-mid" style={{ left: pos(mid) }} /> : null}
+      <div
+        className="range-span dither-gold"
+        style={{ left: pos(a), width: `calc(${pos(b)} - ${pos(a)})` }}
+      />
+      {mid !== null && mid !== undefined ? (
+        <div className="range-mid" style={{ left: pos(mid) }} />
+      ) : null}
     </div>
   );
 }
@@ -145,10 +166,17 @@ export type PathPoint = {
   note?: string;
 };
 
-/** The trophy path across Legend days, with each day's attack gain and
- *  defense loss as bars on the same columns underneath. Hover or focus a
- *  column for its numbers. */
-export function PathChart({ points, height = 220, compareLabel }: { points: PathPoint[]; height?: number; compareLabel?: string }) {
+/** The trophy path across Legend days. Hover or focus a column for that
+ *  day's total, gain and loss. */
+export function PathChart({
+  points,
+  height = 220,
+  compareLabel,
+}: {
+  points: PathPoint[];
+  height?: number;
+  compareLabel?: string;
+}) {
   const uid = useId();
   const [hover, setHover] = useState<number | null>(null);
   const n = points.length;
@@ -160,7 +188,6 @@ export function PathChart({ points, height = 220, compareLabel }: { points: Path
   const y1 = Math.ceil((hi + pad) / 50) * 50;
   const xPct = (i: number) => ((i + 0.5) / n) * 100;
   const yPct = (v: number) => (1 - (v - y0) / Math.max(1, y1 - y0)) * 100;
-  const barMax = Math.max(1, ...points.map((p) => Math.max(p.gain ?? 0, Math.abs(p.loss ?? 0))));
 
   // One polyline per Season run so the line breaks at a Season start.
   const runs = useMemo(() => {
@@ -175,7 +202,6 @@ export function PathChart({ points, height = 220, compareLabel }: { points: Path
     });
     if (run.length) out.push(run);
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, y0, y1]);
 
   const ticks: number[] = [];
@@ -197,12 +223,21 @@ export function PathChart({ points, height = 220, compareLabel }: { points: Path
         ))}
         {points.map((p, i) =>
           p.seasonStart && i > 0 ? (
-            <div key={`s-${p.key}`} className="path-season" style={{ left: `${(i / n) * 100}%` }}>
+            <div
+              key={`s-${p.key}`}
+              className={`path-season${i / n > 0.7 ? " flip" : ""}`}
+              style={{ left: `${(i / n) * 100}%` }}
+            >
               <span className="t-small">New Season</span>
             </div>
           ) : null,
         )}
-        <svg className="path-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <svg
+          className="path-svg"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
           {runs.map((run, r) => (
             <polyline key={r} points={run.map(([x, y]) => `${x},${y}`).join(" ")} />
           ))}
@@ -242,25 +277,22 @@ export function PathChart({ points, height = 220, compareLabel }: { points: Path
             <b>{active.label}</b>
             <span className="t-num">{num(active.end)}</span>
             <span>
-              <span className="up">{signed(active.gain)}</span> <span className="down">{signed(active.loss)}</span>
+              <span className="up">{signed(active.gain)}</span>{" "}
+              <span className="down">{signed(active.loss)}</span>
             </span>
-            {active.rank ? <span className="muted">#{num(active.rank)} at Reset</span> : null}
+            {active.rank ? (
+              <span className="muted">#{num(active.rank)} at Reset</span>
+            ) : null}
             {active.note ? <span className="muted">{active.note}</span> : null}
           </div>
         ) : null}
       </div>
-      <div className="path-bars" aria-hidden="true">
-        {points.map((p, i) => (
-          <div key={p.key} className={`path-bar${hover === i ? " on" : ""}${p.live ? " live" : ""}`}>
-            <i className="pb-up" style={{ height: `${((p.gain ?? 0) / barMax) * 100}%` }} />
-            <i className="pb-down" style={{ height: `${(Math.abs(p.loss ?? 0) / barMax) * 100}%` }} />
-          </div>
-        ))}
-      </div>
       <div className="path-axis" aria-hidden="true">
         {points.map((p, i) => (
           <span key={p.key} className="t-small">
-            {i === 0 || i === n - 1 || p.seasonStart || i % 7 === 0 ? p.label : ""}
+            {i === 0 || i === n - 1 || ((p.seasonStart || i % 7 === 0) && n - 1 - i >= 8)
+              ? p.label
+              : ""}
           </span>
         ))}
       </div>
@@ -303,11 +335,25 @@ export function Crowd({
 
 /** A horizontal bar for a share or rate, solid for the value and an
  *  optional baseline tick to compare with. */
-export function Meter({ value, max = 1, base, tone = "ink", label }: { value: number; max?: number; base?: number | null; tone?: string; label?: string }) {
+export function Meter({
+  value,
+  max = 1,
+  base,
+  tone = "ink",
+  label,
+}: {
+  value: number;
+  max?: number;
+  base?: number | null;
+  tone?: string;
+  label?: string;
+}) {
   return (
     <span className={`meter ${tone}`} role={label ? "img" : undefined} aria-label={label}>
       <i style={{ width: `${Math.max(0, Math.min(1, value / max)) * 100}%` }} />
-      {base !== null && base !== undefined ? <b style={{ left: `${Math.max(0, Math.min(1, base / max)) * 100}%` }} /> : null}
+      {base !== null && base !== undefined ? (
+        <b style={{ left: `${Math.max(0, Math.min(1, base / max)) * 100}%` }} />
+      ) : null}
     </span>
   );
 }

@@ -1,0 +1,176 @@
+.wl-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: end;
+  gap: 16px 24px;
+  padding-block: 28px 12px;
+}
+.wl-lede {
+  margin-top: 10px;
+  color: inherit;
+}
+.wl-body {
+  padding-block: 28px 24px;
+}
+.wl-new {
+  margin-bottom: 36px;
+}
+.wl-create {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  max-width: 420px;
+}
+.wl-create .field,
+.wl-rename .field {
+  width: 100%;
+}
+.wl-list {
+  display: grid;
+  gap: 56px;
+}
+@media (min-width: 1100px) {
+  .wl-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 64px 72px;
+  }
+}
+.wl-group {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+}
+.wl-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wl-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  text-decoration: none;
+}
+.wl-name h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-name:hover h3 {
+  color: var(--violet);
+}
+.wl-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.wl-compare {
+  margin-left: 8px;
+}
+.wl-add,
+.wl-edit {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  background: var(--field);
+}
+.wl-add-row {
+  display: flex;
+  gap: 6px;
+}
+.wl-add-row .input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+}
+.wl-edit {
+  gap: 22px;
+}
+.wl-edit .input {
+  background: var(--bg);
+}
+.wl-rename {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.wl-edit-players ul {
+  display: grid;
+  margin-top: 6px;
+}
+.wl-remove {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.wl-del {
+  gap: 6px;
+}
+.wl-confirm {
+  display: grid;
+  gap: 10px;
+}
+.wl-members {
+  display: grid;
+  gap: 4px;
+}
+.wl-key,
+.wl-members li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 96px 64px;
+  gap: 12px;
+  align-items: center;
+}
+.wl-key {
+  color: var(--muted);
+  padding-bottom: 2px;
+}
+.wl-key > :first-child {
+  grid-column: 2;
+  text-align: right;
+}
+.wl-key > :nth-child(3) {
+  text-align: right;
+}
+.wl-members li {
+  min-height: 44px;
+}
+.wl-who {
+  font-weight: 650;
+  text-decoration: none;
+}
+.wl-who:hover {
+  text-decoration: underline;
+}
+.is-you .wl-who {
+  color: var(--you);
+}
+.wl-today,
+.wl-tr {
+  text-align: right;
+}
+.wl-state {
+  grid-column: 2 / -1;
+  text-align: right;
+}
+.wl-none {
+  padding: 8px 0;
+}
+@media (max-width: 520px) {
+  .wl-key,
+  .wl-members li {
+    grid-template-columns: minmax(0, 1fr) 46px 64px 54px;
+    gap: 8px;
+  }
+  .wl-key > :nth-child(2) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

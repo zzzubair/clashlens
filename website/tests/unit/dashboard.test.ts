@@ -1119,10 +1119,10 @@ describe("dashboard switch", () => {
         hydrate: false,
       }),
     );
-    return html.split('class="primary-nav"')[1]!.split("</nav>")[0];
+    return html.split('class="tabbar"')[1]!.split("</nav>")[0];
   }
 
-  it("shows the front page, refuses saves and hides the tab while it is off", async () => {
+  it("shows the front page and refuses saves while it is off, Home still leading to it", async () => {
     vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "");
     const { data } = unwrap<DashboardLoaderData>(await loader(loaderArgs(`${ORIGIN}/`)));
     expect(data).toMatchObject({ kind: "signed-out", dashboardEnabled: false });
@@ -1131,7 +1131,7 @@ describe("dashboard switch", () => {
       (error: unknown) => error,
     );
     expect(unwrap(thrown).status).toBe(404);
-    expect(await renderNavigation()).not.toContain(">Home</a>");
+    expect(await renderNavigation()).toContain('href="/" data-discover="true">Home</a>');
   });
 
   it("shows the tab while it is on", async () => {

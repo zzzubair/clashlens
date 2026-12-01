@@ -1,18 +1,54 @@
 import { Suspense, useMemo, useState } from "react";
-import { Await, Form, Link, useLoaderData, useLocation, useNavigate, type ShouldRevalidateFunctionArgs } from "react-router";
-import type { HistoricalSeasonSummary, PastSeasonFinish, PlayerLookup, PlayerPage, RankedBattleEvent, RankedDaySummary, SummarizedSeasonRef } from "../lib/contracts";
+import {
+  Await,
+  Form,
+  Link,
+  useLoaderData,
+  useLocation,
+  useNavigate,
+  type ShouldRevalidateFunctionArgs,
+} from "react-router";
+import type {
+  HistoricalSeasonSummary,
+  PastSeasonFinish,
+  PlayerLookup,
+  PlayerPage,
+  RankedBattleEvent,
+  RankedDaySummary,
+  SummarizedSeasonRef,
+} from "../lib/contracts";
 import type { PlayerLoaderData } from "../routes/player";
 import type { LiveRankRead } from "../components/PlayerHeading";
 import { pageMeta } from "../lib/blog";
 import { copyArmyLink, clanProfileLink, playerProfileLink } from "../lib/game-links";
-import { lookupExplanation, lookupMessage, newestPlayer, playerLookupView, explainsNoResults } from "../lib/player-lookup-text";
+import {
+  lookupExplanation,
+  lookupMessage,
+  newestPlayer,
+  playerLookupView,
+  explainsNoResults,
+} from "../lib/player-lookup-text";
 import { addToGroupPath, canonicalPlayerPath } from "../lib/player-tag";
-import { refreshInProgress } from "../components/RefreshProgress";
+import { RefreshProgress, refreshInProgress } from "../components/RefreshProgress";
+import { LinkedBattle } from "../components/LinkedBattle";
+import { ArmyDrawing } from "../ui/army-art";
+import { formatTimestamp } from "../components/Provenance";
 import { seasonDates } from "../lib/season-end";
 import { Sky } from "../ui/sky";
 import { PathChart, Slots, type PathPoint, type Slot } from "../ui/charts";
 import { Icon } from "../ui/icons";
-import { Delta, Notice, Stars, ago, clock, dayDate, num, playerPath, signed } from "../ui/parts";
+import {
+  Delta,
+  Notice,
+  Stars,
+  ago,
+  clock,
+  dayDate,
+  nameFit,
+  num,
+  playerPath,
+  signed,
+} from "../ui/parts";
 import { usePlayerModel, legendDayKey } from "./player-model";
 import "./player.css";
 
@@ -22,7 +58,11 @@ export function meta({ loaderData }: { loaderData?: PlayerLoaderData }) {
   const tag = loaderData?.requestedTag;
   if (!tag || !loaderData.origin) return [{ title: "Player not found · Clash Lens" }];
   const player = newestPlayer(loaderData.refreshStatus, loaderData);
-  const { trackedPlayer, lookup } = playerLookupView(player?.tag === tag ? player : null, loaderData.lookup, explainsNoResults(loaderData.lookup));
+  const { trackedPlayer, lookup } = playerLookupView(
+    player?.tag === tag ? player : null,
+    loaderData.lookup,
+    explainsNoResults(loaderData.lookup),
+  );
   const name = (trackedPlayer ?? lookup)?.profile?.name.trim();
   return pageMeta({
     title: name ? `${name} (${tag})` : `Player ${tag}`,
@@ -39,7 +79,11 @@ export function headers() {
   return { "Cache-Control": "no-store" };
 }
 
-export function shouldRevalidate({ currentUrl, nextUrl, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
   return currentUrl.search !== nextUrl.search || defaultShouldRevalidate;
 }
 
@@ -51,14 +95,29 @@ function resetTotal(day: RankedDaySummary): number | null {
 function slotsOf(events: RankedBattleEvent[]): Slot[] {
   return [...events]
     .sort((a, b) => Date.parse(a.battleTimestamp) - Date.parse(b.battleTimestamp))
-    .map((e) => ({ trophies: e.trophyChange, stars: e.stars, label: `${e.opponent.name ?? e.opponent.tag}: ${e.stars}★ ${e.destructionPercentage}% ${signed(e.trophyChange)}` }));
+    .map((e) => ({
+      trophies: e.trophyChange,
+      stars: e.stars,
+      label: `${e.opponent.name ?? e.opponent.tag}: ${e.stars}★ ${e.destructionPercentage}% ${signed(e.trophyChange)}`,
+    }));
 }
 
 /** Up to 28 recent Legend days, oldest first, across a Season start. */
-function recentPath(player: PlayerPage, liveTrophies: number | null, today: RankedDaySummary | null): PathPoint[] {
+function recentPath(
+  player: PlayerPage,
+  liveTrophies: number | null,
+  today: RankedDaySummary | null,
+): PathPoint[] {
   const byStart = new Map<string, RankedDaySummary>();
-  for (const day of [...player.recentDays, ...player.seasonDays, ...(player.currentDay ? [player.currentDay] : [])]) byStart.set(day.start, day);
-  const days = [...byStart.values()].sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).slice(-28);
+  for (const day of [
+    ...player.recentDays,
+    ...player.seasonDays,
+    ...(player.currentDay ? [player.currentDay] : []),
+  ])
+    byStart.set(day.start, day);
+  const days = [...byStart.values()]
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+    .slice(-28);
   return days.map((day, i) => {
     const live = today !== null && day.start === today.start;
     const prev = days[i - 1];
@@ -68,10 +127,19 @@ function recentPath(player: PlayerPage, liveTrophies: number | null, today: Rank
       end: live ? liveTrophies : resetTotal(day),
       gain: day.offense.trophyGain ?? sum(day.offenseEvents),
       loss: -(day.defense.trophyLoss ?? -sum(day.defenseEvents)),
-      net: day.trophyChange ?? (day.displayEnd && day.startTrophies != null && resetTotal(day) != null ? resetTotal(day)! - day.startTrophies : null),
+      net:
+        day.trophyChange ??
+        (day.displayEnd && day.startTrophies != null && resetTotal(day) != null
+          ? resetTotal(day)! - day.startTrophies
+          : null),
       rank: day.resetRank ?? null,
       live,
-      seasonStart: !!prev && (day.dayNumber === 1 || (prev.seasonId !== null && day.seasonId !== null && prev.seasonId !== day.seasonId)),
+      seasonStart:
+        !!prev &&
+        (day.dayNumber === 1 ||
+          (prev.seasonId !== null &&
+            day.seasonId !== null &&
+            prev.seasonId !== day.seasonId)),
       note: live ? "so far today" : undefined,
     };
   });
@@ -91,30 +159,41 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
   const location = useLocation();
   const back = (location.state as { back?: { to: string; label: string } } | null)?.back;
 
-  if (m.trackedPlayer === null) return <LookupView data={data} lookup={m.lookup} timedOut={m.lookupWait === "exhausted"} />;
+  if (m.trackedPlayer === null)
+    return (
+      <LookupView data={data} lookup={m.lookup} timedOut={m.lookupWait === "exhausted"} />
+    );
 
   const p = m.trackedPlayer;
   const pending = m.seasonExpired || !!p.profile.seasonResetPending;
   const refreshPath = `/resources/players/${encodeURIComponent(p.tag)}/refresh`;
   const refreshError = m.refreshFailure ?? data.refreshError;
-  const refreshing = refreshInProgress(m.visibleStatus, refreshError !== null) || m.refreshFetcher.state !== "idle";
+  const refreshing =
+    refreshInProgress(m.visibleStatus, refreshError !== null) ||
+    m.refreshFetcher.state !== "idle";
   const today = pending ? null : m.today;
   const points = pending ? [] : recentPath(p, p.profile.trophies, today);
 
   return (
     <main id="main-content" tabIndex={-1} className="pl">
-      <Sky>
+      <Sky hero>
         <header className="wrap pl-hero">
           {back ? (
             <Link className="crumbs" to={back.to}>
-              <Icon name="left" size={18} /> {back.label}
+              {back.label}
             </Link>
           ) : null}
           <div className="pl-id">
-            <h1 className="t-display pl-name">{p.profile.name || p.tag}</h1>
+            <h1 className={`t-display pl-name ${nameFit(p.profile.name || p.tag)}`}>
+              {p.profile.name || p.tag}
+            </h1>
             <p className="pl-sub">
               <span>{p.tag}</span>
-              <Clan data={data} fallback={p.profile.clan} fallbackTag={p.profile.clanTag ?? null} />
+              <Clan
+                data={data}
+                fallback={p.profile.clan}
+                fallbackTag={p.profile.clanTag ?? null}
+              />
               {data.crews?.map((c) => (
                 <Link key={c.crewId} to={`/crews/${c.crewId}`}>
                   {c.name}
@@ -135,7 +214,13 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
                   <LiveRank rank={data.liveRank} tag={p.tag} />
                   {today ? (
                     <span>
-                      <Delta value={today.trophyChange ?? sum(today.offenseEvents) + sum(today.defenseEvents)} /> today
+                      <Delta
+                        value={
+                          today.trophyChange ??
+                          sum(today.offenseEvents) + sum(today.defenseEvents)
+                        }
+                      />{" "}
+                      today
                     </span>
                   ) : null}
                 </span>
@@ -143,9 +228,24 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
             )}
           </div>
           <div className="pl-tools">
-            <span className="t-small">updated {ago(p.profile.freshness.observedAt, m.now) ?? "recently"}</span>
-            <m.refreshFetcher.Form method="post" action={refreshPath}>
-              <input type="hidden" name="idempotencyKey" value={data.noJsIdempotencyKey} readOnly />
+            <time
+              className="t-small player-updated"
+              dateTime={p.profile.freshness.observedAt}
+              title={formatTimestamp(p.profile.freshness.observedAt)}
+            >
+              updated {ago(p.profile.freshness.observedAt, m.now) ?? "recently"}
+            </time>
+            <m.refreshFetcher.Form
+              method="post"
+              action={refreshPath}
+              className="player-refresh-form"
+            >
+              <input
+                type="hidden"
+                name="idempotencyKey"
+                value={data.noJsIdempotencyKey}
+                readOnly
+              />
               <button
                 type="submit"
                 className={`icon-btn${refreshing ? " spin" : ""}`}
@@ -156,16 +256,30 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
                 value="public"
                 onClick={(e) => {
                   e.preventDefault();
-                  m.startRefresh({ idempotencyKey: data.noJsIdempotencyKey }, refreshPath);
+                  m.startRefresh(
+                    { idempotencyKey: data.noJsIdempotencyKey },
+                    refreshPath,
+                  );
                 }}
               >
                 <Icon name="refresh" />
               </button>
             </m.refreshFetcher.Form>
-            <Link className="icon-btn" to={addToGroupPath(p.tag)} aria-label="Add to a watchlist" data-tip="Add to watchlist">
+            <Link
+              className="icon-btn"
+              to={addToGroupPath(p.tag)}
+              aria-label="Add to a watchlist"
+              data-tip="Add to watchlist"
+            >
               <Icon name="bookmark" />
             </Link>
-            <a className="icon-btn" href={playerProfileLink(p.tag)} aria-label="Open in Clash of Clans" data-tip="Open in game" data-tip-side="left">
+            <a
+              className="icon-btn"
+              href={playerProfileLink(p.tag)}
+              aria-label="Open in Clash of Clans"
+              data-tip="Open in game"
+              data-tip-side="left"
+            >
               <Icon name="external" />
             </a>
           </div>
@@ -174,13 +288,22 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
 
       <div className="wrap pl-body">
         {refreshError ? <Notice tone="bad">{refreshError.error.message}</Notice> : null}
-        {m.visibleStatus && m.visibleStatus.state !== "complete" && refreshing ? (
-          <p className="t-small" role="status">
-            Asking Clash of Clans for this player’s newest battles…
-          </p>
+        {m.visibleStatus ? (
+          <RefreshProgress status={m.visibleStatus} failed={refreshError !== null} />
         ) : null}
-        {data.lookupError ? <Notice tone="bad">{data.lookupError.error.message}</Notice> : null}
-        {p.profile.notFoundAt ? <Notice>Clash of Clans did not find this tag at its latest check.</Notice> : null}
+        <LinkedBattle
+          log={data.selectedSeason === null ? m.history.map(({ day }) => day) : []}
+          day={m.pastDay}
+        />
+        {m.pastDayKey ? (
+          <PastDay day={m.pastDayKey} battles={m.pastDay} units={p.armyUnits} />
+        ) : null}
+        {data.lookupError ? (
+          <Notice tone="bad">{data.lookupError.error.message}</Notice>
+        ) : null}
+        {p.profile.notFoundAt ? (
+          <Notice>Clash of Clans did not find this tag at its latest check.</Notice>
+        ) : null}
 
         {today ? <TodayBand day={today} /> : null}
 
@@ -190,9 +313,7 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
               <h2 id="pl-path-h" className="t-title">
                 Last {points.length} days
               </h2>
-              <p className="t-small pl-key">
-                <span className="k k-ink" /> trophies at each Reset <span className="k k-grass" /> won <span className="k k-ruby" /> lost
-              </p>
+              <p className="t-small">Trophies at each Reset</p>
             </div>
             <PathChart points={points} />
           </section>
@@ -200,8 +321,10 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
 
         <SeasonBand data={data} player={p} />
 
-        <div className="pl-lower">
-          {data.selectedSeason === null ? <LogBand player={p} openDay={m.openDay} today={today} /> : <div />}
+        <div className={data.selectedSeason === null ? "pl-lower" : "pl-lower past"}>
+          {data.selectedSeason === null ? (
+            <LogBand player={p} openDay={m.openDay} today={today} />
+          ) : null}
           <PastSeasons finishes={data.pastSeasons} />
         </div>
       </div>
@@ -209,7 +332,15 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
   );
 }
 
-function Clan({ data, fallback, fallbackTag }: { data: PlayerLoaderData; fallback: string; fallbackTag: string | null }) {
+function Clan({
+  data,
+  fallback,
+  fallbackTag,
+}: {
+  data: PlayerLoaderData;
+  fallback: string;
+  fallbackTag: string | null;
+}) {
   const saved = fallback ? (
     fallbackTag ? (
       <a href={clanProfileLink(fallbackTag)}>{fallback}</a>
@@ -221,7 +352,13 @@ function Clan({ data, fallback, fallbackTag }: { data: PlayerLoaderData; fallbac
   return (
     <Suspense fallback={saved}>
       <Await resolve={data.liveClan} errorElement={saved}>
-        {(live) => (live?.clan ? <a href={clanProfileLink(live.clan.tag)}>{live.clan.name}</a> : live ? null : saved)}
+        {(live) =>
+          live?.clan ? (
+            <a href={clanProfileLink(live.clan.tag)}>{live.clan.name}</a>
+          ) : live ? null : (
+            saved
+          )
+        }
       </Await>
     </Suspense>
   );
@@ -234,7 +371,10 @@ function LiveRank({ rank, tag }: { rank?: Promise<LiveRankRead | null>; tag: str
       <Await resolve={rank} errorElement={null}>
         {(r) =>
           r ? (
-            <Link className="pl-rank" to={`/leaderboards/tracked?view=live&page=${Math.ceil(r.now / 50)}&player=${encodeURIComponent(tag)}`}>
+            <Link
+              className="pl-rank"
+              to={`/leaderboards/tracked?view=live&page=${Math.ceil(r.now / 50)}&player=${encodeURIComponent(tag)}`}
+            >
               #{num(r.now)}
               {r.atReset !== null && r.atReset !== r.now ? (
                 <span className={r.atReset > r.now ? "up" : "down"}>
@@ -265,7 +405,11 @@ function TodayBand({ day }: { day: RankedDaySummary }) {
           {day.dayNumber ? `Day ${day.dayNumber}` : "Today"}
           <span className="pl-today-date"> {dayDate(day.start)}</span>
         </h2>
-        <p className="t-small">{left > 0 ? `${left} battle${left === 1 ? "" : "s"} to go` : "All 16 battles in"}</p>
+        <p className="t-small">
+          {left > 0
+            ? `${left} battle${left === 1 ? "" : "s"} to go`
+            : "All 16 battles in"}
+        </p>
       </div>
       <div className="pl-today-grid">
         <div className="pl-side">
@@ -299,6 +443,41 @@ function pct(v: number | null) {
   return v === null ? "–" : `${Math.round(v * 100)}%`;
 }
 
+/** A side's battles split by stars: the 3-star part in its colour, the rest quiet. */
+function StarSplit({
+  label,
+  side,
+  tone,
+}: {
+  label: string;
+  side: NonNullable<PlayerPage["battleStatistics"]>["season"]["attack"];
+  tone: "up" | "down";
+}) {
+  const per = side.perBattle;
+  return (
+    <div className="pl-split" data-tone={tone}>
+      <p className="pl-split-head">
+        <b>{label}</b> <span className="t-num">{num(side.count)}</span>
+        {per === null ? null : (
+          <span className="t-small">
+            {signed(Math.round((tone === "up" ? per : -per) * 10) / 10)} each
+          </span>
+        )}
+      </p>
+      <div className="pl-split-bar">
+        {[3, 2, 1, 0].map((stars) => {
+          const n = side.stars[stars] ?? 0;
+          return n ? (
+            <span key={stars} style={{ flexGrow: n }} data-stars={stars}>
+              <b>{stars}★</b> {num(n)}
+            </span>
+          ) : null;
+        })}
+      </div>
+    </div>
+  );
+}
+
 function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPage }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -318,7 +497,10 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
         value={data.selectedSeason ?? ""}
         onChange={(e) => {
           const s = e.currentTarget.value;
-          void navigate(s ? `${path}?season=${encodeURIComponent(s)}` : path, { state: location.state, replace: true });
+          void navigate(s ? `${path}?season=${encodeURIComponent(s)}` : path, {
+            state: location.state,
+            replace: true,
+          });
         }}
       >
         <option value="">This Season</option>
@@ -327,7 +509,9 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
             {seasonDates(s)}
           </option>
         ))}
-        {data.selectedSeason && !past.some((s) => s.seasonId === data.selectedSeason) ? <option value={data.selectedSeason}>Earlier Season</option> : null}
+        {data.selectedSeason && !past.some((s) => s.seasonId === data.selectedSeason) ? (
+          <option value={data.selectedSeason}>Earlier Season</option>
+        ) : null}
       </select>
       <noscript>
         <button className="btn btn-sm" type="submit">
@@ -337,34 +521,62 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
     </Form>
   );
   if (data.selectedSeason !== null)
-    return <PastSeason summary={data.historical} error={data.historicalError?.error.message ?? null} menu={menu} bounds={past.find((s) => s.seasonId === data.selectedSeason) ?? null} />;
+    return (
+      <PastSeason
+        summary={data.historical}
+        error={data.historicalError?.error.message ?? null}
+        menu={menu}
+        bounds={past.find((s) => s.seasonId === data.selectedSeason) ?? null}
+      />
+    );
   const stats = player.battleStatistics?.season ?? null;
   return (
-    <section className="band pl-season" aria-labelledby="pl-season-h">
+    <section
+      className={`band pl-season${stats && stats.daysSaved > 0 ? "" : " is-empty"}`}
+      aria-labelledby="pl-season-h"
+    >
       <div className="band-head">
         <h2 id="pl-season-h" className="t-title">
           This Season
         </h2>
         <div className="band-aside">{menu}</div>
       </div>
-      {data.seasonsError ? <Notice tone="bad">Season history could not be loaded.</Notice> : null}
+      {data.seasonsError ? (
+        <Notice tone="bad">Season history could not be loaded.</Notice>
+      ) : null}
       {stats && stats.daysSaved > 0 ? (
         <dl className="pl-stats">
           <div className="stat">
             <dt className="stat-k">Triple rate</dt>
-            <dd className="stat-v">{pct(hitRate(stats.attack.stars, stats.attack.count))}</dd>
+            <dd className="stat-v">
+              {pct(hitRate(stats.attack.stars, stats.attack.count))}
+            </dd>
           </div>
           <div className="stat">
             <dt className="stat-k">Won per day</dt>
-            <dd className="stat-v up">{signed(stats.attack.perDay === null ? null : Math.round(stats.attack.perDay))}</dd>
+            <dd className="stat-v up">
+              {signed(
+                stats.attack.perDay === null ? null : Math.round(stats.attack.perDay),
+              )}
+            </dd>
           </div>
           <div className="stat">
             <dt className="stat-k">Lost per day</dt>
-            <dd className="stat-v down">{signed(stats.defense.perDay === null ? null : -Math.round(stats.defense.perDay))}</dd>
+            <dd className="stat-v down">
+              {signed(
+                stats.defense.perDay === null ? null : -Math.round(stats.defense.perDay),
+              )}
+            </dd>
           </div>
           <div className="stat">
             <dt className="stat-k">Held to 2★ or less</dt>
-            <dd className="stat-v">{pct(stats.defense.count ? 1 - (stats.defense.stars[3] ?? 0) / stats.defense.count : null)}</dd>
+            <dd className="stat-v">
+              {pct(
+                stats.defense.count
+                  ? 1 - (stats.defense.stars[3] ?? 0) / stats.defense.count
+                  : null,
+              )}
+            </dd>
           </div>
           <div className="stat">
             <dt className="stat-k">Days counted</dt>
@@ -374,8 +586,31 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
             </dd>
           </div>
         </dl>
+      ) : null}
+      {stats && stats.daysSaved > 0 ? (
+        <div className="pl-splits">
+          <StarSplit label="Attacks" side={stats.attack} tone="up" />
+          <StarSplit label="Defenses" side={stats.defense} tone="down" />
+          {stats.incomplete ||
+          stats.daysSaved < stats.daysExpected ||
+          stats.attack.disputed ||
+          stats.defense.disputed ? (
+            <p className="t-small">
+              {[
+                stats.incomplete || stats.daysSaved < stats.daysExpected
+                  ? "Some battles may be missing."
+                  : "",
+                stats.attack.disputed || stats.defense.disputed
+                  ? "Some results are reported differently by each side."
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </p>
+          ) : null}
+        </div>
       ) : (
-        <p className="lede">No finished Legend days yet this Season.</p>
+        <p className="t-small">No finished Legend days yet this Season.</p>
       )}
     </section>
   );
@@ -404,8 +639,12 @@ function PastSeason({
   }));
   const rank = summary?.officialHistory?.finalPlacement ?? summary?.finalRank ?? null;
   const end = summary?.officialHistory?.eodTrophies ?? summary?.endTrophies ?? null;
-  const triple = summary?.attackCount ? (summary.attackStars["3"] ?? 0) / summary.attackCount : null;
-  const held = summary?.defenseCount ? 1 - (summary.defenseStars["3"] ?? 0) / summary.defenseCount : null;
+  const triple = summary?.attackCount
+    ? (summary.attackStars["3"] ?? 0) / summary.attackCount
+    : null;
+  const held = summary?.defenseCount
+    ? 1 - (summary.defenseStars["3"] ?? 0) / summary.defenseCount
+    : null;
   return (
     <section className="band pl-season" aria-labelledby="pl-season-h">
       <div className="band-head">
@@ -437,16 +676,26 @@ function PastSeason({
             <div className="stat">
               <dt className="stat-k">Won / lost</dt>
               <dd className="stat-v">
-                <span className="up">{signed(summary.attackGain)}</span> <span className="down">{signed(summary.defenseLoss === null ? null : -summary.defenseLoss)}</span>
+                <span className="up">{signed(summary.attackGain)}</span>{" "}
+                <span className="down">
+                  {signed(summary.defenseLoss === null ? null : -summary.defenseLoss)}
+                </span>
               </dd>
             </div>
           </dl>
           {points.length > 1 ? (
             <div className="pl-past-path">
-              <PathChart points={points} compareLabel={`Trophies at each Reset, ${title}`} />
+              <PathChart
+                points={points}
+                compareLabel={`Trophies at each Reset, ${title}`}
+              />
             </div>
           ) : null}
-          {summary.daysMissing.length ? <p className="t-small">Days without saved data: {summary.daysMissing.join(", ")}</p> : null}
+          {summary.daysMissing.length ? (
+            <p className="t-small">
+              Days without saved data: {summary.daysMissing.join(", ")}
+            </p>
+          ) : null}
         </>
       ) : !error ? (
         <p className="lede">No saved summary for this Season.</p>
@@ -455,15 +704,36 @@ function PastSeason({
   );
 }
 
-function LogBand({ player, openDay, today }: { player: PlayerPage; openDay: string | null; today: RankedDaySummary | null }) {
+function LogBand({
+  player,
+  openDay,
+  today,
+}: {
+  player: PlayerPage;
+  openDay: string | null;
+  today: RankedDaySummary | null;
+}) {
   const days = useMemo(() => {
     const byStart = new Map<string, RankedDaySummary>();
-    for (const d of [...player.recentDays, ...player.seasonDays, ...(player.currentDay ? [player.currentDay] : [])]) byStart.set(d.start, d);
-    return [...byStart.values()].sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
+    for (const d of [
+      ...player.recentDays,
+      ...player.seasonDays,
+      ...(player.currentDay ? [player.currentDay] : []),
+    ])
+      byStart.set(d.start, d);
+    return [...byStart.values()].sort(
+      (a, b) => Date.parse(b.start) - Date.parse(a.start),
+    );
   }, [player]);
-  const [showAll, setShowAll] = useState(false);
+  // A linked day further back than the first eight opens the whole list.
+  const [showAll, setShowAll] = useState(
+    () => days.findIndex((d) => legendDayKey(d.start) === openDay) >= 8,
+  );
   const shown = showAll ? days : days.slice(0, 8);
-  const max = Math.max(1, ...days.map((d) => Math.max(d.offense.trophyGain ?? 0, d.defense.trophyLoss ?? 0)));
+  const max = Math.max(
+    1,
+    ...days.map((d) => Math.max(d.offense.trophyGain ?? 0, d.defense.trophyLoss ?? 0)),
+  );
   if (!days.length) return null;
   return (
     <section className="band pl-log" aria-labelledby="pl-log-h">
@@ -482,11 +752,23 @@ function LogBand({ player, openDay, today }: { player: PlayerPage; openDay: stri
       </div>
       <ol className="pl-days">
         {shown.map((d) => (
-          <DayRow key={d.start} day={d} max={max} open={openDay === legendDayKey(d.start)} live={today?.start === d.start} units={player.armyUnits} />
+          <DayRow
+            key={d.start}
+            day={d}
+            before={days[days.indexOf(d) + 1]?.resetRank ?? null}
+            max={max}
+            open={openDay === legendDayKey(d.start)}
+            live={today?.start === d.start}
+            units={player.armyUnits}
+          />
         ))}
       </ol>
       {days.length > 8 ? (
-        <button type="button" className="btn btn-quiet" onClick={() => setShowAll(!showAll)}>
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() => setShowAll(!showAll)}
+        >
           {showAll ? "Show fewer days" : `Show all ${days.length} days`}
         </button>
       ) : null}
@@ -494,11 +776,29 @@ function LogBand({ player, openDay, today }: { player: PlayerPage; openDay: stri
   );
 }
 
-function DayRow({ day, max, open, live }: { day: RankedDaySummary; max: number; open: boolean; live: boolean; units?: PlayerPage["armyUnits"] }) {
+function DayRow({
+  day,
+  before,
+  max,
+  open,
+  live,
+  units,
+}: {
+  day: RankedDaySummary;
+  before: number | null;
+  max: number;
+  open: boolean;
+  live: boolean;
+  units?: PlayerPage["armyUnits"];
+}) {
   const gain = day.offense.trophyGain ?? sum(day.offenseEvents);
   const lossAbs = day.defense.trophyLoss ?? -sum(day.defenseEvents);
   const end = resetTotal(day);
-  const net = day.trophyChange ?? (end !== null && day.startTrophies != null ? end - day.startTrophies : gain - lossAbs);
+  const net =
+    day.trophyChange ??
+    (end !== null && day.startTrophies != null
+      ? end - day.startTrophies
+      : gain - lossAbs);
   const uncertain = day.state === "Uncertain" || day.state === "Partial";
   return (
     <li id={`day-${legendDayKey(day.start)}`}>
@@ -506,7 +806,9 @@ function DayRow({ day, max, open, live }: { day: RankedDaySummary; max: number; 
         <summary>
           <span className="pl-day-date">
             <b>{dayDate(day.start)}</b>
-            <span className="t-small">{live ? "today" : day.dayNumber ? `Day ${day.dayNumber}` : ""}</span>
+            <span className="t-small">
+              {live ? "today" : day.dayNumber ? `Day ${day.dayNumber}` : ""}
+            </span>
           </span>
           <span className="pl-day-bars" aria-hidden="true">
             <i className="won" style={{ width: `${(gain / max) * 50}%` }} />
@@ -514,22 +816,109 @@ function DayRow({ day, max, open, live }: { day: RankedDaySummary; max: number; 
           </span>
           <span className="r">
             <Delta value={net} />
-            {uncertain ? <span className="pl-unsure" data-tip="Not yet proven by a game reading" aria-label="not yet proven" tabIndex={0}>?</span> : null}
+            {uncertain ? (
+              <span
+                className="pl-unsure"
+                data-tip="Not yet proven by a game reading"
+                aria-label="not yet proven"
+                tabIndex={0}
+              >
+                ?
+              </span>
+            ) : null}
           </span>
           <span className="r t-num pl-day-end">{live ? "" : num(end)}</span>
-          <span className="r muted">{day.resetRank ? `#${num(day.resetRank)}` : ""}</span>
+          <span className="r muted pl-day-place">
+            {day.resetRank ? `#${num(day.resetRank)}` : ""}
+            {day.resetRank && before && before !== day.resetRank ? (
+              <span
+                className={`pl-move ${before > day.resetRank ? "up" : "down"}`}
+                aria-label={`${before > day.resetRank ? "up" : "down"} ${num(Math.abs(before - day.resetRank))} places`}
+              >
+                {before > day.resetRank ? "+" : "−"}
+                {num(Math.abs(before - day.resetRank))}
+              </span>
+            ) : null}
+          </span>
         </summary>
         <div className="pl-battles">
-          <BattleList title="Attacks" events={day.offenseEvents} side="attack" />
-          <BattleList title="Defenses" events={day.defenseEvents} side="defense" />
+          <BattleList
+            title="Attacks"
+            events={day.offenseEvents}
+            side="attack"
+            day={legendDayKey(day.start)}
+            units={units}
+          />
+          <BattleList
+            title="Defenses"
+            events={day.defenseEvents}
+            side="defense"
+            day={legendDayKey(day.start)}
+            units={units}
+          />
         </div>
       </details>
     </li>
   );
 }
 
-function BattleList({ title, events, side }: { title: string; events: RankedBattleEvent[]; side: "attack" | "defense" }) {
-  const sorted = [...events].sort((a, b) => Date.parse(a.battleTimestamp) - Date.parse(b.battleTimestamp));
+/** A linked day outside this Season's log, such as an ended Season's, shown on its own. */
+function PastDay({
+  day,
+  battles,
+  units,
+}: {
+  day: string;
+  battles: RankedDaySummary | undefined;
+  units?: PlayerPage["armyUnits"];
+}) {
+  return (
+    <section className="band pl-pastday" aria-labelledby="pl-pastday-h">
+      <h2 id="pl-pastday-h" className="t-title">
+        Battles on {dayDate(day)}
+      </h2>
+      {battles ? (
+        <div className="pl-battles">
+          <BattleList
+            title="Attacks"
+            events={battles.offenseEvents}
+            side="attack"
+            day={day}
+            units={units}
+          />
+          <BattleList
+            title="Defenses"
+            events={battles.defenseEvents}
+            side="defense"
+            day={day}
+            units={units}
+          />
+        </div>
+      ) : (
+        <p className="lede">
+          Attacks and defenses from this day are no longer shown here.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function BattleList({
+  title,
+  events,
+  side,
+  day,
+  units,
+}: {
+  title: string;
+  events: RankedBattleEvent[];
+  side: "attack" | "defense";
+  day: string;
+  units?: PlayerPage["armyUnits"];
+}) {
+  const sorted = [...events].sort(
+    (a, b) => Date.parse(a.battleTimestamp) - Date.parse(b.battleTimestamp),
+  );
   return (
     <div className="pl-blist">
       <h3 className="t-label">
@@ -540,26 +929,76 @@ function BattleList({ title, events, side }: { title: string; events: RankedBatt
       ) : (
         <ol>
           {sorted.map((e) => (
-            <li key={e.battleId} id={`battle-${e.battleId}`} className="pl-battle">
-              <span className="t-small">{clock(e.battleTimestamp)}</span>
-              <Link className="ellipsis" to={playerPath(e.opponent.tag)}>
-                {e.opponent.name ?? e.opponent.tag}
-              </Link>
-              <Stars count={e.stars} />
-              <span className="t-small r">{e.destructionPercentage}%</span>
-              <span className={`r t-num ${side === "attack" ? "up" : "down"}`}>{signed(e.trophyChange)}</span>
-              {e.armyShareCode ? (
-                <a className="icon-btn sm" href={copyArmyLink(e.armyShareCode)} aria-label="Copy this army in the game" data-tip="Copy army" data-tip-side="left">
-                  <Icon name="copy" size={16} />
-                </a>
-              ) : (
-                <span />
-              )}
-            </li>
+            <Battle key={e.battleId} e={e} side={side} day={day} units={units} />
           ))}
         </ol>
       )}
     </div>
+  );
+}
+
+/** One battle: the result leads; the opponent's name opens the same battle in their log; the army is a tap away. */
+function Battle({
+  e,
+  side,
+  day,
+  units,
+}: {
+  e: RankedBattleEvent;
+  side: "attack" | "defense";
+  day: string;
+  units?: PlayerPage["armyUnits"];
+}) {
+  const [open, setOpen] = useState(false);
+  const opponent = e.opponent.name ?? e.opponent.tag;
+  const theirLog = `${playerPath(e.opponent.tag)}?day=${day}#battle-${encodeURIComponent(e.battleId)}`;
+  return (
+    <li id={`battle-${e.battleId}`} className={`pl-battle battle-row battle-row-${side}`}>
+      <span className="t-small">{clock(e.battleTimestamp)}</span>
+      <Link
+        className="ellipsis"
+        to={theirLog}
+        title={e.opponent.tag}
+        aria-label={`${opponent}: their Legend log for ${dayDate(day)}`}
+      >
+        <bdi>{opponent}</bdi>
+      </Link>
+      <Stars count={e.stars} />
+      <span className="t-small r">{e.destructionPercentage}%</span>
+      <span className={`r t-num ${side === "attack" ? "up" : "down"}`}>
+        {signed(e.trophyChange)}
+      </span>
+      {e.armyShareCode ? (
+        <button
+          type="button"
+          className="icon-btn sm"
+          aria-expanded={open}
+          aria-controls={`army-${e.battleId}`}
+          aria-label={open ? "Hide army" : "Show army"}
+          data-tip={open ? "Hide army" : "Army"}
+          data-tip-side="left"
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name={open ? "up" : "down"} size={16} />
+        </button>
+      ) : (
+        <span />
+      )}
+      {e.armyShareCode && open ? (
+        <div className="pl-army" id={`army-${e.battleId}`}>
+          <ArmyDrawing code={e.armyShareCode} names={units ?? {}} />
+          <a
+            className="btn btn-sm"
+            href={copyArmyLink(e.armyShareCode)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Copy this army in the game"
+          >
+            Copy army
+          </a>
+        </div>
+      ) : null}
+    </li>
   );
 }
 
@@ -580,8 +1019,12 @@ function PastSeasons({ finishes }: { finishes?: Promise<PastSeasonFinish[] | nul
               <ol className="pl-finishes">
                 {list.map((f) => (
                   <li key={f.seasonId}>
-                    <span className="t-small">{f.seasonStart ? seasonDates(f) : f.seasonId}</span>
-                    <span className="t-num pl-fin-rank">{f.globalRank ? `#${num(f.globalRank)}` : "–"}</span>
+                    <span className="t-small">
+                      {f.seasonStart ? seasonDates(f) : f.seasonId}
+                    </span>
+                    <span className="t-num pl-fin-rank">
+                      {f.globalRank ? `#${num(f.globalRank)}` : "–"}
+                    </span>
                     <span className="t-num">{num(f.trophies)}</span>
                   </li>
                 ))}
@@ -594,7 +1037,15 @@ function PastSeasons({ finishes }: { finishes?: Promise<PastSeasonFinish[] | nul
   );
 }
 
-function LookupView({ data, lookup, timedOut }: { data: PlayerLoaderData; lookup: PlayerLookup | null; timedOut: boolean }) {
+function LookupView({
+  data,
+  lookup,
+  timedOut,
+}: {
+  data: PlayerLoaderData;
+  lookup: PlayerLookup | null;
+  timedOut: boolean;
+}) {
   if (data.requestedTag === null)
     return (
       <main id="main-content" tabIndex={-1}>
@@ -609,15 +1060,20 @@ function LookupView({ data, lookup, timedOut }: { data: PlayerLoaderData; lookup
         </div>
       </main>
     );
-  const explanation = lookup?.state === "tracking" ? lookupExplanation(lookup.reason, lookup.profile?.name) : null;
+  const explanation =
+    lookup?.state === "tracking"
+      ? lookupExplanation(lookup.reason, lookup.profile?.name)
+      : null;
   const message = lookup
     ? (explanation ??
-      (timedOut && (lookup.state === "checking" || lookup.state === "tracking") ? "The check is taking longer than expected. It may still be running." : lookupMessage(lookup)))
+      (timedOut && (lookup.state === "checking" || lookup.state === "tracking")
+        ? "The check is taking longer than expected. It may still be running."
+        : lookupMessage(lookup)))
     : "We could not confirm whether this player is tracked.";
   const tag = data.requestedTag;
   return (
     <main id="main-content" tabIndex={-1} className="pl">
-      <Sky>
+      <Sky hero>
         <header className="wrap pl-hero">
           <div className="pl-id">
             <h1 className="t-display pl-name">{lookup?.profile?.name || tag}</h1>
@@ -632,10 +1088,21 @@ function LookupView({ data, lookup, timedOut }: { data: PlayerLoaderData; lookup
             </div>
           ) : null}
           <div className="pl-tools">
-            <Link className="icon-btn" to={addToGroupPath(tag)} aria-label="Add to a watchlist" data-tip="Add to watchlist">
+            <Link
+              className="icon-btn"
+              to={addToGroupPath(tag)}
+              aria-label="Add to a watchlist"
+              data-tip="Add to watchlist"
+            >
               <Icon name="bookmark" />
             </Link>
-            <a className="icon-btn" href={playerProfileLink(tag)} aria-label="Open in Clash of Clans" data-tip="Open in game" data-tip-side="left">
+            <a
+              className="icon-btn"
+              href={playerProfileLink(tag)}
+              aria-label="Open in Clash of Clans"
+              data-tip="Open in game"
+              data-tip-side="left"
+            >
               <Icon name="external" />
             </a>
           </div>
@@ -644,7 +1111,8 @@ function LookupView({ data, lookup, timedOut }: { data: PlayerLoaderData; lookup
       <div className="wrap pl-body">
         <section className="pl-lookup" aria-label="Player lookup" aria-live="polite">
           <p className="t-title">{message}</p>
-          {lookup && (explanation || lookup.state === "checking" || lookup.state === "tracking") ? (
+          {lookup &&
+          (explanation || lookup.state === "checking" || lookup.state === "tracking") ? (
             <a className="btn" href={canonicalPlayerPath(tag)}>
               {explanation ? "Check again" : "Check progress"}
             </a>
@@ -665,7 +1133,9 @@ function LookupView({ data, lookup, timedOut }: { data: PlayerLoaderData; lookup
             </Form>
           ) : null}
         </section>
-        {data.error && !(lookup && data.error.error.code === "missing") ? <Notice tone="bad">{data.error.error.message}</Notice> : null}
+        {data.error && !(lookup && data.error.error.code === "missing") ? (
+          <Notice tone="bad">{data.error.error.message}</Notice>
+        ) : null}
         <PastSeasons finishes={data.pastSeasons} />
       </div>
     </main>

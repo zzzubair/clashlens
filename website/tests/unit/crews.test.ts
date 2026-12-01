@@ -46,9 +46,9 @@ import CrewRoute, {
   shouldRevalidate,
 } from "../../app/routes/crews.$crewId";
 import CrewBoardRoute, {
-  handle as boardHandle,
   loader as boardLoader,
 } from "../../app/routes/crews.$crewId.boards.$board";
+import CrewBoardPage from "../../app/pages/crew-board";
 import NewCrewRoute, {
   action as createAction,
   loader as newLoader,
@@ -513,9 +513,8 @@ describe("crew page", () => {
         children: [
           {
             path: "crews/:crewId/boards/:board",
-            Component: CrewBoardRoute,
+            Component: CrewBoardPage,
             loader: boardLoader as never,
-            handle: boardHandle,
           },
         ],
       },
@@ -532,7 +531,7 @@ describe("crew page", () => {
       }),
     ).replaceAll("<!-- -->", "");
     expect(html).toMatch(
-      new RegExp(`class="back-link" href="/crews/${CREW_ID}\\?period=week"[^]*?Red Dawn`),
+      new RegExp(`class="crumbs" href="/crews/${CREW_ID}\\?period=week"[^]*?Red Dawn`),
     );
   });
 });

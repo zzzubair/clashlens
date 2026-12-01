@@ -59,19 +59,28 @@ export function needsAccountText(pathname: string): { title: string; reason: str
 export function AccountButtons({ returnPath }: { returnPath: string | null }) {
   const back = returnPath === null ? "" : `?returnPath=${encodeURIComponent(returnPath)}`;
   return (
-    <p className="gate-actions">
+    <p className="gate-actions account-buttons">
       <Link className="btn btn-sky" to={`/signup${back}`}>
         Create account
       </Link>
-      <Link className="btn btn-line" to={`/login${back}`}>
-        Sign in
-      </Link>
+      <span className="gate-or">
+        Already have one?{" "}
+        <Link className="btn btn-quiet" to={`/login${back}`}>
+          Sign in
+        </Link>
+      </span>
     </p>
   );
 }
 
 /** A page that needs an account, opened while signed out. */
-export function NeedsAccount({ pathname, returnPath }: { pathname: string; returnPath: string | null }) {
+export function NeedsAccount({
+  pathname,
+  returnPath,
+}: {
+  pathname: string;
+  returnPath: string | null;
+}) {
   const { title, reason } = needsAccountText(pathname);
   return (
     <main id="main-content" tabIndex={-1}>

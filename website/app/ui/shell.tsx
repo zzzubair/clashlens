@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Form, Link, useLocation, useNavigate, useNavigation } from "react-router";
 import type { RootLoaderData } from "../lib/root-data";
-import type { PlayerSearchLoaderData } from "../lib/player-search-data";
 import { DISCORD_INVITE_URL } from "../lib/discord";
 import { Icon } from "./icons";
 import { IconButton, num, playerPath, ago, useNow } from "./parts";
+import { useSuggestions } from "./suggest";
 
 const THEME_KEY = "clashlens-theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -20,7 +20,9 @@ export const themeScript = `(() => {
 
 function applyTheme(dark: boolean) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? BAR.dark : BAR.light);
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", dark ? BAR.dark : BAR.light);
 }
 
 function ThemeButton() {
@@ -34,7 +36,8 @@ function ThemeButton() {
       } catch {
         /* storage off */
       }
-      const next = saved === "dark" || saved === "light" ? saved === "dark" : media.matches;
+      const next =
+        saved === "dark" || saved === "light" ? saved === "dark" : media.matches;
       applyTheme(next);
       setDark(next);
     };
@@ -66,12 +69,39 @@ type NavItem = { to: string; label: string; match: (path: string) => boolean };
 
 function navItems(data: RootLoaderData | undefined): NavItem[] {
   const items: NavItem[] = [
-    { to: "/leaderboards/tracked?view=live&page=1", label: "Rankings", match: (p) => p.startsWith("/leaderboards") },
-    { to: "/analytics/armies", label: "Armies", match: (p) => p.startsWith("/analytics") },
+    {
+      to: "/leaderboards/tracked?view=live&page=1",
+      label: "Rankings",
+      match: (p) => p.startsWith("/leaderboards"),
+    },
+    {
+      to: "/analytics/armies",
+      label: "Armies",
+      match: (p) => p.startsWith("/analytics"),
+    },
   ];
-  if (data?.crewsEnabled) items.push({ to: "/crews", label: "Crews", match: (p) => p.startsWith("/crews") });
-  items.push({ to: "/account/watchlists", label: "Watchlists", match: (p) => p.startsWith("/account/watchlists") });
+  if (data?.crewsEnabled)
+    items.push({ to: "/crews", label: "Crews", match: (p) => p.startsWith("/crews") });
+  items.push({
+    to: "/account/watchlists",
+    label: "Watchlists",
+    match: (p) => p.startsWith("/account/watchlists"),
+  });
   return items;
+}
+
+/** Sign in comes back to this page; from Create account it passes on where the Clasher was going. */
+export function signInPath(pathname: string, search: string): string {
+  const params = new URLSearchParams(search);
+  if (pathname === "/signup") {
+    const next = params.get("returnPath");
+    return next ? `/login?returnPath=${encodeURIComponent(next)}` : "/login";
+  }
+  // The notes a sign-out leaves on the address are not part of where to come back to.
+  params.delete("saved");
+  params.delete("logout");
+  const rest = params.toString();
+  return `/login?returnPath=${encodeURIComponent(pathname + (rest ? `?${rest}` : ""))}`;
 }
 
 function AccountMenu({ data }: { data: RootLoaderData | undefined }) {
@@ -82,29 +112,52 @@ function AccountMenu({ data }: { data: RootLoaderData | undefined }) {
   }, [location.pathname]);
   if (!data?.loggedIn) {
     if (location.pathname === "/login") return null;
-    const back = location.pathname + location.search;
     return (
-      <Link className="btn btn-sm bar-signin" to={`/login?returnPath=${encodeURIComponent(back)}`}>
+      <Link
+        className="btn btn-sm bar-signin"
+        to={signInPath(location.pathname, location.search)}
+      >
         Sign in
       </Link>
     );
   }
   return (
     <details className="pop" ref={ref}>
-      <summary className="icon-btn" aria-label={`Account: ${data.accountLabel ?? "you"}`} data-tip="Account" data-tip-side="left">
+      <summary
+        className="icon-btn"
+        aria-label={`Account: ${data.accountLabel ?? "you"}`}
+        data-tip="Account"
+        data-tip-side="left"
+      >
         <Icon name="user" />
       </summary>
       <div className="pop-panel">
         <p className="menu-who">
-          <span className="t-heading ellipsis">{data.accountLabel ?? "Your account"}</span>
-          {data.accountUsername ? <span className="t-tag">@{data.accountUsername}</span> : null}
+          <span className="t-heading ellipsis">
+            {data.accountLabel ?? "Your account"}
+          </span>
+          {data.accountUsername ? (
+            <span className="t-tag">@{data.accountUsername}</span>
+          ) : null}
         </p>
-        <Link to={data.accountUsername ? `/users/${encodeURIComponent(data.accountUsername)}` : "/account"}>Your profile</Link>
+        <Link
+          to={
+            data.accountUsername
+              ? `/users/${encodeURIComponent(data.accountUsername)}`
+              : "/account"
+          }
+        >
+          Your profile
+        </Link>
         <Link to="/account/discord-alerts">Discord alerts</Link>
         <Link to="/account/obs-overlay">Stream overlay</Link>
         <Link to="/account/settings">Settings</Link>
         <Form method="post" action="/logout">
-          <input type="hidden" name="idempotencyKey" value={data.logoutIdempotencyKey ?? ""} />
+          <input
+            type="hidden"
+            name="idempotencyKey"
+            value={data.logoutIdempotencyKey ?? ""}
+          />
           <button className="menu-row" type="submit">
             Sign out
           </button>
@@ -114,40 +167,13 @@ function AccountMenu({ data }: { data: RootLoaderData | undefined }) {
   );
 }
 
-type Suggest = { state: "idle" | "busy" | "done" | "error"; data: PlayerSearchLoaderData | null };
-
-function useSuggestions(query: string): Suggest {
-  const [state, setState] = useState<Suggest>({ state: "idle", data: null });
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setState({ state: "idle", data: null });
-      return;
-    }
-    const controller = new AbortController();
-    setState((s) => ({ state: "busy", data: s.data }));
-    const timer = setTimeout(() => {
-      fetch(`/resources/players/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
-        .then((r) => r.json() as Promise<PlayerSearchLoaderData>)
-        .then((data) => setState({ state: data.error ? "error" : "done", data }))
-        .catch((e: unknown) => {
-          if ((e as Error).name !== "AbortError") setState({ state: "error", data: null });
-        });
-    }, 180);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query]);
-  return state;
-}
-
 /** The search palette: one field for a name, tag or Clash Lens user. */
 function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  // No match is picked until the arrow keys pick one: Enter alone runs the full search.
+  const [active, setActive] = useState(-1);
   const navigate = useNavigate();
   const now = useNow(60_000);
   const result = useSuggestions(query);
@@ -155,22 +181,27 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const users = result.data?.search?.users ?? [];
   const rows: Array<{ href: string; key: string }> = [
     ...players.map((p) => ({ href: playerPath(p.tag), key: p.tag })),
-    ...users.map((u) => ({ href: `/users/${encodeURIComponent(u.username)}`, key: `@${u.username}` })),
+    ...users.map((u) => ({
+      href: `/users/${encodeURIComponent(u.username)}`,
+      key: `@${u.username}`,
+    })),
   ];
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      // Each opening starts empty.
+      setQuery("");
       dialog.showModal();
-      setTimeout(() => input.current?.select(), 0);
+      setTimeout(() => input.current?.focus(), 0);
     } else if (!open && dialog.open) dialog.close();
   }, [open]);
-  useEffect(() => setActive(0), [query]);
+  useEffect(() => setActive(-1), [query]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const pick = rows[active];
+    const pick = active >= 0 ? rows[active] : undefined;
     onClose();
     if (pick && result.state === "done") navigate(pick.href);
     else if (query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`);
@@ -187,7 +218,6 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
       }}
     >
       <form className="search-row" role="search" onSubmit={submit} action="/search">
-        <Icon name="search" />
         <input
           ref={input}
           className="search-input"
@@ -205,21 +235,33 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
               setActive((a) => Math.min(rows.length - 1, a + 1));
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
-              setActive((a) => Math.max(0, a - 1));
+              setActive((a) => Math.max(-1, a - 1));
             }
           }}
           aria-controls="search-results"
-          aria-activedescendant={rows[active] ? `sr-${active}` : undefined}
+          aria-activedescendant={active >= 0 && rows[active] ? `sr-${active}` : undefined}
         />
         <IconButton icon="close" label="Close search" tipSide="left" onClick={onClose} />
       </form>
-      <div id="search-results" className="search-results" role="listbox" aria-label="Matches" aria-busy={result.state === "busy"}>
+      <div
+        id="search-results"
+        className="search-results search-dropdown"
+        role="listbox"
+        aria-label="Matches"
+        aria-busy={result.state === "busy"}
+      >
         {query.trim().length < 2 ? (
-          <p className="search-hint t-small">Type two letters, a #TAG, or @user. Enter opens the first match.</p>
+          <p className="search-hint t-small">
+            Type two letters, a #TAG, or @user. Enter shows every result.
+          </p>
         ) : result.state === "error" ? (
-          <p className="search-hint">Search is not answering. Press Enter to try the full search.</p>
+          <p className="search-hint">
+            Search is not answering. Press Enter to try the full search.
+          </p>
         ) : rows.length === 0 && result.state === "done" ? (
-          <p className="search-hint">No tracked player matches. Press Enter to check the game.</p>
+          <p className="search-hint">
+            No tracked player matches. Press Enter to check the game.
+          </p>
         ) : (
           <>
             {players.map((p, i) => (
@@ -241,7 +283,9 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
                   </span>
                 </span>
                 <span className="t-num search-tr">{num(p.trophies)}</span>
-                <span className="t-small search-age">{ago(p.freshness?.observedAt, now)}</span>
+                <span className="t-small search-age">
+                  {ago(p.freshness?.observedAt, now)}
+                </span>
               </Link>
             ))}
             {users.map((u, j) => {
@@ -276,15 +320,23 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
 
 export function SiteBar({ data }: { data: RootLoaderData | undefined }) {
   const location = useLocation();
+  // A tapped tab shows as current at once, before its page has loaded.
+  const going = useNavigation().location?.pathname ?? location.pathname;
   const [searching, setSearching] = useState(false);
   const items = navItems(data);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const typing = target?.closest("input, textarea, select, [contenteditable]");
-      if (!typing && (e.key === "/" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k"))) {
+      if (
+        !typing &&
+        ((e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) ||
+          ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k"))
+      ) {
         e.preventDefault();
-        setSearching(true);
+        const field = document.getElementById("sr-q");
+        if (window.location.pathname === "/search" && field) field.focus();
+        else setSearching(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -300,17 +352,30 @@ export function SiteBar({ data }: { data: RootLoaderData | undefined }) {
           </Link>
           <nav className="bar-nav" aria-label="Main navigation">
             {items.map((item) => (
-              <Link key={item.label} to={item.to} aria-current={item.match(location.pathname) ? "page" : undefined} prefetch="intent">
+              <Link
+                key={item.label}
+                to={item.to}
+                aria-current={item.match(going) ? "page" : undefined}
+                prefetch="intent"
+              >
                 {item.label}
               </Link>
             ))}
           </nav>
           <div className="bar-tools">
-            <button type="button" className="bar-find" onClick={() => setSearching(true)} aria-label="Find a player">
-              <Icon name="search" size={18} />
-              <span className="bar-find-text">Find a player</span>
-              <kbd>/</kbd>
-            </button>
+            {/* The Search page's own field is the search there. */}
+            {location.pathname === "/search" ? null : (
+              <button
+                type="button"
+                className="bar-find"
+                onClick={() => setSearching(true)}
+                aria-label="Find a player"
+              >
+                <Icon name="search" size={18} />
+                <span className="bar-find-text">Find a player</span>
+                <kbd>/</kbd>
+              </button>
+            )}
             <ThemeButton />
             <AccountMenu data={data} />
           </div>
@@ -324,11 +389,20 @@ export function SiteBar({ data }: { data: RootLoaderData | undefined }) {
 /** Phone and iPad portrait: the main pages as words along the bottom. */
 export function TabBar({ data }: { data: RootLoaderData | undefined }) {
   const location = useLocation();
-  const items: NavItem[] = [{ to: "/", label: "Home", match: (p) => p === "/" }, ...navItems(data)];
+  // A tapped tab shows as current at once, before its page has loaded.
+  const going = useNavigation().location?.pathname ?? location.pathname;
+  const items: NavItem[] = [
+    { to: "/", label: "Home", match: (p) => p === "/" },
+    ...navItems(data),
+  ];
   return (
     <nav className="tabbar" aria-label="Main navigation">
       {items.map((item) => (
-        <Link key={item.label} to={item.to} aria-current={item.match(location.pathname) ? "page" : undefined}>
+        <Link
+          key={item.label}
+          to={item.to}
+          aria-current={item.match(going) ? "page" : undefined}
+        >
           {item.label}
         </Link>
       ))}
@@ -338,7 +412,9 @@ export function TabBar({ data }: { data: RootLoaderData | undefined }) {
 
 export function LoadingLine() {
   const navigation = useNavigation();
-  return navigation.state === "loading" ? <div className="loading-bar" aria-hidden="true" /> : null;
+  return navigation.state === "loading" ? (
+    <div className="loading-bar" aria-hidden="true" />
+  ) : null;
 }
 
 export function UpdatesLine({ status }: { status: RootLoaderData["updateStatus"] }) {
@@ -350,7 +426,8 @@ export function UpdatesLine({ status }: { status: RootLoaderData["updateStatus"]
       <div className="wrap">
         <Icon name="clock" size={16} />
         <span>
-          Updates are delayed. Showing saved data{since ? `, newest from ${ago(since, now) ?? "earlier"}` : ""}.
+          Updates are delayed. Showing saved data
+          {since ? `, newest from ${ago(since, now) ?? "earlier"}` : ""}.
         </span>
       </div>
     </div>
@@ -361,7 +438,13 @@ export function SiteFoot({ analyticsButton }: { analyticsButton: React.ReactNode
   return (
     <footer className="foot">
       <div className="wrap foot-in">
-        <img src="/images/clashlens-wordmark.svg" alt="Clash Lens" width="82" height="50" className="foot-logo" />
+        <img
+          src="/images/clashlens-wordmark.svg"
+          alt="Clash Lens"
+          width="82"
+          height="50"
+          className="foot-logo"
+        />
         <nav aria-label="Site information" className="foot-nav">
           <a href="/blog">Blog</a>
           <a href={DISCORD_INVITE_URL} target="_blank" rel="noreferrer">
@@ -371,8 +454,12 @@ export function SiteFoot({ analyticsButton }: { analyticsButton: React.ReactNode
           {analyticsButton}
         </nav>
         <p className="foot-legal t-small">
-          This material is unofficial and is not endorsed by Supercell. For more information see Supercell's Fan Content Policy:{" "}
-          <a href="https://www.supercell.com/fan-content-policy">www.supercell.com/fan-content-policy</a>.
+          This material is unofficial and is not endorsed by Supercell. For more
+          information see Supercell's Fan Content Policy:{" "}
+          <a href="https://www.supercell.com/fan-content-policy">
+            www.supercell.com/fan-content-policy
+          </a>
+          .
         </p>
       </div>
     </footer>

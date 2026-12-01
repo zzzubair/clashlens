@@ -5,7 +5,9 @@ import { Icon, type IconName } from "./icons";
 const NUM = new Intl.NumberFormat("en-GB");
 
 export function num(value: number | null | undefined, empty = "–"): string {
-  return value === null || value === undefined || Number.isNaN(value) ? empty : NUM.format(value);
+  return value === null || value === undefined || Number.isNaN(value)
+    ? empty
+    : NUM.format(value);
 }
 
 export function signed(value: number | null | undefined, empty = "–"): string {
@@ -15,14 +17,33 @@ export function signed(value: number | null | undefined, empty = "–"): string 
 }
 
 /** A signed trophy change, green up and red down. */
-export function Delta({ value, className = "", empty = "–" }: { value: number | null | undefined; className?: string; empty?: string }) {
-  const tone = value === null || value === undefined ? "zero" : value > 0 ? "pos" : value < 0 ? "neg" : "zero";
+export function Delta({
+  value,
+  className = "",
+  empty = "–",
+}: {
+  value: number | null | undefined;
+  className?: string;
+  empty?: string;
+}) {
+  const tone =
+    value === null || value === undefined
+      ? "zero"
+      : value > 0
+        ? "pos"
+        : value < 0
+          ? "neg"
+          : "zero";
   return <span className={`delta ${tone} ${className}`}>{signed(value, empty)}</span>;
 }
 
 export function Stars({ count, of = 3 }: { count: number; of?: number }) {
   return (
-    <span className="stars" role="img" aria-label={`${count} star${count === 1 ? "" : "s"}`}>
+    <span
+      className="stars"
+      role="img"
+      aria-label={`${count} star${count === 1 ? "" : "s"}`}
+    >
       {Array.from({ length: of }, (_, i) => (
         <i key={i} className={i < count ? "on" : ""} />
       ))}
@@ -72,9 +93,20 @@ export function IconButton({
   label,
   tipSide,
   ...rest
-}: { icon: IconName; label: string; tipSide?: "left" | "up" } & ComponentProps<"button">) {
+}: {
+  icon: IconName;
+  label: string;
+  tipSide?: "left" | "up";
+} & ComponentProps<"button">) {
   return (
-    <button type="button" className="icon-btn" aria-label={label} data-tip={label} data-tip-side={tipSide} {...rest}>
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={label}
+      data-tip={label}
+      data-tip-side={tipSide}
+      {...rest}
+    >
       <Icon name={icon} />
     </button>
   );
@@ -86,9 +118,19 @@ export function IconLink({
   to,
   tipSide,
   ...rest
-}: { icon: IconName; label: string; to: string; tipSide?: "left" | "up" } & Omit<ComponentProps<typeof Link>, "to">) {
+}: { icon: IconName; label: string; to: string; tipSide?: "left" | "up" } & Omit<
+  ComponentProps<typeof Link>,
+  "to"
+>) {
   return (
-    <Link className="icon-btn" to={to} aria-label={label} data-tip={label} data-tip-side={tipSide} {...rest}>
+    <Link
+      className="icon-btn"
+      to={to}
+      aria-label={label}
+      data-tip={label}
+      data-tip-side={tipSide}
+      {...rest}
+    >
       <Icon name={icon} />
     </Link>
   );
@@ -118,7 +160,11 @@ export function ago(iso: string | null | undefined, now: number | null): string 
 }
 
 const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const DAY = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
 
 export function clock(iso: string | null | undefined): string {
   return iso ? TIME.format(new Date(iso)) : "";
@@ -144,7 +190,11 @@ export function Section({
   className?: string;
 }) {
   return (
-    <section className={`band ${className}`} id={id} aria-labelledby={id ? `${id}-h` : undefined}>
+    <section
+      className={`band ${className}`}
+      id={id}
+      aria-labelledby={id ? `${id}-h` : undefined}
+    >
       <div className="band-head">
         <h2 className="t-title" id={id ? `${id}-h` : undefined}>
           {title}
@@ -156,11 +206,23 @@ export function Section({
   );
 }
 
-export function Notice({ tone, children }: { tone?: "bad" | "good"; children: ReactNode }) {
+export function Notice({
+  tone,
+  children,
+}: {
+  tone?: "bad" | "good";
+  children: ReactNode;
+}) {
   return (
     <p className={`notice ${tone ?? ""}`} role={tone === "bad" ? "alert" : "status"}>
       <Icon name={tone === "good" ? "check" : "info"} size={18} />
       <span>{children}</span>
     </p>
   );
+}
+
+/** A size step for a big player name, so long game names shrink instead of breaking mid-word. */
+export function nameFit(name: string): string {
+  const n = [...name].length;
+  return n > 14 ? "fit-s" : n > 9 ? "fit-m" : "";
 }

@@ -73,7 +73,7 @@ it("explains in place why a signed-out page needs an account", async () => {
     needsAccount: true,
     returnPath: "/crews",
   });
-  expect(html).toContain("<h1>Crews</h1>");
+  expect(html).toContain('<h1 class="t-display">Crews</h1>');
   expect(html).toContain("Sign in to make or join one.");
   expect(html).toContain('href="/signup?returnPath=%2Fcrews"');
   expect(html).toContain('href="/login?returnPath=%2Fcrews"');
@@ -85,5 +85,5 @@ it("explains in place why a signed-out page needs an account", async () => {
     needsAccount: true,
     returnPath: "/account/profile",
   });
-  expect(account).toContain("<h1>Your account</h1>");
+  expect(account).toContain('<h1 class="t-display">Your account</h1>');
 });

@@ -71,13 +71,75 @@
   gap: 0 56px;
 }
 .rk-side {
-  order: 2;
-  margin-top: 56px;
+  margin-top: 28px;
+}
+/* The price of a place as targets: one row above the board on phones and iPads, a block under the curve on desktop. */
+.ladder-strip {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 10px clamp(14px, 4vw, 32px);
+}
+.ladder-strip li {
+  display: grid;
+  gap: 2px;
+}
+.ladder-strip b {
+  font-size: clamp(18px, 5vw, 22px);
+}
+@media (max-width: 1099px) {
+  .rk-side .ladder {
+    gap: 10px;
+  }
+  .rk-side .ladder-cap .t-small,
+  .rk-side .ladder-tr {
+    display: none;
+  }
+  .rk-side .ladder-plot {
+    height: 96px;
+    margin: 4px 16px 34px 4px;
+  }
+  .rk-side .ladder-cap .t-title {
+    font-size: 18px;
+  }
+  .rk-side .ladder-wait {
+    height: 200px;
+  }
+}
+/* Phones: the targets row only, so the first places show right under the filters. */
+@media (max-width: 699px) {
+  .rk-side .ladder-plot {
+    display: none;
+  }
+  .rk-side .ladder-wait {
+    height: 64px;
+  }
+  .rk-side {
+    margin-top: 20px;
+  }
+}
+/* No curve beside it (At Reset, other pages): one centred column, so names
+   and totals stay close and no side of the page sits empty. */
+.wrap.rk-narrow {
+  max-width: calc(860px + 2 * var(--gutter));
 }
 @media (min-width: 1100px) {
-  .rk-grid {
+  .rk-grid:has(> .rk-side) {
     grid-template-columns: minmax(0, 1fr) 360px;
     align-items: start;
+  }
+  .ladder-strip {
+    grid-template-columns: repeat(2, max-content);
+    gap: 14px 40px;
+  }
+  .ladder-strip b {
+    font-size: 28px;
+  }
+  .rk-side .ladder-plot {
+    height: 240px;
+  }
+  /* The targets row under the curve already gives these numbers. */
+  .rk-side .ladder-tr {
+    display: none;
   }
   .rk-side {
     order: 2;
@@ -117,12 +179,11 @@
   stroke-width: 2.5;
   vector-effect: non-scaling-stroke;
 }
-.ladder-page {
-  fill: none;
-  stroke: var(--gold);
-  stroke-width: 9;
-  stroke-linecap: square;
-  vector-effect: non-scaling-stroke;
+.ladder-span {
+  position: absolute;
+  bottom: -2px;
+  height: 6px;
+  background: var(--gold);
 }
 .ladder-pt {
   position: absolute;
@@ -143,6 +204,8 @@
 }
 .ladder-pt.major .ladder-tr {
   display: block;
+  background: var(--bg);
+  padding: 0 2px;
   transform: translateX(-30%);
 }
 .ladder-me {
@@ -278,11 +341,45 @@
 .rk-tr {
   font-size: 19px;
 }
-.rk-stale {
-  display: inline-grid;
+.rk-age {
+  position: relative;
+  display: inline-block;
   vertical-align: middle;
   margin-left: 4px;
   color: var(--muted);
+}
+.rk-age > summary {
+  display: inline-grid;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+.rk-age > summary::-webkit-details-marker {
+  display: none;
+}
+.rk-age-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 4;
+  padding: 6px 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font: 600 13px/1.2 var(--f-ui);
+  white-space: nowrap;
+}
+.rk-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rk-pip {
+  width: 8px;
+  height: 8px;
+  background: var(--grass);
+}
+:root:not([data-theme="dark"]) .sky .rk-pip {
+  background: #0b4d08;
 }
 .rk-table th.c-today,
 .rk-table th.c-gap,
@@ -305,13 +402,22 @@
 }
 .rk-goto .input {
   width: 110px;
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .rk-hits {
   margin-top: 26px;
   display: grid;
   gap: 8px;
+}
+.rk-hits-head a {
+  white-space: nowrap;
+}
+.rk-hits-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
 }
 .rk-hits ul {
   display: grid;
@@ -386,4 +492,10 @@
   .is-top .rk-rank {
     font-size: 21px;
   }
+}
+/* At Reset, a total read well before the Reset says so under it. */
+.rk-early {
+  display: block;
+  color: var(--muted);
+  white-space: nowrap;
 }
