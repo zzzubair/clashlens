@@ -340,8 +340,8 @@ def test_dropping_out_of_legend_i_keeps_sundays_confirmed_total(
     proving the Reset total, and the first board confirmed it. From 05:23
     its profile read Legend II, and once the new week was recorded below
     Legend I the day's automatic loss had no basis: the saved result lost
-    its proof and the entry turned uncertain at the same 3,816, as 44 did
-    that day. The loss is still unknown, so the day stays Partial with no
+    its proof and the entry turned uncertain at the same 3,816, as 54 did by
+    the next morning. The loss is still unknown, so the day stays Partial with no
     EOD and the Reset reading as its next start, but the total at 05:00 was
     proven before it, and stays so. LAGGING, last read at 01:20, has a Reset
     reading still lacking the credit of its last attack, which proves
