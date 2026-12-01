@@ -27,6 +27,7 @@ import {
   newestPlayer,
   playerLookupView,
   explainsNoResults,
+  trackedSeasons,
 } from "../lib/player-lookup-text";
 import { addToGroupPath, canonicalPlayerPath } from "../lib/player-tag";
 import { RefreshProgress, refreshInProgress } from "../components/RefreshProgress";
@@ -482,9 +483,7 @@ function SeasonBand({ data, player }: { data: PlayerLoaderData; player: PlayerPa
   const navigate = useNavigate();
   const location = useLocation();
   const path = canonicalPlayerPath(player.tag);
-  const past = data.seasons
-    .filter((s) => s.source === "tracked_summary")
-    .sort((a, b) => Date.parse(b.seasonStart ?? "0") - Date.parse(a.seasonStart ?? "0"));
+  const past = trackedSeasons(data.seasons);
   const menu = (
     <Form method="get" action={path} className="pl-season-menu">
       <label className="sr" htmlFor="pl-season">

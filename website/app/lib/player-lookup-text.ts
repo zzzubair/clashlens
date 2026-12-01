@@ -322,6 +322,13 @@ export function selectPlayerHistory(player: PlayerPage | null) {
   }));
 }
 
+// The ended Seasons with Clash Lens days, newest first, for the Season menu.
+export function trackedSeasons(seasons: SummarizedSeasonRef[]): SummarizedSeasonRef[] {
+  return seasons
+    .filter((s) => s.source === "tracked_summary")
+    .sort((a, b) => Date.parse(b.seasonStart ?? "0") - Date.parse(a.seasonStart ?? "0"));
+}
+
 // The ended Season whose saved days include this Legend day (YYYY-MM-DD).
 export function seasonForDay(seasons: SummarizedSeasonRef[], day: string): string | null {
   const season = seasons.find(
