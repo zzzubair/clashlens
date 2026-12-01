@@ -254,15 +254,6 @@ export const wrappedPayload = () =>
       ],
       late_attacks: 48,
       late_hours: 3,
-      biggest_triple: {
-        tag: "#8PP",
-        name: "Name #8PP",
-        day: 23,
-        reset_rank: 3,
-        reset_trophies: 6000,
-        trophy_change: 40,
-        battle_timestamp: "2026-08-04T06:00:00Z",
-      },
     },
     armies: {
       offense: [
@@ -297,6 +288,6 @@ export const wrappedPayload = () =>
     persona: {
       key: "brick_wall",
       name: "Brick Wall",
-      reason: "You lost 16.2 trophies a defense, fewer than 90% of tracked Legends.",
+      reason: "You lost 16.2 trophies a defense, fewer than 90% of players.",
     },
   });

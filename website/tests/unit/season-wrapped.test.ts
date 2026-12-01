@@ -25,13 +25,13 @@ import type { SummarizedSeasonRef } from "../../app/lib/contracts";
 import {
   localHours,
   percent,
-  posterStats,
   seasonMonth,
   storyArc,
   storySlides,
   wrappedEntry,
   wrappedPath,
 } from "../../app/lib/wrapped";
+import { posterDescription, posterFacts } from "../../app/lib/wrapped-poster";
 import PlayerWrappedRoute, {
   loader,
   meta,
@@ -233,7 +233,7 @@ describe("the Wrapped page", () => {
     expect(html).toContain("Start your Wrapped →");
     expect(html).toContain("26 Legend days. 388 battles.");
     expect(
-      [...html.matchAll(/aria-label="Slide (\d+) of 9: ([^"]+)"/g)].map((m) => m[2]),
+      [...html.matchAll(/aria-label="Slide (\d+) of 8: ([^"]+)"/g)].map((m) => m[2]),
     ).toEqual([
       "Your Season",
       "Your Season&#x27;s arc",
@@ -242,7 +242,6 @@ describe("the Wrapped page", () => {
       "Holding the line",
       "Signature army",
       "Your danger hour",
-      "Biggest scalp",
       "Your Legend Persona",
     ]);
     expect(html).toContain(
@@ -259,7 +258,7 @@ describe("the Wrapped page", () => {
     for (const text of [
       "#1,234",
       "official final rank",
-      "8,893 trophies · Higher than 90% of tracked Legends",
+      "8,893 trophies · Higher than 90% of players",
       "Your highest place on the Clash Lens board came on Day",
       "142",
       "three-star attacks",
@@ -267,9 +266,8 @@ describe("the Wrapped page", () => {
       "Best brick-wall day: only 0 lost in 8 defenses on Day 20.",
       "Revenge Thrower",
       "Your danger hour",
-      "Name #8PP",
       "Brick Wall",
-      "You lost 16.2 trophies a defense, fewer than 90% of tracked Legends.",
+      "You lost 16.2 trophies a defense, fewer than 90% of players.",
       "Copy link",
       "Download image (PNG)",
       "Play the story",
@@ -277,6 +275,8 @@ describe("the Wrapped page", () => {
       expect(html).toContain(text);
     expect(html).not.toContain("Replay story");
     expect(html).not.toContain("no longer kept");
+    expect(html).not.toMatch(/tracked (Legends|players)/);
+    expect(html).toContain("on Clash Lens&#x27;s last Daily board.");
   });
 
   it("drops only the detail slides once battle detail is retired", async () => {
@@ -294,7 +294,6 @@ describe("the Wrapped page", () => {
     expect(html).toContain("Attack times, armies and opponents are no longer kept");
     expect(html).not.toContain("Your danger hour");
     expect(html).not.toContain("Revenge Thrower");
-    expect(html).not.toContain("Name #8PP");
   });
 
   it("waits for the official final rank instead of drawing cards", async () => {
@@ -390,7 +389,7 @@ describe("the story's arc", () => {
 
   it("leaves out slides whose numbers are unknown", () => {
     const story = mapWrapped(wrappedPayload(), TAG).story!;
-    expect(storySlides(story)).toHaveLength(9);
+    expect(storySlides(story)).toHaveLength(8);
     expect(storySlides({ ...story, detail: null, armies: null })).toEqual([
       "opening",
       "arc",
@@ -410,17 +409,40 @@ describe("Wrapped numbers", () => {
     expect(localHours(hours, -300)[16]).toBe(5);
   });
 
-  it("never rounds a share up and fills the poster from the same story", () => {
+  it("never rounds a share up and draws the poster from the same story", () => {
     expect(percent(0.899)).toBe("89%");
     expect(percent(1)).toBe("100%");
-    const story = mapWrapped(wrappedPayload(), TAG).story!;
-    expect(posterStats(story)).toEqual([
-      { label: "Final trophies", value: "8,893" },
-      { label: "Official final rank", value: "#1,234" },
-      { label: "3-star rate", value: percent(story.league.offense!.yours!) },
-      { label: "Lost a defense", value: "16.2" },
-      { label: "Best day", value: "+298" },
-      { label: "Top army", value: "Thrower" },
-    ]);
+    const wrapped = mapWrapped(wrappedPayload(), TAG);
+    const story = wrapped.story!;
+    const facts = posterFacts(wrapped, story);
+    expect(facts).toMatchObject({
+      tag: TAG,
+      badge: "JUL 2026 WRAPPED",
+      rank: "#1,234",
+      trophies: "8,893",
+      top: "TOP 10% OF PLAYERS",
+      ribbon: [
+        `${percent(story.league.offense!.yours!)} 3★`,
+        "−16.2 a defense",
+        "+298 best day",
+        "Revenge Thrower",
+      ],
+    });
+    // One mark per Legend day, with the best day lit once.
+    expect(facts.days).toHaveLength(story.season.days.length);
+    expect(facts.days.filter((day) => day.best)).toHaveLength(1);
+    expect(facts.days.filter((day) => day.perfect)).toHaveLength(
+      story.season.rhythm.perfectDays.length,
+    );
+    expect(posterDescription(facts)).toContain(
+      "Brick Wall. Official final rank #1,234 on 8,893 trophies. Top 10% of players.",
+    );
+    // Only the top half gets a "top" badge; a raw link never reaches it.
+    const low = {
+      ...story.league,
+      finalTrophies: { ...story.league.finalTrophies!, beatsPercent: 40 },
+    };
+    expect(posterFacts(wrapped, { ...story, league: low }).top).toBeNull();
+    expect(JSON.stringify(facts)).not.toMatch(/https?:|season=/);
   });
 });

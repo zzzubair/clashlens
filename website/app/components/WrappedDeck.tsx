@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router";
 
 import { canonicalPlayerPath } from "../lib/player-tag";
 import {
   storySlides,
   wrappedPath,
+  type SlideKey,
   type Wrapped,
   type WrappedStory,
 } from "../lib/wrapped";
@@ -15,13 +23,40 @@ const BACK_SHARE = 0.3;
 // A swipe moves at least this far sideways, and more sideways than down.
 const SWIPE_PX = 50;
 const CONTROLS = "a, button, select, input, label, summary";
+// Seconds each slide plays before the next, longer where there is a chart
+// to read. The last slide, the poster, waits for the Clasher.
+const SECONDS: Partial<Record<SlideKey, number>> = {
+  opening: 5.5,
+  arc: 7,
+  finish: 7,
+  offense: 6.5,
+  defense: 6.5,
+  army: 6.5,
+  clock: 7,
+};
+// Pressing this long on the stage holds the slide instead of tapping on.
+const HOLD_MS = 250;
+
+function subscribeMotion(change: () => void) {
+  const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+
+function subscribeVisibility(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  return () => document.removeEventListener("visibilitychange", change);
+}
 
 /**
- * The Season as a full-screen story, one slide at a time: tap the right of
- * the stage, press → or Space, or swipe left for the next slide; the left
- * of the stage, ← or a swipe right go back. The bars along the top jump
- * to any slide. `picker` is the Season choice, when there is one. Key it
- * by Season so a new Season starts at its first slide.
+ * The Season as a full-screen story, one slide at a time. Each slide plays
+ * for a few seconds while its bar along the top fills, then the next one
+ * follows, until the poster. Pause, or press and hold the stage, to stop
+ * the clock; reduced motion turns playing off. Tap the right of the stage,
+ * press → or Space, or swipe left for the next slide; the left of the
+ * stage, ← or a swipe right go back; the bars jump to any slide. `picker`
+ * is the Season choice, when there is one. Key it by Season so a new
+ * Season starts at its first slide.
  */
 export function WrappedDeck({
   wrapped,
@@ -41,8 +76,28 @@ export function WrappedDeck({
   );
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
+  const holding = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [playing, setPlaying] = useState(true);
+  const [held, setHeld] = useState(false);
+  const still = useSyncExternalStore(
+    subscribeMotion,
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    () => false,
+  );
+  const hidden = useSyncExternalStore(
+    subscribeVisibility,
+    () => document.hidden,
+    () => false,
+  );
   const slide = slides[index]!;
   const seasonId = story.season.seasonId;
+  const seconds = still ? undefined : SECONDS[slide];
+  const running = seconds !== undefined && playing && !held && !hidden;
+
+  function release() {
+    if (holding.current) clearTimeout(holding.current);
+    holding.current = null;
+  }
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -75,7 +130,19 @@ export function WrappedDeck({
                 aria-label={`Slide ${position + 1} of ${slides.length}: ${SLIDE_TITLES[key]}`}
                 onClick={() => go(position)}
               >
-                <span />
+                <span>
+                  {position === index && seconds !== undefined ? (
+                    <i
+                      key={`${seasonId}-${index}`}
+                      className="wr-fill"
+                      style={{
+                        animationDuration: `${seconds}s`,
+                        animationPlayState: running ? "running" : "paused",
+                      }}
+                      onAnimationEnd={() => go(index + 1)}
+                    />
+                  ) : null}
+                </span>
               </button>
             </li>
           ))}
@@ -88,6 +155,22 @@ export function WrappedDeck({
             {picker}
           </div>
           <div className="wr-chrome-side">
+            {seconds !== undefined ? (
+              <button
+                type="button"
+                className="wr-chip wr-play"
+                aria-label={playing ? "Pause story" : "Play story"}
+                onClick={() => setPlaying(!playing)}
+              >
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  {playing ? (
+                    <path d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z" />
+                  ) : (
+                    <path d="M4 2l10 6-10 6z" />
+                  )}
+                </svg>
+              </button>
+            ) : null}
             <Link
               className="wr-chip"
               to={`${wrappedPath(wrapped.tag, seasonId)}&view=all`}
@@ -116,10 +199,23 @@ export function WrappedDeck({
         onPointerDown={(event) => {
           swipe.current = { x: event.clientX, y: event.clientY };
           swiped.current = false;
+          release();
+          holding.current = setTimeout(() => setHeld(true), HOLD_MS);
+        }}
+        onPointerCancel={() => {
+          release();
+          setHeld(false);
         }}
         onPointerUp={(event) => {
+          release();
           const start = swipe.current;
           swipe.current = null;
+          // Letting go of a hold plays on from where the slide stopped.
+          if (held) {
+            setHeld(false);
+            swiped.current = true;
+            return;
+          }
           if (!start) return;
           const dx = event.clientX - start.x;
           if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < Math.abs(event.clientY - start.y))

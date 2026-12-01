@@ -1,7 +1,7 @@
 import { hourLabel, signed, type LeagueFigure, type WrappedDay } from "../lib/wrapped";
 
 /**
- * Every tracked Legend's value in buckets, the Clasher's bucket lit and
+ * Every player's value in buckets, the Clasher's bucket lit and
  * marked "You", and a dashed line at the Legend average.
  */
 export function Histogram({
@@ -34,7 +34,7 @@ export function Histogram({
       <svg
         viewBox={`0 0 ${width} ${height + 22}`}
         role="img"
-        aria-label={`${label} of ${figure.players.toLocaleString("en-US")} tracked Legends. Average ${format(figure.average)}.${youLine}`}
+        aria-label={`${label} of ${figure.players.toLocaleString("en-US")} players. Average ${format(figure.average)}.${youLine}`}
       >
         {buckets.map((bucket, index) => {
           const barHeight = Math.max(

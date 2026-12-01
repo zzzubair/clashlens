@@ -31,7 +31,6 @@ export const SLIDE_TITLES: Record<SlideKey, string> = {
   defense: "Holding the line",
   army: "Signature army",
   clock: "Your danger hour",
-  scalp: "Biggest scalp",
   persona: "Your Legend Persona",
 };
 
@@ -189,8 +188,7 @@ export function SlideContent({
           ) : null}
           {season.trackedFinalRank !== null ? (
             <p className="wr-note">
-              #{counted(season.trackedFinalRank)} on Clash Lens&apos;s last Daily board,
-              among tracked players.
+              #{counted(season.trackedFinalRank)} on Clash Lens&apos;s last Daily board.
             </p>
           ) : null}
         </Beat>
@@ -292,20 +290,6 @@ export function SlideContent({
     }
     case "clock":
       return <ClockBeat detail={detail!} />;
-    case "scalp": {
-      const triple = detail!.biggestTriple!;
-      return (
-        <Beat
-          setup="Your biggest scalp of the Season…"
-          big={<bdi>{triple.name ?? triple.tag}</bdi>}
-          bigLabel={`#${counted(triple.resetRank)} on the Clash Lens board`}
-          after={[
-            triple.day ? `Tripled on Day ${triple.day}` : "Tripled",
-            `${counted(triple.resetTrophies)} trophies at that Reset`,
-          ].join(" · ")}
-        />
-      );
-    }
     case "persona":
       return (
         <>

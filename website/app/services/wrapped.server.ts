@@ -8,7 +8,6 @@ import type {
 } from "../lib/wrapped";
 import {
   PythonApiError,
-  isCanonicalPlayerTag,
   isFiniteNumber,
   isInteger,
   isNullableString,
@@ -150,17 +149,6 @@ function story(payload: Record<string, unknown>): WrappedStory {
       attackHoursUtc: hours,
       lateAttacks: count(item.late_attacks),
       lateHours: count(item.late_hours),
-      biggestTriple: nullable(item.biggest_triple, (value) => {
-        const triple = record(value);
-        return {
-          tag: isCanonicalPlayerTag(triple.tag) ? triple.tag : malformed(),
-          name: isNullableString(triple.name) ? triple.name : malformed(),
-          day: nullable(triple.day, count),
-          resetRank: rank(triple.reset_rank),
-          resetTrophies: count(triple.reset_trophies),
-          trophyChange: whole(triple.trophy_change),
-        };
-      }),
     };
   });
   const armies = nullable(payload.armies, (value) => {

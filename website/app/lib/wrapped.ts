@@ -99,14 +99,6 @@ export interface WrappedStory {
     attackHoursUtc: number[];
     lateAttacks: number;
     lateHours: number;
-    biggestTriple: {
-      tag: string;
-      name: string | null;
-      day: number | null;
-      resetRank: number;
-      resetTrophies: number;
-      trophyChange: number;
-    } | null;
   } | null;
   armies: {
     offense: WrappedArmy[];
@@ -199,42 +191,9 @@ export function beatsLine(
   kind: "trophies" | "offense" | "defense",
 ): string | null {
   if (figure?.beatsPercent == null) return null;
-  const share = `${figure.beatsPercent}% of tracked Legends`;
+  const share = `${figure.beatsPercent}% of players`;
   if (kind === "defense") return `Fewer trophies lost a defense than ${share}`;
   return kind === "offense" ? `Tripled more often than ${share}` : `Higher than ${share}`;
-}
-
-const counted = (value: number) => value.toLocaleString("en-US");
-
-/** The poster's few numbers, the same on the page and in its image. */
-export function posterStats(story: WrappedStory): { label: string; value: string }[] {
-  const { season, league, armies } = story;
-  const stats = [
-    {
-      label: "Final trophies",
-      value: season.finalTrophies === null ? null : counted(season.finalTrophies),
-    },
-    { label: "Official final rank", value: `#${counted(season.officialFinalRank)}` },
-    {
-      label: "3-star rate",
-      value: league.offense?.yours == null ? null : percent(league.offense.yours),
-    },
-    {
-      label: "Lost a defense",
-      value: league.defense?.yours == null ? null : league.defense.yours.toFixed(1),
-    },
-    {
-      label: "Best day",
-      value: season.rhythm.bestDay ? signed(season.rhythm.bestDay.netChange) : null,
-    },
-    {
-      label: armies?.offense[0] ? "Top army" : "+320 days",
-      value: armies?.offense[0]?.name ?? counted(season.rhythm.perfectDays.length),
-    },
-  ];
-  return stats.filter(
-    (stat): stat is { label: string; value: string } => stat.value !== null,
-  );
 }
 
 /** "November": the month most of the Season's 28 Legend days fall in. */
@@ -293,15 +252,7 @@ export function storyArc(season: WrappedSeason): StoryArc {
 }
 
 export type SlideKey =
-  | "opening"
-  | "arc"
-  | "finish"
-  | "offense"
-  | "defense"
-  | "army"
-  | "clock"
-  | "scalp"
-  | "persona";
+  "opening" | "arc" | "finish" | "offense" | "defense" | "army" | "clock" | "persona";
 
 /** The story's slides in order, each only when its numbers are known. */
 export function storySlides(story: WrappedStory): SlideKey[] {
@@ -314,7 +265,6 @@ export function storySlides(story: WrappedStory): SlideKey[] {
     (league.defense?.yours != null || league.held?.yours != null) && "defense",
     !!armies?.offense[0] && "army",
     !!detail && detail.attackCount > 0 && "clock",
-    !!detail?.biggestTriple && "scalp",
     "persona",
   ];
   return keys.filter((key): key is SlideKey => key !== false);

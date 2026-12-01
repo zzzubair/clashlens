@@ -240,10 +240,7 @@ def _season(ci: str, archive_server, monkeypatch) -> dict[str, int]:
                 ]
                 _publish(connection, tag, 28, 5000, events)
             connection.commit()
-        # Daily boards: #8PP 3rd and #9PP 40th at the Resets that started the
-        # days #2PP tripled them, and the final board, #2PP 4th.
-        _seed_frozen_snapshot_at(database, DAY_START, [(ids["#8PP"], 3, "fresh", "confirmed")])
-        _seed_frozen_snapshot_at(database, _start(5), [(ids["#9PP"], 40, "fresh", "confirmed")])
+        # Daily boards: the one after Day 1 and the final board, #2PP 4th.
         _seed_frozen_snapshot_at(database, DAY_START + timedelta(days=1), [
             (ids["#2PP"], 1, "fresh", "confirmed"), (ids["#8PP"], 6, "fresh", "confirmed"),
             (ids["#9PP"], 7, "fresh", "confirmed"),
@@ -388,11 +385,6 @@ def test_a_finished_season_with_its_battles_still_kept(
         assert detail["attack_count"] == attacks
         assert sum(detail["attack_hours_utc"]) == attacks
         assert detail["attack_hours_utc"][21] == 22 * 3 + 3 + 3
-        # The best triple is #8PP, 3rd on the Daily board at the Reset that
-        # began Day 23; #9PP, 40th at Day 5's, ranks lower.
-        assert detail["biggest_triple"] == {
-            **detail["biggest_triple"], "tag": "#8PP", "day": 23, "reset_rank": 3,
-        }
         armies = page["armies"]
         assert [(row["name"], row["attacks"], row["share"]) for row in armies["offense"]] == [
             ("Thrower", 1, 0.5), ("Hydra", 1, 0.5),
@@ -409,7 +401,7 @@ def test_a_finished_season_with_its_battles_still_kept(
         }
         assert page["persona"] == {
             "key": "brick_wall", "name": "Brick Wall",
-            "reason": "You lost 16.2 trophies a defense, fewer than 90% of tracked Legends.",
+            "reason": "You lost 16.2 trophies a defense, fewer than 90% of players.",
         }
 
 
@@ -487,8 +479,8 @@ def test_wrapped_waits_for_the_official_final_rank(database_url: str) -> None:
             assert page["seasons"] == [season] and page["waiting"] == []
             assert page["season"]["official_final_rank"] == 77
             assert page["season"]["tracked_final_rank"] is None
-            # Saved without battles, so no card that needs them.
-            assert page["detail"]["biggest_triple"] is None
+            # Saved without battles, so no attack times to show.
+            assert page["detail"]["attack_count"] == 0
         finally:
             database.close()
 

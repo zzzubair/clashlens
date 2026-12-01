@@ -77,6 +77,7 @@ body:has(.wr-deck)
 }
 
 .wr-segment span {
+  position: relative;
   display: block;
   overflow: hidden;
   height: 4px;
@@ -93,13 +94,29 @@ body:has(.wr-deck)
   content: "";
 }
 
-.wr-segment[data-state="done"] span::after {
+.wr-segment[data-state="done"] span::after,
+.wr-segment[data-state="current"] span:not(:has(.wr-fill))::after {
   width: 100%;
 }
 
-.wr-segment[data-state="current"] span::after {
-  width: 100%;
-  animation: wr-fill 700ms var(--cl-ease-out) both;
+/* The playing slide's clock: its bar fills over the slide's seconds. */
+.wr-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--wr-ink);
+  transform-origin: left;
+  animation: wr-clock linear both;
+}
+
+@keyframes wr-clock {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.wr-play svg {
+  fill: currentColor;
 }
 
 .wr-chrome-row {
@@ -349,12 +366,6 @@ body:has(.wr-deck)
 @keyframes wr-grow {
   from {
     transform: scaleY(0);
-  }
-}
-
-@keyframes wr-fill {
-  from {
-    width: 0;
   }
 }
 
@@ -677,15 +688,6 @@ body:has(.wr-deck)
   --wr-accent: #0a4aa8;
 }
 
-.wr-deck[data-mood="scalp"] {
-  --wr-bg-1: #e8f7ee;
-  --wr-bg-2: #bfe8cf;
-  --wr-glow: rgb(40 180 100 / 0.28);
-  --wr-ink: #05230f;
-  --wr-muted: #19502d;
-  --wr-accent: #0c6331;
-}
-
 .wr-deck[data-mood="persona"] {
   --wr-bg-1: #fff6ea;
   --wr-bg-2: #ffd9ad;
@@ -763,15 +765,6 @@ body:has(.wr-deck)
   --wr-accent: #8fbcff;
 }
 
-:root[data-theme="dark"] .wr-deck[data-mood="scalp"] {
-  --wr-bg-1: #0b3a1f;
-  --wr-bg-2: #03130a;
-  --wr-glow: rgb(60 200 120 / 0.25);
-  --wr-ink: #e8fbef;
-  --wr-muted: #b2e3c4;
-  --wr-accent: #7fe0a3;
-}
-
 :root[data-theme="dark"] .wr-deck[data-mood="persona"] {
   --wr-bg-1: #2e1705;
   --wr-bg-2: #1a1206;
@@ -781,79 +774,30 @@ body:has(.wr-deck)
   --wr-accent: #ffb067;
 }
 
-/* ---------- Poster: night colours in both themes, like the image ---------- */
+/* ---------- Poster: the drawn image, framed like a print ---------- */
 .wr-poster {
   display: grid;
   gap: 1rem;
   margin-top: 1.4rem;
 }
 
-.wr-poster-card {
-  padding: 1.6rem 1.5rem 1.2rem;
-  border-top: 6px solid var(--cl-brand-orange);
-  border-radius: var(--cl-card-radius);
-  color: #f5eee7;
-  background: var(--cl-brand-night);
-}
-
-.wr-poster-kicker {
+.wr-poster-frame {
   margin: 0;
-  color: var(--cl-brand-yellow);
-  font-size: 0.82rem;
-  font-weight: 700;
-  text-transform: uppercase;
 }
 
-.wr-poster h2 {
-  margin: 0.3rem 0 0;
-  color: #f5eee7;
-  font-family: var(--cl-font-score);
-  font-size: clamp(2rem, 8vw, 3rem);
-  line-height: 1;
-  overflow-wrap: anywhere;
-}
-
-.wr-poster-persona {
-  margin: 0.9rem 0 0;
-  padding: 0.7rem 0.9rem;
-  border: 2px solid var(--cl-brand-orange);
-  border-radius: var(--cl-radius);
-}
-
-.wr-poster-persona strong {
+.wr-poster-frame img,
+.wr-poster-wait {
   display: block;
-  color: var(--cl-brand-orange);
-  font-family: var(--cl-font-score);
-  font-size: 1.5rem;
-  text-transform: uppercase;
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+  border-radius: 18px;
+  box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.6);
 }
 
-.wr-poster-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-  margin: 1.1rem 0 0;
-}
-
-.wr-poster-stats dt {
-  color: #b3a79c;
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.wr-poster-stats dd {
-  margin: 0;
-  font-family: var(--cl-font-score);
-  font-size: 1.8rem;
-  font-weight: 800;
-  overflow-wrap: anywhere;
-}
-
-.wr-poster-mark {
-  margin: 1rem 0 0;
-  color: #b3a79c;
-  font-size: 0.85rem;
+.wr-poster-wait {
+  aspect-ratio: 3 / 4;
+  background: radial-gradient(circle at 50% 60%, rgb(255 110 20 / 0.3), #0b0604 70%);
 }
 
 .wr-share {

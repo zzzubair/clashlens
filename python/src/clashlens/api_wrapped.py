@@ -15,7 +15,7 @@ from __future__ import annotations
 import bisect
 import math
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from threading import Lock
 from time import monotonic
 from typing import Any
@@ -329,48 +329,14 @@ def _rhythm(days: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _board_places(
-    connection: Any, wanted: list[tuple[str, datetime]]
-) -> dict[tuple[str, datetime], tuple[int, int]]:
-    """Each (player tag, Reset)'s position and trophies on that Reset's
-    published Daily board, the board ``reset_board_ranks`` would choose."""
-    if not wanted:
-        return {}
-    rows = connection.execute(
-        """
-        SELECT pair.tag, pair.at, entry.position, entry.trophies
-        FROM unnest(%s::text[], %s::timestamptz[]) AS pair (tag, at)
-        JOIN players AS player ON player.normalized_tag = pair.tag
-        JOIN LATERAL (
-            SELECT snapshot.id
-            FROM leaderboard_snapshots AS snapshot
-            WHERE snapshot.snapshot_kind = 'frozen' AND snapshot.state = 'published'
-              AND snapshot.boundary_at = pair.at
-              AND (NOT EXISTS (SELECT 1 FROM boundary_publication_generations AS g
-                               WHERE g.snapshot_id = snapshot.id)
-                   OR EXISTS (SELECT 1 FROM boundary_publication_generations AS g
-                              WHERE g.snapshot_id = snapshot.id
-                                AND g.snapshot_state <> 'superseded'))
-            ORDER BY snapshot.version DESC, snapshot.id DESC
-            LIMIT 1
-        ) AS board ON true
-        JOIN leaderboard_snapshot_entries AS entry
-          ON entry.snapshot_id = board.id AND entry.player_id = player.id
-        """,
-        ([tag for tag, _ in wanted], [at for _, at in wanted]),
-    ).fetchall()
-    return {(text_value(row[0]), row[1]): (int(row[2]), int(row[3])) for row in rows}
-
-
 def _battle_detail(
     connection: Any, player_id: int, season_id: str
 ) -> dict[str, Any] | None:
-    """Attack times and the best opponent tripled, from the Season's newest
-    saved daily logs; None once they are no longer kept."""
+    """Attack times from the Season's newest saved daily logs; None once
+    they are no longer kept."""
     logs = connection.execute(
         """
-        SELECT DISTINCT ON (ranked_day_start)
-               season_day_number, ranked_day_start, ranked_day_end, battles
+        SELECT DISTINCT ON (ranked_day_start) ranked_day_end, battles
         FROM api_player_daily_logs
         WHERE player_id = %s AND official_season_id = %s
         ORDER BY ranked_day_start, version DESC
@@ -382,8 +348,7 @@ def _battle_detail(
     hours = [0] * 24
     late = 0
     seen: set[str] = set()
-    triples: list[tuple[str, str | None, datetime, int | None, dict[str, Any]]] = []
-    for day_number, day_start, day_end, battles in logs:
+    for day_end, battles in logs:
         attacks, _defenses = screen_events(battles)
         for attack in attacks:
             if attack["battle_id"] in seen:
@@ -393,33 +358,12 @@ def _battle_detail(
             hours[at.hour] += 1
             if day_end is not None and day_end - timedelta(hours=LATE_HOURS) <= at < day_end:
                 late += 1
-            if attack["stars"] == 3:
-                triples.append((
-                    attack["opponent"]["tag"], attack["opponent"]["name"],
-                    day_start.astimezone(UTC), None if day_number is None else int(day_number),
-                    attack,
-                ))
-    places = _board_places(connection, [(tag, at) for tag, _name, at, _day, _attack in triples])
-    ranked = [
-        (places[(tag, at)], tag, name, day, attack)
-        for tag, name, at, day, attack in triples if (tag, at) in places
-    ]
-    ranked.sort(key=lambda item: (item[0][0], item[4]["battle_timestamp"]))
-    biggest = None
-    if ranked:
-        (position, trophies), tag, name, day, attack = ranked[0]
-        biggest = {
-            "tag": tag, "name": name, "day": day, "reset_rank": position,
-            "reset_trophies": trophies, "trophy_change": attack["trophy_change"],
-            "battle_timestamp": attack["battle_timestamp"],
-        }
     total = sum(hours)
     return {
         "attack_count": total,
         "attack_hours_utc": hours,
         "late_attacks": late,
         "late_hours": LATE_HOURS,
-        "biggest_triple": biggest,
     }
 
 
@@ -534,15 +478,15 @@ def _persona(
     if def_beats is not None and def_beats >= 85 and defenses >= PERSONA_BATTLES:
         return {"key": "brick_wall", "name": "Brick Wall",
                 "reason": f"You lost {defense['yours']:.1f} trophies a defense, "
-                          f"fewer than {def_beats}% of tracked Legends."}
+                          f"fewer than {def_beats}% of players."}
     if off_beats is not None and off_beats >= 85 and attacks >= PERSONA_BATTLES:
         return {"key": "offense_machine", "name": "Offense Machine",
                 "reason": f"You tripled {round(offense['yours'] * 100)}% of your attacks, "
-                          f"more than {off_beats}% of tracked Legends."}
+                          f"more than {off_beats}% of players."}
     if (off_beats is not None and def_beats is not None and off_beats >= 60
             and def_beats <= 25 and attacks >= PERSONA_BATTLES):
         return {"key": "glass_cannon", "name": "Glass Cannon",
-                "reason": f"Your 3-star rate beat {off_beats}% of tracked Legends, "
+                "reason": f"Your 3-star rate beat {off_beats}% of players, "
                           f"your defense only {def_beats}%."}
     eods = {day["day"]: day["eod"] for day in season["days"]}
     start = season["start_trophies"]
