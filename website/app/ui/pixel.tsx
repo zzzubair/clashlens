@@ -71,15 +71,20 @@ export function Podium({ places, label }: { places: PodiumPlace[]; label: string
               <Link to={p.to} prefetch="intent" className="pd-link" aria-label={p.label}>
                 <PodiumFace place={p} n={i + 1} />
               </Link>
-            ) : (
+            ) : p.onOpen ? (
               <button
                 type="button"
                 className="pd-link"
                 aria-label={p.label}
+                aria-haspopup="dialog"
                 onClick={p.onOpen}
               >
                 <PodiumFace place={p} n={i + 1} />
               </button>
+            ) : (
+              <span className="pd-link" role="img" aria-label={p.label}>
+                <PodiumFace place={p} n={i + 1} />
+              </span>
             )}
           </li>
         );

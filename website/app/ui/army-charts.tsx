@@ -1,8 +1,7 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { starCount, starRate, type ArmyRow } from "../lib/army-stats";
 import { unitArt } from "./army-art";
 import { Icon } from "./icons";
-import { num } from "./parts";
 import "./army-charts.css";
 
 /* The Analytics chart language: each army is its own art, and an attack's
@@ -23,20 +22,6 @@ export function starShares(row: ArmyRow): [number, number, number, number] {
     number,
     number,
   ];
-}
-
-/** A row's attacks as a medal strip: gold for 3 stars, silver 2, bronze 1,
- *  empty for none; the tick is the average 3-star rate of every attack. */
-export function MedalStrip({ row, avg }: { row: ArmyRow; avg?: number | null }) {
-  const [three, two, one] = starShares(row);
-  return (
-    <span className="medals" aria-hidden="true">
-      <i className="m3" style={{ width: `${three * 100}%` }} />
-      <i className="m2" style={{ width: `${two * 100}%` }} />
-      <i className="m1" style={{ width: `${one * 100}%` }} />
-      {avg != null ? <b className="m-avg" style={{ left: `${avg * 100}%` }} /> : null}
-    </span>
-  );
 }
 
 /** A usage bar split by how its attacks ended: its length is the army's share of
@@ -132,45 +117,21 @@ function Blocks({ points }: { points: number }) {
 }
 
 /** The win ladder: every army against the average 3-star rate. Each block is
- *  one point better (green, right) or worse (red, left); tap a row for more. */
+ *  one point better (green, right) or worse (red, left). A row opens the same
+ *  army details as the table's row. */
 export function WinLadder({
   rows: all,
   avg,
   onOpen,
   canOpen,
   lit,
-  picked,
-  onPick,
 }: {
   rows: ArmyRow[];
   avg: number;
   onOpen: (key: string) => void;
   canOpen: (row: ArmyRow) => boolean;
   lit: string | null;
-  picked: string | null;
-  onPick: (key: string | null) => void;
 }) {
-  // An open row closes on Escape or a tap anywhere outside the ladder.
-  const figure = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!picked) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onPick(null);
-    const tap = (e: PointerEvent) =>
-      figure.current?.contains(e.target as Node) || onPick(null);
-    document.addEventListener("keydown", key);
-    document.addEventListener("pointerdown", tap);
-    return () => {
-      document.removeEventListener("keydown", key);
-      document.removeEventListener("pointerdown", tap);
-    };
-  }, [picked, onPick]);
-  // An opened row's details come into view, clear of the phone's tab bar.
-  useEffect(() => {
-    if (!picked) return;
-    const card = figure.current?.querySelector(".ld-card");
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    card?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
-  }, [picked]);
   // Armies under half a percent of attacks have too few battles for a fair rate.
   const rows = all
     .filter((r) => r.usageRate >= 0.005)
@@ -180,7 +141,6 @@ export function WinLadder({
   const span = Math.max(3, ...rows.map((row) => Math.ceil(Math.abs(points(row)))));
   return (
     <figure
-      ref={figure}
       className="ld"
       style={{ "--span": span } as CSSProperties}
       aria-label={`Each army's 3-star rate against the ${pct(avg)} average.`}
@@ -197,61 +157,54 @@ export function WinLadder({
       <ol className="ld-rows">
         {rows.map((row) => {
           const d = points(row);
-          const open = row.key === picked;
           const rate = starRate(row, 3);
+          const opens = canOpen(row);
+          const face = (
+            <>
+              <Face unitKey={row.key} size={48} />
+              <span className="ld-name">
+                <b>{row.label}</b>
+                <span>{oneIn(row.usageRate)} attacks</span>
+              </span>
+              <span className="ld-meter" aria-hidden="true">
+                <span className="ld-l">
+                  <Blocks points={-d} />
+                </span>
+                <span className="ld-mid" />
+                <span className="ld-r">
+                  <Blocks points={d} />
+                </span>
+              </span>
+              <span className="ld-rate">
+                <b className="t-num">{pct(rate)}</b>
+                {/* Each row says its own gap, so it reads after the header scrolls away. */}
+                <span className={d > 0 ? "up" : d < 0 ? "down" : undefined}>
+                  {gapWords(rate - avg)}
+                </span>
+              </span>
+              <span className="ld-chev" aria-hidden="true">
+                {opens ? <Icon name="right" /> : null}
+              </span>
+            </>
+          );
+          const label = `${row.label}: ${Math.round(rate * 100)} of 100 attacks land 3 stars, ${gapWords(rate - avg)}; used in ${oneIn(row.usageRate)} attacks`;
           return (
             <li key={row.key} className={row.key === lit ? "lit" : undefined}>
-              <button
-                type="button"
-                className="ld-row"
-                aria-expanded={open}
-                aria-label={`${row.label}: ${Math.round(rate * 100)} of 100 attacks land 3 stars, ${gapWords(rate - avg)}; used in ${oneIn(row.usageRate)} attacks`}
-                onClick={() => onPick(open ? null : row.key)}
-              >
-                <Face unitKey={row.key} size={48} />
-                <span className="ld-name">
-                  <b>{row.label}</b>
-                  <span>{oneIn(row.usageRate)} attacks</span>
-                </span>
-                <span className="ld-meter" aria-hidden="true">
-                  <span className="ld-l">
-                    <Blocks points={-d} />
-                  </span>
-                  <span className="ld-mid" />
-                  <span className="ld-r">
-                    <Blocks points={d} />
-                  </span>
-                </span>
-                <span className="ld-rate">
-                  <b className="t-num">{pct(rate)}</b>
-                  {/* Each row says its own gap, so it reads after the header scrolls away. */}
-                  <span className={d > 0 ? "up" : d < 0 ? "down" : undefined}>
-                    {gapWords(rate - avg)}
-                  </span>
-                </span>
-                <span className="ld-chev" aria-hidden="true">
-                  <Icon name="down" />
-                </span>
-              </button>
-              {open ? (
-                <div className="ld-card" role="status">
-                  <MedalStrip row={row} avg={avg} />
-                  <MedalKey />
-                  <span>
-                    {pct(rate)} 3-star · {pct(row.usageRate)} of attacks ·{" "}
-                    {num(row.usageCount)} battles
-                  </span>
-                  {canOpen(row) ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => onOpen(row.key)}
-                    >
-                      Variants
-                    </button>
-                  ) : null}
+              {opens ? (
+                <button
+                  type="button"
+                  className="ld-row"
+                  aria-label={label}
+                  aria-haspopup="dialog"
+                  onClick={() => onOpen(row.key)}
+                >
+                  {face}
+                </button>
+              ) : (
+                <div className="ld-row" role="img" aria-label={label}>
+                  {face}
                 </div>
-              ) : null}
+              )}
             </li>
           );
         })}

@@ -211,7 +211,6 @@ export default function ArmiesPage() {
   const [allKey, setAllKey] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [lit, setLit] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
   const navigationType = useNavigationType();
   const [visit, setVisit] = useState<string | null>(null);
   const openKey =
@@ -449,7 +448,7 @@ export default function ArmiesPage() {
                     </>
                   ),
                   art: <RowArt unitKey={r.key} />,
-                  onOpen: namedVariants(r) ? () => open(r.key) : () => setPicked(r.key),
+                  onOpen: namedVariants(r) ? () => open(r.key) : undefined,
                   label: `${i + 1}. ${r.label}: ${pct(r.usageRate)} of attacks, ${pct(starRate(r, 3))} 3-star`,
                 }))}
               />
@@ -538,8 +537,6 @@ export default function ArmiesPage() {
                 onOpen={open}
                 canOpen={(r) => namedVariants(r) > 0}
                 lit={lit}
-                picked={picked}
-                onPick={setPicked}
               />
             ) : null}
 
@@ -647,7 +644,7 @@ export default function ArmiesPage() {
                       armies={armyTypes}
                       onOpen={namedVariants(r) ? () => open(r.key) : undefined}
                       onLight={setLit}
-                      lit={r.key === picked || r.key === lit}
+                      lit={r.key === lit}
                     />
                   ))}
                 </tbody>

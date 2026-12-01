@@ -1,15 +1,4 @@
-/* ---------- medal strip: how an army's attacks end ---------- */
-.medals {
-  position: relative;
-  display: flex;
-  height: 12px;
-  min-width: 80px;
-  background: var(--track);
-}
-.medals > i {
-  display: block;
-  height: 100%;
-}
+/* ---------- medal bar: how an army's attacks end ---------- */
 .m3 {
   background: var(--gold);
 }
@@ -36,14 +25,6 @@
   flex-basis: 0;
   min-width: 0;
 }
-.m-avg {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 3px;
-  margin-left: -1px;
-  background: var(--ink);
-}
 .medal-key {
   display: inline-flex;
   flex-wrap: wrap;
@@ -59,12 +40,6 @@
   display: inline-block;
   width: 12px;
   height: 12px;
-}
-.medal-key .m-avg {
-  position: static;
-  width: 3px;
-  height: 14px;
-  margin: 0 2px 0 4px;
 }
 
 /* ---------- an army's face: its troop on a plate ---------- */
@@ -146,21 +121,22 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
   transition: background-color 120ms ease;
 }
 @media (hover: hover) {
-  .ld-row:hover {
+  button.ld-row:hover {
     background: var(--field);
   }
-  .ld-row:hover .ld-name b {
+  button.ld-row:hover .ld-name b {
     text-decoration: underline;
     text-decoration-thickness: 2px;
     text-underline-offset: 3px;
   }
 }
-.ld-row:active,
-.ld-row[aria-expanded="true"],
+button.ld-row {
+  cursor: pointer;
+}
+button.ld-row:active,
 .ld-rows > li.lit .ld-row {
   background: var(--track);
 }
@@ -240,28 +216,11 @@
 .ld-rate .down {
   color: var(--ruby);
 }
-/* The arrow says a row opens; it turns when it has. */
+/* The arrow says a row opens, the same arrow as the table's. */
 .ld-chev {
   display: grid;
   place-items: center;
   color: var(--muted);
-  transition: transform 160ms var(--ease);
-}
-.ld-row[aria-expanded="true"] .ld-chev {
-  transform: rotate(180deg);
-  color: var(--ink);
-}
-.ld-card {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-  margin: 4px 10px 14px 76px;
-  scroll-margin: 96px 0 calc(var(--tab-h, 72px) + 24px);
-  font: 550 14.5px/1.35 var(--f-ui);
-}
-.ld-card .medals {
-  width: min(100%, 420px);
-  height: 16px;
 }
 @container (max-width: 760px) {
   .ld-head,
@@ -293,9 +252,6 @@
     width: 44px;
     height: 44px;
   }
-  .ld-card {
-    margin: 0 8px 14px;
-  }
 }
 @media (max-width: 699px) {
   .ld {
@@ -303,8 +259,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ld-row,
-  .ld-chev {
+  .ld-row {
     transition: none;
   }
 }

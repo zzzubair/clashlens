@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { data } from "react-router";
 import { RangeMeter, Slots, type Slot } from "../ui/charts";
 import { MedalBar, MedalKey, starShares, WinLadder } from "../ui/army-charts";
@@ -70,21 +69,6 @@ const REAL = [
   army("army-type:10", "Fireball Ruin Witch", 0.0251, [2, 199, 1298, 4000]),
   army("army-type:16", "Thrower + Ruin Witch", 0.0059, [0, 47, 280, 968]),
 ].map((r) => ({ ...r, usageCount: r.starCounts!.reduce((a, b) => a + b, 0) }));
-
-function LadderDemo() {
-  const [picked, setPicked] = useState<string | null>(null);
-  return (
-    <WinLadder
-      rows={REAL}
-      avg={0.709}
-      onOpen={() => undefined}
-      canOpen={() => true}
-      lit={null}
-      picked={picked}
-      onPick={setPicked}
-    />
-  );
-}
 
 const COLOURS: Array<[string, string]> = [
   ["--sky", "Sky"],
@@ -213,7 +197,13 @@ export default function SystemPage() {
             Every army against the average 3-star rate: one block a point, green better,
             red worse. 5 Oct – 1 Nov 2026, top 1,000.
           </p>
-          <LadderDemo />
+          <WinLadder
+            rows={REAL}
+            avg={0.709}
+            onOpen={() => undefined}
+            canOpen={() => true}
+            lit={null}
+          />
         </section>
 
         <section className="ds-sec" id="tiles">
