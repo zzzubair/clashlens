@@ -1,4 +1,4 @@
-import { needsAccountText } from "./NeedsAccount";
+import { needsAccountText } from "../ui/gate";
 
 /**
  * Where a signed-out Clasher was going, in one line on Sign in and Create

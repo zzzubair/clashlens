@@ -3,7 +3,7 @@ import { data, Form, Link, redirect, useActionData, useLoaderData } from "react-
 
 import { type BackHandle } from "../components/BackLink";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { AccountButtons } from "../components/NeedsAccount";
+import { AccountButtons } from "../ui/gate";
 import { TrophyIcon } from "../components/GameIcons";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import {

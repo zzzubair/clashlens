@@ -13,7 +13,7 @@
 
 import { data, redirect } from "react-router";
 
-import type { NeedsAccountData } from "../components/NeedsAccount";
+import type { NeedsAccountData } from "../ui/gate";
 import { readLoginIdentity } from "./actions.server";
 import type { LoginIdentity } from "./auth.server";
 import type { WebsiteConfig } from "./config.server";
