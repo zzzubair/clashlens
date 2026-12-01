@@ -471,3 +471,8 @@
   justify-content: space-between;
   gap: 8px 16px;
 }
+.pl-wl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}

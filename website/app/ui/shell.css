@@ -410,9 +410,9 @@ dialog.search-sheet[open] {
 .sky .muted {
   color: inherit;
 }
-/* Green, red and gold figures lose their contrast on day sky: there they are
-   ink, and their sign says the rest. Night sky keeps them coloured. */
-:root:not([data-theme="dark"]) .sky :is(.up, .down, .delta, .gold) {
+/* Green, red and gold figures lose their contrast on the sky, day or night:
+   there they are ink, and their sign says the rest. */
+.sky :is(.up, .down, .delta, .gold) {
   color: var(--on-sky);
 }
 
@@ -523,16 +523,16 @@ dialog.search-sheet[open] {
 .ph {
   display: grid;
   gap: 12px;
-  padding-block: 32px 0;
+  padding-block: 28px 0;
 }
 .ph .crumbs {
-  color: var(--muted);
+  color: inherit;
 }
 .ph h1 {
   overflow-wrap: break-word;
 }
 .ph-lede {
-  color: var(--muted);
+  color: inherit;
 }
 .form-page {
   display: grid;
@@ -666,4 +666,12 @@ dialog.search-sheet[open] {
   body:has(.analytics-choice) .foot {
     padding-bottom: 200px;
   }
+}
+/* Stars stop short of the words: a halo of night sky round the header's text
+   hides any star under or touching a letter. */
+:root[data-theme="dark"] .sky-content {
+  text-shadow:
+    0 0 3px var(--sky),
+    0 0 6px var(--sky),
+    0 0 10px var(--sky);
 }

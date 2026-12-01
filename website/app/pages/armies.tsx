@@ -920,6 +920,57 @@ function Row({
   );
 }
 
+const NAME_H = 17;
+const DOT = 9;
+
+/** Each name's offset from its dot's corner, for the names that find a clear spot. */
+function placeNames(
+  points: Array<{ key: string; label: string; x: number; y: number }>,
+  size: { w: number; h: number },
+) {
+  type Box = { l: number; t: number; r: number; b: number };
+  const hits = (a: Box, b: Box) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  const at = points.map((p) => ({
+    ...p,
+    px: (p.x / 100) * size.w,
+    py: (p.y / 100) * size.h,
+  }));
+  const taken: Box[] = at.map(({ px, py }) => ({
+    l: px - DOT,
+    t: py - DOT,
+    r: px + DOT,
+    b: py + DOT,
+  }));
+  const placed = new Map<string, { left: number; top: number }>();
+  for (const { key, label, px, py } of at) {
+    // About 7 pixels a letter at the names' 13px size, plus padding.
+    const w = label.length * 7 + 6;
+    const spots: Box[] = [
+      { l: px + 11, t: py - NAME_H / 2, r: 0, b: 0 },
+      { l: px - 11 - w, t: py - NAME_H / 2, r: 0, b: 0 },
+      { l: px - w / 2, t: py - 11 - NAME_H, r: 0, b: 0 },
+      { l: px - w / 2, t: py + 11, r: 0, b: 0 },
+      { l: px - 4, t: py - 11 - NAME_H, r: 0, b: 0 },
+      { l: px - 4, t: py + 11, r: 0, b: 0 },
+      { l: px + 4 - w, t: py - 11 - NAME_H, r: 0, b: 0 },
+      { l: px + 4 - w, t: py + 11, r: 0, b: 0 },
+    ].map((s) => ({ ...s, r: s.l + w, b: s.t + NAME_H }));
+    const spot = spots.find(
+      (s) =>
+        s.l >= -36 &&
+        s.r <= size.w + 8 &&
+        s.t >= -6 &&
+        s.b <= size.h + 6 &&
+        !taken.some((t) => hits(s, t)),
+    );
+    if (!spot) continue;
+    taken.push(spot);
+    // The name sits inside its dot's button, whose corner is 7px up and left of the point.
+    placed.set(key, { left: spot.l - (px - 7), top: spot.t - (py - 7) });
+  }
+  return placed;
+}
+
 /** Usage across, 3-star rate up: the popular armies to the right, the ones that land triples on top. */
 function WinMap({
   rows: all,
@@ -938,6 +989,18 @@ function WinMap({
   picked: string | null;
   onPick: (key: string | null) => void;
 }) {
+  // The plot's size in pixels, so names can be placed clear of each other.
+  const plot = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 900, h: 380 });
+  useEffect(() => {
+    const el = plot.current;
+    if (!el) return;
+    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   // Armies under half a percent of attacks have too few battles for a fair rate.
   const rows = all.filter((r) => r.usageRate >= 0.005);
   if (rows.length < 3) return null;
@@ -947,10 +1010,8 @@ function WinMap({
   const y = (v: number) => (1 - (v - lo) / (hi - lo)) * 100;
   const x = (v: number) => (v / scale) * 100;
   // Name the standouts first: the most used army and the best and worst 3-star rates, then the next most used.
-  // Phones show the first three names; the rest of the dots open their army on tap.
   const byUse = [...rows].sort((a, b) => b.usageRate - a.usageRate);
   const byRate = [...rows].sort((a, b) => starRate(b, 3) - starRate(a, 3));
-  // Every army is named; phones name only the first three.
   const order = [
     ...new Set(
       [byUse[0], byRate[0], byRate[byRate.length - 1], ...byUse.slice(1)].map(
@@ -958,7 +1019,6 @@ function WinMap({
       ),
     ),
   ];
-  const labelled = new Map(order.map((k, i) => [k, i] as const));
   const clear = Math.round(avg * 50) / 1000;
   const focus = lit ?? picked;
   // An army under the cutoff still shows while its row is lit or picked: hollow, held inside the plot.
@@ -967,18 +1027,17 @@ function WinMap({
     : (all.find((r) => r.key === focus && r.usageCount > 0) ?? null);
   const shown = rows.find((r) => r.key === focus) ?? extra;
   const inside = (v: number) => Math.min(100, Math.max(0, y(v)));
-  // A name that would sit on top of a busier army's name moves above or below its dot, away from that name.
-  const placed: Array<{ x: number; y: number }> = [];
-  const moved = new Map<string, "over" | "under">();
-  for (const key of order) {
-    const r = rows.find((row) => row.key === key)!;
-    const at = { x: x(r.usageRate), y: y(starRate(r, 3)) };
-    const near = placed.find(
-      (p) => Math.abs(p.x - at.x) < 30 && Math.abs(p.y - at.y) < 12,
-    );
-    if (near) moved.set(r.key, at.y < near.y ? "over" : "under");
-    else placed.push(at);
-  }
+  // Each name takes the first spot beside its dot (right, left, above, below)
+  // that stays inside the plot and clear of every dot and every name placed
+  // before it, standouts first; a name with no clear spot is left off, and its
+  // dot still names its army on tap.
+  const places = placeNames(
+    order.map((key) => {
+      const r = rows.find((row) => row.key === key)!;
+      return { key, label: r.label, x: x(r.usageRate), y: y(starRate(r, 3)) };
+    }),
+    size,
+  );
   return (
     <figure
       className="wm"
@@ -1003,7 +1062,7 @@ function WinMap({
           Dashed line: average {pct(avg)}. Armies with at least 0.5% of attacks
         </span>
       </figcaption>
-      <div className="wm-plot">
+      <div className="wm-plot" ref={plot}>
         {/* The average's number sits in the axis gutter, clear of the dots. */}
         <span className="wm-avg" style={{ top: `${y(avg)}%` }}>
           <span className="t-small">{pct(avg)}</span>
@@ -1022,19 +1081,14 @@ function WinMap({
             <button
               key={r.key}
               type="button"
-              className={`wm-dot ${tone}${x(r.usageRate) > 70 ? " flip" : ""}${on ? " lit" : ""}`}
+              className={`wm-dot ${tone}${on ? " lit" : ""}`}
               style={{ left: `${x(r.usageRate)}%`, top: `${y(rate)}%` }}
               aria-label={`${r.label}: ${pct(r.usageRate)} of attacks, ${pct(rate)} 3-star`}
               aria-pressed={r.key === picked}
               onClick={() => onPick(r.key === picked ? null : r.key)}
             >
-              {labelled.has(r.key) && !on ? (
-                <span
-                  className="wm-name"
-                  data-minor={labelled.get(r.key)! >= 3 ? "" : undefined}
-                  data-place={moved.get(r.key)}
-                  data-start={x(r.usageRate) < 50 ? "" : undefined}
-                >
+              {places.has(r.key) && !on ? (
+                <span className="wm-name" style={places.get(r.key)}>
                   {r.label}
                 </span>
               ) : null}

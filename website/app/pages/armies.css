@@ -165,34 +165,12 @@ tr.lit {
 }
 .wm-name {
   position: absolute;
-  left: 18px;
-  top: 50%;
-  transform: translateY(-50%);
-  font: 650 13px/1 var(--f-ui);
+  font: 650 13px/15px var(--f-ui);
   color: var(--ink);
   white-space: nowrap;
   pointer-events: none;
   background: var(--bg);
-  padding: 1px 2px;
-}
-.wm-dot.flip .wm-name {
-  left: auto;
-  right: 18px;
-}
-.wm-name[data-place] {
-  top: calc(100% + 4px);
-  left: auto;
-  right: 0;
-  transform: none;
-}
-/* Above or below a dot in the left half, the name runs right, so it stays inside the plot. */
-.wm-name[data-place][data-start] {
-  right: auto;
-  left: 0;
-}
-.wm-name[data-place="over"] {
-  top: auto;
-  bottom: calc(100% + 4px);
+  padding: 1px 3px;
 }
 .wm-x {
   display: flex;
@@ -533,9 +511,6 @@ button.ar-v[aria-expanded="true"] .t-small {
   gap: 8px;
 }
 @media (max-width: 699px) {
-  .wm-name[data-minor] {
-    display: none;
-  }
   /* Phones: a short chart, so the list starts on the first screen. */
   .wm {
     margin-top: 20px;

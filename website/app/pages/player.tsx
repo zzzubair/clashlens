@@ -317,6 +317,9 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
 
         {today ? <TodayBand day={today} /> : null}
 
+        {/* The Season and its menu come first, this Season or an ended one. */}
+        <SeasonBand data={data} player={p} />
+
         {data.selectedSeason === null && points.length > 1 ? (
           <section className="band pl-path" aria-labelledby="pl-path-h">
             <div className="band-head">
@@ -328,8 +331,6 @@ function PlayerView({ data }: { data: PlayerLoaderData }) {
             <PathChart points={points} />
           </section>
         ) : null}
-
-        <SeasonBand data={data} player={p} />
 
         <div className={data.selectedSeason === null ? "pl-lower" : "pl-lower past"}>
           {data.selectedSeason === null ? (
@@ -719,7 +720,7 @@ function PastSeason({
             </div>
             <div className="stat">
               <dt className="stat-k">Won / lost</dt>
-              <dd className="stat-v">
+              <dd className="stat-v pl-wl">
                 <span className="up">{signed(summary.attackGain)}</span>{" "}
                 <span className="down">
                   {signed(summary.defenseLoss === null ? null : -summary.defenseLoss)}

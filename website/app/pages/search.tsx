@@ -5,6 +5,7 @@ import { canonicalPlayerPath, noMatchHint, possiblePlayerTag } from "../lib/play
 import { Notice, num } from "../ui/parts";
 import { SuggestField } from "../ui/suggest";
 import "./search.css";
+import { Sky } from "../ui/sky";
 
 export { loader } from "./data/search.server";
 
@@ -26,7 +27,7 @@ export default function SearchPage() {
   const offerTag = tag && !search?.results.some((r) => r.tag === tag) ? tag : null;
   return (
     <main id="main-content" tabIndex={-1} className="sr-page">
-      <div className="sr-top">
+      <Sky className="sr-top">
         <div className="wrap sr-head">
           <h1 className="t-display">Find a player</h1>
           <Form method="get" action="/search" role="search" className="sr-form">
@@ -45,7 +46,7 @@ export default function SearchPage() {
             </button>
           </Form>
         </div>
-      </div>
+      </Sky>
       <div className="wrap sr-body" aria-live="polite" aria-busy={busy}>
         {d.error ? <Notice tone="bad">{d.error.error.message}</Notice> : null}
         {offerTag ? (

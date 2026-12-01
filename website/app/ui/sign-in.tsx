@@ -1,6 +1,7 @@
 import { Link, useLoaderData } from "react-router";
 import type { SignInPageData } from "../server/sign-in-page.server";
 import { needsAccountText } from "./gate";
+import { Sky } from "./sky";
 
 const NAMES = { google: "Google", discord: "Discord" } as const;
 
@@ -22,7 +23,7 @@ export function SignInView({
   const none = !signup ? data.noAccount : null;
   return (
     <main id="main-content" tabIndex={-1} className="si">
-      <div className="si-top">
+      <Sky className="si-top">
         <div className="wrap si-head">
           <h1 className="t-display">
             {none ? "No account found" : signup ? "Create your account" : "Sign in"}
@@ -39,7 +40,7 @@ export function SignInView({
                     : "Use the account you signed up with."}
           </p>
         </div>
-      </div>
+      </Sky>
       <div className="wrap si-body">
         {!data.loginAvailable ? (
           <section className="empty" role="alert">
