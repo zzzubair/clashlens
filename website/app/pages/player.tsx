@@ -814,10 +814,8 @@ function PastLog({
     d.endTrophies !== null && d.eodState !== "accepted";
   const mostUnproven =
     summary.dailyEntries.filter(unproven).length > summary.dailyEntries.length / 2;
-  const max = Math.max(
-    1,
-    ...summary.dailyEntries.map((d) => Math.max(d.attackGain ?? 0, d.defenseLoss ?? 0)),
-  );
+  // Each day's net change from a centre line, so the big days stand out.
+  const max = Math.max(1, ...summary.dailyEntries.map((d) => Math.abs(d.netChange ?? 0)));
   const dayLink = (start: string) => {
     const next = new URLSearchParams(params);
     next.set("day", legendDayKey(start));
@@ -832,7 +830,7 @@ function PastLog({
       ) : null}
       <div className="pl-log-head t-small" aria-hidden="true">
         <span>Day</span>
-        <span>Won and lost</span>
+        <span>Net change</span>
         <span className="r">Net</span>
         <span className="r">End</span>
         <span className="r">Place</span>
@@ -853,14 +851,12 @@ function PastLog({
                   </span>
                 </span>
                 <span className="pl-day-bars" aria-hidden="true">
-                  <i
-                    className="won"
-                    style={{ width: `${((day.attackGain ?? 0) / max) * 50}%` }}
-                  />
-                  <i
-                    className="lost"
-                    style={{ width: `${((day.defenseLoss ?? 0) / max) * 50}%` }}
-                  />
+                  {day.netChange ? (
+                    <i
+                      className={day.netChange > 0 ? "won" : "lost"}
+                      style={{ width: `${(Math.abs(day.netChange) / max) * 50}%` }}
+                    />
+                  ) : null}
                 </span>
                 <span className="r">
                   <Delta value={day.netChange} />
@@ -1267,7 +1263,9 @@ function PastSeasons({ finishes }: { finishes?: Promise<PastSeasonFinish[] | nul
                 <h2 id="pl-ps-h" className="t-title">
                   Older finishes
                 </h2>
-                <p className="t-small">Official global results</p>
+                <p className="t-small">
+                  Official global places. Longer bar, better place.
+                </p>
               </div>
               <FinishBars list={list} />
             </section>

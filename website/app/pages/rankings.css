@@ -437,3 +437,9 @@
   margin-top: 16px;
   margin-bottom: 12px;
 }
+/* At Reset has no find box: the title holds the left column above the horizon. */
+@media (min-width: 900px) {
+  .rk-head.rk-podium:not(:has(.rk-find)) .rk-title {
+    margin-bottom: 104px;
+  }
+}

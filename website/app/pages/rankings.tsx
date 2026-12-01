@@ -178,9 +178,9 @@ export default function Rankings() {
   const busy =
     navigation.state === "loading" && navigation.location?.pathname === location.pathname;
 
-  // The live board's first page opens on its top three, standing on the horizon.
+  // The board's first page opens on its top three, standing on the horizon.
   const podium =
-    live && board?.page === 1 && !d.search && entries.length >= 3 && entries[0].rank === 1
+    board?.page === 1 && !d.search && entries.length >= 3 && entries[0].rank === 1
       ? entries.slice(0, 3).map((e, i) => {
           const gap =
             i === 0 ? e.trophies - entries[1].trophies : entries[0].trophies - e.trophies;
@@ -317,7 +317,9 @@ export default function Rankings() {
               </button>
             </Form>
           ) : null}
-          {podium ? <Podium places={podium} label="Top 3 now" /> : null}
+          {podium ? (
+            <Podium places={podium} label={live ? "Top 3 now" : "Top 3 at this Reset"} />
+          ) : null}
         </div>
       </Sky>
 
