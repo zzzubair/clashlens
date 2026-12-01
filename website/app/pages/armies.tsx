@@ -373,7 +373,7 @@ export default function ArmiesPage() {
                 <input type="hidden" name="sort" value={params.get("sort")!} />
               ) : null}
               {allPlayers ? (
-                <span className="ar-field ar-all">All players</span>
+                <span className="ar-field ar-everyone">All players</span>
               ) : (
                 <label className="ar-field">
                   <span className="sr">Players</span>
@@ -431,7 +431,7 @@ export default function ArmiesPage() {
           {podium.length === 3 ? (
             <div className="ar-pd">
               <p className="ar-pd-cap t-small">
-                Most used, with each one’s <PixelStar /> 3-star rate
+                Most used {armyTypes ? "armies" : "units"}, by share of attacks
               </p>
               <Podium
                 label={`Most used ${armyTypes ? "armies" : "units"}`}
@@ -441,7 +441,7 @@ export default function ArmiesPage() {
                   value: pct(r.usageRate),
                   note: (
                     <>
-                      <PixelStar /> {pct(starRate(r, 3))}
+                      <PixelStar /> {pct(starRate(r, 3))} 3-star
                     </>
                   ),
                   art: <RowArt unitKey={r.key} />,
@@ -712,8 +712,11 @@ export default function ArmiesPage() {
               <ArmySheet
                 key={opened.key}
                 row={opened}
-                variants={sorted(opened.variants ?? [], sort).sort(
-                  (a, b) => Number(a.variantId === 0) - Number(b.variantId === 0),
+                // Most used first, the unnamed rest last: the bars then read as a ranking.
+                variants={[...(opened.variants ?? [])].sort(
+                  (a, b) =>
+                    Number(a.variantId === 0) - Number(b.variantId === 0) ||
+                    b.usageRate - a.usageRate,
                 )}
                 audience={
                   population === "all"
@@ -1031,9 +1034,7 @@ function ArmySheet({
               <>
                 <span className="ar-v-name">{v.label}</span>
                 <span className="t-num ar-v-share">{formatRate(v.usageRate)}</span>
-                <span className="ar-bar" aria-hidden="true">
-                  <i style={{ width: `${top ? (v.usageRate / top) * 100 : 0}%` }} />
-                </span>
+                <MedalBar row={v} scale={top || 1} />
                 <span className="t-small ar-v-stats">
                   3-star {formatRate(starRate(v, 3))}
                   {v.averageTrophies != null

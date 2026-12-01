@@ -300,11 +300,22 @@ dialog.search-sheet[open] {
 /* ---------- footer ---------- */
 .foot {
   margin-top: 96px;
+  background: var(--sky);
+  color: var(--on-sky);
+}
+.foot a,
+.foot button {
+  color: inherit;
+}
+/* Under a phone's tab bar the footer's sky runs on to the bottom of the page. */
+body:has(.tabbar) .foot {
+  margin-bottom: calc(-1 * (var(--tab-h) + env(safe-area-inset-bottom, 0px)));
+  padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom, 0px));
 }
 .foot-in {
   display: grid;
   gap: 18px 28px;
-  padding-block: 0 40px;
+  padding-block: 28px 40px;
   grid-template-columns: auto 1fr;
   align-items: center;
 }
@@ -333,6 +344,7 @@ dialog.search-sheet[open] {
 }
 .foot-legal {
   grid-column: 1 / -1;
+  color: inherit;
   max-width: 76ch;
 }
 

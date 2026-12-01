@@ -25,7 +25,7 @@
   width: auto;
   font-weight: 650;
 }
-.ar-all {
+.ar-everyone {
   display: inline-flex;
   align-items: center;
   min-height: 46px;
@@ -45,15 +45,13 @@
   display: grid;
   gap: 10px;
 }
+/* The caption sits on a plate of sky, clear of the dither behind it. */
 .ar-pd-cap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  justify-self: start;
   margin: 0;
+  padding: 2px 6px;
+  background: var(--sky);
   font-weight: 650;
-}
-.ar-pd-cap .pstar.on {
-  fill: currentColor;
 }
 /* Armies stand on their blocks. */
 .ar-head .pd-top {
@@ -199,16 +197,6 @@
   grid-template-columns: 52px 120px;
   gap: 10px;
   align-items: center;
-}
-.ar-bar {
-  display: block;
-  height: 12px;
-  background: var(--track);
-}
-.ar-bar i {
-  display: block;
-  height: 100%;
-  background: var(--s1);
 }
 .ar-table-head + .medal-key {
   margin-bottom: 6px;
@@ -413,7 +401,7 @@ button.ar-v[aria-expanded="true"] .t-small {
 .ar-v-share {
   text-align: right;
 }
-.ar-v .ar-bar,
+.ar-v .medal-bar,
 .ar-v-stats {
   grid-column: 1 / -1;
 }
@@ -441,7 +429,6 @@ button.ar-v[aria-expanded="true"] .t-small {
 .ar-table tr.is-few td {
   color: var(--muted);
 }
-.ar-table tr.is-few .ar-bar i,
 .ar-table tr.is-few .medal-bar i {
   background: var(--muted);
 }

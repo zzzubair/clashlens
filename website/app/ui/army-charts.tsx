@@ -1,6 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import { starCount, starRate, type ArmyRow } from "../lib/army-stats";
 import { unitArt } from "./army-art";
+import { Icon } from "./icons";
 import { num } from "./parts";
 import "./army-charts.css";
 
@@ -138,6 +139,7 @@ export function WinLadder({
   if (rows.length < 3) return null;
   const points = (row: ArmyRow) => Math.round((starRate(row, 3) - avg) * 100);
   const span = Math.max(3, ...rows.map((row) => Math.abs(points(row))));
+  const of100 = (row: ArmyRow) => Math.round(starRate(row, 3) * 100);
   const best = rows[0];
   const most = [...rows].sort((a, b) => b.usageRate - a.usageRate)[0];
   return (
@@ -149,13 +151,14 @@ export function WinLadder({
     >
       <figcaption className="ld-answer">
         {/* The chart's answer, said first. */}
-        <b>{best.label}</b> lands 3 stars most often, {pct(starRate(best, 3))}.
+        <b>{best.label}</b> lands 3 stars in {of100(best)} of every 100 attacks, more than
+        any other army.
         {best === most ? (
           <> It is also the most used.</>
         ) : (
           <>
             {" "}
-            The most used, <b>{most.label}</b>, lands {pct(starRate(most, 3))}.
+            The most used, <b>{most.label}</b>, lands {of100(most)}.
           </>
         )}
       </figcaption>
@@ -163,6 +166,7 @@ export function WinLadder({
         <span className="ld-worse">Worse</span>
         <span className="ld-avg">Average {pct(avg)}</span>
         <span className="ld-better">Better</span>
+        <span className="ld-rate-h">3-star rate</span>
       </p>
       <ol className="ld-rows">
         {rows.map((row) => {
@@ -196,9 +200,9 @@ export function WinLadder({
                     ))}
                   </span>
                 </span>
-                <span className="ld-rate">
-                  <b className="t-num">{Math.round(rate * 100)}</b>
-                  <span>of 100 triple</span>
+                <b className="ld-rate t-num">{pct(rate)}</b>
+                <span className="ld-chev" aria-hidden="true">
+                  <Icon name="down" />
                 </span>
               </button>
               {open ? (
