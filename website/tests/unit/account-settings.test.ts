@@ -453,3 +453,121 @@ describe("Unlink player", () => {
     expect(mocks.unlinkPlayer).not.toHaveBeenCalled();
   });
 });
+
+describe("Settings and Unlink data", () => {
+  type Loaded<T> = { data: T; init: { status?: number } | null };
+  const settingsData = async (search = "") =>
+    (await settingsLoader({
+      request: new Request(`${ORIGIN}/account/settings${search}`),
+    } as never)) as unknown as Loaded<{
+      players: unknown[];
+      defaultPlayer: string | null;
+      providers: string[];
+      saved: { text: string; failed: boolean } | null;
+    }>;
+  const unlinkPath = "/account/players/%232PP/unlink";
+  const unlinkData = async (tag = "#2PP") =>
+    (
+      (await unlinkLoader({
+        request: new Request(
+          `${ORIGIN}/account/players/${encodeURIComponent(tag)}/unlink`,
+        ),
+        params: { tag },
+      } as never)) as unknown as Loaded<{
+        player: { tag: string };
+        nextDefault: { tag: string } | null;
+        handOver: { crewId: string; name: string }[];
+      }>
+    ).data;
+  const NIGHT_OWLS = {
+    crewId: "6c1e3f8a-2a44-4b7d-9c0e-1f2a3b4c5d6e",
+    name: "Night Owls",
+  };
+  const DAY_HAWKS = { crewId: "0d3f9a1c-5b2e-4c7a-8f6d-2e1b0a9c8d7e", name: "Day Hawks" };
+
+  it("reads the Clash players, the default and each sign-in, and nothing of the login", async () => {
+    const { data } = await settingsData();
+    expect(data).toMatchObject({
+      players: SUMMARY.verifiedPlayers,
+      defaultPlayer: "#8PY",
+      providers: ["google"],
+      saved: null,
+    });
+    expect(JSON.stringify(data)).not.toContain(IDENTITY.providerSubject);
+  });
+
+  it.each([
+    ["?saved=name", "Display name saved."],
+    ["?saved=default", "Default player saved."],
+    ["?saved=unlinked&tag=%232PP", "#2PP unlinked."],
+    ["?saved=unlinked&tag=nonsense", "Player unlinked."],
+    ["?saved=google-connected", "Google connected."],
+    ["?saved=discord-disconnected", "Discord disconnected."],
+  ])("says what %s saved in one line", async (search, text) => {
+    expect((await settingsData(search)).data.saved).toEqual({ text, failed: false });
+  });
+
+  it("says a failed default save failed, and ignores unknown words", async () => {
+    expect((await settingsData("?saved=default-failed")).data.saved).toEqual({
+      text: "The default player could not be saved. Try again.",
+      failed: true,
+    });
+    expect((await settingsData("?saved=<b>hi</b>")).data.saved).toBeNull();
+  });
+
+  it("names the player /stats uses instead only when the default is unlinked", async () => {
+    expect((await unlinkData("#2PP")).nextDefault).toBeNull();
+    expect((await unlinkData("#8PY")).nextDefault).toEqual({ tag: "#2PP", name: "Nova" });
+    client.getAccountSummary.mockResolvedValue({
+      ...SUMMARY,
+      verifiedPlayers: [{ tag: "#8PY", name: null }],
+      nextDefaultPlayer: null,
+    });
+    expect((await unlinkData("#8PY")).nextDefault).toBeNull();
+    client.getAccountSummary.mockResolvedValue({ ...SUMMARY, nextDefaultPlayer: null });
+    expect((await unlinkData("#8PY")).nextDefault).toBeNull();
+    expect(mocks.unlinkPlayer).not.toHaveBeenCalled();
+  });
+
+  it("names the crews to hand over first, only those where it is the owner's only player", async () => {
+    vi.stubEnv("CLASHLENS_CREWS_ENABLED", "true");
+    const crew = { size: 10, used: 2 };
+    mocks.listCrews.mockResolvedValue({
+      crews: [
+        { ...NIGHT_OWLS, ...crew, role: "owner", myTags: ["#2PP"] },
+        { ...DAY_HAWKS, ...crew, role: "owner", myTags: ["#2PP", "#8PY"] },
+        { crewId: KEY, name: "Guests", ...crew, role: "member", myTags: ["#2PP"] },
+      ],
+      maxCrews: 5,
+    });
+    try {
+      expect((await unlinkData()).handOver).toEqual([NIGHT_OWLS]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("says which crews to hand over when unlinking is refused at submit time", async () => {
+    mocks.unlinkPlayer.mockResolvedValue([NIGHT_OWLS, DAY_HAWKS]);
+    const refused = (await unlinkAction({
+      params: { tag: "#2PP" },
+      request: post(unlinkPath, { idempotencyKey: KEY }),
+    } as never)) as unknown as Loaded<{ handOver: unknown[] }>;
+    expect(mocks.unlinkPlayer).toHaveBeenCalledWith(IDENTITY, "#2PP", KEY);
+    expect(refused.init?.status).toBe(409);
+    expect(refused.data.handOver).toEqual([NIGHT_OWLS, DAY_HAWKS]);
+  });
+
+  it("gives a fresh key when unlinking fails", async () => {
+    mocks.unlinkPlayer.mockRejectedValue(
+      new PythonApiError(503, { error: "unavailable" }),
+    );
+    const failed = (await unlinkAction({
+      params: { tag: "#2PP" },
+      request: post(unlinkPath, { idempotencyKey: KEY }),
+    } as never)) as unknown as Loaded<{ idempotencyKey: string }>;
+    expect(failed.init?.status).toBe(503);
+    expect(failed.data.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+    expect(failed.data.idempotencyKey).not.toBe(KEY);
+  });
+});
