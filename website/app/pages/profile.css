@@ -110,3 +110,38 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Accounts on the horizon: the podium (or one trophy step) beside the name. */
+.pf-head.pf-stand .podium,
+.pf-head.pf-stand .tstep {
+  margin-top: 16px;
+}
+@media (min-width: 900px) {
+  .pf-head.pf-stand {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 0.9fr);
+    column-gap: 56px;
+    padding-top: 26px;
+  }
+  .pf-head.pf-stand > :not(.podium, .tstep) {
+    grid-column: 1;
+    align-self: start;
+  }
+  .pf-head.pf-stand > .pf-id {
+    margin-bottom: 120px;
+  }
+  .pf-head.pf-stand > :is(.podium, .tstep) {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: end;
+    justify-self: end;
+    width: 100%;
+    margin-top: 0;
+  }
+  .pf-head.pf-stand > .tstep {
+    width: 340px;
+  }
+}
+.pf-head.pf-stand .pf-id {
+  justify-content: flex-start;
+}

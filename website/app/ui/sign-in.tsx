@@ -2,6 +2,7 @@ import { Link, useLoaderData } from "react-router";
 import type { SignInPageData } from "../server/sign-in-page.server";
 import { needsAccountText } from "./gate";
 import { Sky } from "./sky";
+import { TrophyStep } from "./pixel";
 
 const NAMES = { google: "Google", discord: "Discord" } as const;
 
@@ -23,7 +24,7 @@ export function SignInView({
   const none = !signup ? data.noAccount : null;
   return (
     <main id="main-content" tabIndex={-1} className="si">
-      <Sky className="si-top">
+      <Sky className="si-top" hero>
         <div className="wrap si-head">
           <h1 className="t-display">
             {none ? "No account found" : signup ? "Create your account" : "Sign in"}
@@ -39,6 +40,12 @@ export function SignInView({
                     ? "Free. Player pages stay public without one."
                     : "Use the account you signed up with."}
           </p>
+          {/* Your own step, waiting on the horizon for its number. */}
+          <div className="si-step" aria-hidden="true">
+            <TrophyStep place="You" value="?">
+              <span>your trophies, live</span>
+            </TrophyStep>
+          </div>
         </div>
       </Sky>
       <div className="wrap si-body">
@@ -99,15 +106,21 @@ export function CallbackError({ provider }: { provider: "Google" | "Discord" }) 
   const data = useLoaderData() as { error: { code: string; message: string } | null };
   return (
     <main id="main-content" tabIndex={-1}>
-      <div className="wrap gate" role="alert">
-        <h1 className="t-display">Sign-in did not finish</h1>
-        <p className="lede">
-          {data.error?.message ??
-            `${provider} sign-in could not be completed. Try again.`}
-        </p>
-        <Link className="btn btn-sky" to="/login">
-          Sign in again
-        </Link>
+      <Sky>
+        <div className="wrap ph">
+          <h1 className="t-display">Sign-in did not finish</h1>
+        </div>
+      </Sky>
+      <div className="wrap gate-body">
+        <div className="empty is-error" role="alert">
+          <p className="lede">
+            {data.error?.message ??
+              `${provider} sign-in could not be completed. Try again.`}
+          </p>
+          <Link className="btn btn-sky" to="/login">
+            Sign in again
+          </Link>
+        </div>
       </div>
     </main>
   );
