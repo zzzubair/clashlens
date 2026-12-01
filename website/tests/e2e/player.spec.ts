@@ -1111,10 +1111,12 @@ for (const trigger of ["automatic", "manual"] as const) {
       const submissions: AbortSignal[] = [];
       Object.assign(window, { submissions });
       window.fetch = (input, init) => {
-        if (init?.method !== "POST" || !String(input).includes("/refresh")) {
+        // React Router 8.5 sends a fetcher's submission as one Request.
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method !== "POST" || !request.url.includes("/refresh")) {
           return realFetch(input, init);
         }
-        const signal = init.signal!;
+        const signal = init?.signal ?? request.signal;
         submissions.push(signal);
         return new Promise((_, reject) =>
           signal.addEventListener("abort", () => reject(signal.reason)),
