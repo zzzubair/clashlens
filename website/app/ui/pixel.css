@@ -49,6 +49,33 @@
   font-weight: 800;
   line-height: 1;
 }
+/* Each army on a square plate at the art's own 64 pixels, never enlarged:
+   cut-out troops and portrait tiles then read as the same kind of picture. */
+.pd-top .row-art img {
+  width: 64px;
+  height: 64px;
+  padding: 2px;
+  background: var(--gold-top);
+  border-radius: var(--n);
+  corner-shape: notch;
+}
+/* The plate takes its step's colour: the army and its block are one piece. */
+.pd-2 .pd-top .row-art img {
+  background: var(--silver-top);
+}
+.pd-3 .pd-top .row-art img {
+  background: var(--bronze-top);
+}
+/* One troop per step, so every army stands at the same size. */
+.pd-top .row-art img + img {
+  display: none;
+}
+@media (max-width: 599px) {
+  .pd-top .row-art img {
+    width: 56px;
+    height: 56px;
+  }
+}
 .pd-block {
   display: grid;
   align-content: start;
@@ -205,8 +232,8 @@
   font-weight: 700;
   text-align: right;
 }
-/* The rail spans the name column: solid is the trophies a player has, dithered
-   gold the gap still to close to the leader's line. */
+/* The rail spans the name column: blue is the trophies a player has, the quiet
+   track the gap still to close to the leader's gold line. Dither stays for estimates. */
 .rung-rail {
   grid-column: 2;
   position: relative;
@@ -226,7 +253,7 @@
 .rung-gap {
   left: var(--at);
   right: 0;
-  background: var(--gold);
+  background: var(--track);
 }
 .rung-rail > .rung-goal {
   right: -1px;

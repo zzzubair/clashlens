@@ -91,7 +91,7 @@
   /* The meter's lane is exactly wide enough for the longest run either side. */
   --lane: calc(2 * var(--span) * (var(--blk) + 4px) + 12px);
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) var(--lane) 5.2em 20px;
+  grid-template-columns: 48px minmax(0, 1fr) var(--lane) 8.5em 20px;
   column-gap: 18px;
   align-items: center;
 }
@@ -123,8 +123,8 @@
   color: var(--grass);
 }
 .ld-head > .ld-rate-h {
-  grid-column: 4 / 6;
-  justify-self: start;
+  grid-column: 4;
+  justify-self: end;
   white-space: nowrap;
 }
 .ld-rows {
@@ -215,9 +215,25 @@
   background: var(--ink);
 }
 .ld-rate {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  line-height: 1;
+}
+.ld-rate b {
   font-size: 26px;
   font-weight: 800;
-  line-height: 1;
+}
+.ld-rate span {
+  font: 650 12.5px/1.2 var(--f-ui);
+  white-space: nowrap;
+  color: var(--muted);
+}
+.ld-rate .up {
+  color: var(--grass);
+}
+.ld-rate .down {
+  color: var(--ruby);
 }
 /* The arrow says a row opens; it turns when it has. */
 .ld-chev {

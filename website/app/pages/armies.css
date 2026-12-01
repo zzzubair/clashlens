@@ -67,33 +67,6 @@
   min-height: 72px;
   margin-bottom: 0;
 }
-/* Each army on a square plate at the art's own 64 pixels, never enlarged:
-   cut-out troops and portrait tiles then read as the same kind of picture. */
-.ar-head .pd-top .row-art img {
-  width: 64px;
-  height: 64px;
-  padding: 2px;
-  background: var(--gold-top);
-  border-radius: var(--n);
-  corner-shape: notch;
-}
-/* The plate takes its step's colour: the army and its block are one piece. */
-.ar-head .pd-2 .pd-top .row-art img {
-  background: var(--silver-top);
-}
-.ar-head .pd-3 .pd-top .row-art img {
-  background: var(--bronze-top);
-}
-/* One troop per step, so every army stands at the same size. */
-.ar-head .pd-top .row-art img + img {
-  display: none;
-}
-@media (max-width: 599px) {
-  .ar-head .pd-top .row-art img {
-    width: 56px;
-    height: 56px;
-  }
-}
 @media (min-width: 900px) {
   .ar-head {
     grid-template-columns: minmax(0, 1fr) minmax(400px, 0.9fr);

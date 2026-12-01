@@ -112,6 +112,14 @@ export function LadderAnswer({ rows: all }: { rows: ArmyRow[] }) {
   );
 }
 
+/** "1.8 below average": a row's gap from the average 3-star rate, in points. */
+const gapWords = (gap: number) => {
+  const points = Math.abs(gap * 100).toFixed(1);
+  return points === "0.0"
+    ? "at average"
+    : `${points} ${gap > 0 ? "above" : "below"} average`;
+};
+
 /** "1 in 4": how often an army is picked, in words a Clasher says. */
 const oneIn = (v: number) => `1 in ${Math.max(1, Math.round(1 / v))}`;
 
@@ -210,7 +218,13 @@ export function WinLadder({
                     ))}
                   </span>
                 </span>
-                <b className="ld-rate t-num">{pct(rate)}</b>
+                <span className="ld-rate">
+                  <b className="t-num">{pct(rate)}</b>
+                  {/* Each row says its own gap, so it reads after the header scrolls away. */}
+                  <span className={d > 0 ? "up" : d < 0 ? "down" : undefined}>
+                    {gapWords(rate - avg)}
+                  </span>
+                </span>
                 <span className="ld-chev" aria-hidden="true">
                   <Icon name="down" />
                 </span>

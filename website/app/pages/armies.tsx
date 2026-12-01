@@ -548,36 +548,40 @@ export default function ArmiesPage() {
             <div className="ar-table-head">
               <h2 className="t-title">{LABELS[analytics.selection.category]}</h2>
               <div className="ar-table-tools">
+                {/* One control says both what the list is sorted by and which way. */}
                 <label className="ar-sort analytics-sort-menu">
                   <span className="sr">Sort by</span>
                   <select
                     className="select"
-                    value={sort.column}
-                    onChange={(e) => setChosen(nextSort(e.target.value as Column, sort))}
+                    value={`${sort.column}:${sort.direction}`}
+                    onChange={(e) => {
+                      const [column, direction] = e.target.value.split(":");
+                      setChosen({
+                        column: column as Column,
+                        direction: direction as Sort["direction"],
+                      });
+                    }}
                   >
-                    {(["name", ...columns] as Column[]).map((c) => (
-                      <option key={c} value={c}>
-                        {COLUMNS[c].label}
-                      </option>
-                    ))}
+                    {(["name", ...columns] as Column[]).flatMap((c) =>
+                      (["descending", "ascending"] as const).map((d) => (
+                        <option key={`${c}:${d}`} value={`${c}:${d}`}>
+                          {COLUMNS[c].label},{" "}
+                          {c === "name"
+                            ? d === "ascending"
+                              ? "A to Z"
+                              : "Z to A"
+                            : d === "descending"
+                              ? "highest first"
+                              : "lowest first"}
+                        </option>
+                      )),
+                    )}
                   </select>
                 </label>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-quiet"
-                  aria-label={
-                    sort.direction === "ascending"
-                      ? "Lowest first, switch to highest first"
-                      : "Highest first, switch to lowest first"
-                  }
-                  onClick={() => setChosen(nextSort(sort.column, sort))}
-                >
-                  {sort.direction === "ascending" ? "Lowest first" : "Highest first"}
-                </button>
                 {armyTypes ? (
                   <button
                     type="button"
-                    className="btn btn-sm btn-quiet ar-more"
+                    className="btn btn-sm ar-more"
                     aria-pressed={more}
                     onClick={() => setMore(!more)}
                   >

@@ -189,8 +189,8 @@ export default function SystemPage() {
         <section className="ds-sec" id="rungs">
           <h2 className="t-title">Ranking row</h2>
           <p className="ds-say">
-            Each row is a bar: trophies above the Season’s 5,000 against the leader. Green
-            is today. Hover, press and focus show on the row.
+            Blue is a player’s trophies, the track the gap still to close to the leader’s
+            gold line. Hover, press and focus show on the row.
           </p>
           <RungList
             start={4}

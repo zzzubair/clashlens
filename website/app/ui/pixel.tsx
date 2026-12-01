@@ -154,7 +154,7 @@ export function RungList({
                 style={{ "--at": `${at(r.trophies)}%` } as CSSProperties}
               >
                 <i className="rung-bar" />
-                <i className="rung-gap dz-1" />
+                <i className="rung-gap" />
                 <i className="rung-goal" />
               </span>
               <span className="rung-behind t-small">
