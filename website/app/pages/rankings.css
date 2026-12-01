@@ -43,13 +43,42 @@
   background: var(--on-sky);
   color: var(--sky);
 }
+/* With the podium, the title and search lead and the top three stand on the horizon. */
+.rk-head.rk-podium {
+  padding-top: 26px;
+}
+.rk-head.rk-podium .podium {
+  margin-top: 12px;
+}
 @media (min-width: 900px) {
-  .rk-head {
+  .rk-head.rk-podium {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 0.9fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: 56px;
+    align-items: start;
+  }
+  .rk-head.rk-podium .switch {
+    grid-column: 1;
+  }
+  .rk-head.rk-podium .rk-find {
+    grid-column: 1;
+    align-self: start;
+    margin-bottom: 104px;
+  }
+  .rk-head.rk-podium .podium {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: end;
+    margin-top: 0;
+  }
+}
+@media (min-width: 900px) {
+  .rk-head:not(.rk-podium) {
     grid-template-columns: 1fr auto;
     align-items: end;
     padding-top: 26px;
   }
-  .rk-head .switch {
+  .rk-head:not(.rk-podium) .switch {
     grid-column: 1 / -1;
   }
   .rk-find {
@@ -66,37 +95,68 @@
 .rk-side {
   margin-top: 28px;
 }
-/* Price of a place: four round targets in a row on phones and iPads, every
-   target as a list beside the board on desktop. */
+/* Price of a place: a gold staircase, one bar per target place. Phones and
+   iPads show the four round targets; desktop shows every one beside the board. */
 .ladder {
   display: grid;
-  gap: 10px;
+  gap: 4px;
+}
+.ladder-sub {
+  color: var(--muted);
+  margin-bottom: 10px;
 }
 .ladder-wait {
   height: 64px;
 }
 .ladder-list {
   display: grid;
-  grid-template-columns: repeat(4, max-content);
-  gap: 10px clamp(14px, 4vw, 32px);
+  gap: 6px;
 }
 .ladder-list li {
   display: grid;
-  gap: 2px;
+  grid-template-columns: 5.4em minmax(0, 1fr) 3.4em;
+  align-items: center;
+  gap: 0 10px;
 }
 .ladder-list li.minor {
   display: none;
 }
-.ladder-list b {
-  font-size: clamp(18px, 5vw, 22px);
+.ladder-top {
+  font-weight: 650;
+  white-space: nowrap;
 }
+.ladder-bar {
+  position: relative;
+  height: 20px;
+  background: var(--track);
+}
+.ladder-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: repeating-linear-gradient(90deg, var(--gold) 0 10px, transparent 10px 13px);
+  box-shadow: inset 0 4px 0 var(--gold-top);
+}
+.ladder-list b {
+  font-size: 18px;
+  text-align: right;
+}
+.ladder-list li.is-target .ladder-top,
 .ladder-list li.is-target b,
 .ladder-go {
   color: var(--you-ink);
 }
+.ladder-list li.is-target .ladder-bar {
+  outline: 3px solid var(--you);
+  outline-offset: 2px;
+}
+.ladder-go {
+  grid-column: 2 / -1;
+  text-align: right;
+  font-weight: 650;
+}
 @media (max-width: 699px) {
   .rk-side {
-    margin-top: 20px;
+    margin-top: 24px;
   }
 }
 /* No ladder beside it (At Reset, other pages): one narrower column, so names
@@ -115,25 +175,8 @@
     top: calc(var(--bar-h) + 24px);
     margin-top: 40px;
   }
-  .ladder-list {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
-  .ladder-list li,
   .ladder-list li.minor {
     display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: baseline;
-    gap: 0 12px;
-    padding: 7px 0;
-  }
-  .ladder-list b {
-    font-size: 24px;
-    text-align: right;
-  }
-  .ladder-go {
-    grid-column: 1 / -1;
-    text-align: right;
   }
 }
 
@@ -204,12 +247,10 @@
   min-width: 2.6ch;
   font-size: 18px;
 }
-.is-top .rk-rank {
-  font-size: 24px;
-  color: var(--gold);
-}
-:root:not([data-theme="dark"]) .is-top .rk-rank {
-  -webkit-text-stroke: 0.6px #8a5a00;
+/* First, second and third stand on the podium's plates (.plate). */
+.rk-rank.plate {
+  display: inline-grid;
+  min-width: 0;
 }
 .rk-move {
   display: inline-block;
@@ -383,9 +424,6 @@
   }
   .rk-tr {
     font-size: 17px;
-  }
-  .is-top .rk-rank {
-    font-size: 21px;
   }
 }
 /* At Reset, a total read well before the Reset says so under it. */

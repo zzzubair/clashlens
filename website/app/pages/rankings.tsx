@@ -24,6 +24,7 @@ import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { formatAge } from "../lib/age-format";
 import { formatTimestamp } from "../components/Provenance";
 import { Sky } from "../ui/sky";
+import { Podium } from "../ui/pixel";
 import { DayBars } from "../ui/charts";
 import { Icon } from "../ui/icons";
 import {
@@ -177,10 +178,31 @@ export default function Rankings() {
   const busy =
     navigation.state === "loading" && navigation.location?.pathname === location.pathname;
 
+  // The live board's first page opens on its top three, standing on the horizon.
+  const podium =
+    live && board?.page === 1 && !d.search && entries.length >= 3 && entries[0].rank === 1
+      ? entries.slice(0, 3).map((e, i) => {
+          const gap =
+            i === 0 ? e.trophies - entries[1].trophies : entries[0].trophies - e.trophies;
+          const note =
+            gap === 0 ? "level" : i === 0 ? `leads by ${num(gap)}` : `${num(gap)} behind`;
+          return {
+            key: e.tag,
+            to: playerPath(e.tag),
+            title: e.name || e.tag,
+            value: num(e.trophies),
+            note,
+            label: `${i + 1}. ${e.name || e.tag}, ${num(e.trophies)} trophies, ${note}`,
+          };
+        })
+      : null;
+
   return (
     <main id="main-content" tabIndex={-1} className="rk">
-      <Sky>
-        <div className={`wrap rk-head${side ? "" : " rk-narrow"}`}>
+      <Sky hero={!!podium}>
+        <div
+          className={`wrap rk-head${side ? "" : " rk-narrow"}${podium ? " rk-podium" : ""}`}
+        >
           <nav className="switch" aria-label="Board">
             <Link to={boardUrl("live", 1)} aria-current={live ? "page" : undefined}>
               Live
@@ -295,6 +317,7 @@ export default function Rankings() {
               </button>
             </Form>
           ) : null}
+          {podium ? <Podium places={podium} label="Top 3 now" /> : null}
         </div>
       </Sky>
 
@@ -577,7 +600,11 @@ function Row({
       }}
     >
       <td className="c-rank">
-        <span className="rk-rank t-num">{num(entry.rank)}</span>
+        <span
+          className={`rk-rank t-num${entry.rank <= 3 ? ` plate p${entry.rank}` : ""}`}
+        >
+          {num(entry.rank)}
+        </span>
         {showMove ? (
           <span
             className={`rk-move ${moved === null ? "" : moved > 0 ? "up" : moved < 0 ? "down" : ""}`}
@@ -727,13 +754,11 @@ function SearchHits({
   );
 }
 
-/** Trophies needed for each place, as one curve: places on a log scale
- *  from 1st to 10,000th, so the steep parts show where places are expensive.
- *  This page's places are the gold stretch. */
 /**
- * The price of a place: each target place beside the trophies it takes now,
- * your next target marked. Phones and iPads show the four round targets in a
- * row; desktop lists every one beside the board.
+ * The price of a place, drawn as a staircase: one gold bar per target place,
+ * its length the trophies it takes now above the cheapest target shown, so
+ * the steep steps show where places get expensive. Your next target is
+ * marked. Phones and iPads show the four round targets; desktop every one.
  */
 function Ladder({
   rungs,
@@ -751,24 +776,41 @@ function Ladder({
   const target = me ? [...pts].reverse().find((r) => r.top < me.rank) : undefined;
   const mine = me ? entries.find((e) => e.tag === me.tag) : undefined;
   const toGo = target && mine ? Math.max(0, target.trophies - mine.trophies) : null;
+  const hi = Math.max(...pts.map((r) => r.trophies));
+  const lo = Math.min(...pts.map((r) => r.trophies));
+  // The floor sits below the cheapest step, so even it has a few blocks.
+  const floor = lo - Math.max(10, (hi - lo) * 0.18);
+  const width = (v: number) => `${((v - floor) / Math.max(1, hi - floor)) * 100}%`;
   return (
     <section className="ladder" aria-labelledby="ladder-h">
       <h2 id="ladder-h" className="t-title ladder-h">
         Price of a place
       </h2>
+      <p className="t-small ladder-sub">Trophies it takes right now</p>
       <ol className="ladder-list">
-        {pts.map((r) => (
-          <li
-            key={r.top}
-            className={`${[10, 100, 1000, 10000].includes(r.top) ? "" : "minor"}${r === target ? " is-target" : ""}`}
-          >
-            <span className="t-small">Top {num(r.top)}</span>
-            <b className="t-num">{num(r.trophies)}</b>
-            {r === target && toGo !== null ? (
-              <span className="t-small ladder-go">{num(toGo)} to go</span>
-            ) : null}
-          </li>
-        ))}
+        {pts.map((r, i) => {
+          const next = pts[i + 1];
+          return (
+            <li
+              key={r.top}
+              className={`${[10, 100, 1000, 10000].includes(r.top) ? "" : "minor"}${r === target ? " is-target" : ""}`}
+            >
+              <span className="ladder-top t-small">Top {num(r.top)}</span>
+              <span className="ladder-bar" aria-hidden="true">
+                <i style={{ width: width(r.trophies) }} />
+              </span>
+              <b className="t-num">{num(r.trophies)}</b>
+              {next ? (
+                <span className="sr">
+                  , {num(r.trophies - next.trophies)} more than Top {num(next.top)}
+                </span>
+              ) : null}
+              {r === target && toGo !== null ? (
+                <span className="t-small ladder-go">{num(toGo)} to go</span>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
