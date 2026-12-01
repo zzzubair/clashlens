@@ -39,9 +39,6 @@
   min-height: 54px;
   padding: 0 22px;
 }
-.sky-hero .podium {
-  margin-bottom: -48px;
-}
 @media (min-width: 900px) {
   .fp-hero {
     grid-template-columns: minmax(0, 1fr) minmax(380px, 0.9fr);

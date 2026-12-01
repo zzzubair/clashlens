@@ -18,6 +18,10 @@
   column-gap: 4px;
   margin: 0;
 }
+/* On a hero sky the podium stands on the ground line, not above it. */
+.sky-hero .podium {
+  margin-bottom: -48px;
+}
 .pd-link {
   display: grid;
   align-content: end;
@@ -201,44 +205,44 @@
   font-weight: 700;
   text-align: right;
 }
-/* The rail spans the name column and stops under the leader's line. */
+/* The rail spans the name column: solid is the trophies a player has, dithered
+   gold the gap still to close to the leader's line. */
 .rung-rail {
   grid-column: 2;
   position: relative;
-  height: 10px;
+  height: 12px;
   margin-top: 8px;
 }
 .rung-rail > i {
   position: absolute;
+  top: 0;
+  bottom: 0;
 }
-.rung-track {
+.rung-bar {
   left: 0;
-  right: 0;
-  top: 4px;
-  height: 2px;
-  background: var(--track);
+  width: var(--at);
+  background: var(--s1);
 }
 .rung-gap {
   left: var(--at);
   right: 0;
-  top: 2px;
-  height: 6px;
-  background: var(--muted);
-}
-.rung-mark {
-  left: var(--at);
-  top: 0;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
-  background: var(--ink);
-}
-.rung-goal {
-  right: -1px;
-  top: -3px;
-  width: 3px;
-  height: 16px;
   background: var(--gold);
+}
+.rung-rail > .rung-goal {
+  right: -1px;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  background: var(--gold);
+}
+.rung-behind {
+  grid-column: 3 / 5;
+  align-self: center;
+  margin-top: 8px;
+  text-align: right;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
 }
 @media (hover: hover) {
   .rung:hover {

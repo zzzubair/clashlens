@@ -166,16 +166,6 @@ export function FrontPage({ data }: { data: FrontData }) {
                 Every attack and defense as it lands, and your projected place at the next
                 Reset.
               </p>
-              {data.loginAvailable ? (
-                <p className="gate-actions">
-                  <Link className="btn btn-sky" to="/signup">
-                    Create account
-                  </Link>
-                  <Link className="btn btn-quiet" to="/login">
-                    Sign in
-                  </Link>
-                </p>
-              ) : null}
             </div>
             <figure className="fp-sample" aria-label="Example of a Legend day">
               <div className="fp-sample-net">
@@ -214,6 +204,16 @@ export function FrontPage({ data }: { data: FrontData }) {
                 </p>
               </div>
             </figure>
+            {data.loginAvailable ? (
+              <p className="gate-actions">
+                <Link className="btn btn-sky" to="/signup">
+                  Create account
+                </Link>
+                <Link className="btn btn-quiet" to="/login">
+                  Sign in
+                </Link>
+              </p>
+            ) : null}
           </section>
         ) : null}
 

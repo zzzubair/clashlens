@@ -41,6 +41,20 @@
 .ar-meta b {
   font-weight: 750;
 }
+.ar-pd {
+  display: grid;
+  gap: 10px;
+}
+.ar-pd-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-weight: 650;
+}
+.ar-pd-cap .pstar.on {
+  fill: currentColor;
+}
 /* Armies stand on their blocks. */
 .ar-head .pd-top {
   min-height: 72px;
@@ -50,16 +64,14 @@
   width: 76px;
   height: 76px;
 }
+/* One troop per step, so every army stands at the same size. */
 .ar-head .pd-top .row-art img + img {
-  margin-left: -30px;
+  display: none;
 }
 @media (max-width: 599px) {
   .ar-head .pd-top .row-art img {
     width: 58px;
     height: 58px;
-  }
-  .ar-head .pd-top .row-art img + img {
-    margin-left: -24px;
   }
 }
 @media (min-width: 900px) {
@@ -340,6 +352,14 @@
   .ar-table thead th.c-usage-rate,
   .ar-table tr td.c-usage-rate:not(.c-n):not(.c-go) {
     flex-grow: 2.2;
+  }
+  /* A phone row keeps four numbers: the usage bar already shows the 2 and 1-star split. */
+  .ar-table tr .c-two-star-rate:not(.c-n):not(.c-go),
+  .ar-table tr .c-one-star-rate:not(.c-n):not(.c-go),
+  .ar-table tr .c-average-stars:not(.c-n):not(.c-go),
+  .ar-table tr .c-average-destruction:not(.c-n):not(.c-go),
+  .ar-table .ar-note {
+    display: none;
   }
   .ar-usage {
     grid-template-columns: auto minmax(0, 1fr);

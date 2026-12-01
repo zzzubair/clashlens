@@ -74,201 +74,197 @@
   object-fit: contain;
 }
 
-/* ---------- win map: usage across, 3-star up, each army as itself ---------- */
-.wm {
-  margin: 40px 0 0;
+/* ---------- win ladder: every army against the average, one block a point ---------- */
+.ld {
+  --blk: 28px;
   display: grid;
-  gap: 14px;
+  gap: 10px;
+  margin: 40px 0 0;
 }
-.wm-answer {
+.ld-answer {
   max-width: 44ch;
+  margin-bottom: 14px;
   text-wrap: pretty;
   font: 700 clamp(19px, 2.2vw, 24px) / 1.3 var(--f-display);
 }
-.wm-answer b {
+.ld-answer b {
   font-weight: 800;
 }
-.wm-frame {
-  position: relative;
-  padding: 26px var(--r-pad, 20px) 0 48px;
+.ld-head,
+.ld-row {
+  display: grid;
+  grid-template-columns: 48px minmax(10em, 17em) minmax(0, 1fr) 7.5em;
+  column-gap: 18px;
+  align-items: center;
 }
-.wm-axis-y {
-  position: absolute;
-  top: 0;
-  left: 0;
-  font-weight: 650;
+.ld-head {
+  margin: 0;
+  padding: 0 10px;
   color: var(--muted);
-}
-.wm-plot {
-  position: relative;
-  height: clamp(260px, 40vw, 420px);
-  background:
-    linear-gradient(var(--track), var(--track)) left / 2px 100% no-repeat,
-    linear-gradient(var(--track), var(--track)) bottom / 100% 2px no-repeat;
-}
-/* The average: a pixel-dashed line, labelled on both sides. */
-.wm-avg {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 2px;
-  margin-top: -1px;
-  background: repeating-linear-gradient(90deg, var(--ink) 0 6px, transparent 6px 12px);
-}
-.wm-avg-n {
-  position: absolute;
-  left: -48px;
-  width: 42px;
-  top: -9px;
-  text-align: right;
-  font-weight: 750;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.wm-zone {
-  position: absolute;
-  right: 0;
   font-weight: 650;
-  white-space: nowrap;
 }
-.wm-zone.up {
-  bottom: 6px;
-  color: var(--grass);
+.ld-head > span {
+  grid-column: 3;
+  grid-row: 1;
 }
-.wm-zone.down {
-  top: 6px;
+.ld-worse {
+  justify-self: start;
+  padding-left: 8%;
   color: var(--ruby);
 }
-.wm-y {
-  position: absolute;
-  left: -48px;
-  width: 40px;
-  text-align: right;
-  transform: translateY(-50%);
-  color: var(--muted);
+.ld-avg {
+  justify-self: center;
+  color: var(--ink);
 }
-.wm-dot {
-  position: absolute;
-  z-index: 1;
-  width: calc(2 * var(--r));
-  height: calc(2 * var(--r));
-  margin: calc(-1 * var(--r)) 0 0 calc(-1 * var(--r));
-  padding: 0;
+.ld-better {
+  justify-self: end;
+  padding-right: 8%;
+  color: var(--grass);
+}
+.ld-rows {
+  display: grid;
+  gap: 2px;
+}
+.ld-row {
+  width: 100%;
+  min-height: 72px;
+  padding: 10px;
   border: 0;
   border-radius: var(--n);
   corner-shape: notch;
-  background: var(--ink);
-  /* A ring of page colour keeps touching faces apart. */
-  box-shadow: 0 0 0 2px var(--bg);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  transition: transform 140ms var(--ease);
-}
-.wm-dot.good {
-  background: var(--grass);
-}
-.wm-dot.bad {
-  background: var(--ruby);
-}
-/* The plate shows round the face: green above the average, red below. */
-.wm-dot .face {
-  width: 100%;
-  height: 100%;
-  padding: 3px;
+  transition: background-color 120ms ease;
 }
 @media (hover: hover) {
-  .wm-dot:hover {
-    z-index: 2;
-    transform: translateY(-3px);
+  .ld-row:hover {
+    background: var(--field);
+  }
+  .ld-row:hover .ld-name b {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
   }
 }
-.wm-dot.lit {
-  z-index: 2;
-  outline: 3px solid var(--ink);
-  outline-offset: 2px;
+.ld-row:active,
+.ld-row[aria-expanded="true"],
+.ld-rows > li.lit .ld-row {
+  background: var(--track);
 }
-.wm-dot.wm-few {
-  background: var(--muted);
-  pointer-events: none;
+.ld-row .face {
+  width: 48px;
+  height: 48px;
+  image-rendering: auto;
 }
-.wm-name {
-  position: absolute;
-  font: 650 13px/15px var(--f-ui);
-  color: var(--ink);
-  white-space: nowrap;
-  pointer-events: none;
-  padding: 1px 3px;
-  background: var(--bg);
-}
-.wm-pop {
-  position: absolute;
-  z-index: 4;
+.ld-name {
   display: grid;
-  gap: 6px;
-  justify-items: start;
-  width: max-content;
-  min-width: 190px;
-  max-width: 240px;
-  margin: calc(var(--r) + 8px) 0 0 calc(var(--r) + 8px);
-  padding: 10px 12px 12px;
-  border-radius: var(--n);
-  corner-shape: notch;
-  background: var(--ink);
-  color: var(--bg);
-  font: 550 13.5px/1.3 var(--f-ui);
+  gap: 2px;
+  min-width: 0;
 }
-.wm-pop b {
-  font: 700 15px/1.2 var(--f-ui);
+.ld-name b {
+  font: 700 17px/1.2 var(--f-ui);
+  overflow-wrap: anywhere;
 }
-.wm-pop .medals {
-  width: 100%;
-  background: #33465c;
-}
-.wm-pop .m-avg {
-  background: var(--bg);
-}
-.wm-pop .muted {
-  color: inherit;
-}
-.wm-pop .btn {
-  --btn-bg: var(--bg);
-  --btn-ink: var(--ink);
-  margin-top: 2px;
-}
-.wm-pop.flip {
-  transform: translateX(-100%);
-  margin-left: calc(-1 * var(--r) - 8px);
-}
-.wm-pop.up {
-  transform: translateY(-100%);
-  margin-top: calc(-1 * var(--r) - 8px);
-}
-.wm-pop.flip.up {
-  transform: translate(-100%, -100%);
-}
-.wm-x {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-left: 48px;
-  margin-right: 20px;
+.ld-name span {
+  font: 550 14px/1.2 var(--f-ui);
   color: var(--muted);
 }
+/* The meter: a black average line, blocks stepping out from it. */
+.ld-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4px minmax(0, 1fr);
+  height: var(--blk);
+}
+.ld-l,
+.ld-r {
+  display: flex;
+  gap: 4px;
+}
+.ld-l {
+  flex-direction: row-reverse;
+  padding-right: 4px;
+}
+.ld-r {
+  padding-left: 4px;
+}
+.ld-l i,
+.ld-r i {
+  flex: none;
+  width: var(--blk);
+  height: var(--blk);
+}
+.ld-l i {
+  background: var(--ruby);
+}
+.ld-r i {
+  background: var(--grass);
+}
+.ld-mid {
+  margin: -8px 0;
+  background: var(--ink);
+}
+.ld-rate {
+  display: grid;
+  justify-items: end;
+  line-height: 1;
+}
+.ld-rate b {
+  font-size: 30px;
+  font-weight: 800;
+}
+.ld-rate span {
+  margin-top: 3px;
+  font: 600 12.5px/1.2 var(--f-ui);
+  color: var(--muted);
+}
+.ld-card {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin: 4px 10px 14px 76px;
+  font: 550 14.5px/1.35 var(--f-ui);
+}
+.ld-card .medals {
+  width: min(100%, 420px);
+  height: 16px;
+}
 @media (max-width: 699px) {
-  .wm {
+  .ld {
+    --blk: 16px;
     margin-top: 28px;
   }
-  .wm-plot {
-    height: 240px;
+  .ld-head,
+  .ld-row {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    column-gap: 12px;
+    row-gap: 10px;
   }
-  .wm-frame {
-    padding-right: 8px;
+  .ld-head {
+    padding: 0 8px;
   }
-  .wm-x {
-    margin-right: 8px;
+  .ld-head > span,
+  .ld-row .ld-meter {
+    grid-column: 1 / -1;
+  }
+  .ld-row {
+    padding: 12px 8px;
+  }
+  .ld-row .ld-meter {
+    grid-row: 2;
+  }
+  .ld-row .face {
+    width: 44px;
+    height: 44px;
+  }
+  .ld-card {
+    margin: 0 8px 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wm-dot {
+  .ld-row {
     transition: none;
   }
 }

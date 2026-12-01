@@ -29,7 +29,7 @@ import { Sky } from "../ui/sky";
 import { Icon } from "../ui/icons";
 import { IconButton, Notice, num } from "../ui/parts";
 import { ArmyDrawing, RowArt } from "../ui/army-art";
-import { MedalBar, MedalKey, WinMap } from "../ui/army-charts";
+import { MedalBar, MedalKey, WinLadder } from "../ui/army-charts";
 import { PixelStar, Podium } from "../ui/pixel";
 import { LocalTimestamp } from "../components/Provenance";
 import "./armies.css";
@@ -429,22 +429,27 @@ export default function ArmiesPage() {
             ) : null}
           </div>
           {podium.length === 3 ? (
-            <Podium
-              label={`Most used ${armyTypes ? "armies" : "units"}`}
-              places={podium.map((r, i) => ({
-                key: r.key,
-                title: r.label,
-                value: pct(r.usageRate),
-                note: (
-                  <>
-                    <PixelStar /> {pct(starRate(r, 3))}
-                  </>
-                ),
-                art: <RowArt unitKey={r.key} />,
-                onOpen: namedVariants(r) ? () => open(r.key) : () => setPicked(r.key),
-                label: `${i + 1}. ${r.label}: ${pct(r.usageRate)} of attacks, ${pct(starRate(r, 3))} 3-star`,
-              }))}
-            />
+            <div className="ar-pd">
+              <p className="ar-pd-cap t-small">
+                Most used, with each one’s <PixelStar /> 3-star rate
+              </p>
+              <Podium
+                label={`Most used ${armyTypes ? "armies" : "units"}`}
+                places={podium.map((r, i) => ({
+                  key: r.key,
+                  title: r.label,
+                  value: pct(r.usageRate),
+                  note: (
+                    <>
+                      <PixelStar /> {pct(starRate(r, 3))}
+                    </>
+                  ),
+                  art: <RowArt unitKey={r.key} />,
+                  onOpen: namedVariants(r) ? () => open(r.key) : () => setPicked(r.key),
+                  label: `${i + 1}. ${r.label}: ${pct(r.usageRate)} of attacks, ${pct(starRate(r, 3))} 3-star`,
+                }))}
+              />
+            </div>
           ) : null}
         </div>
       </Sky>
@@ -523,10 +528,9 @@ export default function ArmiesPage() {
             aria-busy={navigation.state !== "idle"}
           >
             {armyTypes && avgThree !== null ? (
-              <WinMap
+              <WinLadder
                 rows={rows.filter((r) => !leftover(r))}
                 avg={avgThree}
-                scale={scale}
                 onOpen={open}
                 canOpen={(r) => namedVariants(r) > 0}
                 lit={lit}
@@ -576,7 +580,14 @@ export default function ArmiesPage() {
                 ) : null}
               </div>
             </div>
-            <MedalKey few={rows.some((r) => r.usageRate < 0.005 && !leftover(r))} />
+            <MedalKey
+              few={rows.some((r) => r.usageRate < 0.005 && !leftover(r))}
+              note={
+                avgThree === null
+                  ? undefined
+                  : "+ and − beside a number: against the average of every attack"
+              }
+            />
             {untracked.length && !historical ? (
               <p className="t-small">Days not tracked: {dayList(untracked)}.</p>
             ) : null}

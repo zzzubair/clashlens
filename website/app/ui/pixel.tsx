@@ -153,10 +153,12 @@ export function RungList({
                 aria-hidden="true"
                 style={{ "--at": `${at(r.trophies)}%` } as CSSProperties}
               >
-                <i className="rung-track" />
-                <i className="rung-gap dz-2" />
-                <i className="rung-mark" />
+                <i className="rung-bar" />
+                <i className="rung-gap dz-1" />
                 <i className="rung-goal" />
+              </span>
+              <span className="rung-behind t-small">
+                {top > r.trophies ? `${num(top - r.trophies)} behind` : "level"}
               </span>
             </Link>
           </li>

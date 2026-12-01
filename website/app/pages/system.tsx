@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { data } from "react-router";
 import { RangeMeter, Slots, type Slot } from "../ui/charts";
-import { MedalKey, MedalStrip, starShares } from "../ui/army-charts";
+import { MedalBar, MedalKey, starShares, WinLadder } from "../ui/army-charts";
 import { RowArt } from "../ui/army-art";
 import { Icon } from "../ui/icons";
 import { Delta, IconButton } from "../ui/parts";
@@ -57,6 +58,33 @@ const ARMIES = [
   army("army-type:4", "Hydra", 0.235, [15, 34, 260, 691]),
   army("army-type:5", "Super Bowler", 0.218, [14, 31, 258, 697]),
 ];
+
+const REAL = [
+  army("army-type:3", "Thrower", 0.2701, [34, 2009, 13492, 43693]),
+  army("army-type:4", "Hydra", 0.2349, [4, 916, 14984, 35622]),
+  army("army-type:5", "Super Bowler", 0.2183, [4, 796, 13702, 33371]),
+  army("army-type:6", "Fireball Super Minion", 0.0738, [0, 329, 5014, 10851]),
+  army("army-type:8", "Dragon Rider", 0.0511, [2, 312, 2428, 8463]),
+  army("army-type:7", "Super Yeti", 0.0491, [1, 252, 3084, 7427]),
+  army("army-type:9", "LaLo", 0.0359, [0, 257, 1848, 5779]),
+  army("army-type:10", "Fireball Ruin Witch", 0.0251, [2, 199, 1298, 4000]),
+  army("army-type:16", "Thrower + Ruin Witch", 0.0059, [0, 47, 280, 968]),
+].map((r) => ({ ...r, usageCount: r.starCounts!.reduce((a, b) => a + b, 0) }));
+
+function LadderDemo() {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <WinLadder
+      rows={REAL}
+      avg={0.709}
+      onOpen={() => undefined}
+      canOpen={() => true}
+      lit={null}
+      picked={picked}
+      onPick={setPicked}
+    />
+  );
+}
 
 const COLOURS: Array<[string, string]> = [
   ["--sky", "Sky"],
@@ -179,6 +207,15 @@ export default function SystemPage() {
           />
         </section>
 
+        <section className="ds-sec" id="ladder">
+          <h2 className="t-title">Win ladder</h2>
+          <p className="ds-say">
+            Every army against the average 3-star rate: one block a point, green better,
+            red worse. 5 Oct – 1 Nov 2026, top 1,000.
+          </p>
+          <LadderDemo />
+        </section>
+
         <section className="ds-sec" id="tiles">
           <h2 className="t-title">Battles and stars</h2>
           <p className="ds-say">
@@ -218,14 +255,17 @@ export default function SystemPage() {
         </section>
 
         <section className="ds-sec" id="medals">
-          <h2 className="t-title">Medal strip</h2>
-          <p className="ds-say">How an army’s attacks end. The tick is the average.</p>
+          <h2 className="t-title">Usage bar</h2>
+          <p className="ds-say">
+            Length is how often an army is used; gold, silver, bronze and red are how its
+            attacks end.
+          </p>
           <div className="ds-medals">
             {ARMIES.map((r) => (
               <p key={r.key}>
                 <span>{r.label}</span>
-                <b className="t-num">{pct(starShares(r)[0])}</b>
-                <MedalStrip row={r} avg={0.709} />
+                <b className="t-num">{pct(r.usageRate)}</b>
+                <MedalBar row={r} scale={0.3} />
               </p>
             ))}
             <MedalKey />
