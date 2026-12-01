@@ -36,7 +36,7 @@ import {
   starShares,
   WinLadder,
 } from "../ui/army-charts";
-import { PixelStar, Podium } from "../ui/pixel";
+import { Podium } from "../ui/pixel";
 import { LocalTimestamp } from "../components/Provenance";
 import "./armies.css";
 
@@ -448,11 +448,6 @@ export default function ArmiesPage() {
                     <>
                       {pct(r.usageRate)}
                       <small>of attacks</small>
-                    </>
-                  ),
-                  note: (
-                    <>
-                      <PixelStar /> {pct(starRate(r, 3))} 3-star
                     </>
                   ),
                   art: <RowArt unitKey={r.key} />,
@@ -1038,14 +1033,18 @@ function ArmySheet({
             const body = (
               <>
                 <span className="ar-v-name">{v.label}</span>
-                <span className="t-num ar-v-share">{formatRate(v.usageRate)}</span>
+                {/* Each number says what it is: a share of this army's attacks, a 3-star rate. */}
+                <span className="t-num ar-v-share">
+                  {formatRate(v.usageRate)}
+                  <small>of attacks</small>
+                </span>
                 <MedalBar row={v} scale={1} />
                 <span className="t-small ar-v-stats">
-                  3-star {formatRate(starRate(v, 3))}
+                  <b>3-star {formatRate(starRate(v, 3))}</b>
                   {v.averageTrophies != null
-                    ? `, ${v.averageTrophies.toFixed(1)} trophies`
+                    ? ` · ${v.averageTrophies.toFixed(1)} trophies`
                     : ""}
-                  , {battles(v.usageCount)}
+                  {` · ${battles(v.usageCount)}`}
                 </span>
               </>
             );

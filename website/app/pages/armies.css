@@ -3,6 +3,11 @@
   gap: 32px;
   padding-top: 14px;
 }
+@media (max-width: 699px) {
+  .ar-head {
+    gap: 16px;
+  }
+}
 .ar-lead {
   display: grid;
   gap: 16px;
@@ -50,8 +55,10 @@
 .ar-meta b {
   font-weight: 750;
 }
+/* The podium's label sits on its podium, not up with the title. */
 .ar-pd {
   display: grid;
+  align-content: end;
   gap: 10px;
 }
 .ar-pd-cap {
@@ -441,6 +448,18 @@ button.ar-v[aria-expanded="true"] .t-small {
 }
 .ar-v-share {
   text-align: right;
+}
+.ar-v-share small {
+  display: block;
+  font: 600 12px/1.2 var(--f-ui);
+  color: var(--muted);
+}
+.ar-v-stats b {
+  font-weight: 750;
+  color: var(--ink);
+}
+.ar-v .medal-bar > span {
+  mask: repeating-linear-gradient(90deg, #000 0 10px, transparent 10px 12px);
 }
 .ar-v .medal-bar,
 .ar-v-stats {

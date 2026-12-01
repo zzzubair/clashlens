@@ -159,14 +159,13 @@ export function WinLadder({
         <span className="ld-worse">Worse</span>
         <span className="ld-avg">Average {pct(avg)}</span>
         <span className="ld-better">Better</span>
-        <span className="ld-rate-h">3-star rate</span>
       </p>
       <ol className="ld-rows">
         {rows.map((row) => {
           const d = points(row);
           const rate = starRate(row, 3);
           const opens = canOpen(row);
-          // The rate and its gap: at the tip of the run, or in the corner when narrow.
+          // The rate and its gap at the tip of the run.
           // Each row says its own gap, so it reads after the header scrolls away.
           const rateIn = (className: string) => (
             <span className={className}>
@@ -182,7 +181,7 @@ export function WinLadder({
               <span>{oneIn(row.usageRate)} attacks</span>
             </span>
           );
-          // Wide, the army stands against the average line, its run on the other side.
+          // The army stands against the average line, its run on the other side.
           const who = (
             <span className="ld-who">
               <Face unitKey={row.key} size={48} />
@@ -191,8 +190,6 @@ export function WinLadder({
           );
           const face = (
             <>
-              <Face unitKey={row.key} size={48} />
-              {name}
               <span className="ld-meter" aria-hidden="true">
                 <span className="ld-l">
                   {d < 0 ? (
@@ -216,7 +213,6 @@ export function WinLadder({
                   )}
                 </span>
               </span>
-              {rateIn("ld-rate")}
               <span className="ld-chev" aria-hidden="true">
                 {opens ? <Icon name="right" /> : null}
               </span>
