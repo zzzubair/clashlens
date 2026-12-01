@@ -11,7 +11,11 @@ import {
   StaticRouterProvider,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatAverage, mapCrewBoards } from "../../app/lib/crew-contracts";
+import {
+  formatAverage,
+  mapCrewBoards,
+  missingReason,
+} from "../../app/lib/crew-contracts";
 
 const mocks = vi.hoisted(() => ({
   getWebsiteConfig: vi.fn(),
@@ -492,5 +496,56 @@ describe("create a crew", () => {
     expect(result.data.values.tags).toEqual([TAGS[0]]);
     expect(result.data.generalError.error.code).toBe("rate_limited");
     expect(result.data.idempotencyKey).toBe(IDEMPOTENCY_KEY);
+  });
+});
+
+describe("crew page data", () => {
+  it("reads the crew for a signed-out visitor without a login, and gives them no role", async () => {
+    mocks.requireLogin.mockClear();
+    mocks.readLoginIdentity.mockResolvedValue(null);
+    mocks.requestJson.mockImplementation(async (target: string) =>
+      target.includes("/boards")
+        ? boardsPayload()
+        : { ...crewPayload, my_role: null, clashers: null },
+    );
+    const { status, data } = unwrap<{
+      crew: { name: string; myRole: string | null; clashers: number | null };
+      boards: { boards: { live: { rows: { name: string }[] } } };
+    }>(await crewLoader(args(`/crews/${CREW_ID}`, { crewId: CREW_ID }) as never));
+    expect(status).toBe(200);
+    expect(mocks.requireLogin).not.toHaveBeenCalled();
+    expect(mocks.requestJson).toHaveBeenCalledWith(`/v1/crews/${CREW_ID}`, {
+      method: "GET",
+      expectedKind: "crew-view",
+    });
+    expect(data.crew).toMatchObject({ name: "Red Dawn", myRole: null, clashers: null });
+    expect(data.boards.boards.live.rows.map((row) => row.name)).toContain("Player 2");
+  });
+
+  it("reads everyone on a full board and why the rest are not on it", async () => {
+    answerCrew();
+    const { data } = unwrap<{
+      board: string;
+      boards: {
+        boards: Record<
+          string,
+          { rows: unknown[]; missing: { tag: string; reason: string }[] }
+        >;
+      };
+    }>(
+      await boardLoader(
+        args(`/crews/${CREW_ID}/boards/attackers`, {
+          crewId: CREW_ID,
+          board: "attackers",
+        }) as never,
+      ),
+    );
+    expect(data.board).toBe("attackers");
+    const board = data.boards.boards.attackers!;
+    expect(board.rows).toHaveLength(7);
+    expect(board.missing.map(({ reason }) => missingReason(reason))).toEqual([
+      "Not in Legend League",
+      "No Legend battles this Season",
+    ]);
   });
 });
