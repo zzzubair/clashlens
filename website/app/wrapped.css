@@ -1,16 +1,420 @@
-/* ---------- Season Wrapped: one finished Season, card by card ---------- */
+/* ---------- Season Wrapped: a finished Season as a full-screen story ---------- */
+
+/* While the story plays it is the whole page: no site header, footer or tabs. */
+body:has(.wr-deck) {
+  overflow: hidden;
+}
+
+body:has(.wr-deck)
+  :is(.site-header, .page-footer, .page-back, .bottom-tabs, .updates-notice) {
+  display: none;
+}
+
+/* Registered so the backdrop fades from one slide's mood to the next. */
+@property --wr-bg-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1a1206;
+}
+
+@property --wr-bg-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1a1206;
+}
+
+@property --wr-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.wr-deck {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  color: var(--wr-ink);
+  background:
+    radial-gradient(120% 70% at 15% 0%, var(--wr-glow), transparent 60%),
+    radial-gradient(90% 60% at 100% 100%, var(--wr-glow), transparent 65%),
+    linear-gradient(165deg, var(--wr-bg-1), var(--wr-bg-2));
+  transition:
+    --wr-bg-1 600ms ease,
+    --wr-bg-2 600ms ease,
+    --wr-glow 600ms ease;
+}
+
+.wr-deck:focus {
+  outline: none;
+}
+
+/* ---------- Top: progress bars, mark and Season, then the way out ---------- */
+.wr-chrome {
+  padding: max(0.6rem, env(safe-area-inset-top)) 1rem 0;
+}
+
+.wr-progress {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wr-progress li {
+  flex: 1;
+}
+
+.wr-segment {
+  display: block;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.wr-segment span {
+  display: block;
+  overflow: hidden;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wr-ink) 22%, transparent);
+}
+
+.wr-segment span::after {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--wr-ink);
+  content: "";
+}
+
+.wr-segment[data-state="done"] span::after {
+  width: 100%;
+}
+
+.wr-segment[data-state="current"] span::after {
+  width: 100%;
+  animation: wr-fill 700ms var(--cl-ease-out) both;
+}
+
+.wr-chrome-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.35rem;
+}
+
+.wr-chrome-side {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.wr-mark {
+  display: inline-flex;
+}
+
+.wr-mark img {
+  display: block;
+  width: auto;
+  height: 2rem;
+}
+
+.wr-chip,
+.wr-picker select {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  color: var(--wr-ink);
+  background: color-mix(in srgb, var(--wr-ink) 12%, transparent);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.wr-chip:hover,
+.wr-picker select:hover {
+  background: color-mix(in srgb, var(--wr-ink) 20%, transparent);
+}
+
+.wr-picker select option {
+  color: var(--cl-ink);
+  background: var(--cl-solid);
+}
+
+.wr-close {
+  justify-content: center;
+  width: 2.5rem;
+  padding: 0;
+  font-size: 1.4rem;
+}
+
+.wr-deck :is(a, button, select):focus-visible {
+  outline: 3px solid var(--wr-ink);
+  outline-offset: 2px;
+}
+
+/* ---------- The stage: one slide, centred, scrolling only if it must ---------- */
+.wr-stage {
+  display: grid;
+  overflow-y: auto;
+  padding: 1rem;
+  cursor: pointer;
+  overscroll-behavior: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wr-slide {
+  width: min(100%, 36rem);
+  margin: auto;
+  padding: 1rem 0;
+  cursor: auto;
+}
+
+.wr-setup {
+  margin: 0;
+  color: var(--wr-muted);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.wr-month {
+  margin: 0.4rem 0 0;
+  color: var(--wr-accent);
+  font-family: var(--cl-font-score);
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+.wr-name {
+  margin: 0.3rem 0 0;
+  font-family: var(--cl-font-score);
+  font-size: clamp(3.6rem, 19vw, 7.5rem);
+  font-weight: 800;
+  line-height: 0.92;
+  overflow-wrap: anywhere;
+}
+
+.wr-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0 0;
+}
+
+.wr-pill {
+  padding: 0.3rem 0.8rem;
+  border: 1.5px solid color-mix(in srgb, var(--wr-ink) 45%, transparent);
+  border-radius: 999px;
+  font-weight: 650;
+}
+
+.wr-big {
+  margin: 0.5rem 0 0;
+  color: var(--wr-accent);
+  font-family: var(--cl-font-score);
+  font-size: clamp(4.2rem, 23vw, 8.5rem);
+  font-weight: 800;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.wr-big-long {
+  font-size: clamp(2.8rem, 14vw, 5.5rem);
+}
+
+.wr-big-label {
+  display: block;
+  margin-top: 0.4rem;
+  color: var(--wr-ink);
+  font-family: var(--cl-font);
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.wr-persona {
+  margin: 0.6rem 0 0;
+  color: var(--wr-accent);
+  font-family: var(--cl-font-score);
+  font-size: clamp(3.4rem, 17vw, 6.5rem);
+  font-weight: 800;
+  line-height: 0.92;
+  text-transform: uppercase;
+  text-shadow: 0 0 36px var(--wr-glow);
+}
+
+.wr-after {
+  margin: 1rem 0 0;
+  font-size: 1.1rem;
+  line-height: 1.45;
+}
+
+.wr-visual {
+  margin-top: 1.4rem;
+}
+
+.wr-note {
+  margin: 0.9rem 0 0;
+  color: var(--wr-muted);
+  font-size: 0.95rem;
+}
+
+/* ---------- Bottom: back and next ---------- */
+.wr-controls {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  padding: 0.5rem 1rem max(1rem, env(safe-area-inset-bottom));
+}
+
+.wr-nav {
+  display: inline-grid;
+  place-items: center;
+  min-width: 3rem;
+  height: 3rem;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 999px;
+  color: var(--wr-ink);
+  background: color-mix(in srgb, var(--wr-ink) 12%, transparent);
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wr-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.wr-start {
+  padding: 0 1.6rem;
+  color: var(--wr-on-accent);
+  background: var(--wr-accent);
+  font-size: 1.05rem;
+}
+
+.wr-noscript {
+  margin: 0;
+  padding: 0 1rem 1rem;
+  text-align: center;
+}
+
+.wr-noscript a {
+  color: inherit;
+}
+
+/* A desktop shows the slide as a lit card floating on the backdrop. */
+@media (min-width: 48rem) {
+  .wr-slide {
+    padding: 2.5rem 2.75rem;
+    border: 1px solid color-mix(in srgb, var(--wr-ink) 12%, transparent);
+    border-radius: 28px;
+    background: color-mix(in srgb, var(--wr-bg-1) 55%, transparent);
+    box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.45);
+  }
+}
+
+/* ---------- The reveal: setup, then the number, then what it means ---------- */
+@keyframes wr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes wr-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes wr-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes wr-fill {
+  from {
+    width: 0;
+  }
+}
+
+.wr-deck .wr-step-1 {
+  animation: wr-rise 500ms var(--cl-ease-out) both;
+}
+
+.wr-deck .wr-step-2 {
+  animation: wr-rise 600ms var(--cl-ease-out) 400ms both;
+}
+
+.wr-deck :is(.wr-big, .wr-persona, .wr-name).wr-step-2 {
+  transform-origin: left bottom;
+  animation-name: wr-pop;
+}
+
+.wr-deck .wr-step-3 {
+  animation: wr-rise 600ms var(--cl-ease-out) 850ms both;
+}
+
+.wr-deck .wr-visual rect {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: wr-grow 700ms var(--cl-ease-out) 1000ms both;
+}
+
+.wr-deck .wr-visual rect.wr-day-down {
+  transform-origin: top;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wr-deck,
+  .wr-deck * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ---------- All numbers: every slide as a plain card, in the site ---------- */
 .wr-page {
+  --wr-ink: var(--cl-ink);
+  --wr-muted: var(--cl-muted);
+  --wr-accent: var(--cl-action-text);
+  --wr-down: var(--cl-negative);
+  --wr-glow: transparent;
+
   display: grid;
   gap: 1rem;
-  width: min(100% - 2rem, 44rem);
+  width: min(100% - 2rem, 40rem);
 }
 
-.wr-picker {
-  justify-self: end;
+.wr-all-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.wr-card,
-.wr-hero {
+.wr-card {
   padding: 1.4rem 1.5rem;
   border: 1px solid var(--cl-card-line);
   border-radius: var(--cl-card-radius);
@@ -18,124 +422,29 @@
   box-shadow: var(--cl-card-drop);
 }
 
-.wr-hero {
-  background:
-    linear-gradient(180deg, var(--cl-action-soft), transparent 70%), var(--cl-surface);
-}
-
-.wr-hero h1 {
-  margin: 0.2rem 0 0;
-  font-family: var(--cl-font-score);
-  font-size: clamp(2.4rem, 9vw, 3.8rem);
-  font-weight: 800;
-  line-height: 1;
-  overflow-wrap: anywhere;
-}
-
-.wr-who {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  margin: 0.4rem 0 0;
-  color: var(--cl-muted);
-}
-
 .wr-kicker {
-  margin: 0;
+  margin: 0 0 0.6rem;
   color: var(--cl-accent);
-  font-size: 0.82rem;
+  font-size: 0.85rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
-.wr-headline {
-  margin: 0.3rem 0 0;
-  font-family: var(--cl-font-score);
-  font-size: clamp(1.8rem, 6vw, 2.5rem);
-  font-weight: 800;
-  line-height: 1.05;
+.wr-page :is(.wr-big, .wr-big-long, .wr-persona, .wr-name) {
+  font-size: clamp(2.4rem, 10vw, 3.6rem);
 }
 
-.wr-line {
-  margin: 0.35rem 0 0;
-  color: var(--cl-muted);
+.wr-empty h1 {
+  margin: 0;
+  font-size: 1.6rem;
 }
 
-.wr-persona {
-  display: grid;
-  gap: 0.15rem;
-  margin-top: 1.1rem;
-  padding: 0.9rem 1rem;
-  border: 2px solid var(--cl-action);
-  border-radius: var(--cl-radius);
-}
-
-.wr-persona-label {
-  color: var(--cl-muted);
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.wr-persona strong {
-  font-family: var(--cl-font-score);
-  font-size: 1.9rem;
-  line-height: 1.05;
-  color: var(--cl-action-text);
-}
-
-.wr-finals,
-.wr-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
-  gap: 0.75rem;
-  margin: 1.1rem 0 0;
-}
-
-.wr-finals dt,
-.wr-facts dt {
-  color: var(--cl-muted);
-  font-size: 0.82rem;
-}
-
-.wr-finals dd,
-.wr-facts dd {
-  margin: 0.1rem 0 0;
-  font-family: var(--cl-font-score);
-  font-size: 1.7rem;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.wr-facts dd {
-  font-size: 1.35rem;
-}
-
-.wr-finals dt[title] {
-  text-decoration: underline dotted;
-  cursor: help;
-}
-
-.wr-note {
-  margin: 0.8rem 0 0;
-  color: var(--cl-muted);
-  font-size: 0.9rem;
-}
-
-.wr-retired {
-  text-align: center;
-}
-
-.wr-compare {
+.wr-empty p {
   margin: 0.6rem 0 0;
-  color: var(--cl-muted);
-  font-size: 0.92rem;
 }
 
-/* ---------- Charts ---------- */
+/* ---------- Charts, drawn in the slide's own colours ---------- */
 .wr-chart {
-  margin: 1rem 0 0;
+  margin: 0;
 }
 
 .wr-chart svg {
@@ -146,114 +455,74 @@
 }
 
 .wr-bar {
-  fill: var(--cl-muted);
-  opacity: 0.32;
+  fill: var(--wr-ink);
+  opacity: 0.24;
 }
 
 .wr-bar-you {
-  fill: var(--cl-action);
+  fill: var(--wr-accent);
   opacity: 1;
 }
 
 .wr-average line {
-  stroke: var(--cl-muted);
+  stroke: var(--wr-muted);
   stroke-width: 1.5;
   stroke-dasharray: 4 4;
 }
 
 .wr-average text,
 .wr-axis {
-  fill: var(--cl-muted);
-  font-size: 13px;
+  fill: var(--wr-muted);
+  font-size: 14px;
 }
 
 .wr-you {
-  fill: var(--cl-action-text);
-  font-size: 14px;
+  fill: var(--wr-accent);
+  font-size: 15px;
   font-weight: 700;
 }
 
 .wr-zero {
-  stroke: var(--cl-outline);
+  stroke: var(--wr-muted);
+  opacity: 0.5;
 }
 
 .wr-day-up {
-  fill: var(--cl-positive);
+  fill: var(--wr-accent);
 }
 
 .wr-day-down {
-  fill: var(--cl-negative);
+  fill: var(--wr-down);
 }
 
 .wr-day-best,
 .wr-day-worst {
-  stroke: var(--cl-ink);
+  stroke: var(--wr-ink);
   stroke-width: 2;
 }
 
 .wr-day-unplayed {
-  fill: var(--cl-raised);
+  fill: var(--wr-ink);
+  opacity: 0.18;
 }
 
 .wr-day-missing {
   fill: none;
-  stroke: var(--cl-outline);
+  stroke: var(--wr-muted);
   stroke-dasharray: 3 2;
 }
 
 .wr-day-outside {
-  fill: var(--cl-panel);
-}
-
-.wr-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1rem;
-  margin: 0.6rem 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--cl-muted);
-  font-size: 0.85rem;
-}
-
-.wr-key li::before {
-  display: inline-block;
-  width: 0.7rem;
-  height: 0.7rem;
-  margin-right: 0.35rem;
-  border-radius: 2px;
-  vertical-align: -0.05rem;
-  content: "";
-}
-
-.wr-key-up::before {
-  background: var(--cl-positive);
-}
-
-.wr-key-down::before {
-  background: var(--cl-negative);
-}
-
-.wr-key-unplayed::before {
-  background: var(--cl-raised);
-}
-
-.wr-key-missing::before {
-  border: 1px dashed var(--cl-outline);
-}
-
-.wr-key-outside::before {
-  background: var(--cl-panel);
-  border: 1px solid var(--cl-border);
+  fill: var(--wr-ink);
+  opacity: 0.08;
 }
 
 .wr-stars {
   display: flex;
   overflow: hidden;
-  min-height: 1.6rem;
-  margin-top: 0.8rem;
-  border-radius: 0.4rem;
-  font-size: 0.78rem;
+  min-height: 1.9rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
   font-weight: 700;
 }
 
@@ -264,7 +533,7 @@
 }
 
 .wr-star-3 {
-  color: var(--cl-on-action);
+  color: #1a1206;
   background: var(--cl-star);
 }
 
@@ -280,37 +549,24 @@
 }
 
 .wr-star-0 {
-  color: var(--cl-muted);
-  background: var(--cl-star-empty);
+  color: var(--wr-ink);
+  background: color-mix(in srgb, var(--wr-ink) 12%, transparent);
 }
 
-/* ---------- Armies and moments ---------- */
-.wr-armies,
-.wr-moments {
+.wr-armies {
   display: grid;
-  gap: 0.7rem;
-  margin: 1rem 0 0;
+  gap: 0.6rem;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .wr-armies li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7rem 5.5rem;
+  grid-template-columns: minmax(0, 1fr) 7rem 3rem;
   gap: 0.75rem;
   align-items: center;
-}
-
-.wr-army-name,
-.wr-army-rate {
-  display: grid;
   font-weight: 650;
-}
-
-.wr-army-name small,
-.wr-army-rate small {
-  color: var(--cl-muted);
-  font-weight: 500;
 }
 
 .wr-army-rate {
@@ -321,29 +577,215 @@
 .wr-army-share {
   height: 0.55rem;
   border-radius: 999px;
-  background: var(--cl-raised);
+  background: color-mix(in srgb, var(--wr-ink) 15%, transparent);
 }
 
 .wr-army-share span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--cl-action);
+  background: var(--wr-accent);
 }
 
-.wr-moments li {
-  display: grid;
-  gap: 0.1rem;
+@media (max-width: 30rem) {
+  .wr-card {
+    padding: 1.1rem 1rem;
+  }
+
+  .wr-armies li {
+    grid-template-columns: minmax(0, 1fr) 5rem 2.6rem;
+  }
+
+  /* Charts shrink to about half their drawn size on a phone. */
+  .wr-average text,
+  .wr-axis {
+    font-size: 22px;
+  }
+
+  .wr-you {
+    font-size: 24px;
+  }
 }
 
-.wr-moments span {
-  color: var(--cl-muted);
+/* Each slide's mood. Every pair keeps 4.5:1 for words and 3:1 for bars,
+   on both ends of the backdrop and under its glow. */
+.wr-deck {
+  --wr-on-accent: #fff;
+  --wr-down: #a3150c;
+}
+
+.wr-deck[data-mood="opening"] {
+  --wr-bg-1: #fff3e0;
+  --wr-bg-2: #ffd8a8;
+  --wr-glow: rgb(255 170 60 / 0.45);
+  --wr-ink: #2b1404;
+  --wr-muted: #6b3a12;
+  --wr-accent: #8a3300;
+}
+
+.wr-deck[data-mood="arc"] {
+  --wr-bg-1: #f0eeff;
+  --wr-bg-2: #d6cffc;
+  --wr-glow: rgb(140 120 255 / 0.35);
+  --wr-ink: #17123d;
+  --wr-muted: #463d86;
+  --wr-accent: #4527c9;
+}
+
+.wr-deck[data-mood="finish"] {
+  --wr-bg-1: #fbf4dc;
+  --wr-bg-2: #ecd798;
+  --wr-glow: rgb(255 212 71 / 0.5);
+  --wr-ink: #211a03;
+  --wr-muted: #5c4a0c;
+  --wr-accent: #6e4d00;
+}
+
+.wr-deck[data-mood="offense"] {
+  --wr-bg-1: #fff0e6;
+  --wr-bg-2: #ffc9a0;
+  --wr-glow: rgb(255 138 31 / 0.4);
+  --wr-ink: #2a1000;
+  --wr-muted: #6e3205;
+  --wr-accent: #863000;
+}
+
+.wr-deck[data-mood="defense"] {
+  --wr-bg-1: #ffeceb;
+  --wr-bg-2: #ffc4bf;
+  --wr-glow: rgb(240 90 80 / 0.3);
+  --wr-ink: #2e0706;
+  --wr-muted: #74201b;
+  --wr-accent: #8f120a;
+}
+
+.wr-deck[data-mood="army"] {
+  --wr-bg-1: #f8ecf9;
+  --wr-bg-2: #e7c6ec;
+  --wr-glow: rgb(200 90 220 / 0.3);
+  --wr-ink: #2a0b2f;
+  --wr-muted: #5f2468;
+  --wr-accent: #7b1a88;
+}
+
+.wr-deck[data-mood="clock"] {
+  --wr-bg-1: #e9f1ff;
+  --wr-bg-2: #c4d9ff;
+  --wr-glow: rgb(80 140 255 / 0.3);
+  --wr-ink: #08193a;
+  --wr-muted: #213f73;
+  --wr-accent: #0a4aa8;
+}
+
+.wr-deck[data-mood="scalp"] {
+  --wr-bg-1: #e8f7ee;
+  --wr-bg-2: #bfe8cf;
+  --wr-glow: rgb(40 180 100 / 0.28);
+  --wr-ink: #05230f;
+  --wr-muted: #19502d;
+  --wr-accent: #0c6331;
+}
+
+.wr-deck[data-mood="persona"] {
+  --wr-bg-1: #fff6ea;
+  --wr-bg-2: #ffd9ad;
+  --wr-glow: rgb(255 138 31 / 0.45);
+  --wr-ink: #1a1206;
+  --wr-muted: #5c3b16;
+  --wr-accent: #8a3005;
+}
+
+:root[data-theme="dark"] .wr-deck {
+  --wr-on-accent: #160d04;
+  --wr-down: #ff8b7e;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="opening"] {
+  --wr-bg-1: #2b1406;
+  --wr-bg-2: #120804;
+  --wr-glow: rgb(255 138 31 / 0.35);
+  --wr-ink: #fff3e4;
+  --wr-muted: #e6c4a2;
+  --wr-accent: #ffc062;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="arc"] {
+  --wr-bg-1: #1d1745;
+  --wr-bg-2: #0b0920;
+  --wr-glow: rgb(130 100 255 / 0.35);
+  --wr-ink: #f1eeff;
+  --wr-muted: #c4bcf0;
+  --wr-accent: #b9a6ff;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="finish"] {
+  --wr-bg-1: #2a2108;
+  --wr-bg-2: #0c0a04;
+  --wr-glow: rgb(255 212 71 / 0.25);
+  --wr-ink: #fff8e2;
+  --wr-muted: #e2d3a0;
+  --wr-accent: #ffd447;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="offense"] {
+  --wr-bg-1: #3a1500;
+  --wr-bg-2: #140700;
+  --wr-glow: rgb(255 138 31 / 0.35);
+  --wr-ink: #fff1e5;
+  --wr-muted: #f0c39c;
+  --wr-accent: #ffb26e;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="defense"] {
+  --wr-bg-1: #3d0b0a;
+  --wr-bg-2: #140303;
+  --wr-glow: rgb(240 70 60 / 0.3);
+  --wr-ink: #ffeceb;
+  --wr-muted: #f2b8b3;
+  --wr-accent: #ff8b7e;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="army"] {
+  --wr-bg-1: #33103b;
+  --wr-bg-2: #12051a;
+  --wr-glow: rgb(210 100 230 / 0.3);
+  --wr-ink: #fbeefd;
+  --wr-muted: #e3bfe9;
+  --wr-accent: #eda8f6;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="clock"] {
+  --wr-bg-1: #0c2350;
+  --wr-bg-2: #040b1c;
+  --wr-glow: rgb(80 140 255 / 0.3);
+  --wr-ink: #eaf2ff;
+  --wr-muted: #b6cdf2;
+  --wr-accent: #8fbcff;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="scalp"] {
+  --wr-bg-1: #0b3a1f;
+  --wr-bg-2: #03130a;
+  --wr-glow: rgb(60 200 120 / 0.25);
+  --wr-ink: #e8fbef;
+  --wr-muted: #b2e3c4;
+  --wr-accent: #7fe0a3;
+}
+
+:root[data-theme="dark"] .wr-deck[data-mood="persona"] {
+  --wr-bg-1: #2e1705;
+  --wr-bg-2: #1a1206;
+  --wr-glow: rgb(255 138 31 / 0.3);
+  --wr-ink: #f5eee7;
+  --wr-muted: #e6d3bf;
+  --wr-accent: #ffb067;
 }
 
 /* ---------- Poster: night colours in both themes, like the image ---------- */
 .wr-poster {
   display: grid;
-  gap: 0.8rem;
+  gap: 1rem;
+  margin-top: 1.4rem;
 }
 
 .wr-poster-card {
@@ -422,41 +864,27 @@
 }
 
 .wr-share-status {
-  color: var(--cl-muted);
+  color: var(--wr-muted);
   font-size: 0.9rem;
 }
 
-.wr-empty h1 {
-  margin: 0;
-  font-size: 1.6rem;
+/* The share row sits on the slide's own colours. */
+.wr-share .button {
+  min-height: 2.75rem;
 }
 
-.wr-empty p {
-  margin: 0.6rem 0 0;
+.wr-deck .wr-share .button-primary {
+  color: var(--wr-on-accent);
+  background: var(--wr-accent);
 }
 
-@media (max-width: 30rem) {
-  .wr-card,
-  .wr-hero {
-    padding: 1.1rem 1rem;
-  }
+.wr-deck .wr-share .button-secondary {
+  border-color: color-mix(in srgb, var(--wr-ink) 35%, transparent);
+  color: var(--wr-ink);
+  background: transparent;
+}
 
-  .wr-armies li {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  /* Charts shrink to about half their drawn size on a phone. */
-  .wr-average text,
-  .wr-axis {
-    font-size: 22px;
-  }
-
-  .wr-you {
-    font-size: 24px;
-  }
-
-  .wr-army-share {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
+.wr-back {
+  color: var(--wr-ink);
+  font-weight: 650;
 }

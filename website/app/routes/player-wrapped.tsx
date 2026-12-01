@@ -4,17 +4,19 @@ import {
   redirect,
   useLoaderData,
   useNavigate,
+  useSearchParams,
   type UIMatch,
 } from "react-router";
 
 import type { BackHandle } from "../components/BackLink";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { SeasonWrapped } from "../components/SeasonWrapped";
+import { WrappedDeck } from "../components/WrappedDeck";
+import { SLIDE_TITLES, SlideContent } from "../components/WrappedSlides";
 import { pageMeta } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
 import { seasonDates } from "../lib/season-end";
-import { percent, wrappedPath, type Wrapped } from "../lib/wrapped";
+import { percent, storySlides, wrappedPath, type Wrapped } from "../lib/wrapped";
 import type { Route } from "./+types/player-wrapped";
 import "../wrapped.css";
 
@@ -122,14 +124,45 @@ export function meta({ loaderData }: Route.MetaArgs) {
 
 export default function PlayerWrappedRoute() {
   const data = useLoaderData<typeof loader>();
+  const [search] = useSearchParams();
   const wrapped = data.wrapped;
+  const story = wrapped?.story;
+  const all = search.get("view") === "all";
+  const picker =
+    wrapped && story && wrapped.seasons.length > 1 ? (
+      <SeasonPicker wrapped={wrapped} selected={story.season.seasonId} all={all} />
+    ) : null;
+  if (wrapped && story && !all)
+    return (
+      <WrappedDeck
+        key={story.season.seasonId}
+        wrapped={wrapped}
+        story={story}
+        picker={picker}
+      />
+    );
   return (
     <main id="main-content" tabIndex={-1} className="page-shell wr-page">
-      {wrapped && wrapped.seasons.length > 1 && wrapped.story ? (
-        <SeasonPicker wrapped={wrapped} selected={wrapped.story.season.seasonId} />
-      ) : null}
-      {wrapped?.story ? (
-        <SeasonWrapped wrapped={wrapped} story={wrapped.story} />
+      {wrapped && story ? (
+        <>
+          <div className="wr-all-bar">
+            {picker}
+            <Link
+              className="button button-primary"
+              to={wrappedPath(wrapped.tag, story.season.seasonId)}
+            >
+              Play the story
+            </Link>
+          </div>
+          {storySlides(story).map((slide) => (
+            <section key={slide} className="wr-card" aria-labelledby={`wr-${slide}`}>
+              <h2 className="wr-kicker" id={`wr-${slide}`}>
+                {SLIDE_TITLES[slide]}
+              </h2>
+              <SlideContent slide={slide} wrapped={wrapped} story={story} />
+            </section>
+          ))}
+        </>
       ) : (
         <section className="wr-card wr-empty">
           <h1>{emptyTitle(data)}</h1>
@@ -172,19 +205,29 @@ function emptyLine(data: WrappedLoaderData): string {
 }
 
 /** Every finished Season Wrapped covers, newest first. */
-function SeasonPicker({ wrapped, selected }: { wrapped: Wrapped; selected: string }) {
+function SeasonPicker({
+  wrapped,
+  selected,
+  all,
+}: {
+  wrapped: Wrapped;
+  selected: string;
+  all: boolean;
+}) {
   const navigate = useNavigate();
   return (
     <Form method="get" action={wrappedPath(wrapped.tag)} className="wr-picker">
-      <label className="filter-field">
+      {all ? <input type="hidden" name="view" value="all" /> : null}
+      <label>
         <span className="sr-only">Season</span>
         <select
           name="season"
           value={selected}
           onChange={(event) =>
-            void navigate(wrappedPath(wrapped.tag, event.currentTarget.value), {
-              replace: true,
-            })
+            void navigate(
+              `${wrappedPath(wrapped.tag, event.currentTarget.value)}${all ? "&view=all" : ""}`,
+              { replace: true },
+            )
           }
         >
           {wrapped.seasons.map((season) => (

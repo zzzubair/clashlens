@@ -236,3 +236,86 @@ export function posterStats(story: WrappedStory): { label: string; value: string
     (stat): stat is { label: string; value: string } => stat.value !== null,
   );
 }
+
+/** "November": the month most of the Season's 28 Legend days fall in. */
+export function seasonMonth(season: WrappedSeasonRef): string {
+  const middle = Date.parse(season.seasonStart) + 14 * 86_400_000;
+  return new Date(middle).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+}
+
+/** Places climbed from a Season low that make the arc a comeback. */
+export const COMEBACK_PLACES = 500;
+
+/**
+ * The shape of the Season on the Clash Lens Daily board, from each day's
+ * Reset rank: a comeback from the Season's low to the final Reset, else
+ * the best place held, else the best Legend day. Board places only, never
+ * the official final rank, so like is compared with like.
+ */
+export type StoryArc =
+  | {
+      kind: "comeback";
+      lowRank: number;
+      lowDay: number;
+      finalRank: number;
+      climbed: number;
+    }
+  | { kind: "peak"; rank: number; day: number }
+  | { kind: "best-day"; day: number; netChange: number }
+  | { kind: "days"; playedDays: number };
+
+export function storyArc(season: WrappedSeason): StoryArc {
+  let low: WrappedDay | null = null;
+  let high: WrappedDay | null = null;
+  for (const day of season.days) {
+    if (day.resetRank === null) continue;
+    if (low === null || day.resetRank > low.resetRank!) low = day;
+    if (high === null || day.resetRank < high.resetRank!) high = day;
+  }
+  const finalRank = season.trackedFinalRank ?? season.days.at(-1)?.resetRank ?? null;
+  if (
+    low &&
+    finalRank !== null &&
+    low.day < 28 &&
+    low.resetRank! - finalRank >= COMEBACK_PLACES
+  )
+    return {
+      kind: "comeback",
+      lowRank: low.resetRank!,
+      lowDay: low.day,
+      finalRank,
+      climbed: low.resetRank! - finalRank,
+    };
+  if (high) return { kind: "peak", rank: high.resetRank!, day: high.day };
+  const best = season.rhythm.bestDay;
+  if (best && best.netChange > 0) return { kind: "best-day", ...best };
+  return { kind: "days", playedDays: season.rhythm.playedDays };
+}
+
+export type SlideKey =
+  | "opening"
+  | "arc"
+  | "finish"
+  | "offense"
+  | "defense"
+  | "army"
+  | "clock"
+  | "scalp"
+  | "persona";
+
+/** The story's slides in order, each only when its numbers are known. */
+export function storySlides(story: WrappedStory): SlideKey[] {
+  const { season, league, detail, armies } = story;
+  const keys: (SlideKey | false)[] = [
+    "opening",
+    "arc",
+    "finish",
+    (league.offense?.yours != null || season.attackStars[3] != null) && "offense",
+    (league.defense?.yours != null || league.held?.yours != null) && "defense",
+    !!armies?.offense[0] && "army",
+    !!detail && detail.attackCount > 0 && "clock",
+    !!detail?.biggestTriple && "scalp",
+    "persona",
+  ];
+  return keys.filter((key): key is SlideKey => key !== false);
+}

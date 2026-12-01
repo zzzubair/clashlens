@@ -196,17 +196,19 @@ export function HourBars({
           </text>
         ))}
       </svg>
-      <table className="sr-only">
-        <caption>Attacks by hour</caption>
-        <tbody>
-          {hours.map((count, hour) => (
-            <tr key={hour}>
-              <th scope="row">{hourLabel(hour)}</th>
-              <td>{count}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="sr-only">
+        <table>
+          <caption>Attacks by hour</caption>
+          <tbody>
+            {hours.map((count, hour) => (
+              <tr key={hour}>
+                <th scope="row">{hourLabel(hour)}</th>
+                <td>{count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

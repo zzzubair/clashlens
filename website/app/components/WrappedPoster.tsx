@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router";
 
+import { canonicalPlayerPath } from "../lib/player-tag";
 import { seasonDates } from "../lib/season-end";
 import { posterStats, type Wrapped, type WrappedStory } from "../lib/wrapped";
 
@@ -20,9 +22,12 @@ const BODY = "Archivo, system-ui, sans-serif";
 export function WrappedPoster({
   wrapped,
   story,
+  onReplay,
 }: {
   wrapped: Wrapped;
   story: WrappedStory;
+  /** Starts the story again, when the poster ends one. */
+  onReplay?: () => void;
 }) {
   const [status, setStatus] = useState("");
   const stats = posterStats(story);
@@ -56,6 +61,25 @@ export function WrappedPoster({
 
   return (
     <section className="wr-poster" aria-labelledby="wr-poster-title">
+      <div className="wr-share">
+        <button type="button" className="button button-primary" onClick={copyLink}>
+          Copy link
+        </button>
+        <button type="button" className="button button-secondary" onClick={downloadImage}>
+          Download image (PNG)
+        </button>
+        {onReplay ? (
+          <button type="button" className="button button-secondary" onClick={onReplay}>
+            Replay story
+          </button>
+        ) : null}
+        <Link className="wr-back" to={canonicalPlayerPath(wrapped.tag)}>
+          Back to the player page
+        </Link>
+        <span role="status" aria-live="polite" className="wr-share-status">
+          {status}
+        </span>
+      </div>
       <div className="wr-poster-card">
         <p className="wr-poster-kicker">Season Wrapped · {dates}</p>
         <h2 id="wr-poster-title">
@@ -73,17 +97,6 @@ export function WrappedPoster({
           ))}
         </dl>
         <p className="wr-poster-mark">clashlens.net</p>
-      </div>
-      <div className="wr-share">
-        <button type="button" className="button button-primary" onClick={copyLink}>
-          Copy link
-        </button>
-        <button type="button" className="button button-secondary" onClick={downloadImage}>
-          Download image (PNG)
-        </button>
-        <span role="status" aria-live="polite" className="wr-share-status">
-          {status}
-        </span>
       </div>
     </section>
   );

@@ -42,7 +42,7 @@ Use these exactly.
 - **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, copied from the last 7 days, and always falls inside the Next Reset range.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
-- **Season Wrapped**: a public page telling a player's finished Season card by card, open only once the game's official final rank for that Season is saved.
+- **Season Wrapped**: a public full-screen story of a player's finished Season, one slide at a time, open only once the game's official final rank for that Season is saved.
 - **Legend Persona**: the one badge Season Wrapped gives a Season, picked by fixed rules from its numbers and shown with the exact numbers that earned it.
 
 ## Technical words

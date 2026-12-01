@@ -26,6 +26,9 @@ import {
   localHours,
   percent,
   posterStats,
+  seasonMonth,
+  storyArc,
+  storySlides,
   wrappedEntry,
   wrappedPath,
 } from "../../app/lib/wrapped";
@@ -90,12 +93,12 @@ function load(url = `https://clashlens.example/players/%232PP/wrapped`) {
   return loader({ request: new Request(url), params: { tag: TAG } } as never);
 }
 
-async function renderRoute(data: WrappedLoaderData): Promise<string> {
+async function renderRoute(data: WrappedLoaderData, search = ""): Promise<string> {
   const handler = createStaticHandler([
     { path: "/players/:tag/wrapped", Component: PlayerWrappedRoute, loader: () => data },
   ]);
   const context = await handler.query(
-    new Request("https://clashlens.example/players/%232PP/wrapped"),
+    new Request(`https://clashlens.example/players/%232PP/wrapped${search}`),
   );
   if (context instanceof Response) throw new Error("unexpected route response");
   const router = createStaticRouter(handler.dataRoutes, context);
@@ -218,45 +221,80 @@ describe("which Seasons Wrapped covers", () => {
 });
 
 describe("the Wrapped page", () => {
-  it("draws every card when the official final rank is saved", async () => {
+  it("opens a full-screen story with a bar for every slide", async () => {
     mocks.requestJson.mockResolvedValue(wrappedPayload());
     const data = await load();
     expect(mocks.requestJson).toHaveBeenCalledWith("/v1/players/%232PP/wrapped", {
       method: "GET",
     });
     const html = await renderRoute(data);
-    for (const text of [
-      "Official final rank",
-      "#1,234",
-      "8,893",
-      "Brick Wall",
-      "Higher than 90% of tracked Legends",
-      "Your 28 days",
-      "When you attack",
+    expect(html).toContain('class="wr-deck"');
+    expect(html).toContain("Your July Season");
+    expect(html).toContain("Start your Wrapped →");
+    expect(html).toContain("26 Legend days. 388 battles.");
+    expect(
+      [...html.matchAll(/aria-label="Slide (\d+) of 9: ([^"]+)"/g)].map((m) => m[2]),
+    ).toEqual([
+      "Your Season",
+      "Your Season&#x27;s arc",
+      "Where you landed",
+      "On the attack",
+      "Holding the line",
       "Signature army",
+      "Your danger hour",
+      "Biggest scalp",
+      "Your Legend Persona",
+    ]);
+    expect(html).toContain(
+      `href="/players/%232PP/wrapped?season=${SEASON}&amp;view=all"`,
+    );
+    expect(html).toContain('aria-label="Close Season Wrapped"');
+    expect(html).not.toContain("Not published yet");
+  });
+
+  it("shows every slide's numbers on the All numbers view", async () => {
+    mocks.requestJson.mockResolvedValue(wrappedPayload());
+    const html = await renderRoute(await load(), `?season=${SEASON}&view=all`);
+    expect(html).not.toContain('class="wr-deck"');
+    for (const text of [
+      "#1,234",
+      "official final rank",
+      "8,893 trophies · Higher than 90% of tracked Legends",
+      "Your highest place on the Clash Lens board came on Day",
+      "142",
+      "three-star attacks",
+      "Including 1 perfect +320 day!",
+      "Best brick-wall day: only 0 lost in 8 defenses on Day 20.",
       "Revenge Thrower",
-      "Tripled #3",
+      "Your danger hour",
+      "Name #8PP",
+      "Brick Wall",
+      "You lost 16.2 trophies a defense, fewer than 90% of tracked Legends.",
       "Copy link",
       "Download image (PNG)",
+      "Play the story",
     ])
       expect(html).toContain(text);
-    expect(html).not.toContain("Not published yet");
+    expect(html).not.toContain("Replay story");
     expect(html).not.toContain("no longer kept");
   });
 
-  it("drops only the detail cards once battle detail is retired", async () => {
+  it("drops only the detail slides once battle detail is retired", async () => {
     mocks.requestJson.mockResolvedValue({
       ...wrappedPayload(),
       detail: null,
       armies: null,
     });
-    const html = await renderRoute(await load());
+    const data = await load();
+    const deck = await renderRoute(data);
+    expect(deck).toContain("Slide 6 of 6: Your Legend Persona");
+    expect(deck).not.toContain("Signature army");
+    const html = await renderRoute(data, "?view=all");
     expect(html).toContain("#1,234");
-    expect(html).toContain("Your 28 days");
     expect(html).toContain("Attack times, armies and opponents are no longer kept");
-    expect(html).not.toContain("When you attack");
-    expect(html).not.toContain("Signature army");
-    expect(html).not.toContain("Tripled #");
+    expect(html).not.toContain("Your danger hour");
+    expect(html).not.toContain("Revenge Thrower");
+    expect(html).not.toContain("Name #8PP");
   });
 
   it("waits for the official final rank instead of drawing cards", async () => {
@@ -271,8 +309,9 @@ describe("the Wrapped page", () => {
     const html = await renderRoute(data);
     expect(html).toContain("Season Wrapped isn&#x27;t ready yet");
     expect(html).toContain("Waiting for your official final rank from Clash of Clans.");
-    expect(html).not.toContain("wr-headline");
-    expect(html).not.toContain("Official final rank");
+    expect(html).not.toContain("wr-deck");
+    expect(html).not.toContain("wr-big");
+    expect(html).not.toContain("#1,234");
     expect(html).not.toContain("Not published yet");
     expect(html).not.toContain("Download image");
   });
@@ -307,6 +346,59 @@ describe("the Wrapped page", () => {
         content: expect.stringContaining("Finished #1,234 on 8,893 trophies."),
       }),
     );
+  });
+});
+
+describe("the story's arc", () => {
+  const season = () => mapWrapped(wrappedPayload(), TAG).story!.season;
+
+  it("tells a comeback from the Season's low on the board to the final Reset", () => {
+    const base = season();
+    const days = base.days.map((day) => ({
+      ...day,
+      resetRank: day.day === 10 ? 10_321 : day.day === 28 ? 982 : 2_000,
+    }));
+    expect(storyArc({ ...base, days, trackedFinalRank: 982 })).toEqual({
+      kind: "comeback",
+      lowRank: 10_321,
+      lowDay: 10,
+      finalRank: 982,
+      climbed: 9_339,
+    });
+    // A climb under 500 places is the best place held instead.
+    const small = days.map((day) => ({
+      ...day,
+      resetRank: day.day === 10 ? 1_400 : 982,
+    }));
+    expect(storyArc({ ...base, days: small, trackedFinalRank: 982 })).toEqual({
+      kind: "peak",
+      rank: 982,
+      day: 1,
+    });
+  });
+
+  it("falls back to the best Legend day without board places", () => {
+    const base = season();
+    const days = base.days.map((day) => ({ ...day, resetRank: null }));
+    expect(storyArc({ ...base, days, trackedFinalRank: null })).toEqual({
+      kind: "best-day",
+      day: 20,
+      netChange: 298,
+    });
+    expect(seasonMonth(base)).toBe("July");
+  });
+
+  it("leaves out slides whose numbers are unknown", () => {
+    const story = mapWrapped(wrappedPayload(), TAG).story!;
+    expect(storySlides(story)).toHaveLength(9);
+    expect(storySlides({ ...story, detail: null, armies: null })).toEqual([
+      "opening",
+      "arc",
+      "finish",
+      "offense",
+      "defense",
+      "persona",
+    ]);
   });
 });
 
