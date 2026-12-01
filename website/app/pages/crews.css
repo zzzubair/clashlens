@@ -494,3 +494,7 @@
   align-items: center;
   gap: 12px 20px;
 }
+/* A confirm box sits beside its words, not above them. */
+.set-row > label.check {
+  display: flex;
+}
