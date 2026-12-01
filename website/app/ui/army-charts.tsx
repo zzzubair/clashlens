@@ -89,6 +89,29 @@ export function Face({ unitKey, size = 40 }: { unitKey: string; size?: number })
   );
 }
 
+/** The Armies page's answer in a sentence: the best 3-star army, and the most used. */
+export function LadderAnswer({ rows: all }: { rows: ArmyRow[] }) {
+  const rows = all.filter((r) => r.usageRate >= 0.005);
+  if (rows.length < 3) return null;
+  const of100 = (row: ArmyRow) => Math.round(starRate(row, 3) * 100);
+  const best = [...rows].sort((a, b) => starRate(b, 3) - starRate(a, 3))[0];
+  const most = [...rows].sort((a, b) => b.usageRate - a.usageRate)[0];
+  return (
+    <>
+      <b>{best.label}</b> lands 3 stars in {of100(best)} of every 100 attacks, more than
+      any other army.
+      {best === most ? (
+        <> It is also the most used.</>
+      ) : (
+        <>
+          {" "}
+          The most used, <b>{most.label}</b>, lands {of100(most)}.
+        </>
+      )}
+    </>
+  );
+}
+
 /** "1 in 4": how often an army is picked, in words a Clasher says. */
 const oneIn = (v: number) => `1 in ${Math.max(1, Math.round(1 / v))}`;
 
@@ -139,9 +162,6 @@ export function WinLadder({
   if (rows.length < 3) return null;
   const points = (row: ArmyRow) => Math.round((starRate(row, 3) - avg) * 100);
   const span = Math.max(3, ...rows.map((row) => Math.abs(points(row))));
-  const of100 = (row: ArmyRow) => Math.round(starRate(row, 3) * 100);
-  const best = rows[0];
-  const most = [...rows].sort((a, b) => b.usageRate - a.usageRate)[0];
   return (
     <figure
       ref={figure}
@@ -149,18 +169,8 @@ export function WinLadder({
       style={{ "--span": span } as CSSProperties}
       aria-label={`Each army's 3-star rate against the ${pct(avg)} average.`}
     >
-      <figcaption className="ld-answer">
-        {/* The chart's answer, said first. */}
-        <b>{best.label}</b> lands 3 stars in {of100(best)} of every 100 attacks, more than
-        any other army.
-        {best === most ? (
-          <> It is also the most used.</>
-        ) : (
-          <>
-            {" "}
-            The most used, <b>{most.label}</b>, lands {of100(most)}.
-          </>
-        )}
+      <figcaption className="ld-title t-title">
+        How often each army lands 3 stars
       </figcaption>
       <p className="ld-head t-small" aria-hidden="true">
         <span className="ld-worse">Worse</span>
@@ -190,13 +200,13 @@ export function WinLadder({
                 <span className="ld-meter" aria-hidden="true">
                   <span className="ld-l">
                     {Array.from({ length: Math.max(0, -d) }, (_, i) => (
-                      <i key={i} />
+                      <i key={i} style={{ "--i": i } as CSSProperties} />
                     ))}
                   </span>
                   <span className="ld-mid" />
                   <span className="ld-r">
                     {Array.from({ length: Math.max(0, d) }, (_, i) => (
-                      <i key={i} />
+                      <i key={i} style={{ "--i": i } as CSSProperties} />
                     ))}
                   </span>
                 </span>

@@ -29,7 +29,7 @@ import { Sky } from "../ui/sky";
 import { Icon } from "../ui/icons";
 import { IconButton, Notice, num } from "../ui/parts";
 import { ArmyDrawing, RowArt } from "../ui/army-art";
-import { MedalBar, MedalKey, WinLadder } from "../ui/army-charts";
+import { LadderAnswer, MedalBar, MedalKey, WinLadder } from "../ui/army-charts";
 import { PixelStar, Podium } from "../ui/pixel";
 import { LocalTimestamp } from "../components/Provenance";
 import "./armies.css";
@@ -349,6 +349,12 @@ export default function ArmiesPage() {
             <h1 className="t-display">
               {armyTypes ? "What wins in Legends" : "What Legends bring"}
             </h1>
+            {armyTypes && analytics ? (
+              // The title's question, answered before anything else.
+              <p className="ar-answer">
+                <LadderAnswer rows={rows.filter((r) => !leftover(r))} />
+              </p>
+            ) : null}
             <Form
               method="get"
               ref={form}

@@ -169,7 +169,7 @@ export function FrontPage({ data }: { data: FrontData }) {
             </div>
             <figure className="fp-sample" aria-label="Example of a Legend day">
               <div className="fp-sample-net">
-                <span className="t-num fp-sample-big">+154</span>
+                <span className="t-num fp-sample-big">+104</span>
                 <span className="t-label">Day 23 so far · example</span>
               </div>
               <div className="fp-sample-sides">

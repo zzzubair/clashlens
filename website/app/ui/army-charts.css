@@ -82,22 +82,23 @@
   gap: 10px;
   margin: 40px 0 0;
 }
-.ld-answer {
-  max-width: 44ch;
-  margin-bottom: 14px;
-  text-wrap: pretty;
-  font: 700 clamp(19px, 2.2vw, 24px) / 1.3 var(--f-display);
-}
-.ld-answer b {
-  font-weight: 800;
+.ld-title {
+  margin-bottom: 10px;
 }
 .ld-head,
 .ld-row {
-  --blk: 28px;
+  --blk: 26px;
+  /* The meter's lane is exactly wide enough for the longest run either side. */
+  --lane: calc(2 * var(--span) * (var(--blk) + 4px) + 12px);
   display: grid;
-  grid-template-columns: 48px minmax(10em, 17em) minmax(0, 1fr) 5.2em 20px;
+  grid-template-columns: 48px minmax(0, 1fr) var(--lane) 5.2em 20px;
   column-gap: 18px;
   align-items: center;
+}
+/* Names sit close to their meters: the ladder keeps to a readable width. */
+.ld-head,
+.ld-rows {
+  max-width: 900px;
 }
 .ld-head {
   margin: 0;
@@ -111,7 +112,6 @@
 }
 .ld-worse {
   justify-self: start;
-  padding-left: 8%;
   color: var(--ruby);
 }
 .ld-avg {
@@ -120,7 +120,6 @@
 }
 .ld-better {
   justify-self: end;
-  padding-right: 8%;
   color: var(--grass);
 }
 .ld-head > .ld-rate-h {
@@ -187,6 +186,7 @@
 .ld-l,
 .ld-r {
   display: flex;
+  align-items: end;
   gap: 4px;
 }
 .ld-l {
@@ -196,11 +196,13 @@
 .ld-r {
   padding-left: 4px;
 }
+/* Each block a step taller than the last: the run climbs away from the average. */
 .ld-l i,
 .ld-r i {
   flex: none;
   width: var(--blk);
-  height: var(--blk);
+  height: calc(var(--blk) * (0.55 + 0.12 * var(--i)));
+  max-height: var(--blk);
 }
 .ld-l i {
   background: var(--ruby);
