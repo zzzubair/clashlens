@@ -382,7 +382,8 @@ for (const viewport of [
       const page = await context.newPage();
       await refuseRefreshes(page);
       await openWorstCasePlayer(page);
-      const summary = page.getByRole("region", { name: "This Season" });
+      // This Season, or its one line when no finished day is counted yet.
+      const summary = page.locator(".pl-season, .pl-season-line");
       const log = page.getByRole("region", { name: "Day by day" });
       const today = log.locator("details.pl-day").first();
       await expect(today.locator(":scope > summary .pl-day-date")).toContainText("today");
