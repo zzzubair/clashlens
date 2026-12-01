@@ -38,6 +38,7 @@ import {
   UpdatesLine,
   themeScript,
 } from "./ui/shell";
+import { Sky } from "./ui/sky";
 import "./ui/system.css";
 import "./ui/shell.css";
 import "./ui/charts.css";
@@ -270,26 +271,34 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
     <>
       <SiteBar data={data} />
       <main id="main-content" tabIndex={-1} role="alert">
-        <div className="wrap gate">
-          <p className="t-micro">{isNotFound ? "404" : "Error"}</p>
-          <h1 className="t-display">
-            {isNotFound ? "Page not found" : "The page could not be loaded"}
-          </h1>
-          <p className="lede">
-            {isNotFound
-              ? "This page doesn't exist."
-              : "Something went wrong showing this page. Your saved data is unchanged."}
-          </p>
-          <p className="gate-actions">
-            {isNotFound ? null : (
-              <a className="btn btn-sky" href={`${location.pathname}${location.search}`}>
-                Try again
+        <Sky>
+          <div className="wrap ph">
+            <h1 className="t-display">
+              {isNotFound ? "Page not found" : "The page could not be loaded"}
+            </h1>
+            <p className="lede">
+              {isNotFound
+                ? "This page isn’t on the map. The link may be old or mistyped."
+                : "Something went wrong showing this page. Your saved data is unchanged."}
+            </p>
+          </div>
+        </Sky>
+        <div className="wrap gate-body">
+          <div className={`empty${isNotFound ? "" : " is-error"}`}>
+            <p className="gate-actions">
+              {isNotFound ? null : (
+                <a
+                  className="btn btn-sky"
+                  href={`${location.pathname}${location.search}`}
+                >
+                  Try again
+                </a>
+              )}
+              <a className={`btn ${isNotFound ? "btn-sky" : "btn-quiet"}`} href="/">
+                Go to Clash Lens
               </a>
-            )}
-            <a className={`btn ${isNotFound ? "btn-sky" : "btn-line"}`} href="/">
-              Go to Clash Lens
-            </a>
-          </p>
+            </p>
+          </div>
         </div>
       </main>
       <TabBar data={data} />

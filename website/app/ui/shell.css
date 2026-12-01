@@ -455,7 +455,19 @@ body:has(.tabbar) .foot {
   position: relative;
 }
 .sky:not(.sky-hero) .sky-content {
-  padding-bottom: 20px;
+  padding-bottom: 12px;
+}
+/* An inner page's sky ends on the same dawn as Home's, only shorter. */
+.sky-horizon {
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.sky-horizon .sky-band.b3 {
+  flex: 0 0 6px;
+}
+.sky-horizon .sky-band.b4 {
+  flex: 0 0 8px;
 }
 .sky:not(.sky-hero) .t-display {
   font-size: clamp(30px, 4.2vw, 46px);
@@ -573,6 +585,15 @@ body:has(.tabbar) .foot {
 }
 
 /* ---------- error and gate pages ---------- */
+.gate-body {
+  padding-bottom: 24px;
+}
+.gate-body .empty::before {
+  width: 96px;
+  height: 96px;
+  -webkit-mask-size: 96px 96px;
+  mask-size: 96px 96px;
+}
 .gate {
   padding-block: 32px 40px;
   display: grid;
@@ -600,6 +621,31 @@ body:has(.tabbar) .foot {
 }
 .si-lede {
   max-width: 48ch;
+}
+.si-step {
+  margin-top: 12px;
+}
+.si-step .tstep-value {
+  font-size: clamp(56px, 7vw, 84px);
+}
+@media (min-width: 900px) {
+  .si-head {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    column-gap: 56px;
+    padding-top: 56px;
+  }
+  .si-head > :not(.si-step) {
+    grid-column: 1;
+  }
+  .si-head > .si-lede {
+    margin-bottom: 120px;
+  }
+  .si-step {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: end;
+    margin-top: 0;
+  }
 }
 .si-body {
   display: grid;
@@ -778,3 +824,20 @@ body:has(.tabbar) .foot {
 }
 /* Stars stop short of the words: a halo of night sky round the header's text
    hides any star under or touching a letter. */
+:root[data-theme="dark"] .sky-content {
+  --halo: var(--sky);
+  text-shadow:
+    2px 0 var(--halo),
+    -2px 0 var(--halo),
+    0 2px var(--halo),
+    0 -2px var(--halo),
+    2px 2px var(--halo),
+    -2px -2px var(--halo),
+    2px -2px var(--halo),
+    -2px 2px var(--halo);
+}
+:root[data-theme="dark"]
+  .sky-content
+  :is(.btn, .input, .select, .pd-block, .pop-panel, .suggest-pop, kbd) {
+  text-shadow: none;
+}

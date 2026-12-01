@@ -165,3 +165,50 @@
     background: linear-gradient(transparent 0 56px, var(--ground) 56px);
   }
 }
+
+/* ---------- new pieces ---------- */
+.ds-step {
+  display: flex;
+  padding-top: 8px;
+  border-bottom: 4px solid var(--ground);
+}
+.ds-plates {
+  display: grid;
+  gap: 8px;
+  max-width: 520px;
+}
+.ds-plates li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.ds-plates li > span:nth-child(2) {
+  display: grid;
+  gap: 6px;
+}
+.ds-plates .is-you b {
+  color: var(--you-ink);
+}
+.ds-days {
+  display: grid;
+  gap: 10px;
+}
+.ds-days p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.ds-days b {
+  width: 60px;
+}
+.ds-empty {
+  display: grid;
+  gap: 0 48px;
+}
+@media (min-width: 700px) {
+  .ds-empty {
+    grid-template-columns: 1fr 1fr;
+  }
+}
