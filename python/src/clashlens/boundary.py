@@ -16,13 +16,14 @@ from .analytics import (
 )
 from .army_decoder import CURRENT_DECODES, DECODER_VERSION
 from .boundary_manifest import (
-    freeze_boundary_manifest as _freeze_boundary_manifest,
-)
-from .boundary_manifest import (
+    accepted_since,
     profiles_not_found,
     reset_trophies,
     shown_total,
     unplayed_profiles,
+)
+from .boundary_manifest import (
+    freeze_boundary_manifest as _freeze_boundary_manifest,
 )
 from .db import (
     DEFAULT_PARSER_VERSION,
@@ -940,7 +941,8 @@ def queue_board_rebuilds(
     the Reset total, or its mark, stored with the player's day result now
     shown (``reset_trophies``), that an older ordering rule ordered, that is a
     Season's last board ranking a tie out of the game's final order
-    (``official_order``), or
+    (``official_order``), that left off members for their profile whom an
+    accepted profile read since now ranks (``accepted_since``), or
     whose members the weekly league record now changes
     (``boundary_members``). On 5
     to 7 October 2026 that was 24 players on Day 1 and 34 on Day 2, two of
@@ -1101,6 +1103,11 @@ def queue_board_rebuilds(
                     if row[1] is not None
                     and row[2] not in ("below_legend_i", "league_not_confirmed")
                 }))
+                # Members left off for their profile whom one re-read since ranks.
+                accepted = len(accepted_since(connection, boundary_at, [
+                    int(row[0]) for row in left_off
+                    if row[2] in ("conflicting", "invalid", "season_reset_pending")
+                ]))
                 unplayed = len(added) - len(profiles_not_found(
                     connection, boundary_at,
                     {player_id: row[2] for player_id, row in added.items()},
@@ -1121,7 +1128,7 @@ def queue_board_rebuilds(
                     ).fetchone()[0] or []],
                 )))
                 if not (not_found or late_battles or reordered or unplayed or late
-                        or moved_members or official_order):
+                        or accepted or moved_members or official_order):
                     continue
                 queued = connection.execute(
                     """
@@ -1175,6 +1182,7 @@ def queue_board_rebuilds(
                         "generation": int(generation),
                         "profile_not_found": len(not_found),
                         "late_battles": late_battles,
+                        "profiles_accepted": accepted,
                         "reordered": reordered,
                         "members_changed": moved_members,
                         "official_order": official_order,

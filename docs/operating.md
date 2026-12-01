@@ -917,7 +917,10 @@ trophies or in being marked proven, with how many (`late_battles`), or that
 orders equal trophies by an older rule than the
 [Daily boards' tie order](domain.md#live-leaderboard-ordering) (`reordered`), or, on a
 Season's last board, ranks players inside a tie out of the game's official
-final order, with how many (`official_order`). `queue` adds one correction for
+final order, with how many (`official_order`), or that left players off for
+their profile whom a profile re-read since now ranks, with how many when that
+profile is accepted (`profiles_accepted`; one re-read naming Season 0 at
+5,000 lists the board without a count). `queue` adds one correction for
 each, rebuilding its leaderboard and army records; `correction` reads `queued`, or
 `already_queued` when one was waiting. The worker starts each correction as
 any other: the newest Reset at once, an older one after the 04:30–07:00 UTC
