@@ -778,15 +778,18 @@ function Ladder({
   const toGo = target && mine ? Math.max(0, target.trophies - mine.trophies) : null;
   const hi = Math.max(...pts.map((r) => r.trophies));
   const lo = Math.min(...pts.map((r) => r.trophies));
-  // The floor sits below the cheapest step, so even it has a few blocks.
-  const floor = lo - Math.max(10, (hi - lo) * 0.18);
+  // The floor sits below the cheapest step, so even it has a few blocks,
+  // on a round number the caption names: the bars don't start at zero.
+  const floor = Math.floor((lo - Math.max(10, (hi - lo) * 0.18)) / 10) * 10;
   const width = (v: number) => `${((v - floor) / Math.max(1, hi - floor)) * 100}%`;
   return (
     <section className="ladder" aria-labelledby="ladder-h">
       <h2 id="ladder-h" className="t-title ladder-h">
         Price of a place
       </h2>
-      <p className="t-small ladder-sub">Trophies it takes right now</p>
+      <p className="t-small ladder-sub">
+        Trophies it takes right now. Bars start at {num(floor)}.
+      </p>
       <ol className="ladder-list">
         {pts.map((r, i) => {
           const next = pts[i + 1];
