@@ -7,15 +7,20 @@ test("army analytics loads the real backend's current honest state", async ({ pa
 
   expect([200, 404]).toContain(response?.status());
   await expect(
-    page.getByRole("heading", { name: "Analytics", exact: true }),
+    page.getByRole("heading", {
+      name: /^(What wins in Legends|What Legends bring)$/,
+      level: 1,
+    }),
   ).toBeVisible();
-  await expect(page.getByRole("form", { name: "Army analytics filters" })).toBeVisible();
+  await expect(page.getByRole("form", { name: "Army filters" })).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Army statistics" }).or(
-      page.getByRole("heading", {
-        name: /^(A new season is underway|No army stats for this season yet|Army types are being prepared)$/,
-      }),
-    ),
+    page
+      .getByRole("region", { name: "Army statistics" })
+      .or(
+        page.getByText(
+          /^(A new Season is underway|No army stats for this Season yet|Army types are being prepared|No armies saved for this Season)$/,
+        ),
+      ),
   ).toBeVisible();
   await expectNoSeriousAccessibilityViolations(page);
 });
@@ -29,9 +34,9 @@ test("captured preview reconciles counts, updates filters and reverses sorting",
 
   expect(response?.status()).toBe(200);
   const coverage = page.getByLabel("Battle coverage");
-  await expect(coverage).toContainText(/Battle records\s*1,600/);
+  await expect(coverage).toContainText(/Battles recorded\s*1,600/);
   await expect(coverage).toContainText(/Included\s*1,600/);
-  await expect(coverage).toContainText(/Excluded\s*0/);
+  await expect(coverage).toContainText(/Left out\s*0/);
 
   await page
     .getByRole("navigation", { name: "Unit type" })
@@ -41,50 +46,38 @@ test("captured preview reconciles counts, updates filters and reverses sorting",
   await expect(page.getByRole("heading", { name: "Spells", exact: true })).toBeVisible();
 
   await page
-    .getByRole("form", { name: "Army analytics filters" })
+    .getByRole("form", { name: "Army filters" })
     .getByLabel("Players")
     .selectOption("top-50");
   await expect(page).toHaveURL(/population=top-50/);
 
-  const table = page.getByRole("table", { name: "Army analytics results" });
-  await table.getByRole("button", { name: "Sort by Name, A to Z" }).click();
-  await expect(table.getByRole("columnheader", { name: /Name/ })).toHaveAttribute(
-    "aria-sort",
-    "ascending",
-  );
-  const ascendingFirst = await table
-    .getByRole("row")
-    .nth(1)
-    .getByRole("rowheader")
-    .innerText();
+  const table = page.getByRole("region", { name: "Army results" }).getByRole("table");
+  const nameHeader = table.getByRole("columnheader", { name: "Name", exact: true });
+  await nameHeader.getByRole("button").click();
+  await expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
+  const ascendingFirst = await table.locator("tbody tr td.c-name").first().innerText();
 
-  await table.getByRole("button", { name: "Sort by Name, Z to A" }).click();
-  await expect(table.getByRole("columnheader", { name: /Name/ })).toHaveAttribute(
-    "aria-sort",
-    "descending",
-  );
-  const descendingFirst = await table
-    .getByRole("row")
-    .nth(1)
-    .getByRole("rowheader")
-    .innerText();
+  await nameHeader.getByRole("button").click();
+  await expect(nameHeader).toHaveAttribute("aria-sort", "descending");
+  const descendingFirst = await table.locator("tbody tr td.c-name").first().innerText();
   expect(descendingFirst).not.toBe(ascendingFirst);
   await expectNoSeriousAccessibilityViolations(page);
 });
 
-test("the top-bar Analytics link drops a chosen sort", async ({ page }) => {
+test("the top-bar Armies link drops a chosen sort", async ({ page }) => {
   await page.goto(
     "/analytics/armies?recent=1&population=top-100&category=troops&sort=usage-rate",
   );
-  const table = page.getByRole("table", { name: "Army analytics results" });
-  const name = table.getByRole("columnheader", { name: /Name/ });
-  const usage = table.getByRole("columnheader", { name: /Sort by Usage,/ });
-  await table.getByRole("button", { name: "Sort by Name, A to Z" }).click();
+  const table = page.getByRole("region", { name: "Army results" }).getByRole("table");
+  const name = table.getByRole("columnheader", { name: "Name", exact: true });
+  const usage = table.getByRole("columnheader", { name: "Usage", exact: true });
+  await name.getByRole("button").click();
   await expect(name).toHaveAttribute("aria-sort", "ascending");
 
   await page
+    .getByRole("banner")
     .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Analytics" })
+    .getByRole("link", { name: "Armies" })
     .click();
   await expect(page).toHaveURL(/\/analytics\/armies$/);
   await page.goBack();
@@ -96,7 +89,7 @@ test("the saved-data page shows attacks over the whole season with no day range"
   page,
 }) => {
   await page.goto("/analytics/armies?saved=1&season=current&lens=defense&start_day=3");
-  const form = page.getByRole("form", { name: "Army analytics filters" });
+  const form = page.getByRole("form", { name: "Army filters" });
   await expect(form.getByText("Defenses", { exact: true })).toHaveCount(0);
   await expect(form.getByLabel("From Legend day")).toHaveCount(0);
   await expect(form.getByLabel("To Legend day")).toHaveCount(0);
@@ -107,12 +100,12 @@ test("the saved-data page shows attacks over the whole season with no day range"
     .getByRole("navigation", { name: "Armies view" })
     .getByRole("link", { name: "Unit usage" })
     .click();
-  const unitTypes = form.getByRole("navigation", { name: "Unit type" });
+  const unitTypes = page.getByRole("navigation", { name: "Unit type" });
   await expect(
     unitTypes.getByRole("link", { name: "Hero + Equipment", exact: true }),
   ).toBeVisible();
   await expect(
-    unitTypes.getByRole("link", { name: "Hero + Both Equipments", exact: true }),
+    unitTypes.getByRole("link", { name: "Hero + Both Equipment", exact: true }),
   ).toBeVisible();
 });
 
@@ -120,7 +113,8 @@ test("Clan Castle Troops is a unit type of its own", async ({ page }) => {
   await page.goto("/analytics/armies?recent=1&category=troops");
   const unitType = page.getByRole("navigation", { name: "Unit type" });
   const rows = page
-    .getByRole("table", { name: "Army analytics results" })
+    .getByRole("region", { name: "Army results" })
+    .getByRole("table")
     .getByRole("row");
   await expect(page.getByRole("heading", { name: "Troops", exact: true })).toBeVisible();
   await expect(rows).toHaveCount(21);
@@ -143,9 +137,10 @@ test("unit types change when JavaScript is off", async ({ browser }) => {
   try {
     const page = await context.newPage();
     await page.goto("/analytics/armies?recent=1&category=troops");
-    await expect(page.getByRole("button", { name: "Apply filters" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
     const rows = page
-      .getByRole("table", { name: "Army analytics results" })
+      .getByRole("region", { name: "Army results" })
+      .getByRole("table")
       .getByRole("row");
     await expect(rows).toHaveCount(32);
     await expect(page.getByRole("button", { name: /^Show all/ })).toBeHidden();
@@ -172,10 +167,15 @@ test("large army view keeps every row and shows the browser's local time", async
     );
     await page.getByRole("button", { name: /^Show all/ }).click();
     await expect(
-      page.getByRole("table", { name: "Army analytics results" }).getByRole("row"),
+      page
+        .getByRole("region", { name: "Army results" })
+        .getByRole("table")
+        .getByRole("row"),
     ).toHaveCount(49);
 
-    const timestamp = page.getByLabel("Real battle data").locator("time");
+    const timestamp = page
+      .getByText(/^Recent Legend battles from the top/)
+      .locator("time");
     const value = await timestamp.getAttribute("datetime");
     expect(value).not.toBeNull();
     const expected = await page.evaluate(
@@ -223,9 +223,7 @@ test("missing historical summary stays unavailable with legacy filters in the UR
 
   // Armies are counted from the current Season on.
   await page.goto("/analytics/armies?season=missing-history-126&category=army-types");
-  await expect(
-    page.getByRole("heading", { name: "Armies are not available for this season" }),
-  ).toBeVisible();
+  await expect(page.getByText("No armies saved for this Season")).toBeVisible();
 });
 
 test("retired IDs render honest labels, quantities and stars before and after naming", async ({
@@ -250,12 +248,12 @@ test("retired IDs render honest labels, quantities and stars before and after na
       category === "troops" || category === "siege" ? "troop or siege" : namespace;
     const label = unknown ? `Unknown ${kind} (ID ${id})` : `Named ${namespace}`;
     const row = page.getByRole("row").filter({ hasText: label });
-    await expect(row).toContainText("1 of 2");
-    await expect(row).toContainText("50.0%");
-    await expect(row.getByRole("cell").first()).toHaveText(String(quantity));
-    await expect(row.getByRole("cell").nth(2)).toContainText("0 battles");
-    await expect(row.getByRole("cell").nth(3)).toContainText("1 battle");
-    await expect(row.getByRole("cell").nth(4)).toContainText("0 battles");
+    await expect(row.locator(".c-usage-count")).toContainText("1 of 2");
+    await expect(row.locator(".c-usage-rate")).toContainText("50.0%");
+    await expect(row.locator(".c-quantity")).toHaveText(String(quantity));
+    await expect(row.locator(".c-three-star-rate")).toContainText("0 battles");
+    await expect(row.locator(".c-two-star-rate")).toContainText("1 battle");
+    await expect(row.locator(".c-one-star-rate")).toContainText("0 battles");
     await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: /Avg\. stars/ })).toHaveCount(0);
     await expect(page.getByLabel("From Legend day")).toHaveCount(0);

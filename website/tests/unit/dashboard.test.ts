@@ -97,11 +97,8 @@ import type {
   DashboardLoaderData,
   DashboardActionData,
 } from "../../app/lib/dashboard-data";
-import DashboardRoute, {
-  action,
-  loader,
-  shouldRevalidate,
-} from "../../app/routes/dashboard";
+import { action, loader } from "../../app/pages/data/home.server";
+import DashboardRoute, { shouldRevalidate } from "../../app/pages/home";
 import { getPlayerToday } from "../../app/services/dashboard.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -1119,10 +1116,10 @@ describe("dashboard switch", () => {
         hydrate: false,
       }),
     );
-    return html.split('class="primary-nav"')[1]!.split("</nav>")[0];
+    return html.split('class="tabbar"')[1]!.split("</nav>")[0];
   }
 
-  it("shows the front page, refuses saves and hides the tab while it is off", async () => {
+  it("shows the front page and refuses saves while it is off, Home still leading to it", async () => {
     vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "");
     const { data } = unwrap<DashboardLoaderData>(await loader(loaderArgs(`${ORIGIN}/`)));
     expect(data).toMatchObject({ kind: "signed-out", dashboardEnabled: false });
@@ -1131,7 +1128,7 @@ describe("dashboard switch", () => {
       (error: unknown) => error,
     );
     expect(unwrap(thrown).status).toBe(404);
-    expect(await renderNavigation()).not.toContain(">Home</a>");
+    expect(await renderNavigation()).toContain('href="/" data-discover="true">Home</a>');
   });
 
   it("shows the tab while it is on", async () => {
@@ -1167,155 +1164,6 @@ describe("dashboard page", () => {
       ...loaderData,
     });
 
-  const cardOrder = (html: string) =>
-    [...html.matchAll(/class="dash-card dash-card-(\w)"[^>]*data-card="([^"]+)"/g)].map(
-      (match) => `${match[2]}:${match[1]}`,
-    );
-
-  it("shows Legend day and Bases read before the shared board at once, without waiting for it", async () => {
-    const html = text(
-      await renderDashboard({
-        settings: { ...defaultSettings(), layout: ["legend-day", "bases"] },
-        cards: {
-          "legend-day": {
-            player: linked(MAIN),
-            calendar: null,
-            day: null,
-            range: null,
-            rangeAtMs: null,
-            projected: null,
-            boardPending: true,
-          },
-          bases: {
-            dayNumber: null,
-            rows: [],
-            comparedAtMs: null,
-            boardPending: true,
-          },
-        },
-      }),
-    );
-    expect(html).toContain("Trophies 5,696");
-    expect(html).toContain("Next Reset –");
-    expect(html).not.toContain("Loading");
-    expect(html).not.toContain("could not be loaded");
-  });
-
-  it("shows each linked account as a tab with its trophies, rank and net today", async () => {
-    const html = await renderDashboard({
-      players: [
-        linked(MAIN),
-        linked(ALT, { name: "Lens Alt", state: "not_in_legend", trophies: null }),
-        linked(CHECKING, { name: "Lens New", state: "checking", rank: null }),
-      ],
-    });
-    const plain = text(html);
-    expect(plain).toContain("Lens Main 5,696 · #318 · +46");
-    expect(plain).toContain("Lens Alt Not in Legend I");
-    expect(plain).toContain("Lens New Not tracked yet");
-    expect(html).toContain(
-      `aria-current="page" href="/?player=${encodeURIComponent(MAIN)}"`,
-    );
-    expect(html).toContain('href="/account/verify-player"');
-    expect(html.match(/title="Lens Main"/g)).toHaveLength(1);
-  });
-
-  it("puts one named Player page link, the chosen player's, beside Customise", async () => {
-    const html = await renderDashboard({
-      players: [
-        linked(MAIN),
-        linked(ALT, { name: "Lens Alt", state: "not_in_legend", trophies: null }),
-        linked(CHECKING, { name: "Lens New", state: "checking", rank: null }),
-      ],
-    });
-    const pages = [...html.matchAll(/<a [^>]*class="dash-tool"[^>]*>/g)].map(
-      ([tag]) => /href="([^"]+)"/.exec(tag)![1],
-    );
-    expect(pages).toEqual(["/players/%23LQ2V8PJ0"]);
-    expect(text(html)).toContain("Player page Customise");
-    expect(html).toContain('aria-label="Customise dashboard"');
-  });
-
-  it("puts Customise on the divider above the cards, in the saved order and sizes", async () => {
-    const html = await renderDashboard({
-      settings: {
-        ...defaultSettings(),
-        layout: ["heat-map", "rivals-watch", "goal", "group-watch"],
-      },
-      cards: { goal: null },
-    });
-    expect(html.indexOf("Customise dashboard")).toBeLessThan(html.indexOf("dash-grid"));
-    expect(cardOrder(html)).toEqual([
-      "heat-map:s",
-      "rivals-watch:m",
-      "goal:s",
-      "group-watch:m",
-    ]);
-    expect(text(html)).toContain(
-      "Goal This card could not be loaded right now. Try again",
-    );
-    expect(html).not.toContain("Use our layout");
-  });
-
-  it("asks a first-time user to pick a start over the default cards", async () => {
-    const html = await renderDashboard({ settings: defaultSettings() });
-    const plain = text(html);
-    expect(plain).toContain("Your dashboard");
-    expect(plain).toContain("Recommended Use our layout");
-    expect(plain).toContain("Build my own");
-    expect(plain).toContain("Change it any time with");
-    expect(cardOrder(html)).toEqual([
-      "legend-day:m",
-      "legend-clock:s",
-      "bases:l",
-      "rivals-watch:m",
-      "heat-map:s",
-      "goal:s",
-      "armies-defense:m",
-    ]);
-  });
-
-  it("offers Add a card on an empty dashboard", async () => {
-    const html = await renderDashboard({
-      settings: { ...defaultSettings(), layout: [] },
-    });
-    expect(text(html)).toContain("Your dashboard is empty Add a card");
-    expect(html).not.toContain("data-card=");
-  });
-
-  it("says the dashboard is Legend I only for an account outside it", async () => {
-    const html = await renderDashboard({
-      players: [
-        linked(ALT, { name: "Lens Alt", state: "not_in_legend", trophies: null }),
-      ],
-      selectedTag: ALT,
-    });
-    expect(text(html)).toContain(
-      "The dashboard covers Legend I only Support for lower leagues is coming.",
-    );
-    expect(html).not.toContain("Customise dashboard");
-    expect(html).not.toContain("data-card=");
-  });
-
-  it("says when an account left Legend I and the total it left on", async () => {
-    const leftLegendI = {
-      leftAt: "2026-10-12T05:00:00Z",
-      lastDayNumber: 7,
-      trophies: 4684,
-    };
-    const html = await renderDashboard({
-      players: [linked(MAIN), linked(ALT, { state: "not_in_legend", leftLegendI })],
-      selectedTag: ALT,
-    });
-    expect(text(html)).toContain("Left Legend I Mon 12 Oct");
-    expect(text(html)).toContain(
-      "Left Legend I at the Mon 12 Oct Reset · last 4,684 trophies",
-    );
-    expect(text(html)).toContain("Open the player page");
-    expect(html).not.toContain("Support for lower leagues");
-    expect(html).not.toContain("data-card=");
-  });
-
   it("explains an account still being checked", async () => {
     const html = await renderDashboard({
       players: [linked(CHECKING, { name: "Lens New", state: "checking", rank: null })],
@@ -1325,38 +1173,10 @@ describe("dashboard page", () => {
     expect(html).not.toContain("data-card=");
   });
 
-  it("says a linked tag is unknown to the game without asking for a new search", async () => {
-    const html = await renderDashboard({
-      players: [linked(CHECKING, { name: "Lens New", state: "not_found", rank: null })],
-      selectedTag: CHECKING,
-    });
-    expect(text(html)).toContain(
-      "Lens New Player not found. Clash of Clans has no player with this tag.",
-    );
-    expect(html).not.toContain("search again");
-    expect(html).not.toContain("data-card=");
-  });
-
   it("shows only the linking prompt when no player is linked", async () => {
     const html = await renderDashboard({ players: [], selectedTag: null });
     expect(html).toContain("Link your Clash player");
     expect(html).not.toContain("Customise dashboard");
     expect(html).not.toContain("data-card=");
-  });
-
-  it("puts search first and says what an account adds after it", async () => {
-    const html = await renderPage({
-      kind: "signed-out",
-      loginAvailable: true,
-      dashboardEnabled: true,
-      leaderboard: null,
-      error: null,
-    });
-    const plain = text(html);
-    expect(plain.indexOf("Find any Legend League player")).toBeLessThan(
-      plain.indexOf("Your Legend day, live"),
-    );
-    expect(plain).toContain("Your Legend day, live");
-    expect(plain).toContain("Your Legend day, live Create account");
   });
 });

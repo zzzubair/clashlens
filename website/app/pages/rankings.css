@@ -1,0 +1,401 @@
+.rk-head {
+  display: grid;
+  gap: 18px;
+  padding-block: 18px 6px;
+}
+.rk-title {
+  display: grid;
+  gap: 10px;
+}
+.rk-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rk-day .icon-btn:hover {
+  background: var(--on-sky);
+  color: var(--sky);
+}
+.rk-day-date {
+  font-weight: 500;
+  font-size: 0.5em;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.rk-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font: 550 14.5px/1.3 var(--f-ui);
+}
+.rk-meta b {
+  font-weight: 750;
+}
+.rk-find {
+  display: flex;
+  gap: 4px;
+  max-width: 420px;
+}
+.rk-find .input {
+  background: var(--bg);
+}
+.rk-find .icon-btn:hover {
+  background: var(--on-sky);
+  color: var(--sky);
+}
+@media (min-width: 900px) {
+  .rk-head {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+    padding-top: 26px;
+  }
+  .rk-head .switch {
+    grid-column: 1 / -1;
+  }
+  .rk-find {
+    width: 360px;
+    margin-bottom: 6px;
+  }
+}
+
+/* ---------- layout ---------- */
+.rk-grid {
+  display: grid;
+  gap: 0 56px;
+}
+.rk-side {
+  margin-top: 28px;
+}
+/* Price of a place: four round targets in a row on phones and iPads, every
+   target as a list beside the board on desktop. */
+.ladder {
+  display: grid;
+  gap: 10px;
+}
+.ladder-wait {
+  height: 64px;
+}
+.ladder-list {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 10px clamp(14px, 4vw, 32px);
+}
+.ladder-list li {
+  display: grid;
+  gap: 2px;
+}
+.ladder-list li.minor {
+  display: none;
+}
+.ladder-list b {
+  font-size: clamp(18px, 5vw, 22px);
+}
+.ladder-list li.is-target b,
+.ladder-go {
+  color: var(--you-ink);
+}
+@media (max-width: 699px) {
+  .rk-side {
+    margin-top: 20px;
+  }
+}
+/* No ladder beside it (At Reset, other pages): one narrower column, so names
+   and totals stay close, starting at the same left edge as every page. */
+.wrap.rk-narrow > * {
+  max-width: 860px;
+}
+@media (min-width: 1100px) {
+  .rk-grid:has(> .rk-side) {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    align-items: start;
+  }
+  .rk-side {
+    order: 2;
+    position: sticky;
+    top: calc(var(--bar-h) + 24px);
+    margin-top: 40px;
+  }
+  .ladder-list {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .ladder-list li,
+  .ladder-list li.minor {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    gap: 0 12px;
+    padding: 7px 0;
+  }
+  .ladder-list b {
+    font-size: 24px;
+    text-align: right;
+  }
+  .ladder-go {
+    grid-column: 1 / -1;
+    text-align: right;
+  }
+}
+
+/* ---------- board ---------- */
+.rk-board {
+  margin-top: 34px;
+}
+.rk-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 20px;
+  margin-bottom: 8px;
+}
+.rk-board-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.rk-pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rk-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.rk-table th {
+  padding: 10px 8px;
+  text-align: left;
+  font: 600 13px/1.2 var(--f-ui);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.rk-table td {
+  padding: 9px 8px;
+  vertical-align: middle;
+}
+.rk-table tbody tr {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .rk-table tbody tr:hover {
+    background: var(--field);
+  }
+}
+.rk-table tr.is-focus {
+  background: var(--gold) !important;
+  color: #1d1300;
+  outline: none;
+}
+.rk-table tr.is-focus .t-tag,
+.rk-table tr.is-focus .muted,
+.rk-table tr.is-focus .delta {
+  color: inherit;
+}
+.rk-you {
+  color: var(--you-ink);
+}
+.c-rank {
+  width: 92px;
+  white-space: nowrap;
+}
+.rk-rank {
+  display: inline-block;
+  min-width: 2.6ch;
+  font-size: 18px;
+}
+.is-top .rk-rank {
+  font-size: 24px;
+  color: var(--gold);
+}
+:root:not([data-theme="dark"]) .is-top .rk-rank {
+  -webkit-text-stroke: 0.6px #8a5a00;
+}
+.rk-move {
+  display: inline-block;
+  margin-left: 6px;
+  font: 650 12px/1 var(--f-ui);
+  color: var(--muted);
+}
+.c-days {
+  width: 96px;
+}
+.c-today {
+  width: 76px;
+  text-align: right;
+}
+.c-gap {
+  width: 84px;
+  text-align: right;
+}
+.c-tr {
+  width: 120px;
+  text-align: right;
+  white-space: nowrap;
+}
+.rk-tr {
+  font-size: 19px;
+}
+.rk-age {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 4px;
+  color: var(--muted);
+}
+.rk-age > summary {
+  display: inline-grid;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+.rk-age > summary::-webkit-details-marker {
+  display: none;
+}
+.rk-age-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 4;
+  padding: 6px 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font: 600 13px/1.2 var(--f-ui);
+  white-space: nowrap;
+}
+.rk-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rk-pip {
+  width: 8px;
+  height: 8px;
+  background: var(--grass);
+}
+:root:not([data-theme="dark"]) .sky .rk-pip {
+  background: #0b4d08;
+}
+.rk-table th.c-today,
+.rk-table th.c-gap,
+.rk-table th.c-tr {
+  text-align: right;
+}
+
+.rk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-top: 18px;
+}
+.rk-goto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rk-goto .input {
+  width: 110px;
+  min-height: 44px;
+}
+
+.rk-hits {
+  margin-top: 26px;
+  display: grid;
+  gap: 8px;
+}
+.rk-hits-head a {
+  white-space: nowrap;
+}
+.rk-hits-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
+}
+.rk-hits ul {
+  display: grid;
+}
+.rk-hits a {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 6px;
+  text-decoration: none;
+}
+.rk-hits a:hover {
+  background: var(--field);
+}
+
+/* Phones: place, player and trophies, with today under the trophies. */
+@media (max-width: 699px) {
+  .rk-table thead {
+    display: none;
+  }
+  .rk-table,
+  .rk-table tbody {
+    display: block;
+  }
+  .rk-table tr {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "rank who tr"
+      "rank who today"
+      "rank days days";
+    column-gap: 10px;
+    padding: 9px 2px;
+  }
+  .rk-table td {
+    padding: 0;
+  }
+  .rk-table td.c-rank {
+    grid-area: rank;
+    width: auto;
+    display: grid;
+    align-content: start;
+  }
+  .rk-move {
+    margin: 2px 0 0;
+  }
+  .rk-table td.c-who {
+    grid-area: who;
+    align-self: center;
+  }
+  .rk-table td.c-tr {
+    grid-area: tr;
+    width: auto;
+  }
+  .rk-table td.c-today {
+    grid-area: today;
+    width: auto;
+    font-size: 13.5px;
+  }
+  .rk-table td.c-days {
+    grid-area: days;
+    width: auto;
+    padding-top: 6px;
+  }
+  .rk-table td.c-gap {
+    display: none;
+  }
+  .rk-tr {
+    font-size: 17px;
+  }
+  .is-top .rk-rank {
+    font-size: 21px;
+  }
+}
+/* At Reset, a total read well before the Reset says so under it. */
+.rk-early {
+  display: block;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rk-note {
+  margin-top: 16px;
+  margin-bottom: 12px;
+}

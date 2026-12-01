@@ -1,0 +1,52 @@
+/* An army drawn from its share code: Armies' variant examples and a player's battles. */
+.army {
+  display: grid;
+  gap: 6px;
+}
+.army-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.army-cc {
+  margin-right: 4px;
+}
+.army-hero {
+  display: inline-flex;
+  align-items: end;
+  margin-right: 8px;
+}
+.unit {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: var(--field);
+}
+.unit.small {
+  width: 30px;
+  height: 30px;
+}
+.unit img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.unit-name {
+  font: 600 9px/1.1 var(--f-ui);
+  text-align: center;
+  padding: 2px;
+}
+.unit-count {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 16px;
+  padding: 1px 3px;
+  background: var(--ink);
+  color: var(--bg);
+  font: 700 11px/1.2 var(--f-ui);
+  text-align: center;
+}

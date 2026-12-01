@@ -7,9 +7,9 @@ import {
 } from "./helpers/account";
 
 for (const [name, path, heading] of [
-  ["home", "/", "Find any Legend League player"],
+  ["home", "/", "Legend League, live."],
   ["player", "/players/%232PP", "Synthetic Clasher 001"],
-  ["leaderboard", "/leaderboards/tracked", "Live Leaderboard"],
+  ["leaderboard", "/leaderboards/tracked", "Rankings"],
   ["login", "/login", "Sign in"],
 ] as const) {
   test(`${name} has no serious or critical accessibility violations`, async ({
@@ -80,7 +80,9 @@ async function boxColours(box: Locator) {
       ringWidth: parseFloat(style.outlineWidth),
       ring: paint(behind, style.outlineColor),
       behind: paint(behind, behind),
-      border: paint(`rgb(${fill.join(" ")})`, style.borderTopColor),
+      // Fields are underlined: the bottom border is the one that shows.
+      borderWidth: parseFloat(style.borderBottomWidth),
+      border: paint(`rgb(${fill.join(" ")})`, style.borderBottomColor),
       fill,
     };
   });
@@ -88,6 +90,7 @@ async function boxColours(box: Locator) {
 
 async function expectVisibleBorder(box: Locator) {
   const colours = await boxColours(box);
+  expect(colours.borderWidth).toBeGreaterThanOrEqual(1);
   expect(contrast(colours.border, colours.fill)).toBeGreaterThanOrEqual(3);
 }
 
@@ -104,10 +107,10 @@ for (const theme of ["light", "dark"] as const) {
   }) => {
     await page.goto("/");
     await useTheme(page, theme);
-    const box = page.locator(".home-page .search-controls");
+    const box = page.locator(".fp-search").getByRole("searchbox");
     await expectVisibleBorder(box);
 
-    await box.getByRole("searchbox").focus();
+    await box.focus();
     await expectVisibleBorder(box);
     await expectVisibleRing(box);
   });
@@ -117,12 +120,13 @@ for (const theme of ["light", "dark"] as const) {
   }) => {
     await page.goto("/blog");
     await useTheme(page, theme);
-    await page.getByRole("button", { name: "Search players" }).click();
-    const input = page.getByRole("searchbox", {
-      name: "Search players and Clash Lens profiles",
+    await page.getByRole("banner").getByRole("button", { name: "Find a player" }).click();
+    const dialog = page.getByRole("dialog", { name: "Find a player" });
+    const input = dialog.getByRole("searchbox", {
+      name: "Name, player tag or Clash Lens user",
     });
     await expect(input).toBeFocused();
-    const box = page.locator(".header-search-panel .search-controls");
+    const box = dialog.locator(".search-row");
 
     await expectVisibleBorder(box);
     await expectVisibleRing(box);
@@ -130,9 +134,9 @@ for (const theme of ["light", "dark"] as const) {
 
     // Moving into the suggestions drops the ring, so the border alone must stay visible.
     await input.fill("Synthetic Clasher 001");
-    const suggestion = page
-      .locator(".header-search-panel")
-      .getByTestId("search-suggestion")
+    const suggestion = dialog
+      .getByRole("listbox", { name: "Matches" })
+      .getByRole("option")
       .first();
     await suggestion.focus();
     await expect(suggestion).toBeFocused();
@@ -145,16 +149,16 @@ for (const theme of ["light", "dark"] as const) {
     await signIn(page);
     await ensureAccount(page, "lensscout", "Lens Scout");
     await page.goto("/account/watchlists");
-    if (await page.getByRole("heading", { name: "No watchlists yet" }).isVisible()) {
+    if (await page.getByText("Make your first watchlist").isVisible()) {
       await page.getByLabel("Watchlist name").first().fill("War plan");
       await page.getByRole("button", { name: "Create watchlist" }).click();
       await expect(page.getByRole("heading", { name: "War plan" })).toBeVisible();
     }
     await useTheme(page, theme);
-    // Add player waits in the first card's ⋯ menu.
-    await page.locator(".group-more > summary").first().click();
-    await page.getByRole("link", { name: "Add player" }).first().click();
-    const input = page.getByLabel("Player tag").first();
+    // Add player opens from the watchlist's + button.
+    const card = page.locator("li.wl-group").first();
+    await card.getByRole("button", { name: /^Add a player to / }).click();
+    const input = card.getByLabel("Player tag");
     await expectVisibleBorder(input);
 
     await input.focus();

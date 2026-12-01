@@ -5,9 +5,11 @@ import { openWorstCasePlayer, refuseRefreshes } from "./helpers/worst-case-playe
 // Each visible run of text in a Legend log row, and every two that cross.
 // Labels kept for screen readers sit in 1px boxes and are skipped.
 function overlappingText(page: Page) {
-  return page.locator(".legend-log").evaluate((log) => {
+  return page.locator(".pl-log").evaluate((log) => {
     const found: string[] = [];
-    for (const row of log.querySelectorAll<HTMLElement>("summary.log-row")) {
+    const rows = log.querySelectorAll<HTMLElement>("details.pl-day > summary");
+    if (!rows.length) found.push("no day rows");
+    for (const row of rows) {
       if (!row.checkVisibility()) continue;
       const runs: Array<{ text: string; box: DOMRect }> = [];
       const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -31,7 +33,7 @@ function overlappingText(page: Page) {
             Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
           if (across > 1 && down > 1)
             found.push(
-              `${row.querySelector("strong")?.textContent}: "${a.text}" over "${b.text}"`,
+              `${row.querySelector(".pl-day-date b")?.textContent}: "${a.text}" over "${b.text}"`,
             );
         }
       });
@@ -55,9 +57,14 @@ test("no two numbers in a Legend log row overlap, from a small phone to a wide s
     for (const day of player.seasonDays)
       day.resetRank = day.dayNumber === null ? null : ranks.get(day.dayNumber);
   });
-  const log = page.getByRole("region", { name: "Daily Legend log" });
-  await expect(log.getByText("99,999", { exact: true })).toBeVisible();
-  await expect(log.locator(".log-rank-move", { hasText: "99,998" })).toBeVisible();
+  const log = page.getByRole("region", { name: "Day by day" });
+  const showAll = log.getByRole("button", { name: /^Show all \d+ days$/ });
+  if (await showAll.isVisible()) await showAll.click();
+  const deepest = log
+    .locator("details.pl-day > summary")
+    .filter({ has: page.locator(".pl-day-place", { hasText: "#99,999" }) });
+  await expect(deepest).toBeVisible();
+  await expect(deepest.locator(".pl-move")).toHaveText("−99,998");
   // Phones upright and on their side, iPads both ways, and desktops.
   for (const [width, height] of [
     [320, 568],

@@ -1,0 +1,540 @@
+.ar-head {
+  display: grid;
+  gap: 16px;
+  padding-block: 14px 8px;
+}
+.ar-head .switch > a {
+  color: var(--on-sky);
+  font-weight: 550;
+}
+.ar-head .switch > a[aria-current="page"] {
+  font-weight: 700;
+}
+.ar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ar-filters .select {
+  background-color: var(--bg);
+  min-height: 44px;
+}
+.ar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font: 550 14.5px/1.3 var(--f-ui);
+}
+.ar-meta b {
+  font-weight: 750;
+}
+@media (min-width: 900px) {
+  .ar-head {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+    padding-top: 24px;
+  }
+  .ar-head .switch,
+  .ar-head h1 {
+    grid-column: 1 / -1;
+  }
+}
+.ar-body > .notice {
+  margin-top: 20px;
+}
+.ar-units {
+  margin-top: 20px;
+}
+
+/* ---------- win map: usage across, 3-star up ---------- */
+.wm-cap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.wm-cap .t-small {
+  color: var(--muted);
+}
+.wm {
+  margin: 36px 0 0;
+  display: grid;
+  gap: 8px;
+}
+.wm-plot {
+  position: relative;
+  height: clamp(240px, 42vw, 400px);
+  margin: 8px 12px 0 40px;
+  background:
+    linear-gradient(var(--track), var(--track)) left / 2px 100% no-repeat,
+    linear-gradient(var(--track), var(--track)) bottom / 100% 2px no-repeat;
+}
+.wm-avg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 2px dashed var(--muted);
+}
+.wm-avg span {
+  position: absolute;
+  left: -46px;
+  width: 40px;
+  top: -9px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.wm-y {
+  position: absolute;
+  left: -40px;
+  width: 34px;
+  text-align: right;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.wm-dot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  padding: 0;
+  border: 0;
+  background: var(--ink);
+  /* A ring of page colour keeps touching dots apart. */
+  box-shadow: 0 0 0 2px var(--bg);
+  cursor: pointer;
+}
+.wm-dot.good {
+  background: var(--grass);
+}
+.wm-dot.bad {
+  background: var(--ruby);
+}
+.wm-dot:disabled {
+  cursor: default;
+}
+.wm-dot:hover:not(:disabled) {
+  transform: scale(1.35);
+}
+tr.lit {
+  background: var(--field);
+}
+.wm-pop {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  width: max-content;
+  max-width: 220px;
+  margin: 14px 0 0 14px;
+  padding: 8px 10px;
+  background: var(--ink);
+  color: var(--bg);
+  font: 500 13.5px/1.3 var(--f-ui);
+}
+.wm-pop b {
+  font-weight: 700;
+}
+.wm-pop .link-btn {
+  color: inherit;
+}
+.wm-pop.flip {
+  transform: translateX(-100%);
+  margin-left: -14px;
+}
+.wm-pop.up {
+  transform: translateY(-100%);
+  margin-top: -14px;
+}
+.wm-pop.flip.up {
+  transform: translate(-100%, -100%);
+}
+.wm-dot.wm-few {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 3px var(--ink);
+  pointer-events: none;
+}
+.wm-dot.lit {
+  z-index: 2;
+  transform: scale(1.5);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.wm-name {
+  position: absolute;
+  font: 650 13px/15px var(--f-ui);
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--bg);
+  padding: 1px 3px;
+}
+.wm-x {
+  display: flex;
+  justify-content: space-between;
+  margin-left: 40px;
+  margin-right: 12px;
+  color: var(--muted);
+}
+
+/* ---------- table ---------- */
+.ar-table-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 20px;
+  margin: 48px 0 8px;
+}
+.ar-table-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ar-sort .select {
+  min-height: 44px;
+}
+.ar-scroll {
+  overflow-x: auto;
+}
+.ar-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ar-table th {
+  padding: 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+.ar-table th.c-name {
+  text-align: left;
+}
+.ar-th {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 600 13px/1.2 var(--f-ui);
+  cursor: pointer;
+}
+.ar-th:hover,
+.ar-th.on {
+  color: var(--ink);
+}
+.ar-table td {
+  padding: 8px;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ar-table td.c-name {
+  text-align: left;
+  max-width: 0;
+  width: 40%;
+}
+.ar-table .c-n {
+  width: 36px;
+  text-align: left;
+  font-size: 16px;
+}
+.ar-table .c-go {
+  width: 44px;
+  padding: 0;
+}
+.ar-table tr.can-open {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ar-table tbody tr.can-open:hover {
+    background: var(--field);
+  }
+}
+.ar-table td.sorted .t-num,
+.ar-table td.sorted {
+  font-weight: 750;
+}
+.ar-note {
+  display: block;
+  color: var(--muted);
+}
+.ar-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-weight: 650;
+}
+.row-art {
+  display: inline-flex;
+  flex: none;
+}
+.row-art img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+}
+.row-art img + img {
+  margin-left: -12px;
+}
+.ar-usage {
+  display: inline-grid;
+  grid-template-columns: 52px 90px;
+  gap: 10px;
+  align-items: center;
+}
+.ar-bar {
+  display: block;
+  height: 10px;
+  background: var(--track);
+}
+.ar-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.ar-diff {
+  display: inline-block;
+  min-width: 44px;
+  margin-left: 6px;
+  font: 650 12.5px/1 var(--f-ui);
+}
+.ar-all {
+  margin-top: 14px;
+}
+.ar-pages {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-top: 14px;
+}
+.ar-how {
+  margin: 36px 0 12px;
+}
+.ar-how summary {
+  cursor: pointer;
+  list-style: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 2px;
+}
+.ar-how summary::-webkit-details-marker {
+  display: none;
+}
+.ar-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin-top: 12px;
+}
+.ar-coverage dt {
+  font: 600 13.5px/1.2 var(--f-ui);
+  color: var(--muted);
+}
+.ar-coverage dd {
+  font-size: 20px;
+}
+.ar-how .lede {
+  margin-top: 8px;
+}
+
+/* Phones: name on one line, its numbers in a row beneath with small labels. */
+.ar-short {
+  display: none;
+}
+@media (max-width: 699px) {
+  .ar-long {
+    display: none;
+  }
+  .ar-short {
+    display: inline;
+  }
+  .ar-scroll {
+    overflow: visible;
+  }
+  .ar-table,
+  .ar-table thead,
+  .ar-table tbody {
+    display: block;
+  }
+  /* One row of labels, held under the top bar, instead of labels on every army. */
+  .ar-table thead {
+    position: sticky;
+    top: var(--bar-h);
+    z-index: 2;
+    background: var(--bg);
+  }
+  .ar-table thead tr {
+    padding: 8px 0;
+  }
+  .ar-table thead :is(.c-n, .c-name, .c-go) {
+    display: none;
+  }
+  .ar-table thead th {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .ar-table thead th.c-name + th {
+    margin-left: 38px;
+  }
+  .ar-table thead .ar-th {
+    font-size: 12.5px;
+  }
+  .ar-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 10px 0;
+  }
+  .ar-table tr[hidden] {
+    display: none;
+  }
+  .ar-table td {
+    padding: 0;
+    text-align: left;
+  }
+  .ar-table .c-n {
+    width: 28px;
+  }
+  .ar-table td.c-name {
+    flex: 1 1 0;
+    max-width: none;
+    width: auto;
+    min-width: 0;
+  }
+  .ar-table .c-go {
+    width: 40px;
+  }
+  .ar-table td:not(.c-n):not(.c-name):not(.c-go) {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    font-size: 15px;
+  }
+  .ar-table tr::after {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+    height: 0;
+  }
+  .ar-table td.c-name + td {
+    margin-left: 38px;
+  }
+  .ar-table .ar-bar,
+  .ar-table .ar-diff {
+    display: none;
+  }
+  /* Each number carries its own label: the header row scrolls out of view. */
+  .ar-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--muted);
+    font: 600 11.5px/1.2 var(--f-ui);
+  }
+  .ar-usage {
+    display: block;
+  }
+}
+
+/* ---------- sheet ---------- */
+.ar-sheet {
+  width: min(640px, calc(100vw - 24px));
+}
+.ar-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.ar-variants {
+  display: grid;
+  gap: 2px;
+}
+.ar-v {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px;
+  gap: 6px 12px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+button.ar-v {
+  cursor: pointer;
+}
+button.ar-v:hover {
+  background: var(--field);
+}
+button.ar-v[aria-expanded="true"] {
+  background: var(--ink);
+  color: var(--bg);
+}
+button.ar-v[aria-expanded="true"] .t-small {
+  color: inherit;
+}
+.ar-v-name {
+  font-weight: 650;
+}
+.ar-v-share {
+  text-align: right;
+}
+.ar-v .ar-bar,
+.ar-v-stats {
+  grid-column: 1 / -1;
+}
+.ar-ex {
+  display: grid;
+  gap: 14px;
+  padding: 14px 8px 18px;
+}
+.ar-ex-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.ar-ex-army {
+  display: grid;
+  gap: 8px;
+}
+@media (max-width: 699px) {
+  /* Phones: a short chart, so the list starts on the first screen. */
+  .wm {
+    margin-top: 20px;
+  }
+  .wm-plot {
+    height: 190px;
+  }
+  .ar-table-head {
+    margin-top: 28px;
+  }
+}
+/* Under 0.5% of attacks: in the list, but quieter than the armies with real volume. */
+.ar-table tr.is-few td {
+  color: var(--muted);
+}
+.ar-table tr.is-few .ar-bar i,
+:root[data-theme="dark"] .ar-table tr.is-few .ar-bar i {
+  background: var(--muted);
+}
+
+.wm-answer {
+  flex: 1 0 100%;
+  margin-bottom: 6px;
+  text-wrap: pretty;
+  color: var(--ink);
+  font: 600 16.5px/1.4 var(--f-ui);
+}

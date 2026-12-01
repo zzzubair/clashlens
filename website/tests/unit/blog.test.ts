@@ -46,11 +46,10 @@ vi.mock("../../app/server/config.server", () => ({
 }));
 
 import { absoluteBlogUrl, blogMeta } from "../../app/lib/blog";
-import BlogIndex, { loader as indexLoader } from "../../app/routes/blog";
-import BlogPostRoute, {
-  loader as postLoader,
-  meta as postMeta,
-} from "../../app/routes/blog.$slug";
+import { loader as indexLoader } from "../../app/pages/data/blog.server";
+import BlogIndex from "../../app/pages/blog";
+import { loader as postLoader } from "../../app/pages/data/blog-post.server";
+import BlogPostRoute, { meta as postMeta } from "../../app/pages/blog-post";
 import { loader as mediaLoader } from "../../app/routes/blog.media";
 import { loader as feedLoader } from "../../app/routes/blog.rss";
 import { loader as sitemapLoader } from "../../app/routes/sitemap";
@@ -374,43 +373,12 @@ describe("blog posts", () => {
 });
 
 describe("blog pages", () => {
-  it("shows each post's title, date and summary, newest first", async () => {
-    const { html, status } = await render("/blog");
-    expect(status).toBe(200);
-    const titles = [...html.matchAll(/<h2><a href="\/blog\/([a-z-]+)"/g)].map(
-      (match) => match[1],
-    );
-    expect(titles).toEqual([
-      "meta-after-balance-changes",
-      "how-matchmaking-works",
-      "unsafe-html",
-    ]);
-    expect(html).not.toContain("Draft");
-    expect(html).toContain('<time dateTime="2026-09-20">20 September 2026</time>');
-    expect(html).toContain("What 40,000 recorded attacks say");
-    expect(html).not.toContain("First post coming soon");
-    expect(html).toContain('href="/blog/rss.xml"');
-  });
-
   it("shows a friendly empty state when nothing is published", async () => {
     vi.stubEnv("CLASHLENS_BLOG_DIR", "");
     const { html, status } = await render("/blog");
     expect(status).toBe(200);
     expect(html).toContain("First post coming soon");
     expect(html).not.toContain('class="blog-list"');
-  });
-
-  it("shows a post with its date, author, cover and body", async () => {
-    const { html, status } = await render("/blog/how-matchmaking-works");
-    expect(status).toBe(200);
-    expect(html).toContain(
-      '<h1 id="blog-post-title">How Legend League matchmaking works</h1>',
-    );
-    expect(html).toContain("20 September 2026</time> · Clash Lens");
-    expect(html).toContain(
-      '<img class="blog-cover" src="/images/legend-league.webp" alt="The Legend League badge"/>',
-    );
-    expect(html).toContain("<h2>Who you get matched against</h2>");
   });
 
   it("returns 404 for a slug with no post", async () => {
@@ -556,17 +524,6 @@ describe("blog drafts", () => {
   it("shows drafts to the signed-in owner", async () => {
     signIn(OWNER);
     expect(await slugs()).toContain("draft-preview");
-  });
-
-  it("returns 404 for a draft's address unless the owner is signed in", async () => {
-    expect((await render("/blog/draft-preview")).status).toBe(404);
-    signIn(OWNER);
-    const { html, status } = await render("/blog/draft-preview");
-    expect(status).toBe(200);
-    expect(html).toContain("30 September 2026</time> · Draft");
-    expect((await render("/blog")).html).toContain(
-      '<a href="/blog/draft-preview" data-discover="true">Draft preview</a></h2><p class="blog-date"><time dateTime="2026-09-30">30 September 2026</time> · Draft</p>',
-    );
   });
 
   it("tells search engines not to index a draft", async () => {
@@ -784,5 +741,54 @@ describe("blog media", () => {
     } finally {
       await rm(directory, { recursive: true });
     }
+  });
+});
+
+describe("blog loaders", () => {
+  const index = () => indexLoader({ request: new Request(`${ORIGIN}/blog`) } as never);
+  const post = (slug: string) =>
+    postLoader({
+      request: new Request(`${ORIGIN}/blog/${slug}`),
+      params: { slug },
+    } as Parameters<typeof postLoader>[0]);
+
+  it("lists each post's title, date and summary, newest first", async () => {
+    const { posts } = await index();
+    expect(posts.map((summary) => summary.slug)).toEqual([
+      "meta-after-balance-changes",
+      "how-matchmaking-works",
+      "unsafe-html",
+    ]);
+    expect(posts[1]).toMatchObject({ date: "2026-09-20", draft: false });
+    const dates = posts.map((summary) => summary.date);
+    expect(dates).toEqual([...dates].sort().reverse());
+    expect(posts.every((summary) => !summary.draft)).toBe(true);
+    expect(
+      posts.some((summary) =>
+        summary.summary.includes("What 40,000 recorded attacks say"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reads a post with its date, author, cover and body", async () => {
+    const { post: read } = await post("how-matchmaking-works");
+    expect(read).toMatchObject({
+      title: "How Legend League matchmaking works",
+      date: "2026-09-20",
+      cover: "/images/legend-league.webp",
+    });
+    expect(read.html).toContain("<h2>Who you get matched against</h2>");
+  });
+
+  it("answers 404 for a draft's address unless the owner is signed in", async () => {
+    await expect(post("draft-preview")).rejects.toMatchObject({ init: { status: 404 } });
+    signIn(OWNER);
+    expect((await post("draft-preview")).post).toMatchObject({
+      date: "2026-09-30",
+      draft: true,
+    });
+    expect((await index()).posts.map((summary) => summary.slug)).toContain(
+      "draft-preview",
+    );
   });
 });

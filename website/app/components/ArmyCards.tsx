@@ -92,7 +92,7 @@ export function armiesPath(tag: string, lens: ArmyLens, days: ArmyDays): string 
 }
 
 /** The numbers for the chosen days: the page's first read, then the card's own. */
-function useArmies(lens: ArmyLens, { tag, armies: initial }: ArmiesData) {
+export function useArmies(lens: ArmyLens, { tag, armies: initial }: ArmiesData) {
   const [read, dispatch] = useReducer(armyDaysStep, initial, armyDaysStart);
   // Numbers each ask, so only the newest one's answer lands.
   const asked = useRef(0);

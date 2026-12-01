@@ -11,15 +11,16 @@ import {
 } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loader as movedLoader } from "../../app/routes/account.moved";
-import UnlinkRoute, {
+import {
   action as unlinkAction,
   loader as unlinkLoader,
-} from "../../app/routes/account.players.$tag.unlink";
-import SettingsRoute, {
+} from "../../app/pages/data/unlink.server";
+import UnlinkRoute from "../../app/pages/unlink";
+import {
   action as settingsAction,
-  headers as settingsHeaders,
   loader as settingsLoader,
-} from "../../app/routes/account.settings";
+} from "../../app/pages/data/settings.server";
+import SettingsRoute from "../../app/pages/settings";
 import {
   createLoginCookieValue,
   createLoginSessionBinding,
@@ -196,28 +197,6 @@ async function sending(
 }
 
 describe("Settings", () => {
-  it("shows the name, the Clash players with the default, and each sign-in", async () => {
-    const html = await settings();
-    for (const text of [
-      ">Settings</h1>",
-      'value="Nova"',
-      "@nova88",
-      "Usernames can&#x27;t be changed.",
-      ">Clash players</h2>",
-      "✓</span> Default",
-      ">Make default</button>",
-      'href="/account/players/%232PP/unlink"',
-      'href="/account/players/%238PY/unlink"',
-      ">Link another player</a>",
-      ">Sign-in</h2>",
-    ])
-      expect(html).toContain(text);
-    // #8PY is the default, so only #2PP offers Make default.
-    expect(html.match(/>Make default</g)).toHaveLength(1);
-    expect(html).not.toContain(IDENTITY.providerSubject);
-    expect(settingsHeaders()).toEqual({ "Cache-Control": "no-store" });
-  });
-
   it("greys out only the sign-in button that was pressed while its handoff starts", async () => {
     const html = await sending("/account/settings", SettingsRoute, {
       intent: "link",
@@ -290,58 +269,6 @@ describe("Settings", () => {
     expect(html.match(/<button[^>]*disabled=""[^>]*>[^<]*/g)).toEqual([
       expect.stringMatching(/>Disconnecting…$/),
     ]);
-  });
-
-  it("marks each sign-in connected or not, and keeps the only one", async () => {
-    const only = await settings();
-    expect(only).toContain("Connected. It&#x27;s your only way to sign in");
-    expect(only).toMatch(/disabled=""[^>]*>Disconnect<\/button>/);
-    expect(only).toContain("Not connected.");
-    expect(only).toContain(">Connect</button>");
-
-    client.getAccount.mockResolvedValue({
-      ...ACCOUNT,
-      providers: ["google", "discord"],
-    });
-    const both = await settings();
-    expect(both.match(/>Disconnect<\/button>/g)).toHaveLength(2);
-    expect(both).not.toContain("disabled");
-    expect(both).not.toContain("only way to sign in");
-  });
-
-  it("offers to link a first player when none is linked", async () => {
-    client.getAccountSummary.mockResolvedValue({
-      ...SUMMARY,
-      verifiedPlayers: [],
-      defaultPlayer: null,
-    });
-    const html = await settings();
-    expect(html).toContain("You haven&#x27;t linked a Clash player yet.");
-    expect(html).toContain(">Link your Clash player</a>");
-    expect(html).not.toContain("Make default");
-  });
-
-  it.each([
-    ["?saved=name", "Display name saved."],
-    ["?saved=default", "Default player saved."],
-    ["?saved=unlinked&tag=%232PP", "#2PP unlinked."],
-    ["?saved=unlinked&tag=nonsense", "Player unlinked."],
-    ["?saved=google-connected", "Google connected."],
-    ["?saved=discord-disconnected", "Discord disconnected."],
-  ])("says what %s saved in one line at the top", async (search, line) => {
-    const html = await settings(search);
-    // The first thing on the page, read out as a status.
-    expect(html).toMatch(
-      new RegExp(`<main [^>]*><p [^>]*role="status">${line.replaceAll(".", "\\.")}</p>`),
-    );
-  });
-
-  it("says a failed default save failed, and ignores unknown words", async () => {
-    const failed = await settings("?saved=default-failed");
-    expect(failed).toContain(
-      'role="alert">The default player could not be saved. Try again.',
-    );
-    expect(await settings("?saved=<b>hi</b>")).not.toContain("saved-line");
   });
 
   it.each([403, 404])("sends an account not set up yet (%s) to setup", async (status) => {
@@ -478,94 +405,6 @@ describe("Unlink player", () => {
   };
   const path = "/account/players/%232PP/unlink";
 
-  it("says calmly what changes and what stays before anything is unlinked", async () => {
-    const html = await render(unlinkPage, new Request(`${ORIGIN}${path}`));
-    for (const text of [
-      "Unlink Nova?",
-      "#2PP",
-      ">What changes</h2>",
-      "Nova is no longer on your Clash Lens account or your profile.",
-      "Discord alerts, the daily summary and your Stream overlay stop for Nova.",
-      "Nova leaves the crews it&#x27;s in.",
-      ">What stays</h2>",
-      "Nova itself, with its Legend days, rankings and history.",
-      "You can link it again any time with its API token.",
-      'class="button button-primary">Unlink Nova</button>',
-      'href="/account/settings">Cancel</a>',
-    ])
-      expect(html).toContain(text);
-    expect(html).not.toContain("danger");
-    // Only the default player's page names the player the bot moves on to.
-    expect(html).not.toContain("/stats uses");
-    const defaultPath = `${ORIGIN}/account/players/%238PY/unlink`;
-    const defaultPage = await render(unlinkPage, new Request(defaultPath));
-    expect(defaultPage).toContain("Unlink #8PY?");
-    expect(defaultPage).toContain("The Discord bot&#x27;s /stats uses Nova instead.");
-    // An only player is the default too, but no player is left to take over.
-    client.getAccountSummary.mockResolvedValue({
-      ...SUMMARY,
-      verifiedPlayers: [{ tag: "#8PY", name: null }],
-      nextDefaultPlayer: null,
-    });
-    const onlyPage = await render(unlinkPage, new Request(defaultPath));
-    expect(onlyPage).toContain("Unlink #8PY?");
-    expect(onlyPage).not.toContain("/stats uses");
-    // Nor is one when every player left is one Clash Lens doesn't track.
-    client.getAccountSummary.mockResolvedValue({
-      ...SUMMARY,
-      nextDefaultPlayer: null,
-    });
-    const untrackedPage = await render(unlinkPage, new Request(defaultPath));
-    expect(untrackedPage).toContain("Unlink #8PY?");
-    expect(untrackedPage).not.toContain("/stats uses");
-    expect(mocks.unlinkPlayer).not.toHaveBeenCalled();
-  });
-
-  const NIGHT_OWLS = {
-    crewId: "6c1e3f8a-2a44-4b7d-9c0e-1f2a3b4c5d6e",
-    name: "Night Owls",
-  };
-  const DAY_HAWKS = { crewId: "0d3f9a1c-5b2e-4c7a-8f6d-2e1b0a9c8d7e", name: "Day Hawks" };
-
-  it("names the crew to hand over first instead of unlinking its owner's only player", async () => {
-    vi.stubEnv("CLASHLENS_CREWS_ENABLED", "true");
-    const crew = { size: 10, used: 2 };
-    mocks.listCrews.mockResolvedValue({
-      crews: [
-        { ...NIGHT_OWLS, ...crew, role: "owner", myTags: ["#2PP"] },
-        // Their other player stays in this one, and they don't own the last.
-        { ...DAY_HAWKS, ...crew, role: "owner", myTags: ["#2PP", "#8PY"] },
-        { crewId: KEY, name: "Guests", ...crew, role: "member", myTags: ["#2PP"] },
-      ],
-      maxCrews: 5,
-    });
-    const html = await render(unlinkPage, new Request(`${ORIGIN}${path}`));
-    vi.unstubAllEnvs();
-    expect(html).toContain(">Before you unlink</h2>");
-    expect(html).toContain(
-      "Nova is your only player in Night Owls, a crew you own. Hand it to another member first, or delete it, then come back to unlink Nova.",
-    );
-    expect(html).toContain(
-      `<a class="button button-primary" href="/crews/${NIGHT_OWLS.crewId}/settings">Night Owls settings</a>`,
-    );
-    expect(html).toContain('href="/account/settings">Cancel</a>');
-    for (const text of ["Unlink Nova</button>", "Day Hawks", "Guests", "danger"])
-      expect(html).not.toContain(text);
-  });
-
-  it("says which crews to hand over when unlinking is refused at submit time", async () => {
-    mocks.unlinkPlayer.mockResolvedValue([NIGHT_OWLS, DAY_HAWKS]);
-    const html = await render(unlinkPage, post(path, { idempotencyKey: KEY }));
-    expect(mocks.unlinkPlayer).toHaveBeenCalledWith(IDENTITY, "#2PP", KEY);
-    expect(html).toContain(
-      "Nova is your only player in Night Owls and Day Hawks, crews you own. Hand each one to another member first, or delete it, then come back to unlink Nova.",
-    );
-    for (const { crewId, name } of [NIGHT_OWLS, DAY_HAWKS])
-      expect(html).toContain(`href="/crews/${crewId}/settings">${name} settings</a>`);
-    for (const text of ["wasn&#x27;t unlinked", "Unlink Nova</button>", "danger"])
-      expect(html).not.toContain(text);
-  });
-
   it("sends a player that isn't theirs back to Settings", async () => {
     await expect(
       render(unlinkPage, new Request(`${ORIGIN}/account/players/%239QQ/unlink`)),
@@ -581,15 +420,6 @@ describe("Unlink player", () => {
     expect(response.headers.get("Location")).toBe(
       "/account/settings?saved=unlinked&tag=%232PP",
     );
-  });
-
-  it("keeps the page with a fresh key when unlinking fails", async () => {
-    mocks.unlinkPlayer.mockRejectedValue(
-      new PythonApiError(503, { error: "unavailable" }),
-    );
-    const html = await render(unlinkPage, post(path, { idempotencyKey: KEY }));
-    expect(html).toContain("Nova wasn&#x27;t unlinked. Try again.");
-    expect(html).not.toContain(`value="${KEY}"`);
   });
 
   it("goes back to Settings when the player was already unlinked", async () => {
@@ -621,5 +451,123 @@ describe("Unlink player", () => {
     } as never)) as Response;
     expect(badTag.status).toBe(400);
     expect(mocks.unlinkPlayer).not.toHaveBeenCalled();
+  });
+});
+
+describe("Settings and Unlink data", () => {
+  type Loaded<T> = { data: T; init: { status?: number } | null };
+  const settingsData = async (search = "") =>
+    (await settingsLoader({
+      request: new Request(`${ORIGIN}/account/settings${search}`),
+    } as never)) as unknown as Loaded<{
+      players: unknown[];
+      defaultPlayer: string | null;
+      providers: string[];
+      saved: { text: string; failed: boolean } | null;
+    }>;
+  const unlinkPath = "/account/players/%232PP/unlink";
+  const unlinkData = async (tag = "#2PP") =>
+    (
+      (await unlinkLoader({
+        request: new Request(
+          `${ORIGIN}/account/players/${encodeURIComponent(tag)}/unlink`,
+        ),
+        params: { tag },
+      } as never)) as unknown as Loaded<{
+        player: { tag: string };
+        nextDefault: { tag: string } | null;
+        handOver: { crewId: string; name: string }[];
+      }>
+    ).data;
+  const NIGHT_OWLS = {
+    crewId: "6c1e3f8a-2a44-4b7d-9c0e-1f2a3b4c5d6e",
+    name: "Night Owls",
+  };
+  const DAY_HAWKS = { crewId: "0d3f9a1c-5b2e-4c7a-8f6d-2e1b0a9c8d7e", name: "Day Hawks" };
+
+  it("reads the Clash players, the default and each sign-in, and nothing of the login", async () => {
+    const { data } = await settingsData();
+    expect(data).toMatchObject({
+      players: SUMMARY.verifiedPlayers,
+      defaultPlayer: "#8PY",
+      providers: ["google"],
+      saved: null,
+    });
+    expect(JSON.stringify(data)).not.toContain(IDENTITY.providerSubject);
+  });
+
+  it.each([
+    ["?saved=name", "Display name saved."],
+    ["?saved=default", "Default player saved."],
+    ["?saved=unlinked&tag=%232PP", "#2PP unlinked."],
+    ["?saved=unlinked&tag=nonsense", "Player unlinked."],
+    ["?saved=google-connected", "Google connected."],
+    ["?saved=discord-disconnected", "Discord disconnected."],
+  ])("says what %s saved in one line", async (search, text) => {
+    expect((await settingsData(search)).data.saved).toEqual({ text, failed: false });
+  });
+
+  it("says a failed default save failed, and ignores unknown words", async () => {
+    expect((await settingsData("?saved=default-failed")).data.saved).toEqual({
+      text: "The default player could not be saved. Try again.",
+      failed: true,
+    });
+    expect((await settingsData("?saved=<b>hi</b>")).data.saved).toBeNull();
+  });
+
+  it("names the player /stats uses instead only when the default is unlinked", async () => {
+    expect((await unlinkData("#2PP")).nextDefault).toBeNull();
+    expect((await unlinkData("#8PY")).nextDefault).toEqual({ tag: "#2PP", name: "Nova" });
+    client.getAccountSummary.mockResolvedValue({
+      ...SUMMARY,
+      verifiedPlayers: [{ tag: "#8PY", name: null }],
+      nextDefaultPlayer: null,
+    });
+    expect((await unlinkData("#8PY")).nextDefault).toBeNull();
+    client.getAccountSummary.mockResolvedValue({ ...SUMMARY, nextDefaultPlayer: null });
+    expect((await unlinkData("#8PY")).nextDefault).toBeNull();
+    expect(mocks.unlinkPlayer).not.toHaveBeenCalled();
+  });
+
+  it("names the crews to hand over first, only those where it is the owner's only player", async () => {
+    vi.stubEnv("CLASHLENS_CREWS_ENABLED", "true");
+    const crew = { size: 10, used: 2 };
+    mocks.listCrews.mockResolvedValue({
+      crews: [
+        { ...NIGHT_OWLS, ...crew, role: "owner", myTags: ["#2PP"] },
+        { ...DAY_HAWKS, ...crew, role: "owner", myTags: ["#2PP", "#8PY"] },
+        { crewId: KEY, name: "Guests", ...crew, role: "member", myTags: ["#2PP"] },
+      ],
+      maxCrews: 5,
+    });
+    try {
+      expect((await unlinkData()).handOver).toEqual([NIGHT_OWLS]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("says which crews to hand over when unlinking is refused at submit time", async () => {
+    mocks.unlinkPlayer.mockResolvedValue([NIGHT_OWLS, DAY_HAWKS]);
+    const refused = (await unlinkAction({
+      params: { tag: "#2PP" },
+      request: post(unlinkPath, { idempotencyKey: KEY }),
+    } as never)) as unknown as Loaded<{ handOver: unknown[] }>;
+    expect(mocks.unlinkPlayer).toHaveBeenCalledWith(IDENTITY, "#2PP", KEY);
+    expect(refused.init?.status).toBe(409);
+    expect(refused.data.handOver).toEqual([NIGHT_OWLS, DAY_HAWKS]);
+  });
+
+  it("gives a fresh key when unlinking fails", async () => {
+    mocks.unlinkPlayer.mockRejectedValue(
+      new PythonApiError(503, { error: "unavailable" }),
+    );
+    const failed = (await unlinkAction({
+      params: { tag: "#2PP" },
+      request: post(unlinkPath, { idempotencyKey: KEY }),
+    } as never)) as unknown as Loaded<{ idempotencyKey: string }>;
+    expect(failed.init?.status).toBe(503);
+    expect(failed.data.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+    expect(failed.data.idempotencyKey).not.toBe(KEY);
   });
 });

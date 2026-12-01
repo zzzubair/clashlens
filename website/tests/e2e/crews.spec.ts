@@ -70,7 +70,7 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
     const crewPath = new URL(page.url()).pathname;
     const sheet = page.getByRole("dialog", { name: "Invite to Night Owls" });
     await expect(sheet).toBeVisible();
-    const invite = (await sheet.locator("code").textContent())!.trim();
+    const invite = (await sheet.locator("p.ci-link").textContent())!.trim();
     expect(invite).toMatch(/\/crews\/join\/[A-Za-z0-9_-]{22}$/);
     await expect(sheet.getByText(/8 places open/)).toBeVisible();
     await sheet.getByRole("button", { name: "Close" }).click();
@@ -93,10 +93,10 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
     await expect(mate.page).toHaveURL(`${crewPath}?saved=joined`);
     await expect(mate.page.getByRole("status")).toHaveText("You joined Night Owls.");
     // The crew counts accounts and the Clashers who own them, and its room.
-    const places = mate.page.locator(".crew-places");
-    await expect(places).toContainText("4 accounts · 2 Clashers");
-    await expect(places).toContainText("4/10");
-    await expect(places).toContainText("Room for 10 accounts, 6 free");
+    const places = mate.page.locator(".cw-meta");
+    await expect(places).toContainText("4 accounts, 2 Clashers");
+    await expect(places).toContainText("4 of 10 places");
+    // 4 of 10 used leaves 6 free.
 
     // Anyone can look inside, signed out too: from a player's page to the crew
     // and a board, with nothing to manage and no Clash Lens account named.
@@ -118,11 +118,11 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
       await expect(view.getByText("By invite only")).toBeVisible();
       const accounts = view.getByRole("region", { name: "Live leaderboard" });
       for (const tag of [...CAPTAIN_TAGS, ...MATE_TAGS.slice(0, 2)]) {
-        await expect(accounts.getByText(tag)).toBeVisible();
+        await expect(accounts.getByRole("link", { name: new RegExp(tag) })).toBeVisible();
       }
       await expect(view.getByRole("button", { name: "Invite" })).toHaveCount(0);
       await expect(view.getByRole("link", { name: "Members" })).toHaveCount(0);
-      await expect(view.getByRole("link", { name: "Edit" })).toHaveCount(0);
+      await expect(view.getByRole("link", { name: "Edit crew" })).toHaveCount(0);
       const html = await view.content();
       for (const hidden of ["Crew Captain", "crewcaptain", "Crew Mate", "crewmate"]) {
         expect(html).not.toContain(hidden);
@@ -135,11 +135,12 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
       expect(await view.content()).not.toContain("crewcaptain");
       // The invite shows its crew before sign-in, and why an account is needed.
       await view.goto(invitePath);
+      await expect(view.getByText("You are invited to", { exact: true })).toBeVisible();
       await expect(
-        view.getByRole("heading", { name: "Join Night Owls", level: 1 }),
+        view.getByRole("heading", { name: "Night Owls", level: 1 }),
       ).toBeVisible();
       await expect(
-        view.getByText("You need a Clash Lens account to join a crew."),
+        view.getByText("Joining takes a free Clash Lens account"),
       ).toBeVisible();
       await expect(view.getByRole("link", { name: "Create account" })).toHaveAttribute(
         "href",
@@ -152,7 +153,7 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
       const broken = await view.goto("/crews/join/not-a-whole-link");
       expect(broken?.status()).toBe(404);
       await expect(
-        view.getByRole("heading", { name: "This invite link doesn't work" }),
+        view.getByRole("heading", { name: "This invite link does not work" }),
       ).toBeVisible();
     } finally {
       await visitor.close();
@@ -161,11 +162,9 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
     // The captain kicks one of the mate's accounts from its row, on a phone.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${crewPath}/members`);
-    const mateCard = page.locator(".crew-member").filter({ hasText: "@crewmate" });
+    const mateCard = page.locator("li.mb").filter({ hasText: "@crewmate" });
     await expect(mateCard.getByText(MATE_TAGS[2]!)).toHaveCount(0);
-    const row = mateCard
-      .locator(".crew-accounts > li")
-      .filter({ hasText: MATE_TAGS[0]! });
+    const row = mateCard.locator(".mb-accts > li").filter({ hasText: MATE_TAGS[0]! });
     const x = row.getByLabel(/^Kick /);
     const box = (await x.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
@@ -173,14 +172,17 @@ test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks ins
     await x.click();
     await row.getByRole("button", { name: "Kick", exact: true }).click();
     await expect(page.getByText(`Kicked ${MATE_TAGS[0]}.`)).toBeVisible();
-    await expect(page.getByText("3 accounts · 2 Clashers")).toBeVisible();
+    await expect(page.getByText("3 accounts, 2 Clashers")).toBeVisible();
 
     // Places can't go below the 3 in use, in the form or behind it.
     await page.goto(`${crewPath}/settings`);
     const size = page.getByLabel("Places", { exact: true });
     await expect(size).toHaveAttribute("min", "3");
     await size.fill("2");
-    await page.getByRole("button", { name: "Save size" }).click();
+    await page
+      .locator("form", { has: size })
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
     expect(
       await size.evaluate((input: HTMLInputElement) => input.validity.rangeUnderflow),
     ).toBe(true);

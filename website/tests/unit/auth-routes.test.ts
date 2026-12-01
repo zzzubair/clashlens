@@ -10,11 +10,11 @@ vi.mock("../../app/services/players.server", async (importOriginal) => {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loader as discordStartLoader } from "../../app/routes/auth.discord";
 import { loader as googleStartLoader } from "../../app/routes/auth.google";
-import { loader as callbackLoader } from "../../app/routes/auth.google.callback";
-import { loader as loginLoader } from "../../app/routes/login";
+import { loader as callbackLoader } from "../../app/pages/data/auth-google-callback.server";
+import { loader as loginLoader } from "../../app/pages/data/login.server";
 import { action as logoutAction, loader as logoutLoader } from "../../app/routes/logout";
 import { action as refreshAction } from "../../app/routes/refresh";
-import { loader as signupLoader } from "../../app/routes/signup";
+import { loader as signupLoader } from "../../app/pages/data/signup.server";
 import { clearPublicRefreshLimits } from "../../app/server/abuse.server";
 import {
   LOGIN_COOKIE_LIFETIME_SECONDS,
@@ -389,7 +389,7 @@ describe("login loader", () => {
 });
 
 // Local reference keeps the headers export assertion readable.
-import { headers as loginLoaderHeaders } from "../../app/routes/login";
+import { headers as loginLoaderHeaders } from "../../app/pages/login";
 
 describe("logout route", () => {
   beforeEach(() => {
@@ -1241,7 +1241,7 @@ describe("auth.google.callback loader", () => {
   });
 
   it("exports a no-store headers policy", async () => {
-    const { headers } = await import("../../app/routes/auth.google.callback");
+    const { headers } = await import("../../app/pages/auth-google-callback");
     expect(headers()).toEqual({ "Cache-Control": "no-store" });
   });
 });

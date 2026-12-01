@@ -32,10 +32,9 @@ test("two signed-in accounts keep groups private through direct requests", async
       expect(created.ok()).toBeTruthy();
       await page.goto("/account/watchlists");
       const group = page
-        .locator("section")
-        .filter({ has: page.getByRole("heading", { name: groupName, exact: true }) })
-        .last();
-      const groupId = await group.locator('input[name="groupId"]').first().inputValue();
+        .locator("li.wl-group")
+        .filter({ has: page.getByRole("heading", { name: groupName, exact: true }) });
+      const groupId = await group.locator('.wl-add input[name="groupId"]').inputValue();
       const added = await context.request.post(`${origin}/account/watchlists`, {
         headers: { Origin: origin },
         form: { action: "add-player", groupId, tag, idempotencyKey: randomUUID() },

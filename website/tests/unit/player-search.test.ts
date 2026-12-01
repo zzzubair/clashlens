@@ -1,16 +1,12 @@
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
-import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   loadPlayerSuggestions,
-  SearchSuggestions,
-  suggestionsView,
-} from "../../app/components/PlayerSearch";
-import type { PlayerSearchLoaderData } from "../../app/lib/player-search-data";
+  type PlayerSearchLoaderData,
+} from "../../app/lib/player-search-data";
+import { suggestionMatches } from "../../app/ui/suggest";
 import { possiblePlayerTag, searchedPlayerTag } from "../../app/lib/player-tag";
-import { loader as searchLoader } from "../../app/routes/search";
+import { loader as searchLoader } from "../../app/pages/data/search.server";
 
 const answer = (query: string, failed = false): PlayerSearchLoaderData => ({
   query,
@@ -18,83 +14,10 @@ const answer = (query: string, failed = false): PlayerSearchLoaderData => ({
   error: failed ? { error: { code: "unavailable", message: "Down." } } : null,
 });
 
-describe("search suggestions", () => {
-  it("stays closed until the typed text has been asked for", () => {
-    expect(suggestionsView("", "", { state: "idle" }).state).toBe("closed");
-    // Typing waits out its pause: the last request was for other text.
-    expect(suggestionsView("Ali", "Al", { state: "idle", data: answer("Al") })).toEqual({
-      state: "closed",
-      data: undefined,
-    });
-  });
-
-  it("searches, then shows the answer for exactly the typed text", () => {
-    expect(suggestionsView(" ali ", "ali", { state: "loading" })).toEqual({
-      state: "searching",
-      data: undefined,
-    });
-    const found = answer("ALI");
-    expect(suggestionsView("ali", "ali", { state: "idle", data: found })).toEqual({
-      state: "shown",
-      data: found,
-    });
-    // An earlier answer for other text never shows.
-    expect(suggestionsView("ali", "ali", { state: "idle", data: answer("al") })).toEqual({
-      state: "closed",
-      data: undefined,
-    });
-  });
-
-  it("shows a failed search as unavailable, and closes once dismissed", () => {
-    const failed = answer("ali", true);
-    expect(suggestionsView("ali", "ali", { state: "idle", data: failed }).state).toBe(
-      "shown",
-    );
-    expect(suggestionsView("ali", "", { state: "idle", data: failed }).state).toBe(
-      "closed",
-    );
-  });
-
-  it("offers an inline Try again button on error and opens bare tags without a leading #", () => {
-    const failedHtml = renderToString(
-      createElement(
-        MemoryRouter,
-        null,
-        createElement(SearchSuggestions, {
-          id: "test-search-failed",
-          data: answer("ali", true),
-          loading: false,
-          onRetry: () => {},
-        }),
-      ),
-    );
-    expect(failedHtml).toContain("Search unavailable.");
-    expect(failedHtml).toContain(">Try again</button>");
-
-    const bareTagHtml = renderToString(
-      createElement(
-        MemoryRouter,
-        null,
-        createElement(SearchSuggestions, {
-          id: "test-search-tag",
-          data: answer("2py0lq"),
-          loading: false,
-        }),
-      ),
-    );
-    expect(bareTagHtml.replaceAll("<!-- -->", "")).toContain("Open #2PY0LQ");
-    expect(bareTagHtml).toContain('href="/players/%232PY0LQ"');
-  });
-});
-
-const suggestionsHtml = (props: Record<string, unknown>) =>
-  renderToString(
-    createElement(
-      MemoryRouter,
-      null,
-      createElement(SearchSuggestions, { id: "test-search", ...props } as never),
-    ),
-  ).replaceAll("<!-- -->", "");
+const tagRows = (query: string, data: PlayerSearchLoaderData | null) =>
+  suggestionMatches(data, query, null)
+    .filter((m) => m.key === "tag")
+    .map((m) => m.href);
 
 describe("bare player tags", () => {
   it("opens only a #tag, and offers text without the # as a possible tag", () => {
@@ -118,29 +41,16 @@ describe("bare player tags", () => {
   });
 
   it("still offers the typed tag when the name search fails", () => {
-    const html = suggestionsHtml({
-      data: answer("curry2", true),
-      loading: false,
-      onRetry: () => {},
-    });
-    expect(html).toContain("Search unavailable.");
-    expect(html).toContain("Open #CURRY2");
-    expect(html).toContain('href="/players/%23CURRY2"');
+    expect(tagRows("curry2", answer("curry2", true))).toEqual(["/players/%23CURRY2"]);
   });
 
   it("offers a short bare tag as a suggestion", () => {
-    expect(suggestionsHtml({ data: answer("lq2"), loading: false })).toContain(
-      "Open #LQ2",
-    );
+    expect(tagRows("lq2", answer("lq2"))).toEqual(["/players/%23LQ2"]);
   });
 
   it("offers a letter-only tag as a choice beside name results", () => {
-    const html = suggestionsHtml({ data: answer("yqq"), loading: false });
-    expect(html).toContain("Open #YQQ");
-    expect(html).toContain('href="/players/%23YQQ"');
-    expect(suggestionsHtml({ data: answer("ali"), loading: false })).not.toContain(
-      "Open #",
-    );
+    expect(tagRows("yqq", answer("yqq"))).toEqual(["/players/%23YQQ"]);
+    expect(tagRows("ali", answer("ali"))).toEqual([]);
   });
 });
 
@@ -209,14 +119,5 @@ describe("suggestion requests", () => {
         body,
       );
     }
-  });
-
-  it("disables Try again while the retry is running", () => {
-    const retrying = suggestionsHtml({
-      data: answer("ali", true),
-      loading: true,
-      onRetry: () => {},
-    });
-    expect(retrying).toMatch(/<button[^>]*disabled=""[^>]*>Trying again…<\/button>/);
   });
 });

@@ -1,5 +1,3 @@
-import { createElement } from "react";
-import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -7,8 +5,6 @@ vi.hoisted(() => {
   process.env.CLASHLENS_PYTHON_HMAC_SECRET_B64 =
     "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 });
-
-import { ExampleArmies } from "../../app/components/VariantExamples";
 import { loader as examplesLoader } from "../../app/routes/army-variant-examples";
 
 // Revenge Thrower: 9 Throwers and 4 Healers, a Duke with Revenge Deck, and
@@ -112,50 +108,5 @@ describe("variant example armies", () => {
     );
     expect(invalid.init?.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-});
-
-describe("variant example armies panel", () => {
-  it("shows each group's attacks, share of the variant, army and Copy army", () => {
-    const html = renderToString(
-      createElement(ExampleArmies, {
-        id: "army-variant:3:3",
-        label: "Revenge Thrower",
-        attacks: 6,
-        examples: {
-          rule: examplesPayload.rule,
-          groups: [
-            { attacks: 5, armyShareCode: REVENGE_SIEGE },
-            { attacks: 1, armyShareCode: REVENGE },
-          ],
-          armyUnits: examplesPayload.army_units,
-        },
-      }),
-    );
-    const text = html
-      .replaceAll("<!-- -->", "")
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ");
-    expect(text).toContain(examplesPayload.rule);
-    // Shares of the variant's 6 attacks, most used first.
-    expect(text).toContain("83.3% 5 attacks");
-    expect(text).toContain("16.7% 1 attack");
-    expect(text).toContain("Near-identical armies count as one.");
-    // The first group shows; the other waits for Show more.
-    expect(html.match(/<li hidden=""/g)).toHaveLength(1);
-    expect(text).toContain("Show 1 more army");
-    expect(html).toContain('title="9 × Thrower"');
-    expect(html).toContain("Wall Wrecker");
-    expect(
-      [...html.matchAll(/href="([^"]*CopyArmy[^"]*)"/g)].map(([, href]) => href),
-    ).toEqual(
-      [REVENGE_SIEGE, REVENGE].map(
-        (code) =>
-          `https://link.clashofclans.com/en?action=CopyArmy&amp;army=${encodeURIComponent(code)}`,
-      ),
-    );
-    expect(html).toContain(
-      'aria-label="Copy Revenge Thrower army 1, opens in a new tab"',
-    );
   });
 });

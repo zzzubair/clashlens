@@ -1,29 +1,34 @@
 import { expect, test } from "@playwright/test";
 
-import { blogFixtureOrigin } from "../fixtures/test-values";
+import { ensureAccount, signIn } from "./helpers/account";
 
+// The phone's More menu is gone; the account menu is the one pop-out left, so
+// it carries the check that the grow replays on every open.
 // A trace's page snapshots restyle closed menus, hiding a grow that fails to replay.
 test.use({
-  baseURL: blogFixtureOrigin,
   viewport: { width: 390, height: 844 },
   isMobile: true,
   hasTouch: true,
   trace: "off",
 });
 
-test("on a phone, More grows open again on every open, not only the first", async ({
+test("on a phone, the account menu grows open again on every open, not only the first", async ({
   page,
 }) => {
+  await signIn(page);
+  await ensureAccount(page, "lensscout", "Lens Scout");
   await page.goto("/blog");
   await page.waitForLoadState("networkidle");
-  const more = page.locator("details.site-menu");
-  // The faintest the menu looks over the frames drawn just after More is tapped.
+  const menu = page.locator("header.bar details.pop");
+  // The faintest the menu looks over the frames drawn just after it is tapped.
   const faintest = () =>
     page.evaluate(
       () =>
         new Promise<number>((resolve) => {
-          document.querySelector<HTMLElement>("details.site-menu > summary")!.click();
-          const panel = document.querySelector(".site-menu-panel")!;
+          document
+            .querySelector<HTMLElement>("header.bar details.pop > summary")!
+            .click();
+          const panel = document.querySelector("header.bar details.pop .pop-panel")!;
           const start = performance.now();
           let least = 1;
           const frame = () => {
@@ -36,8 +41,8 @@ test("on a phone, More grows open again on every open, not only the first", asyn
     );
   for (let open = 1; open <= 3; open++) {
     expect(await faintest(), `open ${open}`).toBeLessThan(0.5);
-    await more.locator("summary").click();
-    await expect(more).not.toHaveAttribute("open");
+    await menu.locator("summary").click();
+    await expect(menu).not.toHaveAttribute("open");
     // Let the grow finish, so the next one is a fresh start.
     await page.waitForTimeout(300);
   }

@@ -1,0 +1,501 @@
+/* ---------- head on the sky ---------- */
+.db-head {
+  display: grid;
+  gap: 16px;
+  padding-block: 14px 4px;
+}
+.db-accounts > a {
+  color: inherit;
+}
+.db-accounts > a:not([aria-current="page"]) {
+  color: var(--on-sky);
+  font-weight: 550;
+}
+.db-add {
+  align-self: center;
+}
+.db-hero {
+  display: grid;
+  gap: 12px 32px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  /* The name gets the full width; the two tools sit beside the trophies. */
+  grid-template-areas: "id id" "now tools";
+}
+.db-id {
+  grid-area: id;
+}
+.db-name {
+  overflow-wrap: break-word;
+}
+.db-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 8px;
+  font: 600 15px/1.3 var(--f-ui);
+}
+.db-now {
+  grid-area: now;
+  display: grid;
+  gap: 2px;
+}
+.db-tr {
+  font-size: clamp(52px, 10vw, 104px);
+  font-weight: 800;
+  line-height: 0.92;
+  letter-spacing: -0.04em;
+}
+.db-now-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font: 650 16px/1.3 var(--f-ui);
+}
+.db-now-sub b {
+  font: 700 22px/1 var(--f-display);
+}
+.sky .db-now-sub .delta {
+  color: inherit;
+}
+.db-tools {
+  grid-area: tools;
+  display: flex;
+  gap: 2px;
+  align-self: end;
+}
+@media (min-width: 900px) {
+  .db-head {
+    padding-top: 22px;
+  }
+  .db-hero {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "id now tools";
+    align-items: end;
+  }
+  .db-now {
+    justify-items: end;
+    text-align: right;
+  }
+  .db-now-sub {
+    justify-content: flex-end;
+  }
+  .db-tools {
+    align-self: end;
+  }
+}
+
+/* ---------- owner's View as ---------- */
+.db-viewas {
+  display: grid;
+  gap: 10px;
+}
+.db-viewas-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.db-viewas-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.db-viewas-form .input {
+  background: var(--bg);
+  width: 180px;
+  min-height: 44px;
+}
+
+/* ---------- cards: separated by space, never boxed ---------- */
+.db-body > .notice {
+  margin-top: 20px;
+}
+.db-grid {
+  display: grid;
+  gap: 56px;
+  padding-block: 36px 24px;
+}
+.db-card {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+.db-card-h {
+  color: var(--ink);
+}
+/* A card still waiting for data shrinks to its title and one line, so a new
+   Season's page leads with what is already known. */
+/* A card still waiting for data is one line at the end: its name, then why. */
+.db-card:has(.db-pending) {
+  order: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  grid-column: 1 / -1;
+}
+.db-card:has(.db-pending) .db-card-h {
+  font: 650 15px/1.3 var(--f-ui);
+}
+.db-grid > .db-card:has(.db-pending) {
+  margin-top: -28px;
+}
+.db-wait {
+  height: 120px;
+  background: var(--track);
+  animation: db-wait 1.2s steps(2) infinite;
+}
+@keyframes db-wait {
+  50% {
+    background: var(--field);
+  }
+}
+@media (min-width: 760px) {
+  .db-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row dense;
+    gap: 52px 40px;
+  }
+  .db-card.wide {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 1000px) {
+  .db-grid {
+    gap: 64px 72px;
+  }
+}
+.db-big {
+  font-size: clamp(36px, 5vw, 56px);
+  font-weight: 800;
+  line-height: 1;
+}
+.db-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+/* Legend day */
+.db-day {
+  display: grid;
+  gap: 26px;
+}
+.db-day-net {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+.db-day-sides,
+.db-day-sides > div,
+.db-day-place {
+  display: grid;
+  gap: 10px;
+}
+.db-day-sides {
+  gap: 24px;
+}
+.db-proj {
+  font-size: 24px;
+  color: var(--violet);
+  margin-left: 6px;
+}
+.db-range {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+}
+@media (min-width: 1000px) {
+  .db-day {
+    grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+    gap: 26px 64px;
+  }
+  .db-day-net {
+    grid-column: 1 / -1;
+  }
+  .db-day-sides {
+    grid-template-columns: 1fr 1fr;
+    gap: 40px;
+  }
+}
+
+/* Legend clock */
+.db-clock {
+  display: grid;
+  gap: 14px;
+}
+.db-clock-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+/* Attacks stand above the day's line, defenses hang below it. */
+.db-line {
+  position: relative;
+  height: 46px;
+}
+.db-line-track,
+.db-line-done {
+  position: absolute;
+  left: 0;
+  top: 21px;
+  height: 4px;
+}
+.db-line-track {
+  right: 0;
+  background: var(--track);
+}
+.db-line-done {
+  background: var(--ink);
+}
+.db-line-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.db-tick {
+  position: absolute;
+  width: 4px;
+  margin-left: -2px;
+}
+.db-tick.attack {
+  top: 0;
+  height: 19px;
+  background: var(--grass);
+}
+.db-tick.defense {
+  top: 27px;
+  height: 19px;
+  background: var(--ruby);
+}
+.db-line-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+}
+
+/* Cutoffs */
+.db-cut li {
+  display: grid;
+  grid-template-columns: 90px 1fr auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 7px 0;
+}
+.db-cut li.in .t-label {
+  color: var(--grass);
+}
+
+/* Tables: rivals, bases */
+.db-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.db-table th {
+  padding: 8px 6px;
+  text-align: left;
+  font: 600 13px/1.2 var(--f-ui);
+  color: var(--muted);
+}
+.db-table td {
+  padding: 8px 6px;
+}
+.db-table th:first-child {
+  width: 64px;
+}
+.db-bases th:first-child {
+  width: auto;
+}
+.db-bases th:nth-child(2) {
+  width: 92px;
+}
+.db-bases th:nth-child(3) {
+  width: 9.5em;
+}
+.db-table .r {
+  text-align: right;
+}
+.db-table tr.is-you {
+  color: var(--you-ink);
+  font-weight: 700;
+}
+
+/* Watchlist */
+.db-group {
+  display: grid;
+  gap: 10px;
+}
+.db-group li {
+  display: grid;
+  grid-template-columns: minmax(0, 9em) 1fr 56px;
+  gap: 12px;
+  align-items: center;
+  padding: 5px 0;
+}
+.db-group li.is-you a {
+  color: var(--you-ink);
+  font-weight: 700;
+}
+.db-group-bar i {
+  display: block;
+  height: 10px;
+}
+.db-group-bar .pos {
+  background: var(--grass);
+}
+.db-group-bar .neg {
+  background: var(--ruby);
+}
+
+/* Armies */
+.db-armies li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px minmax(80px, 1.2fr) 44px;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 0;
+}
+
+/* Customise */
+.db-order li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.db-order-tools {
+  display: flex;
+}
+.db-hidden ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Season heat map: one square a day, green when it gained, red when it lost */
+.db-heat {
+  display: grid;
+  gap: 14px;
+}
+.db-heat-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.db-heat-grid li {
+  display: grid;
+  align-content: space-between;
+  min-height: 52px;
+  padding: 5px 6px;
+  background: var(--track);
+  color: var(--muted);
+}
+.db-heat-grid li.up {
+  background: var(--grass);
+  color: var(--on-solid);
+}
+.db-heat-grid li.down {
+  background: var(--ruby);
+  color: var(--on-solid);
+}
+.db-heat-grid li.db-heat-today {
+  box-shadow: inset 0 0 0 3px var(--you);
+}
+.db-heat-grid li.db-heat-future {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--track);
+}
+.db-heat-day {
+  font: 600 11px/1 var(--f-ui);
+}
+.db-heat-v {
+  font-size: 15px;
+  font-weight: 800;
+  text-align: right;
+}
+@media (max-width: 420px) {
+  .db-heat-grid li {
+    min-height: 44px;
+    padding: 4px;
+  }
+  .db-heat-v {
+    font-size: 12.5px;
+  }
+}
+
+/* Bases: the day stepper and how bases are rated, on one line */
+.db-bases-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+.db-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A thumb landing up to 8 px above or below a day arrow still reaches it. */
+.db-step .icon-btn {
+  z-index: 1;
+}
+.db-step .icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+.db-step .t-heading {
+  min-width: 8.5em;
+  text-align: center;
+}
+.db-strength b {
+  font-weight: 700;
+}
+.db-strength .db-s-early,
+.db-strength .db-s-unavailable {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Armies: the days, with Custom's slider under */
+.db-army-days {
+  display: grid;
+  gap: 8px;
+}
+.db-army-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 14px;
+}
+.db-army-custom label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 200px;
+}
+.db-army-custom input[type="range"] {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--ink);
+}
+.db-armies[aria-busy="true"] {
+  color: var(--muted);
+}
+.db-armies li.is-few {
+  color: var(--muted);
+}
+.db-armies li.is-few .meter > i {
+  background: var(--muted);
+}
+.db-armies li.is-few > * {
+  color: inherit;
+}

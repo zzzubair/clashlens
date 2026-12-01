@@ -5,17 +5,12 @@ import {
   createStaticRouter,
   StaticRouterProvider,
 } from "react-router";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { DISCORD_INVITE_URL } from "../../app/lib/discord";
 import type { RootLoaderData } from "../../app/lib/root-data";
-import App, { dismissPopovers, preloadTabCode } from "../../app/root";
-
-const preloads = vi.hoisted(() => ({ preload: vi.fn(), preloadModule: vi.fn() }));
-vi.mock("react-dom", async (original) => ({
-  ...(await original<typeof import("react-dom")>()),
-  ...preloads,
-}));
+import App from "../../app/root";
+import { SiteFoot } from "../../app/ui/shell";
 
 const SIGNED_OUT: RootLoaderData = {
   loggedIn: false,
@@ -25,258 +20,116 @@ const SIGNED_OUT: RootLoaderData = {
   loginKey: null,
   updateStatus: null,
 };
+const SIGNED_IN: RootLoaderData = {
+  ...SIGNED_OUT,
+  loggedIn: true,
+  accountLabel: "Lens Scout",
+  accountUsername: "lens_scout",
+  logoutIdempotencyKey: "logout-key",
+};
 
-async function renderHeader(data: RootLoaderData, path = "/") {
+async function render(data: RootLoaderData, path = "/") {
   const handler = createStaticHandler([
     { id: "root", path: "*", loader: () => data, Component: App },
   ]);
   const context = await handler.query(new Request(`https://clashlens.example${path}`));
   if (context instanceof Response) throw new Error("unexpected response");
-  const html = renderToString(
+  return renderToString(
     createElement(StaticRouterProvider, {
       router: createStaticRouter(handler.dataRoutes, context),
       context,
       hydrate: false,
     }),
   );
-  return /<header class="site-header"[\s\S]*?<\/header>/.exec(html)![0];
 }
 
-const tabsOf = (nav: string) =>
-  [...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((match) => match[1]);
-// Each link's or toggle's words, icons left out.
-const labelsOf = (html: string) =>
-  [...html.matchAll(/<(a|summary) [^>]*>([\s\S]*?)<\/\1>/g)].map((match) =>
-    match[2].replace(/<[^>]*>/g, ""),
-  );
-const bottomOf = (header: string) =>
-  /<nav class="bottom-tabs"[\s\S]*?<\/nav>/.exec(header)![0];
-const moreOf = (header: string) =>
-  /<details class="site-menu"[\s\S]*?<\/details>/.exec(header)![0];
+const part = (html: string, re: RegExp) => re.exec(html)![0];
+const bar = (html: string) => part(html, /<header class="bar"[\s\S]*?<\/header>/);
+const topTabs = (html: string) => part(html, /<nav class="bar-nav"[\s\S]*?<\/nav>/);
+const bottomTabs = (html: string) => part(html, /<nav class="tabbar"[\s\S]*?<\/nav>/);
+const words = (nav: string) =>
+  [...nav.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => m[1]);
 
-it("names the tabs most useful first, the front page or dashboard Home", async () => {
-  const header = await renderHeader({
-    ...SIGNED_OUT,
-    dashboardEnabled: true,
-    crewsEnabled: true,
-  });
-  const wide = /<nav class="primary-nav"[\s\S]*?<\/nav>/.exec(header)![0];
-  const tabs = ["Home", "Rankings", "Analytics", "Crews", "Watchlists", "Blog"];
-  expect(tabsOf(wide)).toEqual(tabs);
-  expect(wide).toContain('href="/account/watchlists"');
-  expect(header).toContain('aria-label="Clash Lens"');
-
-  const switchedOff = await renderHeader(SIGNED_OUT);
-  expect(tabsOf(/<nav class="primary-nav"[\s\S]*?<\/nav>/.exec(switchedOff)![0])).toEqual(
-    ["Rankings", "Analytics", "Watchlists", "Blog"],
-  );
-});
-
-it("signed out offers Sign in back to this page and Join Discord in a new tab", async () => {
-  const header = await renderHeader(SIGNED_OUT, "/players/%232PP");
-
-  expect(header).toContain(
-    'href="/login?returnPath=%2Fplayers%2F%25232PP" data-discover="true">Sign in</a>',
-  );
-  expect(header).toContain(
-    `href="${DISCORD_INVITE_URL}" target="_blank" rel="noopener noreferrer">`,
-  );
-  expect(header).toContain(">Join Discord<");
-  expect(header).toContain("opens in a new tab");
-  expect(header).not.toContain("account-menu");
-  expect(header).not.toContain("Sign out");
-
-  const withQuery = await renderHeader(SIGNED_OUT, "/leaderboards/tracked?day=12");
-  expect(withQuery).toContain(
-    'href="/login?returnPath=%2Fleaderboards%2Ftracked%3Fday%3D12" data-discover="true">Sign in</a>',
-  );
-  const afterLogout = await renderHeader(SIGNED_OUT, "/?saved=logout");
-  expect(afterLogout).toContain(
-    'href="/login?returnPath=%2F" data-discover="true">Sign in</a>',
-  );
-  const unrecordedLogout = await renderHeader(SIGNED_OUT, "/?logout=unrecorded");
-  expect(unrecordedLogout).toContain(
-    'href="/login?returnPath=%2F" data-discover="true">Sign in</a>',
-  );
-});
-
-it("on a sign-in page, Sign in passes on where the Clasher was going", async () => {
-  expect(await renderHeader(SIGNED_OUT, "/signup")).toContain(
-    'href="/login" data-discover="true">Sign in</a>',
-  );
-  expect(
-    await renderHeader(SIGNED_OUT, "/signup?returnPath=%2Fcrews%2Fjoin%2Fabc"),
-  ).toContain(
-    'href="/login?returnPath=%2Fcrews%2Fjoin%2Fabc" data-discover="true">Sign in</a>',
-  );
-  expect(await renderHeader(SIGNED_OUT, "/login?returnPath=%2Fcrews")).not.toContain(
-    ">Sign in</a>",
-  );
-});
-
-it("on phones shows everyone the same four tabs and the rest in More, the account only on top", async () => {
-  const features = { dashboardEnabled: true, crewsEnabled: true };
-  const tabs = ["Rankings", "Analytics", "Home", "Crews"];
-  const pages = ["More", "Watchlists", "Blog", "Join Discord, opens in a new tab"];
-  const signedOut = await renderHeader({ ...SIGNED_OUT, ...features }, "/blog");
-  const more = moreOf(signedOut);
-  expect(labelsOf(bottomOf(signedOut).replace(more, ""))).toEqual(tabs);
-  expect(labelsOf(more)).toEqual(pages);
-  expect(more).toContain(DISCORD_INVITE_URL);
-  expect(signedOut.replace(more, "")).toContain('href="/login?returnPath=%2Fblog"');
-
-  const signedIn = await renderHeader({
-    ...SIGNED_OUT,
-    ...features,
-    loggedIn: true,
-    accountLabel: "Lens Scout",
-    accountUsername: "lens_scout",
-    logoutIdempotencyKey: "logout-key",
-  });
-  const signedInMore = moreOf(signedIn);
-  expect(labelsOf(bottomOf(signedIn).replace(signedInMore, ""))).toEqual(tabs);
-  expect(labelsOf(signedInMore)).toEqual(pages);
-  for (const word of ["Lens Scout", "/users/lens_scout", "/logout", "Sign"])
-    expect(signedInMore).not.toContain(word);
-  expect(tabsOf(/<nav class="primary-nav"[\s\S]*?<\/nav>/.exec(signedIn)![0])[0]).toBe(
+it("names the main pages along the top and, on phones, along the bottom with Home first", async () => {
+  const html = await render({ ...SIGNED_OUT, crewsEnabled: true });
+  expect(words(topTabs(html))).toEqual(["Rankings", "Armies", "Crews", "Watchlists"]);
+  expect(words(bottomTabs(html))).toEqual([
     "Home",
-  );
-  // With the Dashboard and Crews switched off, / is the front page for
-  // everyone and the bar keeps its other tabs.
-  expect(
-    labelsOf(bottomOf(await renderHeader({ ...SIGNED_OUT, loggedIn: true }))),
-  ).toEqual(["Rankings", "Analytics", "Home", ...pages]);
-});
-
-it("keeps one theme switch, in the top bar, on every screen size", async () => {
-  const header = await renderHeader(SIGNED_OUT);
-  expect(header.match(/class="theme-toggle"/g)).toHaveLength(1);
-  expect(bottomOf(header)).not.toContain("theme-toggle");
-});
-
-it("marks More while one of its pages is open, and no tab on a player's page", async () => {
-  const toggleOf = (header: string) => /<summary [^>]*>/.exec(moreOf(header))![0];
-  for (const path of ["/blog", "/account/watchlists"])
-    expect(toggleOf(await renderHeader(SIGNED_OUT, path))).toContain(
-      'aria-current="page"',
-    );
-  expect(toggleOf(await renderHeader(SIGNED_OUT, "/analytics/armies"))).not.toContain(
-    "aria-current",
-  );
-  const signedIn = { ...SIGNED_OUT, loggedIn: true, accountUsername: "lens_scout" };
-  // The account's pages live in the top bar's account menu, so they light
-  // nothing in the bottom bar.
-  for (const path of ["/account/settings", "/users/lens_scout", "/account"])
-    expect(bottomOf(await renderHeader(signedIn, path))).not.toContain("aria-current");
-  const watchlist = await renderHeader(signedIn, "/account/watchlists/g1");
-  expect(toggleOf(watchlist)).toContain('aria-current="page"');
-  expect(bottomOf(watchlist).match(/<a [^>]*aria-current="page"[^>]*>/g)).toEqual([
-    expect.stringContaining('href="/account/watchlists"'),
+    "Rankings",
+    "Armies",
+    "Crews",
+    "Watchlists",
   ]);
-
-  const player = await renderHeader(
-    { ...signedIn, dashboardEnabled: true, crewsEnabled: true },
-    "/players/%232PP",
-  );
-  expect(player).not.toContain("aria-current");
-  // Its Rankings tabs look as they do on a page that isn't Rankings.
-  const rankingsTabs = (header: string) =>
-    header.match(/<a [^>]*href="\/leaderboards\/tracked[^"]*"[^>]*>/g);
-  const blog = await renderHeader(
-    { ...signedIn, dashboardEnabled: true, crewsEnabled: true },
-    "/blog",
-  );
-  expect(rankingsTabs(player)).toEqual(rankingsTabs(blog));
+  expect(bar(html)).toContain('aria-label="Clash Lens home"');
+  // With Crews switched off its tab goes from both bars.
+  const off = await render(SIGNED_OUT);
+  expect(words(topTabs(off))).toEqual(["Rankings", "Armies", "Watchlists"]);
+  expect(words(bottomTabs(off))).toEqual(["Home", "Rankings", "Armies", "Watchlists"]);
 });
 
-it("signed in puts your profile, tools, Settings and Sign out behind the account name", async () => {
-  const nav = await renderHeader({
-    ...SIGNED_OUT,
-    loggedIn: true,
-    accountLabel: "Lens Scout",
-    accountUsername: "lens_scout",
-    logoutIdempotencyKey: "logout-key",
-  });
-
-  expect(nav).toMatch(
-    /<details class="account-menu"><summary class="nav-link nav-account">[\s\S]*Lens Scout[\s\S]*<\/summary>/,
+it("signed out offers Sign in back to this page", async () => {
+  const signIn = (html: string) =>
+    /href="([^"]*)" data-discover="true">Sign in<\/a>/.exec(bar(html))?.[1] ?? null;
+  expect(signIn(await render(SIGNED_OUT, "/players/%232PP"))).toBe(
+    "/login?returnPath=%2Fplayers%2F%25232PP",
   );
-  const panel = /<ul class="account-menu-panel"[\s\S]*?<\/ul>/.exec(nav)![0];
-  const links = [...panel.matchAll(/href="([^"]+)" data-discover="true">([^<]+)</g)];
-  expect(links.map(([, href, label]) => [href, label])).toEqual([
+  expect(signIn(await render(SIGNED_OUT, "/leaderboards/tracked?day=12"))).toBe(
+    "/login?returnPath=%2Fleaderboards%2Ftracked%3Fday%3D12",
+  );
+  expect(signIn(await render(SIGNED_OUT, "/?saved=logout"))).toBe(
+    "/login?returnPath=%2F",
+  );
+  expect(signIn(await render(SIGNED_OUT, "/?logout=unrecorded"))).toBe(
+    "/login?returnPath=%2F",
+  );
+  // From Create account it passes on where the Clasher was going; on Sign in itself it hides.
+  expect(signIn(await render(SIGNED_OUT, "/signup"))).toBe("/login");
+  expect(
+    signIn(await render(SIGNED_OUT, "/signup?returnPath=%2Fcrews%2Fjoin%2Fabc")),
+  ).toBe("/login?returnPath=%2Fcrews%2Fjoin%2Fabc");
+  expect(signIn(await render(SIGNED_OUT, "/login?returnPath=%2Fcrews"))).toBeNull();
+  expect(bar(await render(SIGNED_OUT))).not.toContain("Sign out");
+});
+
+it("keeps one theme switch and one search, both in the top bar, named for screen readers", async () => {
+  const html = await render(SIGNED_OUT);
+  expect(html.match(/aria-label="Switch to night sky"/g)).toHaveLength(1);
+  expect(bar(html)).toContain('aria-label="Find a player"');
+  expect(bottomTabs(html)).not.toContain("night sky");
+});
+
+it("marks the open page's tab, and no tab on a player's page", async () => {
+  const current = (nav: string) =>
+    [...nav.matchAll(/<a aria-current="page" href="([^"]+)"/g)].map((m) => m[1]);
+  const watchlist = await render(SIGNED_IN, "/account/watchlists/g1");
+  expect(current(topTabs(watchlist))).toEqual(["/account/watchlists"]);
+  expect(current(bottomTabs(watchlist))).toEqual(["/account/watchlists"]);
+  expect(current(bottomTabs(await render(SIGNED_IN, "/")))).toEqual(["/"]);
+  const player = await render({ ...SIGNED_IN, crewsEnabled: true }, "/players/%232PP");
+  expect(player).not.toContain('aria-current="page"');
+});
+
+it("signed in puts the profile, tools, Settings and Sign out behind one account button", async () => {
+  const html = bar(await render(SIGNED_IN));
+  const menu = part(html, /<details class="pop"[\s\S]*?<\/details>/);
+  expect(menu).toContain('aria-label="Account: Lens Scout"');
+  const links = [
+    ...menu.matchAll(/<a href="([^"]+)" data-discover="true">([^<]+)</g),
+  ].map(([, href, label]) => [href, label]);
+  expect(links).toEqual([
     ["/users/lens_scout", "Your profile"],
     ["/account/discord-alerts", "Discord alerts"],
     ["/account/obs-overlay", "Stream overlay"],
     ["/account/settings", "Settings"],
   ]);
-  expect(panel).toContain('action="/logout"');
-  expect(panel).toContain('value="logout-key"');
-  expect(panel).toContain(">Sign out</button>");
-  expect(nav.replace(panel, "")).not.toContain("Sign out");
-  expect(nav).not.toContain(">Sign in<");
+  expect(menu).toContain('action="/logout"');
+  expect(menu).toContain('value="logout-key"');
+  expect(menu).toContain(">Sign out</button>");
+  expect(html).not.toContain(">Sign in<");
 });
 
-function popover(className: string) {
-  const summary = { focus: vi.fn() };
-  const inside = { name: `inside ${className}` };
-  return {
-    open: true,
-    summary,
-    inside,
-    classList: { contains: (name: string) => className.split(" ").includes(name) },
-    contains: (node: unknown) => node === inside,
-    querySelector: () => summary,
-  };
-}
-
-it("closes Watchlist menus and base-strength notes on an outside tap or Escape", () => {
-  const create = popover("group-create");
-  const more = popover("group-more");
-  const strength = popover("opponents-strength");
-  const other = popover("delete-step");
-  const root = {
-    querySelectorAll: () => [create, more, strength, other],
-  } as unknown as ParentNode;
-
-  dismissPopovers(root, more.inside as unknown as Node, null);
-  expect([create.open, more.open, strength.open, other.open]).toEqual([
-    false,
-    true,
-    false,
-    true,
-  ]);
-
-  create.open = true;
-  strength.open = true;
-  dismissPopovers(root, null, more.inside as unknown as Element);
-  expect([create.open, more.open, strength.open, other.open]).toEqual([
-    false,
-    false,
-    false,
-    true,
-  ]);
-  expect(more.summary.focus).toHaveBeenCalledOnce();
-  expect(create.summary.focus).not.toHaveBeenCalled();
-});
-
-it("reads the connection when background page code would download", () => {
-  const manifest = {
-    routes: {
-      "routes/dashboard": { module: "/assets/dashboard.js", css: ["/assets/d.css"] },
-    },
-  };
-  for (const connection of [
-    { saveData: true },
-    { effectiveType: "slow-2g" },
-    { effectiveType: "2g" },
-    { effectiveType: "3g" },
-  ]) {
-    preloadTabCode(manifest, false, connection);
-  }
-  expect(preloads.preloadModule).not.toHaveBeenCalled();
-  expect(preloads.preload).not.toHaveBeenCalled();
-
-  preloadTabCode(manifest, false, { effectiveType: "4g" });
-  expect(preloads.preloadModule).toHaveBeenCalledWith("/assets/dashboard.js");
-  expect(preloads.preload).toHaveBeenCalledWith("/assets/d.css", { as: "style" });
+it("links Discord from the footer in a new tab, saying so", () => {
+  const foot = renderToString(createElement(SiteFoot, { analyticsButton: null }));
+  expect(foot).toContain(`href="${DISCORD_INVITE_URL}" target="_blank"`);
+  expect(foot).toContain("opens in a new tab");
 });

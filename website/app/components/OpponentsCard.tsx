@@ -41,14 +41,14 @@ export function basesDayRead<Bases>(
   return read.has(day) ? "failed" : "unread";
 }
 
-const STRENGTH_LABELS: Record<BaseStrength, string> = {
+export const STRENGTH_LABELS: Record<BaseStrength, string> = {
   hard: "Hard",
   average: "Average",
   easy: "Easy",
   unavailable: "No rating",
   early: "Too early",
 };
-const STRENGTH_ORDER: BaseStrength[] = [
+export const STRENGTH_ORDER: BaseStrength[] = [
   "hard",
   "average",
   "easy",
@@ -173,7 +173,7 @@ function DayStepper({
   );
 }
 
-function heldShare(defenses: OpponentRow["defenses"]): number {
+export function heldShare(defenses: OpponentRow["defenses"]): number {
   if (defenses.length === 0) return 0;
   return defenses.filter((defense) => defense.stars < 3).length / defenses.length;
 }
@@ -230,7 +230,7 @@ function compared(row: OpponentRow, mode: BasesMode): [number, number | null] {
  * readers: "lost 24 a defense, 7 below Legend avg", or "held 75%, 42 pts
  * above Legend avg".
  */
-function strengthLine(
+export function strengthLine(
   row: OpponentRow,
   mode: BasesMode,
   strength: BaseStrength,
@@ -253,7 +253,7 @@ function strengthLine(
  * side for the base as everywhere on the dashboard: "+8" for 8 trophies
  * fewer lost a defense, or "+42 pts" held; null for a base with no rating.
  */
-function shortResult(row: OpponentRow, mode: BasesMode, strength: BaseStrength) {
+export function shortResult(row: OpponentRow, mode: BasesMode, strength: BaseStrength) {
   const [own, average] = compared(row, mode);
   if (strength === "early" || strength === "unavailable" || average === null) return null;
   const diff = Math.round(own - average);

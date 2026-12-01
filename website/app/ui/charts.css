@@ -1,0 +1,377 @@
+/* Chart primitives. Solid = proven, dithered (checker) = estimate or
+   still coming in. */
+
+.dither {
+  --c: currentColor;
+  background: conic-gradient(
+      var(--c) 25%,
+      transparent 0 50%,
+      var(--c) 0 75%,
+      transparent 0
+    )
+    0 0 / 4px 4px !important;
+}
+.dither-gold {
+  background: conic-gradient(
+      var(--gold) 25%,
+      transparent 0 50%,
+      var(--gold) 0 75%,
+      transparent 0
+    )
+    0 0 / 4px 4px;
+}
+
+/* ---------- day bars ---------- */
+.daybars {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 7px;
+  gap: 2px;
+  height: var(--h);
+  align-items: stretch;
+  position: relative;
+  vertical-align: middle;
+}
+.daybars::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid var(--track);
+}
+.daybars i {
+  position: relative;
+}
+.daybars i::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--v);
+}
+.daybars .db-up::after {
+  bottom: 50%;
+  background: var(--grass);
+}
+.daybars .db-down::after {
+  top: 50%;
+  background: var(--ruby);
+}
+.daybars .db-none::after {
+  top: calc(50% - 1px);
+  height: 2px;
+  background: var(--track);
+}
+.daybars .db-up.dither::after {
+  background: conic-gradient(
+      var(--grass) 25%,
+      transparent 0 50%,
+      var(--grass) 0 75%,
+      transparent 0
+    )
+    0 0 / 4px 4px;
+}
+
+/* ---------- slots ---------- */
+.slots {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 3px;
+}
+.slots.sm {
+  grid-template-columns: repeat(8, 9px);
+  gap: 2px;
+}
+.slots.sm .slot {
+  height: 9px;
+}
+.slot {
+  position: relative;
+  border-radius: 1px;
+}
+.slot.attack {
+  background: var(--grass);
+}
+.slot.defense {
+  background: var(--ruby);
+}
+.slot.free {
+  background: var(--track);
+}
+.slot.free.dither {
+  --c: var(--track);
+}
+.slots.lg {
+  max-width: 520px;
+  align-items: start;
+}
+.slots.lg .slot {
+  aspect-ratio: 1 / 1.05;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  color: #fff;
+}
+:root[data-theme="dark"] .slots.lg .slot.attack,
+:root[data-theme="dark"] .slots.lg .slot.defense {
+  color: #06121e;
+}
+.slot-n {
+  font: 700 clamp(11px, 1.4vw, 15px) / 1 var(--f-display);
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.slot-s {
+  font-size: 8px;
+  letter-spacing: 1px;
+  line-height: 1;
+}
+
+/* ---------- range meter ---------- */
+.range {
+  position: relative;
+  height: 18px;
+}
+.range-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  height: 2px;
+  background: var(--track);
+}
+.range-span {
+  position: absolute;
+  top: 3px;
+  height: 12px;
+}
+.range-mid {
+  position: absolute;
+  top: 0;
+  width: 4px;
+  height: 18px;
+  margin-left: -2px;
+  background: var(--ink);
+}
+
+/* ---------- path chart ---------- */
+.path {
+  --pc: var(--ink);
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+.path-plot {
+  position: relative;
+  margin-left: 44px;
+}
+.path-tick {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.path-tick span {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: -7px;
+  white-space: nowrap;
+}
+.path-season {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed var(--muted);
+}
+.path-season span {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.path-season.flip span {
+  left: auto;
+  right: 4px;
+}
+.path-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.path-svg polyline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: miter;
+}
+.path-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  background: var(--ink);
+  pointer-events: none;
+}
+/* Today, still moving: hollow. */
+.path-dot.live {
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 3px var(--ink);
+}
+.path-dot.on {
+  background: var(--ink);
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+}
+.path-cols {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+.path-col {
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+  padding: 0;
+}
+.path-col.on {
+  background: var(--track);
+}
+.path-read {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  transform: translateX(10px);
+  display: grid;
+  gap: 2px;
+  min-width: 130px;
+  padding: 8px 10px;
+  background: var(--ink);
+  color: var(--bg);
+  font: 500 12.5px/1.3 var(--f-ui);
+  pointer-events: none;
+}
+.path-read.flip {
+  transform: translateX(calc(-100% - 10px));
+}
+.path-read .t-num {
+  font-size: 20px;
+}
+.path-read .up {
+  color: var(--grass);
+}
+.path-read .down {
+  color: var(--ruby);
+}
+.path-read .muted {
+  color: inherit;
+}
+.path-axis {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  margin: 6px 0 0 44px;
+}
+.path-axis span {
+  white-space: nowrap;
+  overflow: visible;
+  width: 0;
+}
+.path-axis span:last-child {
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- crowd ---------- */
+.crowd {
+  position: relative;
+  height: 46px;
+  margin-inline: 4px;
+}
+.crowd-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18px;
+  border-top: 1.5px solid var(--ink);
+}
+.crowd-tick {
+  position: absolute;
+  top: 6px;
+  width: 3px;
+  height: 24px;
+  margin-left: -1.5px;
+  background: var(--muted);
+}
+.crowd-tick.up {
+  background: var(--grass);
+}
+.crowd-tick.down {
+  background: var(--ruby);
+}
+.crowd-tick.hi {
+  width: 6px;
+  height: 32px;
+  top: 2px;
+  margin-left: -3px;
+  background: var(--you);
+  opacity: 1;
+}
+.crowd-end {
+  position: absolute;
+  bottom: 0;
+}
+.crowd-end.lo {
+  left: 0;
+}
+.crowd-end.hi {
+  right: 0;
+}
+
+/* ---------- meter ---------- */
+.meter {
+  position: relative;
+  display: block;
+  height: 10px;
+  background: var(--track);
+}
+.meter > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink);
+}
+.meter.sky > i {
+  background: var(--s1);
+}
+.meter.grass > i {
+  background: var(--grass);
+}
+.meter.gold > i {
+  background: var(--gold);
+}
+.meter.violet > i {
+  background: var(--violet);
+}
+.meter > b {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.meter.ruby > i {
+  background: var(--ruby);
+}
