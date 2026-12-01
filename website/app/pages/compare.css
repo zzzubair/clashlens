@@ -6,6 +6,29 @@
 .cp-head .crumbs {
   color: inherit;
 }
+.cp-head.cp-podium .podium {
+  margin-top: 16px;
+}
+@media (min-width: 900px) {
+  .cp-head.cp-podium {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 0.9fr);
+    grid-auto-rows: min-content;
+    column-gap: 56px;
+    padding-top: 22px;
+  }
+  .cp-head.cp-podium > :not(.podium) {
+    grid-column: 1;
+  }
+  .cp-head.cp-podium > .switch {
+    margin-bottom: 104px;
+  }
+  .cp-head.cp-podium .podium {
+    grid-column: 2;
+    grid-row: 1 / span 5;
+    align-self: end;
+    margin-top: 0;
+  }
+}
 .cp-title {
   display: flex;
   align-items: start;
@@ -54,16 +77,20 @@
   height: 100%;
   overflow: visible;
 }
+.race-plot svg {
+  shape-rendering: crispEdges;
+}
 .race-zero {
   stroke: var(--muted);
-  stroke-width: 1.5;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .race-line {
   fill: none;
-  stroke-width: 2.5;
+  stroke-width: 3;
   vector-effect: non-scaling-stroke;
-  stroke-linejoin: round;
+  stroke-linejoin: miter;
+  stroke-linecap: square;
   cursor: pointer;
   transition: stroke-width 120ms ease;
 }
@@ -342,4 +369,7 @@ td.sorted .cp-big {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+}
+.cp-head.cp-podium .cp-title {
+  justify-content: flex-start;
 }

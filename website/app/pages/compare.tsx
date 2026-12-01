@@ -14,6 +14,7 @@ import { leftLine } from "../lib/left-legend";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import { expireSeasonTrophies, useSeasonEnded } from "../lib/season-end";
 import { Sky } from "../ui/sky";
+import { Podium } from "../ui/pixel";
 import { DayBars } from "../ui/charts";
 import { Icon } from "../ui/icons";
 import { Delta, Notice, Stars, dayDate, num, signed } from "../ui/parts";
@@ -137,10 +138,34 @@ export default function ComparePage() {
     </th>
   );
 
+  // The window's top three gainers stand on the horizon.
+  const gainers = [...comparison.players]
+    .filter((p) => p.net !== null)
+    .sort((a, b) => (b.net ?? 0) - (a.net ?? 0));
+  const podium =
+    gainers.length >= 3
+      ? gainers.slice(0, 3).map((p, i) => {
+          const gap =
+            i === 0
+              ? (p.net ?? 0) - (gainers[1].net ?? 0)
+              : (gainers[0].net ?? 0) - (p.net ?? 0);
+          const note =
+            gap === 0 ? "level" : i === 0 ? `leads by ${num(gap)}` : `${num(gap)} behind`;
+          return {
+            key: p.tag,
+            to: canonicalPlayerPath(p.tag),
+            title: p.name ?? p.tag,
+            value: signed(p.net),
+            note,
+            label: `${i + 1}. ${p.name ?? p.tag}, ${signed(p.net)} in ${days} days, ${note}`,
+          };
+        })
+      : null;
+
   return (
     <main id="main-content" tabIndex={-1} className="cp">
-      <Sky>
-        <div className="wrap cp-head">
+      <Sky hero={!!podium}>
+        <div className={`wrap cp-head${podium ? " cp-podium" : ""}`}>
           <Link className="crumbs" to="/account/watchlists">
             Watchlists
           </Link>
@@ -176,6 +201,9 @@ export default function ComparePage() {
               </Link>
             ))}
           </nav>
+          {podium ? (
+            <Podium places={podium} label={`Most gained in ${days} days`} />
+          ) : null}
         </div>
       </Sky>
 

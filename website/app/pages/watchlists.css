@@ -140,6 +140,12 @@
 }
 .wl-members li {
   min-height: 44px;
+  padding: 6px 0;
+}
+/* A thin rail under each name (.mini-rail), to the list leader's gold line. */
+.wl-rail {
+  grid-column: 1;
+  margin-top: -4px;
 }
 .wl-who {
   font-weight: 650;
