@@ -94,7 +94,10 @@ export default function ProfilePage() {
           to: canonicalPlayerPath(p.tag),
           title: p.name ?? p.tag,
           value: num(p.trophies),
-          note: p.rank === null ? (p.league ?? "") : `#${num(p.rank)}`,
+          // Above each step, the account's global place, not its place among
+          // this Clasher's own accounts.
+          art: <b className="t-num">{p.rank === null ? "" : `#${num(p.rank)}`}</b>,
+          note: p.rank === null ? (p.league ?? "") : undefined,
           label: `${p.name ?? p.tag}, ${num(p.trophies)} trophies${p.rank === null ? "" : `, place ${num(p.rank)}`}`,
         }))}
       />
