@@ -1,0 +1,167 @@
+.ds-hero {
+  display: grid;
+  gap: 32px;
+  padding-top: 32px;
+}
+.ds-lead {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.ds-lead .t-display {
+  font-size: clamp(34px, 5vw, 64px);
+  max-width: 12ch;
+}
+.ds-lead .lede {
+  max-width: 40ch;
+}
+@media (min-width: 900px) {
+  .ds-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 0.9fr);
+    align-items: end;
+    gap: 56px;
+    padding-top: 56px;
+  }
+  .ds-lead {
+    padding-bottom: 96px;
+  }
+}
+.ds-body {
+  display: grid;
+  gap: 64px;
+  padding-top: 48px;
+}
+@media (min-width: 1000px) {
+  .ds-body {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 72px;
+  }
+  #colour,
+  #podium {
+    grid-column: 1 / -1;
+  }
+}
+.ds-sec {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.ds-say {
+  color: var(--muted);
+  max-width: 52ch;
+  margin-bottom: 8px;
+}
+.ds-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 18px 12px;
+}
+.ds-swatches li {
+  display: grid;
+  gap: 4px;
+}
+.ds-swatches i {
+  height: 64px;
+  border-radius: var(--n);
+  corner-shape: notch;
+}
+.ds-swatches b {
+  font: 650 14px/1.2 var(--f-ui);
+}
+.ds-swatches code {
+  font:
+    500 12.5px/1.2 ui-monospace,
+    monospace;
+  color: var(--muted);
+}
+.ds-type {
+  display: grid;
+  gap: 10px;
+}
+.ds-nums {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  font-size: 28px;
+}
+.ds-nums .delta {
+  font-size: 15px;
+}
+.ds-podium-army {
+  max-width: 640px;
+  padding-top: 8px;
+  border-bottom: 6px solid var(--ink);
+}
+.ds-podium-army .pd-top .row-art img {
+  width: 76px;
+  height: 76px;
+}
+.ds-podium-army .pd-top .row-art img + img {
+  margin-left: -30px;
+}
+.ds-tiles {
+  display: grid;
+  gap: 14px;
+}
+.ds-stars {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+.ds-place {
+  display: grid;
+  gap: 10px;
+}
+.ds-proj {
+  font-size: 22px;
+  color: var(--violet);
+  margin-left: 6px;
+}
+.ds-medals {
+  display: grid;
+  gap: 12px;
+}
+.ds-medals p {
+  display: grid;
+  grid-template-columns: 8em 4em minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  font-weight: 650;
+}
+.ds-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.ds-input {
+  max-width: 320px;
+}
+.ds-select {
+  width: auto;
+}
+.ds-icons {
+  display: inline-flex;
+  gap: 14px;
+  padding-left: 8px;
+}
+.ds-dither {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  color: var(--violet);
+}
+.ds-dither i {
+  height: 64px;
+  background: currentColor;
+}
+
+.ds-ground {
+  padding-bottom: 32px;
+  background: linear-gradient(transparent 0 72px, var(--ground) 72px);
+}
+@media (max-width: 699px) {
+  .ds-ground {
+    background: linear-gradient(transparent 0 56px, var(--ground) 56px);
+  }
+}

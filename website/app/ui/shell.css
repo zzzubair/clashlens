@@ -299,12 +299,64 @@ dialog.search-sheet[open] {
 
 /* ---------- footer ---------- */
 .foot {
-  margin-top: 96px;
+  margin-top: 48px;
+  background: linear-gradient(transparent 0 72px, var(--ground) 72px);
+  color: var(--on-ground);
+}
+/* The ground: trees stand on a strip of grass; the footer sits in the field below. */
+.ground {
+  position: relative;
+  height: 72px;
+}
+.tree {
+  position: absolute;
+  bottom: 8px;
+}
+.tree-top {
+  fill: var(--tree);
+}
+.tree-lit {
+  fill: var(--tree-top);
+}
+.tree-trunk {
+  fill: var(--trunk);
+}
+.grass {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: block;
+}
+.grass-lit {
+  fill: var(--ground-top);
+}
+.grass-fill {
+  fill: var(--ground);
+}
+@media (max-width: 699px) {
+  .ground {
+    height: 56px;
+  }
+  .foot {
+    background: linear-gradient(transparent 0 56px, var(--ground) 56px);
+  }
+  .tree.wide {
+    display: none;
+  }
+}
+.foot a,
+.foot button {
+  color: inherit;
+}
+/* Under a phone's tab bar the footer's sky runs on to the bottom of the page. */
+body:has(.tabbar) .foot {
+  margin-bottom: calc(-1 * (var(--tab-h) + env(safe-area-inset-bottom, 0px)));
+  padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom, 0px));
 }
 .foot-in {
   display: grid;
   gap: 18px 28px;
-  padding-block: 0 40px;
+  padding-block: 20px 40px;
   grid-template-columns: auto 1fr;
   align-items: center;
 }
@@ -333,6 +385,7 @@ dialog.search-sheet[open] {
 }
 .foot-legal {
   grid-column: 1 / -1;
+  color: inherit;
   max-width: 76ch;
 }
 
@@ -410,6 +463,55 @@ dialog.search-sheet[open] {
 .dither-edge {
   display: block;
   margin-top: -1px;
+  flex: none;
+}
+/* The dawn: bands pale toward the horizon under the content, which sits on top. */
+.sky-hero {
+  display: flex;
+  flex-direction: column;
+}
+.sky-bands {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 120px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.sky-band {
+  flex: 1 1 0;
+  min-height: 8px;
+}
+.sky-band.b3 {
+  background: var(--sky-3);
+}
+.sky-band.b4 {
+  flex: 0 0 18px;
+  background: var(--sky-4);
+}
+/* Two small clouds in the clear strip between the top bar and the page's title. */
+.sky-clouds {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 60px;
+}
+.cloud-top {
+  fill: #ffffff;
+}
+.cloud-base {
+  fill: #d7eefc;
+}
+:root[data-theme="dark"] .sky-clouds {
+  display: none;
+}
+.sky-hero > .sky-content {
+  padding-bottom: 48px;
 }
 .sky .t-small,
 .sky .t-label,
@@ -676,9 +778,3 @@ dialog.search-sheet[open] {
 }
 /* Stars stop short of the words: a halo of night sky round the header's text
    hides any star under or touching a letter. */
-:root[data-theme="dark"] .sky-content {
-  text-shadow:
-    0 0 3px var(--sky),
-    0 0 6px var(--sky),
-    0 0 10px var(--sky);
-}

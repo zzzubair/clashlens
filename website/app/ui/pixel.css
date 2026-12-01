@@ -1,0 +1,305 @@
+/* ---------- pixel star ---------- */
+.pstar {
+  flex: none;
+  fill: var(--track);
+}
+.pstar.on {
+  fill: var(--gold);
+}
+
+/* ---------- podium: second, first, third on stepped blocks ---------- */
+.podium {
+  --pd-1: 156px;
+  --pd-2: 128px;
+  --pd-3: 108px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  column-gap: 4px;
+  margin: 0;
+}
+/* On a hero sky the podium stands on the ground line, not above it. */
+.sky-hero .podium {
+  margin-bottom: -48px;
+}
+.pd-link {
+  display: grid;
+  align-content: end;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  color: inherit;
+}
+/* Above each block: the place, big, or the army that holds it. */
+.pd-top {
+  display: flex;
+  justify-content: center;
+  align-items: end;
+  min-height: 48px;
+  margin-bottom: 6px;
+  transition: transform 160ms var(--ease);
+}
+.pd-top > b {
+  font-size: clamp(36px, 4.4vw, 56px);
+  font-weight: 800;
+  line-height: 1;
+}
+/* Each army on a square plate at the art's own 64 pixels, never enlarged:
+   cut-out troops and portrait tiles then read as the same kind of picture. */
+.pd-top .row-art img {
+  width: 64px;
+  height: 64px;
+  padding: 2px;
+  background: var(--gold-top);
+  border-radius: var(--n);
+  corner-shape: notch;
+}
+/* The plate takes its step's colour: the army and its block are one piece. */
+.pd-2 .pd-top .row-art img {
+  background: var(--silver-top);
+}
+.pd-3 .pd-top .row-art img {
+  background: var(--bronze-top);
+}
+/* One troop per step, so every army stands at the same size. */
+.pd-top .row-art img + img {
+  display: none;
+}
+@media (max-width: 599px) {
+  .pd-top .row-art img {
+    width: 56px;
+    height: 56px;
+  }
+}
+.pd-block {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  height: var(--pd-1);
+  padding: 18px 12px 0;
+  border-radius: var(--n) var(--n) 0 0;
+  corner-shape: notch;
+  background: var(--gold);
+  /* The lighter top face makes each block a step you could stand on. */
+  box-shadow: inset 0 8px 0 var(--gold-top);
+  color: var(--on-medal);
+  text-align: center;
+  transition: transform 160ms var(--ease);
+}
+.pd-2 .pd-block {
+  height: var(--pd-2);
+  background: var(--silver);
+  box-shadow: inset 0 8px 0 var(--silver-top);
+}
+.pd-3 .pd-block {
+  height: var(--pd-3);
+  background: var(--bronze);
+  box-shadow: inset 0 8px 0 var(--bronze-top);
+}
+.pd-name {
+  font: 700 15px/1.25 var(--f-ui);
+}
+.pd-value {
+  font-size: clamp(22px, 2.4vw, 32px);
+  font-weight: 800;
+  line-height: 1.05;
+}
+.pd-note {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  font: 600 13px/1.3 var(--f-ui);
+}
+/* On a medal block a star takes the block's ink, so it never sinks into gold. */
+.pd-note .pstar.on {
+  fill: currentColor;
+}
+@media (hover: hover) {
+  .pd-link:hover .pd-block,
+  .pd-link:hover .pd-top {
+    transform: translateY(-4px);
+  }
+  .pd-link:hover .pd-name {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+}
+.pd-link:active .pd-block,
+.pd-link:active .pd-top {
+  transform: translateY(0);
+  transition-duration: 60ms;
+}
+.pd-link:focus-visible {
+  outline: none;
+}
+.pd-link:focus-visible .pd-block {
+  outline: 3px solid var(--on-sky);
+  outline-offset: 3px;
+}
+@media (max-width: 599px) {
+  .podium {
+    --pd-1: 128px;
+    --pd-2: 108px;
+    --pd-3: 92px;
+    column-gap: 3px;
+  }
+  .pd-block {
+    padding: 16px 6px 0;
+  }
+  .pd-name {
+    font-size: 13.5px;
+  }
+  .pd-value {
+    font-size: 20px;
+  }
+  .pd-note {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pd-block,
+  .pd-top {
+    transition: none;
+  }
+}
+
+/* ---------- ranking rows: a race to first ---------- */
+.rungs-wrap {
+  display: grid;
+}
+.rungs-head,
+.rung {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr) 3.6em 4.4em;
+  column-gap: 10px;
+}
+.rungs-head {
+  align-items: end;
+  padding-bottom: 2px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.rh-top {
+  grid-column: 2;
+  justify-self: end;
+  margin-right: -0.4em;
+  color: var(--ink);
+  font-weight: 700;
+}
+.rh-top::after {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 12px;
+  margin-left: 6px;
+  vertical-align: -1px;
+  background: var(--gold);
+}
+.rh-today,
+.rh-tr {
+  text-align: right;
+}
+.rung {
+  align-items: baseline;
+  padding: 9px 8px 12px;
+  margin-inline: -8px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--n);
+  corner-shape: notch;
+  transition: background-color 120ms ease;
+}
+.rung-n {
+  font-size: 15px;
+  color: var(--muted);
+}
+.rung-name {
+  font: 650 16px/1.3 var(--f-ui);
+}
+.rung-change {
+  font: 650 14px/1 var(--f-ui);
+  text-align: right;
+}
+.rung-tr {
+  font-size: 17px;
+  font-weight: 700;
+  text-align: right;
+}
+/* The rail runs under the name: blue blocks are the trophies a
+   player has, the track after them the gap still to close to the leader's gold
+   line, with its size written inside. */
+.rung-rail {
+  grid-column: 2;
+  position: relative;
+  height: 22px;
+  margin-top: 8px;
+}
+.rung-rail > * {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.rung-bar {
+  left: 0;
+  width: var(--at);
+  background: repeating-linear-gradient(90deg, var(--s1) 0 14px, transparent 14px 18px);
+}
+.rung-gap {
+  left: var(--at);
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px;
+  background: var(--track);
+  color: var(--ink);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.rung-behind {
+  grid-column: 3 / 5;
+  align-self: center;
+  margin-top: 8px;
+  text-align: right;
+  font-weight: 650;
+  white-space: nowrap;
+}
+/* A phone's rail is too short to hold its label, so every label sits beside it. */
+.rung-behind:not(.tight) {
+  display: none;
+}
+@media (max-width: 699px) {
+  .rung-in {
+    display: none;
+  }
+  .rung-behind:not(.tight) {
+    display: block;
+  }
+}
+.rung-rail > .rung-goal {
+  right: -1px;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  background: var(--gold);
+}
+@media (hover: hover) {
+  .rung:hover {
+    background: var(--field);
+  }
+  .rung:hover .rung-name {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+}
+.rung:active {
+  background: var(--track);
+}

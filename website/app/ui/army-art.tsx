@@ -29,15 +29,20 @@ const TYPE_TROOPS: Record<string, string> = {
   "16": "troop:132,troop:109",
 };
 
-/** A list row's unit art from its key ("troop:23", "hero:1|equipment:15", "army-type:3"); decorative. */
-export function RowArt({ unitKey }: { unitKey: string }) {
+/** The art for a row's key ("troop:23", "hero:1|equipment:15", "army-type:3"), at most three. */
+export function unitArt(unitKey: string): string[] {
   const type = /^army-type:(\d+)$/.exec(unitKey)?.[1];
-  const srcs = (type === undefined ? unitKey : (TYPE_TROOPS[type] ?? ""))
+  return (type === undefined ? unitKey : (TYPE_TROOPS[type] ?? ""))
     .replace(/@\d+$/, "")
     .replace(/^cc:/, "")
     .split(/[|,]/)
     .flatMap((id) => art(id) ?? [])
     .slice(0, 3);
+}
+
+/** A list row's unit art from its key; decorative. */
+export function RowArt({ unitKey }: { unitKey: string }) {
+  const srcs = unitArt(unitKey);
   return (
     <span className="row-art" aria-hidden="true">
       {srcs.map((src, i) => (

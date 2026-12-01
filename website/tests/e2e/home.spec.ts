@@ -92,11 +92,13 @@ test("the front page and the full leaderboard show collected synthetic players",
   await expect(
     page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }),
   ).toHaveAttribute("href", "/login?returnPath=%2F");
-  await expect(page.getByRole("heading", { name: "Top 10 now" })).toBeVisible();
-  await expect(homeSearch(page)).toBeVisible();
-  // The first two lead the page as a race; the Top 10 list holds the rest.
   await expect(
-    page.getByRole("region", { name: "Top 10 now" }).getByRole("list"),
+    page.getByRole("heading", { name: /^(Top 10 now|Close behind)$/ }),
+  ).toBeVisible();
+  await expect(homeSearch(page)).toBeVisible();
+  // The top three stand on the podium; the ranking rows hold the rest.
+  await expect(
+    page.getByRole("region", { name: /^(Top 10 now|Close behind)$/ }).getByRole("list"),
   ).toBeVisible();
   const synthetic = page
     .getByRole("main")
@@ -303,9 +305,9 @@ test.describe("on a touch phone", () => {
 
       await page.goto("/");
       const top = page.getByRole("region", { name: /^(Top 10 now|Close behind)$/ });
-      const row = top.locator(".fp-list a").first();
+      const row = top.locator(".rungs a").first();
       const rowPlayer = await row.getAttribute("href");
-      await tapMiddle(page, row.locator(".fp-tr"));
+      await tapMiddle(page, row.locator(".rung-tr"));
       await expect(page).toHaveURL(new RegExp(`${rowPlayer}$`));
     });
   }
@@ -398,7 +400,7 @@ test("public pages render without browser JavaScript", async ({ browser }) => {
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
   await expect(
-    page.getByRole("region", { name: "Top 10 now" }).getByRole("list"),
+    page.getByRole("region", { name: /^(Top 10 now|Close behind)$/ }).getByRole("list"),
   ).toBeVisible();
   await homeSearch(page).fill("Synthetic Clasher 001");
   await findButton(page).click();
@@ -552,7 +554,9 @@ test("arrow keys move through search suggestions and the Top 10", async ({ page 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`${href}$`));
 
-  const links = page.getByRole("region", { name: "Top 10 now" }).locator(".fp-list a");
+  const links = page
+    .getByRole("region", { name: /^(Top 10 now|Close behind)$/ })
+    .locator(".rungs a");
   // A fresh stack is ready once #2PP is saved, but its shared Live board copy
   // can rank nobody for up to 30 seconds more; reload until the Top 10 shows.
   await expect(async () => {

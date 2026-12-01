@@ -610,23 +610,17 @@ function LegendDay({ data }: { data: CardDataMap["legend-day"] }) {
           </b>
         </p>
         {range ? (
-          <>
-            <RangeMeter
-              low={range.best}
-              high={range.worst}
-              mid={data.projected}
-              domain={[
-                Math.max(1, range.best - Math.ceil((range.worst - range.best) * 0.6 + 5)),
-                range.worst + Math.ceil((range.worst - range.best) * 0.6 + 5),
-              ]}
-              invert
-              label={`Next Reset range: #${range.best} to #${range.worst}`}
-            />
-            <p className="db-range t-small">
-              <span>#{num(range.worst)}</span>
-              <span>#{num(range.best)}</span>
-            </p>
-          </>
+          <RangeMeter
+            low={range.best}
+            high={range.worst}
+            mid={data.projected}
+            domain={[
+              Math.max(1, range.best - Math.ceil((range.worst - range.best) * 0.6 + 5)),
+              range.worst + Math.ceil((range.worst - range.best) * 0.6 + 5),
+            ]}
+            invert
+            label={`Next Reset range: #${range.best} to #${range.worst}`}
+          />
         ) : data.boardPending ? (
           <p className="t-small">Waiting for today’s board.</p>
         ) : null}

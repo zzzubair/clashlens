@@ -77,7 +77,7 @@
 .slots {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 3px;
+  gap: 4px;
 }
 .slots.sm {
   grid-template-columns: repeat(8, 9px);
@@ -88,7 +88,6 @@
 }
 .slot {
   position: relative;
-  border-radius: 1px;
 }
 .slot.attack {
   background: var(--grass);
@@ -96,64 +95,94 @@
 .slot.defense {
   background: var(--ruby);
 }
+/* An empty slot is a quiet tile: a battle not fought yet. One being read is dithered. */
 .slot.free {
   background: var(--track);
 }
-.slot.free.dither {
-  --c: var(--track);
+.slot.free.soon {
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h3v3H0zM6 0h3v3H6zM3 3h3v3H3zM9 3h3v3H9zM0 6h3v3H0zM6 6h3v3H6zM3 9h3v3H3zM9 9h3v3H9z'/%3E%3C/svg%3E")
+    0 0 / 6px 6px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 0h3v3H0zM6 0h3v3H6zM3 3h3v3H3zM9 3h3v3H9zM0 6h3v3H0zM6 6h3v3H6zM3 9h3v3H3zM9 9h3v3H9z'/%3E%3C/svg%3E")
+    0 0 / 6px 6px;
 }
+/* The big tile: trophies on the battle's colour over a dark tray of stars. */
 .slots.lg {
-  max-width: 520px;
+  max-width: 560px;
   align-items: start;
 }
 .slots.lg .slot {
-  aspect-ratio: 1 / 1.05;
   display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 2px;
+  grid-template-rows: 1fr auto;
+  aspect-ratio: 1 / 1.22;
+  border-radius: var(--n);
+  corner-shape: notch;
   color: #fff;
+  overflow: hidden;
 }
 :root[data-theme="dark"] .slots.lg .slot.attack,
 :root[data-theme="dark"] .slots.lg .slot.defense {
   color: #06121e;
 }
 .slot-n {
-  font: 700 clamp(11px, 1.4vw, 15px) / 1 var(--f-display);
-  letter-spacing: -0.04em;
+  display: grid;
+  place-items: center;
+  font: 800 clamp(12px, 1.5vw, 16px) / 1 var(--f-num);
   font-variant-numeric: tabular-nums;
 }
 .slot-s {
-  font-size: 8px;
-  letter-spacing: 1px;
-  line-height: 1;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 0 5px;
+  background: #0b1a2b;
+}
+.slot-s .pstar {
+  fill: #33465c;
+}
+.slot-s .pstar.on {
+  fill: #ffc23a;
 }
 
-/* ---------- range meter ---------- */
+/* ---------- projected place: likely range dithered, densest in the middle ---------- */
 .range {
   position: relative;
-  height: 18px;
+  height: 26px;
+  color: var(--violet);
+}
+.range > i {
+  position: absolute;
 }
 .range-track {
-  position: absolute;
   left: 0;
   right: 0;
-  top: 8px;
-  height: 2px;
+  top: 10px;
+  height: 6px;
   background: var(--track);
 }
 .range-span {
-  position: absolute;
-  top: 3px;
-  height: 12px;
+  top: 4px;
+  height: 18px;
+  background: var(--violet);
 }
 .range-mid {
-  position: absolute;
   top: 0;
   width: 4px;
-  height: 18px;
+  height: 26px;
   margin-left: -2px;
   background: var(--ink);
+}
+.range {
+  margin-bottom: 22px;
+}
+.range-end {
+  position: absolute;
+  top: 30px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.range-end.r {
+  transform: translateX(-100%);
 }
 
 /* ---------- path chart ---------- */
@@ -374,4 +403,13 @@
 }
 .meter.ruby > i {
   background: var(--ruby);
+}
+:root[data-theme="dark"] .slot-s {
+  background: #1a2d46;
+}
+:root[data-theme="dark"] .slot-s .pstar {
+  fill: #34507a;
+}
+:root[data-theme="dark"] .slot-s .pstar.on {
+  fill: var(--gold);
 }

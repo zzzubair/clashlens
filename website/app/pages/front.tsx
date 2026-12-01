@@ -3,6 +3,7 @@ import type { TrackedLeaderboard, WebsiteErrorResponse } from "../lib/contracts"
 import { Sky } from "../ui/sky";
 import { RangeMeter, Slots, type Slot } from "../ui/charts";
 import { Delta, Notice, ago, num, playerPath, useNow } from "../ui/parts";
+import { Podium, RungList } from "../ui/pixel";
 import { useSeasonReread } from "../components/SeasonReread";
 import { SuggestField } from "../ui/suggest";
 import { moveFocusWithArrows } from "../components/ArrowKeys";
@@ -33,26 +34,27 @@ const SAMPLE_DEFENSES: Slot[] = [
 
 type Entry = TrackedLeaderboard["entries"][number];
 
-/** The two leaders, big, with the gap between them. */
-function Race({ first, second }: { first: Entry; second: Entry }) {
-  const gap = first.trophies - second.trophies;
-  return (
-    <div className="fp-race">
-      <Link to={playerPath(first.tag)} prefetch="intent" className="fp-leader">
-        <span className="fp-rank t-num">{first.rank}</span>
-        <span className="ellipsis fp-name">{first.name}</span>
-        <span className="t-num fp-big">{num(first.trophies)}</span>
-      </Link>
-      <Link to={playerPath(second.tag)} prefetch="intent" className="fp-chaser">
-        <span className="fp-rank t-num">{second.rank}</span>
-        <span className="ellipsis fp-name">{second.name}</span>
-        <span className="t-num fp-big">{num(second.trophies)}</span>
-        <span className="fp-gap">
-          {gap === 0 ? "Level on trophies" : `${num(gap)} behind`}
-        </span>
-      </Link>
-    </div>
-  );
+/** The top three on the podium: trophies, and how far behind first each is. */
+function podiumPlaces(top: Entry[]) {
+  return top.slice(0, 3).map((e, i) => {
+    const gap = i === 0 ? e.trophies - top[1].trophies : top[0].trophies - e.trophies;
+    const note =
+      i === 0
+        ? gap
+          ? `leads by ${num(gap)}`
+          : "level"
+        : gap
+          ? `${num(gap)} behind`
+          : "level";
+    return {
+      key: e.tag,
+      to: playerPath(e.tag),
+      title: e.name,
+      value: num(e.trophies),
+      note,
+      label: `${i + 1}. ${e.name}, ${num(e.trophies)} trophies, ${note}`,
+    };
+  });
 }
 
 export function FrontPage({ data }: { data: FrontData }) {
@@ -74,6 +76,8 @@ export function FrontPage({ data }: { data: FrontData }) {
   const top = board?.entries.slice(0, 10) ?? [];
   // The race for first leads the page, beside the search.
   const race = !expired && top.length >= 2;
+  const podium = race && top.length >= 3;
+  const rest = top.slice(podium ? 3 : 0);
   return (
     <main id="main-content" tabIndex={-1} className="fp">
       <Sky hero>
@@ -98,66 +102,60 @@ export function FrontPage({ data }: { data: FrontData }) {
                 "Every Legend League battle, counted."
               )}
             </p>
-            {race ? <Race first={top[0]} second={top[1]} /> : null}
             <Form method="get" action="/search" className="fp-search" role="search">
               <label htmlFor="fp-q" className="sr">
                 Player name or tag
               </label>
               <SuggestField id="fp-q" placeholder="Find a player by name or #tag" />
-              <button className="btn" type="submit">
+              <button className="btn btn-gold" type="submit">
                 Find
               </button>
             </Form>
           </div>
-          <section
-            className="fp-top"
-            aria-labelledby="fp-top-h"
-            onKeyDown={(e) => moveFocusWithArrows(e, ".fp-list a")}
-          >
-            <div className="fp-top-head">
-              <h2 id="fp-top-h" className="t-heading">
-                {/* Phones show places 3 to 5 under the race, so they don't call it a top 10. */}
-                <span className="fp-wide">Top 10 now</span>
-                <span className="fp-phone">Close behind</span>
-              </h2>
-              <Link to="/leaderboards/tracked?view=live&page=1" className="fp-all">
-                <span className="fp-wide">All rankings</span>
-                <span className="fp-phone">See the top 10</span>
-              </Link>
-            </div>
-            {expired ? (
-              <p role="status">Loading the new Season’s rankings…</p>
-            ) : data.error && !board ? (
-              <p>The live board could not be read. Try again soon.</p>
-            ) : top.length === 0 && board?.seasonResetPending ? (
-              <p role="status">
-                {num(board.seasonResetPending)}{" "}
-                {board.seasonResetPending === 1 ? "player is" : "players are"} waiting for
-                their Season reset. They rank once their profile shows the new Season.
-              </p>
-            ) : top.length === 0 ? (
-              <p>The board fills after the first battles of the Season.</p>
-            ) : (
-              <>
-                <ol className="fp-list" start={race ? 3 : 1}>
-                  {top.slice(race ? 2 : 0).map((e) => (
-                    <li key={e.tag}>
-                      <Link to={playerPath(e.tag)} prefetch="intent">
-                        <span className="fp-rank t-num">{e.rank}</span>
-                        <span className="ellipsis fp-name">{e.name}</span>
-                        <Delta value={e.todayChange} empty="" />
-                        <span className="t-num fp-tr">{num(e.trophies)}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            )}
-          </section>
+          {podium ? <Podium places={podiumPlaces(top)} label="Top 3 now" /> : null}
         </div>
       </Sky>
 
-      <div className="wrap">
+      <div className="wrap fp-ground">
+        <section className="fp-top" aria-labelledby="fp-top-h">
+          <div className="fp-top-head">
+            <h2 id="fp-top-h" className="t-title">
+              {podium ? "Close behind" : "Top 10 now"}
+            </h2>
+            <Link to="/leaderboards/tracked?view=live&page=1" className="fp-all">
+              All rankings
+            </Link>
+          </div>
+          {expired ? (
+            <p role="status">Loading the new Season’s rankings…</p>
+          ) : data.error && !board ? (
+            <p>The live board could not be read. Try again soon.</p>
+          ) : top.length === 0 && board?.seasonResetPending ? (
+            <p role="status">
+              {num(board.seasonResetPending)}{" "}
+              {board.seasonResetPending === 1 ? "player is" : "players are"} waiting for
+              their Season reset. They rank once their profile shows the new Season.
+            </p>
+          ) : top.length === 0 ? (
+            <p>The board fills after the first battles of the Season.</p>
+          ) : (
+            <RungList
+              start={podium ? 4 : 1}
+              top={top[0].trophies}
+              topLabel={`Leader ${num(top[0].trophies)}`}
+              onKeyDown={(e) => moveFocusWithArrows(e, ".rungs a")}
+              rungs={rest.map((e) => ({
+                key: e.tag,
+                to: playerPath(e.tag),
+                rank: e.rank,
+                name: e.name,
+                trophies: e.trophies,
+                change: <Delta value={e.todayChange} empty="" />,
+              }))}
+            />
+          )}
+        </section>
+
         {data.dashboardEnabled ? (
           <section className="fp-teaser" aria-labelledby="fp-teaser-h">
             <div className="fp-teaser-copy">
@@ -165,25 +163,14 @@ export function FrontPage({ data }: { data: FrontData }) {
                 Your day, as it happens
               </h2>
               <p className="lede">
-                Link your account and watch every attack and defense land, with your
-                projected place at the next Reset.
+                Every attack and defense as it lands, and your projected place at the next
+                Reset.
               </p>
-              {data.loginAvailable ? (
-                <p className="gate-actions">
-                  <Link className="btn btn-sky" to="/signup">
-                    Create account
-                  </Link>
-                  <Link className="btn btn-quiet" to="/login">
-                    Sign in
-                  </Link>
-                </p>
-              ) : null}
             </div>
             <figure className="fp-sample" aria-label="Example of a Legend day">
-              <p className="fp-sample-tag t-small">Example</p>
               <div className="fp-sample-net">
-                <span className="t-num fp-sample-big">+154</span>
-                <span className="t-label">Day 23 so far</span>
+                <span className="t-num fp-sample-big">+104</span>
+                <span className="t-label">Day 23 so far · example</span>
               </div>
               <div className="fp-sample-sides">
                 <div>
@@ -211,12 +198,18 @@ export function FrontPage({ data }: { data: FrontData }) {
                   invert
                   label="Projected place 1,140, likely between 1,105 and 1,190"
                 />
-                <p className="fp-range t-small">
-                  <span>#1,190</span>
-                  <span>#1,105</span>
-                </p>
               </div>
             </figure>
+            {data.loginAvailable ? (
+              <p className="gate-actions">
+                <Link className="btn btn-sky" to="/signup">
+                  Create account
+                </Link>
+                <Link className="btn btn-quiet" to="/login">
+                  Sign in
+                </Link>
+              </p>
+            ) : null}
           </section>
         ) : null}
 

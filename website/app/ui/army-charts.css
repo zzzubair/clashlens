@@ -1,0 +1,282 @@
+/* ---------- medal bar: how an army's attacks end ---------- */
+.m3 {
+  background: var(--gold);
+}
+.m2 {
+  background: var(--silver);
+}
+.m1 {
+  background: var(--bronze);
+}
+.m0 {
+  background: var(--ruby);
+}
+.medal-bar {
+  display: block;
+  height: 14px;
+  background: var(--track);
+}
+.medal-bar > span {
+  display: flex;
+  height: 100%;
+  min-width: 3px;
+}
+.medal-bar i {
+  flex-basis: 0;
+  min-width: 0;
+}
+.medal-key {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+}
+.medal-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.medal-key i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- an army's face: its troop on a plate ---------- */
+.face {
+  display: block;
+  flex: none;
+  object-fit: contain;
+  border-radius: var(--n);
+  corner-shape: notch;
+  background: var(--sky-3);
+}
+
+/* ---------- win ladder: every army against the average, one block a point ---------- */
+/* The ladder sizes itself to its own width, so it fits a phone or half a page. */
+.ld {
+  container-type: inline-size;
+  display: grid;
+  gap: 10px;
+  margin: 40px 0 0;
+}
+.ld-title {
+  margin-bottom: 10px;
+}
+.ld-head,
+.ld-row {
+  /* Blocks grow until the longest run, with its rate at the tip, reaches the edge. */
+  --tip: 112px;
+  --blk: clamp(4px, ((100cqw - 58px) / 2 - var(--tip) - 18px) / var(--span) - 4px, 120px);
+  --tall: clamp(20px, var(--blk), 36px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px;
+  column-gap: 18px;
+  align-items: center;
+}
+.ld-head {
+  margin: 0;
+  padding: 0 10px;
+  color: var(--muted);
+  font-weight: 650;
+}
+.ld-head > span {
+  grid-column: 1;
+  grid-row: 1;
+}
+/* The picture and name stand inside the meter, against the average line. */
+.ld-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 8px;
+}
+.ld-l .ld-who {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+.ld-who .face {
+  width: 48px;
+  height: 48px;
+}
+.ld-worse {
+  justify-self: start;
+  color: var(--ruby);
+}
+.ld-avg {
+  justify-self: center;
+  color: var(--ink);
+}
+.ld-better {
+  justify-self: end;
+  color: var(--grass);
+}
+.ld-rows {
+  display: grid;
+}
+.ld-row {
+  width: 100%;
+  min-height: 76px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--n);
+  corner-shape: notch;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+@media (hover: hover) {
+  button.ld-row:hover {
+    background: var(--field);
+  }
+  button.ld-row:hover .ld-name b {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+}
+button.ld-row {
+  cursor: pointer;
+}
+button.ld-row:active,
+.ld-rows > li.lit .ld-row {
+  background: var(--track);
+}
+.ld-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ld-name b {
+  font: 700 17px/1.2 var(--f-ui);
+  overflow-wrap: anywhere;
+}
+.ld-name span {
+  font: 550 14px/1.2 var(--f-ui);
+  color: var(--muted);
+}
+/* The meter: one unbroken average line down every row, blocks stepping out from it
+   and the rate at the tip of each run. */
+.ld-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4px minmax(0, 1fr);
+  align-self: stretch;
+}
+.ld-l,
+.ld-r {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ld-l {
+  flex-direction: row-reverse;
+  padding-right: 4px;
+}
+.ld-r {
+  padding-left: 4px;
+}
+/* Each block a step taller than the last: the run climbs away from the average. */
+.ld-l i,
+.ld-r i {
+  flex: none;
+  width: calc(var(--blk) * var(--w, 1));
+  height: calc(var(--tall) * (0.55 + 0.12 * var(--i)));
+  max-height: var(--tall);
+}
+.ld-l i {
+  background: var(--ruby);
+}
+.ld-r i {
+  background: var(--grass);
+}
+.ld-mid {
+  background: var(--ink);
+}
+.ld-tip {
+  display: grid;
+  gap: 3px;
+  line-height: 1;
+}
+.ld-tip {
+  margin: 0 6px;
+}
+.ld-l .ld-tip {
+  justify-items: end;
+}
+.ld-tip b {
+  font-size: 24px;
+  font-weight: 800;
+}
+.ld-tip span {
+  font: 650 12.5px/1.2 var(--f-ui);
+  white-space: nowrap;
+  color: var(--muted);
+}
+.ld-row .up {
+  color: var(--grass);
+}
+.ld-row .down {
+  color: var(--ruby);
+}
+/* The arrow says a row opens, the same arrow as the table's. */
+.ld-chev {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+/* Narrow: the same one line down the middle, each row cut to picture, name,
+   blocks and rate. */
+@container (max-width: 560px) {
+  .ld-head,
+  .ld-row {
+    --tip: 60px;
+    --blk: clamp(
+      4px,
+      ((100cqw - 40px) / 2 - var(--tip) - 14px) / var(--span) - 4px,
+      40px
+    );
+    column-gap: 6px;
+  }
+  .ld-head {
+    padding: 0 4px;
+  }
+  .ld-row {
+    min-height: 60px;
+    padding: 0 4px;
+  }
+  .ld-who {
+    gap: 8px;
+    padding: 0 6px;
+  }
+  .ld-who .face {
+    width: 34px;
+    height: 34px;
+  }
+  .ld-name b {
+    font-size: 14px;
+  }
+  .ld-name span,
+  .ld-tip span {
+    display: none;
+  }
+  .ld-tip {
+    margin: 0 4px;
+  }
+  .ld-tip b {
+    font-size: 17px;
+  }
+}
+@media (max-width: 699px) {
+  .ld {
+    margin-top: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ld-row {
+    transition: none;
+  }
+}

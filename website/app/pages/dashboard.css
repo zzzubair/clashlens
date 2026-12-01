@@ -52,7 +52,7 @@
   font: 650 16px/1.3 var(--f-ui);
 }
 .db-now-sub b {
-  font: 700 22px/1 var(--f-display);
+  font: 700 22px/1 var(--f-num);
 }
 .sky .db-now-sub .delta {
   color: inherit;
@@ -202,11 +202,6 @@
   font-size: 24px;
   color: var(--violet);
   margin-left: 6px;
-}
-.db-range {
-  display: flex;
-  justify-content: space-between;
-  color: var(--muted);
 }
 @media (min-width: 1000px) {
   .db-day {

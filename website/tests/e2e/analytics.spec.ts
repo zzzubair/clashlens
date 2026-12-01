@@ -36,7 +36,7 @@ function decode(body: Buffer): SentEvent[] {
 /** The Armies page's title, whichever view it opens on. */
 function armiesHeading(page: Page) {
   return page.getByRole("heading", {
-    name: /^(What wins in Legends|What Legends bring)$/,
+    name: /^(What Legends attack with|What Legends bring)$/,
     level: 1,
   });
 }
