@@ -1,4 +1,10 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router";
 import { Icon, type IconName } from "./icons";
 
@@ -160,14 +166,42 @@ export function ago(iso: string | null | undefined, now: number | null): string 
 }
 
 const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const TIME_UTC = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+const noSubscribe = () => () => {};
 const DAY = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
   timeZone: "UTC",
 });
 
-export function clock(iso: string | null | undefined): string {
-  return iso ? TIME.format(new Date(iso)) : "";
+/**
+ * "14:05" in the reader's own time zone. The server doesn't know that zone,
+ * so the page arrives with the UTC time and switches once its scripts start;
+ * otherwise the two disagree and React throws the server's page away.
+ */
+export function Clock({
+  iso,
+  className,
+}: {
+  iso: string | null | undefined;
+  className?: string;
+}) {
+  const local = useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  );
+  // An empty cell still holds its place in a battle row.
+  if (!iso) return <span className={className} />;
+  return (
+    <time className={className} dateTime={iso}>
+      {(local ? TIME : TIME_UTC).format(new Date(iso))}
+    </time>
+  );
 }
 
 /** "30 Nov": a Legend day by the UTC date of its starting Reset. */

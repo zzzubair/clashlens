@@ -390,7 +390,10 @@ export function TabBar({ data }: { data: RootLoaderData | undefined }) {
           aria-current={item.match(going) ? "page" : undefined}
           onClick={(e) => {
             // A second tap on a tab still loading doesn't ask for the page again.
-            if (pending && `${pending.pathname}${pending.search}` === item.to)
+            // Ctrl, Cmd, Shift and middle clicks still open it in a new tab.
+            const plain =
+              e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+            if (plain && pending && `${pending.pathname}${pending.search}` === item.to)
               e.preventDefault();
           }}
         >

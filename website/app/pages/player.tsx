@@ -46,7 +46,7 @@ import {
   Notice,
   Stars,
   ago,
-  clock,
+  Clock,
   dayDate,
   nameFit,
   num,
@@ -1117,7 +1117,7 @@ function Battle({
   const theirLog = `${playerPath(e.opponent.tag)}?day=${day}#battle-${encodeURIComponent(e.battleId)}`;
   return (
     <li id={`battle-${e.battleId}`} className={`pl-battle battle-row battle-row-${side}`}>
-      <span className="t-small">{clock(e.battleTimestamp)}</span>
+      <Clock className="t-small" iso={e.battleTimestamp} />
       <Link
         className="ellipsis"
         to={theirLog}

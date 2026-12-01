@@ -473,6 +473,17 @@ main {
   height: 4px;
   background: var(--ink);
 }
+/* On the sky band, unpicked choices use the band's ink: muted fails contrast there. */
+.sky .switch > a,
+.sky .switch > button,
+.sky .switch > label {
+  color: var(--on-sky);
+  font-weight: 550;
+}
+.sky .switch > [aria-current="page"],
+.sky .switch > [aria-pressed="true"] {
+  font-weight: 750;
+}
 .switch input {
   position: absolute;
   opacity: 0;
@@ -507,6 +518,10 @@ main {
   padding: 8px;
   background: var(--ink);
   color: var(--bg);
+}
+/* Set only while open: a closed details keeps its panel in the page, so a
+   fixed animation would play on the first open and never again. */
+.pop[open] > .pop-panel {
   animation: pop-in 140ms var(--ease);
 }
 .pop-panel.left {

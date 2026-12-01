@@ -170,12 +170,19 @@
 body:has(.tabbar) {
   padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom, 0px));
 }
+/* Scrolling to a row (keyboard, suggestions) stops above the tab bar, not under it. */
+html:has(.tabbar) {
+  scroll-padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom, 0px));
+}
 @media (min-width: 1000px) {
   .tabbar {
     display: none;
   }
   body:has(.tabbar) {
     padding-bottom: 0;
+  }
+  html:has(.tabbar) {
+    scroll-padding-bottom: 0;
   }
 }
 

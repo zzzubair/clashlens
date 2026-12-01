@@ -302,7 +302,7 @@ test.describe("on a touch phone", () => {
       ).toBeVisible();
 
       await page.goto("/");
-      const top = page.getByRole("region", { name: "Top 10 now" });
+      const top = page.getByRole("region", { name: /^(Top 10 now|Close behind)$/ });
       const row = top.locator(".fp-list a").first();
       const rowPlayer = await row.getAttribute("href");
       await tapMiddle(page, row.locator(".fp-tr"));
@@ -525,7 +525,9 @@ test("arrow keys move through search suggestions and the Top 10", async ({ page 
   await page.goto("/");
   const input = homeSearch(page);
   await input.fill("Synthetic Clasher 00");
-  const suggestions = homeSuggestions(page).getByRole("option");
+  // The first option is "Every result", what Enter opens until a match is picked.
+  const everyResult = homeSuggestions(page).getByRole("option").first();
+  const suggestions = homeSuggestions(page).locator('[role="option"]:not(.search-all)');
   await expect(suggestions.nth(1)).toBeVisible();
   // The field keeps focus; the arrow keys pick the active match.
   const active = async (index: number) => {
@@ -539,7 +541,11 @@ test("arrow keys move through search suggestions and the Top 10", async ({ page 
   await active(1);
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
-  await expect(input).not.toHaveAttribute("aria-activedescendant");
+  await expect(input).toHaveAttribute(
+    "aria-activedescendant",
+    (await everyResult.getAttribute("id"))!,
+  );
+  await expect(everyResult).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowDown");
   await active(0);
   const href = await suggestions.first().getAttribute("href");
@@ -571,7 +577,10 @@ test("arrow keys reach the header search suggestions", async ({ page }) => {
   await page.goto("/blog");
   const input = await openHeaderSearch(page, () => headerFind(page).click());
   await input.fill("Synthetic Clasher 001");
-  const suggestion = searchDialog(page).getByRole("option").first();
+  // The first match, after the "Every result" option.
+  const suggestion = searchDialog(page)
+    .locator('[role="option"]:not(.search-all)')
+    .first();
   await expect(suggestion).toBeVisible();
   await page.keyboard.press("ArrowDown");
   // Focus stays in the field; the first match becomes the active one.

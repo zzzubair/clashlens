@@ -437,12 +437,21 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 18px;
+  gap: 12px 18px;
 }
 .db-step {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+/* A thumb landing up to 8 px above or below a day arrow still reaches it. */
+.db-step .icon-btn {
+  z-index: 1;
+}
+.db-step .icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
 }
 .db-step .t-heading {
   min-width: 8.5em;

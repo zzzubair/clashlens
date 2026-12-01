@@ -1151,10 +1151,14 @@ for (const trigger of ["automatic", "manual"] as const) {
       const submissions: AbortSignal[] = [];
       Object.assign(window, { submissions });
       window.fetch = (input, init) => {
-        if (init?.method !== "POST" || !String(input).includes("/refresh")) {
+        // React Router sends a Request; a plain call sends a URL and options.
+        const request = input instanceof Request ? input : null;
+        const method = init?.method ?? request?.method;
+        const url = request?.url ?? String(input);
+        if (method !== "POST" || !url.includes("/refresh")) {
           return realFetch(input, init);
         }
-        const signal = init.signal!;
+        const signal = (init?.signal ?? request?.signal)!;
         submissions.push(signal);
         return new Promise((_, reject) =>
           signal.addEventListener("abort", () => reject(signal.reason)),
