@@ -354,7 +354,8 @@ test("player page holds worst-case player data on a phone", async ({ page }) => 
 
   await seasonMenu.selectOption("");
   await expect(page.getByRole("heading", { name: "xXDragonSlayerX" })).toBeVisible();
-  await expect.poll(shownRank).toMatch(/^(#[\d,]+|[^#\d][^#]*)$/);
+  // Words take no "#".
+  await expect.poll(shownRank).toBe("Not ranked yet");
   await expect(page.getByText("Count unknown", { exact: true })).toHaveCount(2);
   await expect(page.locator(".log-day strong", { hasText: "−1,288" })).toBeVisible();
   await expect(page.getByText("1,284 days ago", { exact: true })).toBeVisible();
