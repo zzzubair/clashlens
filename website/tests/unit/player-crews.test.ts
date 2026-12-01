@@ -116,6 +116,52 @@ describe("crews on the player page", () => {
     vi.unstubAllEnvs();
   });
 
+  const CREW_ID = "6f1c2b9e-4a7d-4c1e-9b2a-0d5e8f7a6b3c";
+  const OTHER_ID = "0d3f9a1c-5b2e-4c7a-8f6d-2e1b0a9c8d7e";
+  const loadCrews = async () =>
+    (
+      await playerLoader({
+        request: new Request("https://clashlens.example/players/%232PP"),
+        params: { tag: TAG },
+      } as never)
+    ).crews;
+
+  it("reads each crew the player is in", async () => {
+    mocks.requestJson.mockResolvedValue({
+      kind: "player-crews",
+      tag: TAG,
+      crews: [
+        { crew_id: CREW_ID, name: "Red Dawn" },
+        { crew_id: OTHER_ID, name: "Owls" },
+      ],
+    });
+    expect(await loadCrews()).toEqual([
+      { crewId: CREW_ID, name: "Red Dawn" },
+      { crewId: OTHER_ID, name: "Owls" },
+    ]);
+    expect(mocks.requestJson.mock.calls[0]?.[0]).toBe("/v1/players/%232PP/crews");
+  });
+
+  it("reads them on a page that only knows the tag", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
+      getPlayerSeasons: vi.fn(
+        () => new Promise((resolve) => setTimeout(() => resolve([]), 20)),
+      ),
+    });
+    mocks.getPlayerLookup.mockResolvedValue({
+      tag: TAG,
+      state: "tracking",
+      reason: "profile_rejected",
+    });
+    mocks.requestJson.mockResolvedValue({
+      kind: "player-crews",
+      tag: TAG,
+      crews: [{ crew_id: CREW_ID, name: "Red Dawn" }],
+    });
+    expect(await loadCrews()).toEqual([{ crewId: CREW_ID, name: "Red Dawn" }]);
+  });
+
   it("shows nothing for a player in no crew, or when the list is unavailable", async () => {
     mocks.requestJson.mockResolvedValueOnce({
       kind: "player-crews",

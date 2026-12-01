@@ -126,6 +126,46 @@ describe("Discord attack alerts settings", () => {
     mocks.requestJson.mockResolvedValue({ kind: "discord-attack-alerts", ...ALERTS });
   });
 
+  const loadAlerts = (search = "") =>
+    alertsLoader({
+      request: new Request(`${ORIGIN}/account/discord-alerts${search}`),
+    } as never);
+
+  it("reads each player's two switches and the dark picture switch", async () => {
+    const data = await loadAlerts();
+    expect(data.alerts).toEqual({
+      players: [
+        { tag: "#2PP", name: "Wanderer", on: true, summaryOn: false },
+        { tag: "#8QQ", name: "Nightfall", on: false, summaryOn: true },
+      ],
+      undelivered: null,
+      darkPicture: false,
+    });
+    expect(data.saved).toBeNull();
+  });
+
+  it("keeps a player with no saved name nameless, for the page to name by tag", async () => {
+    mocks.requestJson.mockResolvedValue({
+      kind: "discord-attack-alerts",
+      players: [{ tag: "#L82PYUC9J", name: null, on: false, summary_on: false }],
+      undelivered: null,
+      dark_picture: false,
+    });
+    expect((await loadAlerts()).alerts?.players).toEqual([
+      { tag: "#L82PYUC9J", name: null, on: false, summaryOn: false },
+    ]);
+  });
+
+  it.each([
+    ["?alerts=on&tag=%238QQ", { outcome: "on", tag: "#8QQ", kind: "attack" }],
+    ["?alerts=off&tag=%232PP", { outcome: "off", tag: "#2PP", kind: "attack" }],
+    ["?summary=on&tag=%238QQ", { outcome: "on", tag: "#8QQ", kind: "summary" }],
+    ["?alerts=failed&tag=%232PP", { outcome: "failed", tag: "#2PP", kind: "attack" }],
+    ["?alerts=maybe&tag=%232PP", null],
+  ])("reads what %s saved", async (search, saved) => {
+    expect((await loadAlerts(search)).saved).toEqual(saved);
+  });
+
   it("asks to connect Discord first when it isn't connected", async () => {
     providers = ["google"];
     const html = await renderPage();

@@ -44,6 +44,7 @@ vi.mock("../../app/services/past-seasons.server", () => ({
 import type { PastSeasonFinish } from "../../app/lib/contracts";
 import { loader as playerLoader } from "../../app/pages/data/player.server";
 import PlayerRoute from "../../app/pages/player";
+import { PythonApiError } from "../../app/services/python-response.server";
 
 const TAG = "#2PP";
 const FINISHES: PastSeasonFinish[] = [
@@ -119,6 +120,21 @@ describe("past Seasons on the player page", () => {
     mocks.getPastSeasons.mockReturnValue(new Promise(() => {}));
     const data = await loadPage();
     expect(data.player?.tag).toBe(TAG);
+  });
+
+  it("reads each saved finish after the page", async () => {
+    mocks.getPastSeasons.mockResolvedValue(FINISHES);
+    const data = await loadPage();
+    expect(mocks.getPastSeasons).toHaveBeenCalledWith(TAG);
+    await expect(data.pastSeasons).resolves.toEqual(FINISHES);
+  });
+
+  it("keeps the player page working when ClashKing finishes are unavailable", async () => {
+    mocks.getPastSeasons.mockRejectedValue(new PythonApiError(503, { error: "timeout" }));
+    const data = await loadPage();
+    expect(data.player?.tag).toBe(TAG);
+    expect(data.error).toBeNull();
+    await expect(data.pastSeasons).resolves.toBeNull();
   });
 
   it("shows no section for a player without saved finishes", async () => {
