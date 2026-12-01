@@ -13,6 +13,7 @@ import type { RootLoaderData } from "../lib/root-data";
 import { LOOKUP_MESSAGES, lookupExplanation } from "../lib/player-lookup-text";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import { Sky } from "../ui/sky";
+import { Podium, TrophyStep } from "../ui/pixel";
 import { Icon } from "../ui/icons";
 import { Delta, Notice, num } from "../ui/parts";
 import "./profile.css";
@@ -45,10 +46,16 @@ export default function ProfilePage() {
   if (data.notFound || data.error || !data.user)
     return (
       <main id="main-content" tabIndex={-1}>
-        <div className="wrap gate">
-          <h1 className="t-display">{data.notFound ? "User not found" : "Profile"}</h1>
+        <Sky>
+          <div className="wrap ph">
+            <h1 className="t-display">{data.notFound ? "User not found" : "Profile"}</h1>
+          </div>
+        </Sky>
+        <div className="wrap gate-body">
           {data.notFound ? (
-            <p className="lede">No Clash Lens user exists at this address.</p>
+            <div className="empty">
+              <p className="lede">No Clash Lens user exists at this address.</p>
+            </div>
           ) : (
             <Notice tone="bad">
               The profile could not be loaded. <a href={location.pathname}>Try again</a>
@@ -73,10 +80,39 @@ export default function ProfilePage() {
       ))}
     </ul>
   );
+  // The user's accounts stand on the horizon, highest first: one on a trophy
+  // step, two or more on the podium.
+  const ranked = players
+    .filter((p) => p.state === "tracking" && p.trophies !== null && !p.seasonResetPending)
+    .sort((a, b) => (b.trophies ?? 0) - (a.trophies ?? 0));
+  const stand =
+    ranked.length >= 2 ? (
+      <Podium
+        label={`${user.displayName}'s accounts by trophies`}
+        places={ranked.slice(0, 3).map((p) => ({
+          key: p.tag,
+          to: canonicalPlayerPath(p.tag),
+          title: p.name ?? p.tag,
+          value: num(p.trophies),
+          // Above each step, the account's global place, not its place among
+          // this Clasher's own accounts.
+          art: <b className="t-num">{p.rank === null ? "" : `#${num(p.rank)}`}</b>,
+          note: p.rank === null ? (p.league ?? "") : undefined,
+          label: `${p.name ?? p.tag}, ${num(p.trophies)} trophies${p.rank === null ? "" : `, place ${num(p.rank)}`}`,
+        }))}
+      />
+    ) : ranked.length === 1 ? (
+      <TrophyStep
+        place={ranked[0].rank === null ? null : `#${num(ranked[0].rank)}`}
+        value={num(ranked[0].trophies)}
+      >
+        <span>trophies</span>
+      </TrophyStep>
+    ) : null;
   return (
     <main id="main-content" tabIndex={-1} className="pf">
-      <Sky>
-        <div className="wrap pf-head">
+      <Sky hero={!!stand}>
+        <div className={`wrap pf-head${stand ? " pf-stand" : ""}`}>
           {justLinked ? (
             <p className="t-heading" role="status">
               {justLinked.name ?? justLinked.tag} linked.
@@ -104,6 +140,7 @@ export default function ProfilePage() {
               </Link>
             ) : null}
           </div>
+          {stand}
         </div>
       </Sky>
       <div className="wrap pf-body">
