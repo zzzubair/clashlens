@@ -759,6 +759,210 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     ]);
   });
 
+  const day6 = (data: Awaited<ReturnType<typeof load>>) =>
+    data.cards["heat-map"]?.days.find((day) => day.day === 6);
+  const week = (data: Awaited<ReturnType<typeof load>>) =>
+    data.cards["offense-consistency"]?.windows["7"];
+
+  it("leaves a day not available when Python leaves its result unknown", async () => {
+    // Day 6: six triples recorded, eight defenses for -320, and a gap in the battle log.
+    python.pages[MAIN] = mainPage({ triples: 6, held: 0, attacks: 6, gap: true }, 9);
+    const data = await load();
+    expect(day6(data)).toMatchObject({ net: null, endTrophies: null, hits: null });
+    expect(data.cards["recent-form"]?.windows["7"]?.form).toMatchObject({
+      window: { first: 2, last: 8 },
+      counted: 5,
+      total: 228,
+    });
+    // Day 6's attacks may be missing, so its slots are not counted as misses.
+    expect(week(data)?.consistency).toMatchObject({
+      attacks: 32,
+      slots: 40,
+      triples: 26,
+    });
+    expect(
+      week(data)?.consistency?.perDay.find((day) => day.day === 6)?.triples,
+    ).toBeNull();
+  });
+
+  it("keeps a day's attacks when only its defenses may be missing", async () => {
+    // Day 6: all 8 attacks recorded, 6 defenses, and a gap in the battle log.
+    python.pages[MAIN] = mainPage({ defenses: 6, gap: true }, 10);
+    const data = await load();
+    expect(day6(data)).toMatchObject({ net: null, triples: 5, offense: 290 });
+    expect(day6(data)?.hits).toHaveLength(8);
+    expect(week(data)?.consistency).toMatchObject({
+      attacks: 40,
+      slots: 48,
+      triples: 31,
+    });
+    expect(week(data)?.consistency?.perDay.find((day) => day.day === 6)?.triples).toBe(5);
+  });
+
+  it("leaves a day's attacks unknown when more than 8 are recorded", async () => {
+    // Day 6: nine recorded triples in an unbroken battle log.
+    python.pages[MAIN] = mainPage({ attacks: 9, triples: 9 }, 12);
+    const data = await load();
+    expect(day6(data)?.hits).toBeNull();
+    expect(week(data)?.consistency).toMatchObject({ slots: 40, triples: 26 });
+    expect(
+      week(data)?.consistency?.perDay.find((day) => day.day === 6)?.triples,
+    ).toBeNull();
+  });
+
+  it("leaves your own Group watch row out when your numbers could not be read", async () => {
+    python.preferences = {
+      dashboard: serializeSettings({
+        ...defaultsWith(["group-watch"]),
+        group: ALPHA,
+        groupWindow: "season",
+      }),
+    };
+    python.pages = { [TUNDRA]: tundraPage() };
+    const rows = (await load()).cards["group-watch"]?.rows ?? [];
+    expect(rows.some((row) => row.you)).toBe(false);
+    python.groups = [{ ...GROUPS[0]!, tags: [] }];
+    const empty = (await load()).cards["group-watch"]?.rows ?? [];
+    expect(empty.some((row) => row.you)).toBe(false);
+  });
+
+  it("reads today once for Legend day and Bases you attacked, and each army card at 7 days", async () => {
+    const data = await load();
+    // Both cards are as old as the board behind the range and the comparisons.
+    expect(data.cards["legend-day"]?.rangeAtMs).toBe(NOW - 15 * 60_000);
+    expect(data.cards.bases?.comparedAtMs).toBe(NOW - 15 * 60_000);
+    expect(data.cards["legend-day"]).toMatchObject({
+      range: { best: 95, worst: 760 },
+      projected: 240,
+    });
+    expect(data.cards.bases?.rows?.map((row) => row.name).sort()).toEqual(["Ava", "Bo"]);
+    const reads = python.requests.filter(({ path }) =>
+      path.startsWith(`/v1/players/${MAIN}/`),
+    );
+    expect(reads.filter(({ path }) => path.endsWith("/today"))).toHaveLength(1);
+    expect(
+      reads.filter(({ path }) => path.endsWith("/armies")).map(({ query }) => query),
+    ).toEqual(
+      expect.arrayContaining([
+        { lens: "defense", days: "7" },
+        { lens: "offense", days: "7" },
+      ]),
+    );
+  });
+
+  it("keeps Legend day from the player page when today's read fails", async () => {
+    python.down = ["/today", "/armies"];
+    const data = await load();
+    expect(data.cards["legend-day"]?.day).not.toBeNull();
+    expect(data.cards["legend-day"]?.range).toBeNull();
+    for (const card of ["bases", "armies-defense", "armies-offense"] as const)
+      expect(data.cards[card]).toBeNull();
+  });
+
+  it("follows the saved Goal, Cutoffs lines and group for the whole Season", async () => {
+    python.preferences = {
+      dashboard: serializeSettings({
+        layout: ["goal", "cutoffs", "group-watch"],
+        goal: 50,
+        cutoffs: [10, 20, 50, 100, 200, 300, 400],
+        group: ALPHA,
+        groupWindow: "season",
+        basesMode: "held",
+      }),
+    };
+    const data = await load();
+    expect(Object.keys(data.cards)).toEqual(["goal", "cutoffs", "group-watch"]);
+    expect(python.requests).toContainEqual({
+      path: "/v1/leaderboards/frozen",
+      query: {
+        limit: "1",
+        offset: "49",
+        official_season_id: SEASON_ID,
+        season_day_number: "8",
+      },
+    });
+    expect(data.cards.cutoffs?.live.lines.map((line) => line.top)).toEqual([
+      10, 20, 50, 100, 200, 300, 400,
+    ]);
+    // Whole Season reads each member's page, plus yours; no 7-day comparison.
+    expect(python.requests.some(({ path }) => path.endsWith("/comparison"))).toBe(false);
+    const group = data.cards["group-watch"];
+    expect(group).toMatchObject({ window: "season", days: 8 });
+    expect(
+      group?.rows.map((row) => [row.name, row.trophies, Math.round(row.gain!)]),
+    ).toEqual([
+      ["Tundra", 5375, 128],
+      ["Lens Main", 5370, 46],
+    ]);
+  });
+
+  it("leaves only the card whose reads fail unavailable", async () => {
+    python.down = ["/v1/account/groups", "/seasons"];
+    const data = await load();
+    expect(data.cards["group-watch"]).toBeNull();
+    // A missing last-Season finish leaves the graph standing.
+    expect(data.cards["season-graph"]).not.toBeNull();
+    expect(data.cards["season-graph"]?.lastSeason).toBeNull();
+    expect(Math.round(data.cards.goal!.plan!.need)).toBe(44);
+  });
+
+  it("keeps a failed read unavailable, not nothing saved", async () => {
+    python.down = ["/v1/leaderboards/frozen"];
+    const data = await load();
+    expect(data.cards.goal).not.toBeNull();
+    expect(Math.round(data.cards.goal!.plan!.need)).toBe(44);
+    expect(data.cards["rivals-watch"]).toBeNull();
+    expect(data.cards["heat-map"]).not.toBeNull();
+    python.down = [`/v1/players/${MAIN}`];
+    expect((await load()).cards.cutoffs).toBeNull();
+  });
+
+  it("places you against saved boards with your trophies on them", async () => {
+    // Day 8's board holds you at 5,444, before the automatic defense loss;
+    // the day ends 120 lower, at 5,324, after it.
+    python.mainBoard = { ...MAIN_BOARD, 8: [318, 5444] };
+    const data = await load();
+    expect(data.cards.cutoffs?.reset?.you).toBe(5444);
+    expect(data.cards.goal).toMatchObject({
+      you: 5324,
+      youThen: 5044,
+      history: [5044, 5114, 5114, 5122, 5186, 5188, null, 5444],
+      plan: { gap: 44, pace: 40, status: "on" },
+    });
+  });
+
+  it("reads no groups as none to show", async () => {
+    python.groups = [];
+    expect((await load()).cards["group-watch"]).toMatchObject({
+      groups: [],
+      groupId: null,
+      rows: [],
+    });
+  });
+
+  it("waits for the first Reset on Day 1", async () => {
+    const page = mainPage();
+    page.screen_ready.dashboard_windows = { "3": null, "7": null, season: null };
+    page.screen_ready.rival_season.finished_days = 0;
+    page.screen_ready.season.current_day_number = 1;
+    page.screen_ready.dashboard_season = { ...suppliedSeason(11), today: 1, days: [] };
+    page.screen_ready.season_day_starts = [];
+    page.screen_ready.recent_day_starts = [];
+    python.pages[MAIN] = page;
+    const data = await load();
+    expect(data.cards.goal).toMatchObject({ plan: null, finished: 0 });
+    for (const card of [
+      "heat-map",
+      "season-graph",
+      "recent-form",
+      "offense-consistency",
+    ] as const)
+      expect(data.cards[card]).toMatchObject({ today: 1, days: [] });
+    expect(
+      data.cards.cutoffs?.live.lines.find((line) => line.top === 200)?.trophies,
+    ).toBe(5420);
+  });
+
   it("takes your Cutoffs trophies and Season reset from the player page", async () => {
     python.pages[MAIN] = { ...mainPage(), season_reset_pending: true };
     const data = await load();
