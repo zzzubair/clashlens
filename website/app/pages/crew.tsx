@@ -16,7 +16,7 @@ import {
   type CrewView,
 } from "../lib/crew-contracts";
 import type { WebsiteErrorResponse } from "../lib/contracts";
-import type { action as crewAction } from "../routes/crews.$crewId";
+import type { action as crewAction } from "./data/crew.server";
 import { Sky } from "../ui/sky";
 import { Icon } from "../ui/icons";
 import { Notice } from "../ui/parts";

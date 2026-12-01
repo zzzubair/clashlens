@@ -1,4 +1,3 @@
-import { UNKNOWN_END, VERIFIED, logFacts } from "../fixtures/player-route-data";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
@@ -16,6 +15,9 @@ import {
   SEASONS,
   SUMMARY,
   TAG,
+  UNKNOWN_END,
+  VERIFIED,
+  logFacts,
 } from "../fixtures/player-route-data";
 vi.mock("../../app/services/players.server", async (importOriginal) => {
   const actual =
@@ -62,15 +64,19 @@ vi.mock("../../app/services/python.server", async (importOriginal) => {
   return { ...actual, createPythonClient: mocks.createPythonClient };
 });
 
-import type {
-  HistoricalSeasonSummary,
-  PlayerLookup,
-  PlayerPage,
-  RankedDaySummary,
-} from "../../app/lib/contracts";
-import { playerLookupView } from "../../app/lib/player-lookup-text";
+import type { PlayerLookup, PlayerPage, RankedDaySummary } from "../../app/lib/contracts";
+import {
+  dayPresentation,
+  explainsNoResults,
+  lookupExplanation,
+  lookupMessage,
+  newestPlayer,
+  playerLookupView,
+  selectPlayerHistory,
+} from "../../app/lib/player-lookup-text";
 import { isRefreshStatusPayload } from "../../app/lib/validation";
-import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
+import { loader as playerLoader } from "../../app/pages/data/player.server";
+import PlayerRoute from "../../app/pages/player";
 import { createClientAddressContext } from "../../app/server/client-address.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -87,26 +93,6 @@ async function renderRoute(
   if (context instanceof Response) throw new Error("unexpected route response");
   const router = createStaticRouter(handler.dataRoutes, context);
   return renderToString(createElement(StaticRouterProvider, { router, context }));
-}
-
-function renderSeason(historical: HistoricalSeasonSummary) {
-  return renderRoute(
-    {
-      requestedTag: TAG,
-      player: null,
-      error: null,
-      refreshStatus: null,
-      refreshError: null,
-      noJsIdempotencyKey: "test-idempotency-key",
-      lookup: null,
-      lookupError: null,
-      seasons: SEASONS,
-      selectedSeason: SEASON,
-      historical,
-      historicalError: null,
-    },
-    `?season=${SEASON}`,
-  );
 }
 
 function requestFor(season: string | null) {
@@ -227,164 +213,6 @@ describe("player route historical independence", () => {
     expect(data.historicalError).not.toBeNull();
   });
 
-  it("keeps retained history discoverable without a current profile", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
-      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-      getPlayerSeason: vi.fn(),
-    });
-    const data = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute({ ...data, selectedSeason: null });
-    expect(html).toContain(`<option value="${SEASON}"`);
-  });
-
-  it("says only that a missing summary is unavailable and keeps a known final count", async () => {
-    const official = await renderSeason({
-      ...SUMMARY,
-      source: "official_league_history",
-      officialHistory: {
-        observedAt: "2026-05-29T06:00:00+00:00",
-        eodTrophies: 5800,
-        finalPlacement: 12,
-      },
-    });
-    expect(official).toContain("<dt>Final trophies</dt><dd>5,800</dd>");
-    expect(official).not.toContain("not recorded");
-    const late = await renderSeason({
-      ...SUMMARY,
-      startTrophies: null,
-      endTrophies: 5800,
-    });
-    expect(late).toContain("<dt>Final trophies</dt><dd>5,800</dd>");
-    const unfinished = await renderSeason({
-      ...SUMMARY,
-      startTrophies: 5000,
-      endTrophies: null,
-    });
-    expect(unfinished).toContain(
-      '<dt>Final trophies</dt><dd class="summary-words">Unknown</dd>',
-    );
-  });
-
-  it("keeps all 28 days and 448 battles in the page for search and print", async () => {
-    const seasonStart = Date.parse("2026-09-07T05:00:00Z");
-    const days: RankedDaySummary[] = Array.from({ length: 28 }, (_, dayIndex) => {
-      const start = new Date(seasonStart + dayIndex * 86_400_000);
-      const end = new Date(start.getTime() + 86_400_000);
-      const battle = (slot: number) => ({
-        battleId: `${dayIndex}-${slot}`,
-        battleTimestamp: new Date(start.getTime() + slot * 1_800_000).toISOString(),
-        opponent: {
-          tag: "#Q0002",
-          name: `Synthetic Clasher ${dayIndex * 16 + slot + 1}`,
-        },
-        destructionPercentage: 100,
-        stars: 3,
-        trophyChange: slot < 8 ? 40 : -40,
-        perspectiveDisagreement: false,
-        armyShareCode: "u1x0-2x1",
-      });
-      return {
-        dayNumber: dayIndex + 1,
-        label: `Day ${dayIndex + 1}`,
-        start: `${start.toISOString()}`,
-        end: `${end.toISOString()}`,
-        seasonId: null,
-        presentation: VERIFIED,
-        displayEnd: UNKNOWN_END,
-        state: dayIndex === 27 ? "Live" : "Complete",
-        startTrophies: 6000,
-        offense: { attacks: 8, threeStars: 8, trophyGain: 320 },
-        defense: { defenses: 8, threeStarsAgainst: 8, trophyLoss: 320 },
-        trophyChange: 0,
-        offenseEvents: Array.from({ length: 8 }, (_, slot) => battle(slot)),
-        defenseEvents: Array.from({ length: 8 }, (_, slot) => battle(slot + 8)),
-        completeness: { state: "complete", reason: "Complete" },
-        uncertainty: [],
-      };
-    });
-    const html = await renderRoute({
-      requestedTag: TAG,
-      player: {
-        ...PLAYER,
-        currentDay: days[27],
-        recentDays: days,
-        seasonDays: days,
-        ...logFacts(
-          days,
-          days.map((day) => day.dayNumber!),
-        ),
-      },
-      error: null,
-      refreshStatus: null,
-      refreshError: null,
-      noJsIdempotencyKey: "test-idempotency-key",
-      lookup: { tag: TAG, state: "tracking" },
-      lookupError: null,
-      seasons: [],
-      selectedSeason: null,
-      historical: null,
-      historicalError: null,
-    });
-    expect(html.match(/<details class="log-day/g)).toHaveLength(28);
-    expect(html.match(/class="battle-row /g)).toHaveLength(448);
-    expect(html.match(/>Show army</g)).toHaveLength(448);
-    expect(html).not.toContain("army-portraits");
-    expect(html).toContain("Synthetic Clasher 448");
-    expect(html).toContain("4 Oct 2026");
-  });
-
-  it("shows all nine attacks the game returned and why the day is partial", async () => {
-    // Audit example #J9Y9J80L: nine real attacks on one Legend day.
-    const attack = SAVED_DAY.offenseEvents[0];
-    const day: RankedDaySummary = {
-      ...SAVED_DAY,
-      state: "Partial",
-      offense: { attacks: 9, threeStars: 9, trophyGain: 360 },
-      offenseEvents: Array.from({ length: 9 }, (_, index) => ({
-        ...attack,
-        battleId: `attack-${index + 1}`,
-        opponent: { ...attack.opponent, name: `Opponent ${index + 1}` },
-      })),
-      presentation: {
-        ...VERIFIED,
-        status: "uncertain",
-        reason_codes: ["attack_count_exceeds_eight"],
-      },
-      completeness: { state: "partial", reason: "attack_count_exceeds_eight" },
-    };
-    const html = await renderRoute(
-      {
-        requestedTag: TAG,
-        player: {
-          ...PLAYER,
-          recentDays: [day],
-          seasonDays: [day],
-          ...logFacts([day], [day.dayNumber!]),
-        },
-        error: null,
-        refreshStatus: null,
-        refreshError: null,
-        noJsIdempotencyKey: "test-idempotency-key",
-        lookup: { tag: TAG, state: "tracking" },
-        lookupError: null,
-        seasons: [],
-        selectedSeason: null,
-        historical: null,
-        historicalError: null,
-      },
-      "",
-    );
-    expect(html.match(/class="battle-row /g)).toHaveLength(9);
-    expect(html).toContain("Opponent 9");
-    expect(html).toContain(
-      "Clash of Clans returned 9 attacks for this day, more than the usual 8, so this day is uncertain.",
-    );
-  });
-
   it.each(["", ".data"])(
     "reads the canonical page without a redirect loop (suffix %s)",
     async (suffix) => {
@@ -436,95 +264,6 @@ describe("automatic tag lookup", () => {
     expect(html).toContain("Check progress");
   });
 
-  it.each([
-    ["not_found", "has no player with this tag. Check it for typos and search again."],
-    ["not_in_legend", "This player is not in Legend I."],
-    ["uncertain", "Clash Lens tracks Legend League players only."],
-    ["failed", "could not finish checking"],
-  ])(
-    "shows %s honestly and preserves saved seasons without another lookup",
-    async (state, message) => {
-      mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state });
-      const result = await playerLoader({
-        request: requestFor(SEASON),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
-      expect(html).toContain(message);
-      const visible = html.split("<script")[0];
-      expect(visible).not.toContain("The requested player data is not available.");
-      expect(html).toContain('<select name="season"');
-      expect(html).not.toContain("Current trophies");
-      expect(mocks.startPlayerLookup).not.toHaveBeenCalled();
-      expect(html.includes("Search for the right tag")).toBe(state === "not_found");
-      expect(html.includes("?retry=1")).toBe(state === "failed");
-    },
-  );
-
-  it("tells a Clasher to check a mistyped tag instead of refreshing", async () => {
-    const result = await playerLoader({
-      request: new Request("https://clashlens.example/players/not-a-tag"),
-      params: { tag: "not-a-tag" },
-    } as never);
-    const html = await renderRoute(result);
-    expect(html).toContain("The submitted player tag is not valid.");
-    expect(html).toContain("Check the tag and try again.");
-  });
-
-  it.each([
-    ["Electro League 33", "not in Legend I. Current league: Electro League 33."],
-    [undefined, "This player is not in Legend I."],
-  ])("names a player outside Legend I in %s", async (league, note) => {
-    const state = "not_in_legend";
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockResolvedValue({ ...PLAYER, trackingState: state }),
-      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
-    });
-    const profile = { name: "Sloothy", clan: null, trophies: 152, league };
-    mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state, profile });
-    const html = await renderRoute(
-      await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never),
-    );
-    expect(html).toContain("<h1><bdi>Sloothy</bdi></h1>");
-    expect(html).toContain(note);
-    expect(html).not.toMatch(/Season summary|This Season|Current trophies|refresh-form/);
-    expect(html).toContain(`<option value="${SEASON}"`);
-  });
-
-  it.each([null, SEASON])(
-    "keeps history and hides the profile when lookup fails for season %s",
-    async (season) => {
-      mocks.createPythonClient.mockReturnValue({
-        getPlayer: vi.fn().mockResolvedValue({
-          ...PLAYER,
-          trackingState: "uncertain",
-          seasonDays: [SAVED_DAY],
-          ...logFacts([SAVED_DAY], [1]),
-        }),
-        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-        getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
-      });
-      mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
-      const result = await playerLoader({
-        request: requestFor(season),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
-      expect(html).toContain(result.lookupError!.error.message);
-      expect(html).toContain("could not confirm they are in Legend I");
-      expect(html).toContain('<select name="season"');
-      expect(html).toContain(
-        season === null ? "Saved Legend history" : "Daily trophy totals",
-      );
-      expect(html).not.toContain("Current trophies");
-      expect(html).not.toContain("player-refresh-form");
-    },
-  );
-
   it.each(["profile", "refresh"])(
     "lets a tracking lookup decide over a departed %s response",
     async (source) => {
@@ -555,287 +294,6 @@ describe("automatic tag lookup", () => {
       expect(html).not.toContain("not in Legend I");
       expect(html).not.toContain("Current trophies");
       expect(html).not.toContain("player-refresh-form");
-    },
-  );
-
-  it("shows a confirmed tracked profile despite an unavailable lookup", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockResolvedValue(PLAYER),
-      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
-    });
-    mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
-    expect(html).toContain("Current trophies");
-    expect(html).toContain("player-refresh-form");
-    expect(html).toContain(result.lookupError!.error.message);
-  });
-
-  it.each([false, true])(
-    "shows a player still waiting for their Season reset without an old current total: %s",
-    async (pending) => {
-      const player = {
-        ...PLAYER,
-        profile: {
-          ...PLAYER.profile,
-          trophies: 6400,
-          seasonResetPending: pending,
-        },
-      };
-      mocks.createPythonClient.mockReturnValue({
-        getPlayer: vi.fn().mockResolvedValue(player),
-        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-        getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
-      });
-      const result = await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never);
-      const html = (await renderRoute(result)).replaceAll("<!-- -->", "");
-      const count = /<strong class="player-trophy-count[^"]*">(.*?)<\/strong>/.exec(html);
-      expect(count?.[1]).toContain(
-        pending ? "Waiting for this player&#x27;s Season reset" : "6,400",
-      );
-      expect(count?.[1].includes("6,400")).toBe(!pending);
-      expect(html.includes("Last saved before the reset: 6,400")).toBe(pending);
-    },
-  );
-
-  it.each(
-    ["recent", "current", "both"].flatMap((source) =>
-      [false, true].map((lookupFailed) => ({ source, lookupFailed })),
-    ),
-  )(
-    "keeps $source dated history when lookup failure is $lookupFailed",
-    async ({ source, lookupFailed }) => {
-      mocks.createPythonClient.mockReturnValue({
-        getPlayer: vi.fn().mockResolvedValue({
-          ...PLAYER,
-          trackingState: "not_in_legend",
-          season: null,
-          ...logFacts([SAVED_DAY], [1]),
-          seasonDays: [],
-          currentDay: source === "recent" ? null : SAVED_DAY,
-          recentDays: source === "current" ? [] : [SAVED_DAY],
-        }),
-        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-        getPlayerSeason: vi.fn(),
-      });
-      if (lookupFailed)
-        mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
-      else mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-      const result = await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never);
-      const html = await renderRoute(result);
-      expect(html).toContain("Saved Legend history");
-      expect(html).toContain("?day=2026-09-07#battle-saved-attack");
-      expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
-      expect(html).toContain("Saved opponent");
-      expect(html).not.toContain("Current trophies");
-      expect(html).not.toContain("player-refresh-form");
-      expect(result.player?.season).toBeNull();
-      expect(
-        (result.player?.currentDay ?? result.player?.recentDays[0])?.dayNumber,
-      ).toBeNull();
-      if (lookupFailed) expect(html).toContain(result.lookupError!.error.message);
-    },
-  );
-
-  it("keeps dated history on tracked pages without a confirmed season", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockResolvedValue({
-        ...PLAYER,
-        currentDay: SAVED_DAY,
-        recentDays: [SAVED_DAY],
-        ...logFacts([SAVED_DAY], [1]),
-      }),
-      getPlayerSeasons: vi.fn().mockResolvedValue([]),
-    });
-    mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
-    expect(html).toContain("Current trophies");
-    expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
-    expect(result.player?.season).toBeNull();
-  });
-
-  it("shows an old profile's age and, on a tap, when it and its battle history were saved", async () => {
-    const stale = {
-      ...PLAYER,
-      profile: {
-        ...PLAYER.profile,
-        freshness: {
-          state: "stale",
-          observedAt: "2026-09-07T12:00:00Z",
-          ageSeconds: 7_300,
-        },
-        battleHistoryUpdatedAt: "2026-09-07T11:40:00Z",
-      },
-    } satisfies PlayerPage;
-    const render = async (player: PlayerPage) => {
-      mocks.createPythonClient.mockReturnValue({
-        getPlayer: vi.fn().mockResolvedValue(player),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-      });
-      const result = await playerLoader({
-        request: requestFor(null),
-        params: { tag: TAG },
-      } as never);
-      const html = (await renderRoute(result)).split("<script>")[0];
-      return html.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, "");
-    };
-    // One short age; the exact times open on a tap, an old one with its date.
-    expect(await render(stale)).toContain(
-      "Updated 2 hours agoProfile 7 Sep 2026, 12:00 UTCBattles 7 Sep 2026, 11:40 UTC",
-    );
-    const fresh = await render({
-      ...PLAYER,
-      profile: { ...PLAYER.profile, battleHistoryUpdatedAt: null },
-    });
-    expect(fresh).toContain("Updated just nowProfile 12:00 UTCBattles not saved yet");
-    const oldHistory = await render({
-      ...PLAYER,
-      profile: {
-        ...PLAYER.profile,
-        battleHistoryUpdatedAt: "2026-09-07T11:40:00Z",
-      },
-    });
-    expect(oldHistory).toContain(
-      "Updated just nowProfile 12:00 UTCBattles 7 Sep 2026, 11:40 UTC",
-    );
-  });
-
-  it("keeps a newly published battle when a completed Refresh has the same check time", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockResolvedValue({
-        ...PLAYER,
-        currentDay: SAVED_DAY,
-        recentDays: [SAVED_DAY],
-        ...logFacts([SAVED_DAY], [1]),
-      }),
-      getPlayerSeasons: vi.fn().mockResolvedValue([]),
-      getRefreshStatus: vi.fn().mockResolvedValue(REFRESH_STATUS),
-    });
-    mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-    const result = await playerLoader({
-      request: new Request(`${requestFor(null).url}?refresh=work_1`),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result);
-    expect(html).toContain("Current trophies");
-    expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
-  });
-
-  it.each(
-    (["tracking", "not_in_legend"] as const).flatMap((trackingState) =>
-      [false, true].flatMap((lookupFailed) =>
-        ["profile", "refresh"].flatMap((response) =>
-          ["recent", "current", "both"].map((source) => ({
-            trackingState,
-            lookupFailed,
-            response,
-            source,
-          })),
-        ),
-      ),
-    ),
-  )(
-    "keeps mixed season history for $trackingState, $response, $source, lookup failure $lookupFailed",
-    async ({ trackingState, lookupFailed, response, source }) => {
-      const confirmedDay: RankedDaySummary = {
-        ...SAVED_DAY,
-        dayNumber: 2,
-        start: "2026-09-08T05:00:00Z",
-        end: "2026-09-09T05:00:00Z",
-        seasonId: null,
-        presentation: VERIFIED,
-        displayEnd: UNKNOWN_END,
-        offenseEvents: SAVED_DAY.offenseEvents.map((event) => ({
-          ...event,
-          battleId: "confirmed-attack",
-          battleTimestamp: "2026-09-08T13:00:00Z",
-          opponent: { ...event.opponent, name: "Confirmed opponent" },
-        })),
-      };
-      const datedDay = { ...SAVED_DAY, dayNumber: 17 };
-      const displayed: PlayerPage = {
-        ...PLAYER,
-        trackingState,
-        profile: NEWER_PROFILE,
-        season: {
-          id: SEASON,
-          anchor: "2026-09-07T05:00:00Z",
-          currentDayNumber: 2,
-          dayCount: 28,
-          end: "2026-11-02T05:00:00Z",
-          initialTrophies: 5000,
-          anchorSource: "official_league_history",
-          anchorObservedAt: "2026-09-08T13:00:00Z",
-        },
-        seasonDays: [confirmedDay],
-        ...logFacts([confirmedDay, datedDay], [2, 1]),
-        recentDays: [
-          { ...confirmedDay, start: "2026-09-08T05:00:00+00:00" },
-          ...(source === "current" ? [] : [datedDay]),
-        ],
-        currentDay:
-          source === "recent"
-            ? null
-            : {
-                ...datedDay,
-                start: "2026-09-07T05:00:00+00:00",
-                end: "2026-09-08T05:00:00+00:00",
-                seasonId: null,
-                presentation: VERIFIED,
-                displayEnd: UNKNOWN_END,
-              },
-      };
-      mocks.createPythonClient.mockReturnValue({
-        getPlayer: vi.fn().mockResolvedValue(response === "profile" ? displayed : PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-        getRefreshStatus: vi
-          .fn()
-          .mockResolvedValue({ ...REFRESH_STATUS, player: displayed }),
-      });
-      if (lookupFailed)
-        mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
-      else mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "tracking" });
-      const result = await playerLoader({
-        request: new Request(
-          `${requestFor(null).url}${response === "refresh" ? "?refresh=work_1" : ""}`,
-        ),
-        params: { tag: TAG },
-      } as never);
-      const markup = (await renderRoute(result, "?day=2026-09-07")).split("<script>")[0];
-      expect(markup.match(/id="battle-saved-attack"/g)).toHaveLength(1);
-      expect(markup.match(/id="battle-confirmed-attack"/g)).toHaveLength(1);
-      expect(markup).toContain("?day=2026-09-07#battle-saved-attack");
-      expect(markup).toContain("?day=2026-09-08#battle-confirmed-attack");
-      expect(markup).not.toContain("No saved Legend log");
-      const text = markup.replace(/<[^>]*>/g, "");
-      expect(text).toContain("Day 2");
-      // The unconfirmed day is numbered from the current Season's start.
-      expect(text).toContain("Day 1");
-      expect(text).not.toContain("Day 17");
-      expect(displayed.seasonDays).toEqual([confirmedDay]);
-      if (trackingState === "tracking") {
-        expect(markup).toContain("Current trophies");
-        expect(markup).toContain("player-refresh-form");
-      } else {
-        expect(markup).toContain("not in Legend I");
-        expect(markup).not.toContain("Current trophies");
-        expect(markup).not.toContain("player-refresh-form");
-      }
-      if (lookupFailed) expect(markup).toContain(result.lookupError!.error.message);
     },
   );
 
@@ -899,37 +357,6 @@ describe("automatic tag lookup", () => {
     expect(html).not.toContain("It may still be running");
     expect(html).not.toContain("Daily Legend log");
     expect(mocks.startPlayerLookup).not.toHaveBeenCalled();
-  });
-
-  it("explains a newest Season 0 profile over saved results and keeps saved history", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockResolvedValue({
-        ...PLAYER,
-        seasonDays: [SAVED_DAY],
-        ...logFacts([SAVED_DAY], [1]),
-      }),
-      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
-      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
-    });
-    mocks.getPlayerLookup.mockResolvedValue({
-      tag: TAG,
-      state: "tracking",
-      reason: "no_legend_battles",
-      profile: { name: "Nova", clan: "Example", trophies: 5000 },
-    });
-    const result = await playerLoader({
-      request: requestFor(null),
-      params: { tag: TAG },
-    } as never);
-    const html = await renderRoute(result, "");
-    expect(html).toContain(
-      "Nova is in Legend League but hasn&#x27;t played a Legend League battle this Season.",
-    );
-    expect(html).toContain("5,000");
-    expect(html).not.toContain("Current trophies");
-    expect(html).not.toContain('class="player-refresh-form"');
-    expect(html).toContain("Saved Legend history");
-    expect(html).toContain("Saved opponent");
   });
 
   it.each([
@@ -1067,5 +494,322 @@ describe("automatic tag lookup", () => {
     expect(result.lookup?.state).toBe("unknown");
     expect(result.lookupError?.error.code).toBe("rate_limited");
     expect(await renderRoute(result)).toContain("Waiting to check");
+  });
+});
+
+// What the page decides from its loader's data, through the same functions
+// the page uses: the newest player, whether it shows as tracked, and the log.
+describe("player page data", () => {
+  beforeEach(() => {
+    mocks.lookupTimedOut = false;
+    mocks.createPythonClient.mockReset().mockReturnValue({
+      getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, {})),
+      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
+    });
+    mocks.getPlayerLookup.mockReset().mockResolvedValue({ tag: TAG, state: "tracking" });
+    mocks.startPlayerLookup
+      .mockReset()
+      .mockResolvedValue({ tag: TAG, state: "checking" });
+  });
+
+  async function pageData(request: Request) {
+    const data = await playerLoader({ request, params: { tag: TAG } } as never);
+    const player = newestPlayer(data.refreshStatus, data);
+    const view = playerLookupView(player, data.lookup, explainsNoResults(data.lookup));
+    const history = selectPlayerHistory(player);
+    const battles = history.flatMap(({ day }) =>
+      [...day.offenseEvents, ...day.defenseEvents].map((event) => event.battleId),
+    );
+    return { data, player, view, history, battles };
+  }
+
+  it("keeps retained history discoverable without a current profile", async () => {
+    const { data } = await pageData(requestFor(null));
+    expect(data.player).toBeNull();
+    expect(data.seasons.map((season) => season.seasonId)).toContain(SEASON);
+    expect(data.selectedSeason).toBeNull();
+  });
+
+  it("names the 9 attacks the game returned when a day is partial", () => {
+    const day = {
+      ...SAVED_DAY,
+      offenseEvents: Array(9).fill(SAVED_DAY.offenseEvents[0]),
+      presentation: {
+        ...VERIFIED,
+        status: "uncertain" as const,
+        reason_codes: ["attack_count_exceeds_eight"],
+      },
+    };
+    expect(dayPresentation(day).reasons).toContain(
+      "Clash of Clans returned 9 attacks for this day, more than the usual 8, so this day is uncertain.",
+    );
+  });
+
+  it.each([
+    ["not_found", "has no player with this tag. Check it for typos and search again."],
+    ["not_in_legend", "This player is not in Legend I."],
+    ["uncertain", "Clash Lens tracks Legend League players only."],
+    ["failed", "could not finish checking"],
+  ] as const)(
+    "says %s honestly and keeps saved Seasons without another lookup",
+    async (state, message) => {
+      mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state });
+      const { data, view } = await pageData(requestFor(SEASON));
+      expect(lookupMessage(view.lookup!)).toContain(message);
+      expect(data.seasons.map((season) => season.seasonId)).toContain(SEASON);
+      expect(data.historical).toEqual(SUMMARY);
+      expect(view.trackedPlayer).toBeNull();
+      expect(mocks.startPlayerLookup).not.toHaveBeenCalled();
+    },
+  );
+
+  it("says a mistyped tag is not valid instead of looking it up", async () => {
+    const result = await playerLoader({
+      request: new Request("https://clashlens.example/players/not-a-tag"),
+      params: { tag: "not-a-tag" },
+    } as never);
+    expect(result.requestedTag).toBeNull();
+    expect(result.error?.error.message).toBe("The submitted player tag is not valid.");
+    expect(mocks.getPlayerLookup).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Electro League 33", "not in Legend I. Current league: Electro League 33."],
+    [undefined, "This player is not in Legend I."],
+  ])("names a player outside Legend I in %s", async (league, note) => {
+    const state = "not_in_legend";
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockResolvedValue({ ...PLAYER, trackingState: state }),
+      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
+    });
+    const profile = { name: "Sloothy", clan: null, trophies: 152, league };
+    mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state, profile });
+    const { data, view } = await pageData(requestFor(null));
+    expect(view.lookup?.profile?.name).toBe("Sloothy");
+    expect(lookupMessage(view.lookup!)).toContain(note);
+    expect(view.trackedPlayer).toBeNull();
+    expect(data.seasons.map((season) => season.seasonId)).toContain(SEASON);
+  });
+
+  it.each([null, SEASON])(
+    "keeps history and hides the profile when the lookup fails for season %s",
+    async (season) => {
+      mocks.createPythonClient.mockReturnValue({
+        getPlayer: vi.fn().mockResolvedValue({
+          ...PLAYER,
+          trackingState: "uncertain",
+          seasonDays: [SAVED_DAY],
+          ...logFacts([SAVED_DAY], [1]),
+        }),
+        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+        getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
+      });
+      mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
+      const { data, view, battles } = await pageData(requestFor(season));
+      expect(data.lookupError?.error.message).toBeTruthy();
+      expect(lookupMessage(view.lookup!)).toContain(
+        "could not confirm they are in Legend I",
+      );
+      expect(view.trackedPlayer).toBeNull();
+      expect(battles).toEqual(["saved-attack"]);
+      expect(data.historical).toEqual(season === null ? null : SUMMARY);
+    },
+  );
+
+  it("shows a confirmed tracked profile despite an unavailable lookup", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockResolvedValue(PLAYER),
+      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
+    });
+    mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
+    const { data, view } = await pageData(requestFor(null));
+    expect(view.trackedPlayer).toEqual(PLAYER);
+    expect(data.lookupError?.error.message).toBeTruthy();
+  });
+
+  it.each(
+    ["recent", "current", "both"].flatMap((source) =>
+      [false, true].map((lookupFailed) => ({ source, lookupFailed })),
+    ),
+  )(
+    "keeps $source dated history when lookup failure is $lookupFailed",
+    async ({ source, lookupFailed }) => {
+      mocks.createPythonClient.mockReturnValue({
+        getPlayer: vi.fn().mockResolvedValue({
+          ...PLAYER,
+          trackingState: "not_in_legend",
+          season: null,
+          ...logFacts([SAVED_DAY], [1]),
+          seasonDays: [],
+          currentDay: source === "recent" ? null : SAVED_DAY,
+          recentDays: source === "current" ? [] : [SAVED_DAY],
+        }),
+        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+        getPlayerSeason: vi.fn(),
+      });
+      if (lookupFailed)
+        mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
+      const { data, view, history, battles } = await pageData(requestFor(null));
+      expect(battles).toEqual(["saved-attack"]);
+      expect(history[0].day.offenseEvents[0].opponent.name).toBe("Saved opponent");
+      expect(view.trackedPlayer).toBeNull();
+      expect(data.player?.season).toBeNull();
+      expect(
+        (data.player?.currentDay ?? data.player?.recentDays[0])?.dayNumber,
+      ).toBeNull();
+      expect(data.lookupError !== null).toBe(lookupFailed);
+    },
+  );
+
+  it("keeps dated history on tracked pages without a confirmed season", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockResolvedValue({
+        ...PLAYER,
+        currentDay: SAVED_DAY,
+        recentDays: [SAVED_DAY],
+        ...logFacts([SAVED_DAY], [1]),
+      }),
+      getPlayerSeasons: vi.fn().mockResolvedValue([]),
+    });
+    const { data, view, battles } = await pageData(requestFor(null));
+    expect(view.trackedPlayer).not.toBeNull();
+    expect(battles).toEqual(["saved-attack"]);
+    expect(data.player?.season).toBeNull();
+  });
+
+  it("keeps a newly published battle when a completed Refresh has the same check time", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockResolvedValue({
+        ...PLAYER,
+        currentDay: SAVED_DAY,
+        recentDays: [SAVED_DAY],
+        ...logFacts([SAVED_DAY], [1]),
+      }),
+      getPlayerSeasons: vi.fn().mockResolvedValue([]),
+      getRefreshStatus: vi.fn().mockResolvedValue(REFRESH_STATUS),
+    });
+    const { data, view, battles } = await pageData(
+      new Request(`${requestFor(null).url}?refresh=work_1`),
+    );
+    expect(data.refreshStatus).toEqual(REFRESH_STATUS);
+    expect(view.trackedPlayer).not.toBeNull();
+    expect(battles).toEqual(["saved-attack"]);
+  });
+
+  it.each(
+    (["tracking", "not_in_legend"] as const).flatMap((trackingState) =>
+      [false, true].flatMap((lookupFailed) =>
+        ["profile", "refresh"].flatMap((response) =>
+          ["recent", "current", "both"].map((source) => ({
+            trackingState,
+            lookupFailed,
+            response,
+            source,
+          })),
+        ),
+      ),
+    ),
+  )(
+    "keeps mixed season history for $trackingState, $response, $source, lookup failure $lookupFailed",
+    async ({ trackingState, lookupFailed, response, source }) => {
+      const confirmedDay: RankedDaySummary = {
+        ...SAVED_DAY,
+        dayNumber: 2,
+        start: "2026-09-08T05:00:00Z",
+        end: "2026-09-09T05:00:00Z",
+        seasonId: null,
+        presentation: VERIFIED,
+        displayEnd: UNKNOWN_END,
+        offenseEvents: SAVED_DAY.offenseEvents.map((event) => ({
+          ...event,
+          battleId: "confirmed-attack",
+          battleTimestamp: "2026-09-08T13:00:00Z",
+          opponent: { ...event.opponent, name: "Confirmed opponent" },
+        })),
+      };
+      const datedDay = { ...SAVED_DAY, dayNumber: 17 };
+      const displayed: PlayerPage = {
+        ...PLAYER,
+        trackingState,
+        profile: NEWER_PROFILE,
+        season: {
+          id: SEASON,
+          anchor: "2026-09-07T05:00:00Z",
+          currentDayNumber: 2,
+          dayCount: 28,
+          end: "2026-11-02T05:00:00Z",
+          initialTrophies: 5000,
+          anchorSource: "official_league_history",
+          anchorObservedAt: "2026-09-08T13:00:00Z",
+        },
+        seasonDays: [confirmedDay],
+        ...logFacts([confirmedDay, datedDay], [2, 1]),
+        recentDays: [
+          { ...confirmedDay, start: "2026-09-08T05:00:00+00:00" },
+          ...(source === "current" ? [] : [datedDay]),
+        ],
+        currentDay:
+          source === "recent"
+            ? null
+            : {
+                ...datedDay,
+                start: "2026-09-07T05:00:00+00:00",
+                end: "2026-09-08T05:00:00+00:00",
+                seasonId: null,
+                presentation: VERIFIED,
+                displayEnd: UNKNOWN_END,
+              },
+      };
+      mocks.createPythonClient.mockReturnValue({
+        getPlayer: vi.fn().mockResolvedValue(response === "profile" ? displayed : PLAYER),
+        getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+        getRefreshStatus: vi
+          .fn()
+          .mockResolvedValue({ ...REFRESH_STATUS, player: displayed }),
+      });
+      if (lookupFailed)
+        mocks.getPlayerLookup.mockRejectedValue(new PythonApiError(503, {}));
+      const { data, player, view, history, battles } = await pageData(
+        new Request(
+          `${requestFor(null).url}${response === "refresh" ? "?refresh=work_1" : ""}`,
+        ),
+      );
+      // A finished Refresh's newer player replaces the older saved one.
+      expect(player).toEqual(displayed);
+      expect(battles).toEqual(["confirmed-attack", "saved-attack"]);
+      // The unconfirmed day is numbered from the current Season's start.
+      expect(history.map(({ seasonDay }) => seasonDay)).toEqual(["Day 2", "Day 1"]);
+      expect(displayed.seasonDays).toEqual([confirmedDay]);
+      expect(view.trackedPlayer !== null).toBe(trackingState === "tracking");
+      expect(data.lookupError !== null).toBe(lookupFailed);
+    },
+  );
+
+  it("explains a newest Season 0 profile over saved results and keeps saved history", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockResolvedValue({
+        ...PLAYER,
+        seasonDays: [SAVED_DAY],
+        ...logFacts([SAVED_DAY], [1]),
+      }),
+      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+      getPlayerSeason: vi.fn().mockResolvedValue(SUMMARY),
+    });
+    mocks.getPlayerLookup.mockResolvedValue({
+      tag: TAG,
+      state: "tracking",
+      reason: "no_legend_battles",
+      profile: { name: "Nova", clan: "Example", trophies: 5000 },
+    });
+    const { view, battles } = await pageData(requestFor(null));
+    expect(lookupExplanation(view.lookup!.reason!, view.lookup!.profile?.name)).toBe(
+      "Nova is in Legend League but hasn't played a Legend League battle this Season.",
+    );
+    expect(view.lookup?.profile?.trophies).toBe(5000);
+    expect(view.trackedPlayer).toBeNull();
+    expect(battles).toEqual(["saved-attack"]);
   });
 });

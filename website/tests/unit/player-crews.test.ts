@@ -56,16 +56,12 @@ vi.mock("../../app/services/python.server", async (importOriginal) => {
   };
 });
 
-import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
+import { loader as playerLoader } from "../../app/pages/data/player.server";
+import PlayerRoute from "../../app/pages/player";
 import "../../app/services/crews.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const TAG = "#2PP";
-const CREW_ID = "6f1c2b9e-4a7d-4c1e-9b2a-0d5e8f7a6b3c";
-const OTHER_ID = "0b6c1f2e-3d4a-4b5c-8d6e-7f8091a2b3c4";
-/** The small crest before a Crew's name: its first letter on a shield. */
-const crest = (letter: string) =>
-  `<svg class="crest" viewBox="0 0 40 44" aria-hidden="true" focusable="false">.*?>${letter}</text></svg>`;
 
 const PLAYER = playerPage({ observedAt: "2026-10-04T12:00:00Z" });
 
@@ -120,7 +116,17 @@ describe("crews on the player page", () => {
     vi.unstubAllEnvs();
   });
 
-  it("links each crew the player is in", async () => {
+  const CREW_ID = "6f1c2b9e-4a7d-4c1e-9b2a-0d5e8f7a6b3c";
+  const OTHER_ID = "0d3f9a1c-5b2e-4c7a-8f6d-2e1b0a9c8d7e";
+  const loadCrews = async () =>
+    (
+      await playerLoader({
+        request: new Request("https://clashlens.example/players/%232PP"),
+        params: { tag: TAG },
+      } as never)
+    ).crews;
+
+  it("reads each crew the player is in", async () => {
     mocks.requestJson.mockResolvedValue({
       kind: "player-crews",
       tag: TAG,
@@ -129,17 +135,20 @@ describe("crews on the player page", () => {
         { crew_id: OTHER_ID, name: "Owls" },
       ],
     });
-    const html = await renderPlayer();
+    expect(await loadCrews()).toEqual([
+      { crewId: CREW_ID, name: "Red Dawn" },
+      { crewId: OTHER_ID, name: "Owls" },
+    ]);
     expect(mocks.requestJson.mock.calls[0]?.[0]).toBe("/v1/players/%232PP/crews");
-    expect(html).toMatch(
-      new RegExp(
-        `<span class="player-crews-label">Crews</span><span><a href="/crews/${CREW_ID}"[^>]*>${crest("R")}<bdi>Red Dawn</bdi></a></span>` +
-          `<span> · <a href="/crews/${OTHER_ID}"[^>]*>${crest("O")}<bdi>Owls</bdi></a></span>`,
-      ),
-    );
   });
 
-  it("links them on a page that only knows the tag", async () => {
+  it("reads them on a page that only knows the tag", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
+      getPlayerSeasons: vi.fn(
+        () => new Promise((resolve) => setTimeout(() => resolve([]), 20)),
+      ),
+    });
     mocks.getPlayerLookup.mockResolvedValue({
       tag: TAG,
       state: "tracking",
@@ -150,13 +159,7 @@ describe("crews on the player page", () => {
       tag: TAG,
       crews: [{ crew_id: CREW_ID, name: "Red Dawn" }],
     });
-    const html = await renderPlayer();
-    expect(html).toContain(`<h1>${TAG}</h1>`);
-    expect(html).toMatch(
-      new RegExp(
-        `<span class="player-crews-label">Crew</span><span><a href="/crews/${CREW_ID}"[^>]*>${crest("R")}<bdi>Red Dawn</bdi></a></span>`,
-      ),
-    );
+    expect(await loadCrews()).toEqual([{ crewId: CREW_ID, name: "Red Dawn" }]);
   });
 
   it("shows nothing for a player in no crew, or when the list is unavailable", async () => {

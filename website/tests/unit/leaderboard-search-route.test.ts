@@ -19,7 +19,7 @@ vi.mock("../../app/services/leaderboard-search.server", async (importOriginal) =
 });
 import type { LoaderFunctionArgs } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
-import { loader } from "../../app/routes/tracked-leaderboard";
+import { loader } from "../../app/pages/data/rankings.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const mocks = vi.hoisted(() => ({

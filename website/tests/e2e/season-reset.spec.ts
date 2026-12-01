@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import type { FrontPageData } from "../../app/components/FrontPage";
-import type { GroupsLoaderData } from "../../app/routes/account.groups";
-import type { GroupCompareLoaderData } from "../../app/routes/account.groups.$groupId";
-import type { PlayerLoaderData } from "../../app/routes/player";
+import type { GroupsLoaderData } from "../../app/pages/data/watchlists.server";
+import type { GroupCompareLoaderData } from "../../app/pages/data/compare.server";
+import type { PlayerLoaderData } from "../../app/pages/data/player.server";
 import { CALENDAR } from "../fixtures/player-route-data";
 import { worstComparison } from "../fixtures/worst-case-accounts";
 import { expectNoPageErrors, trackPageErrors } from "./helpers/account";

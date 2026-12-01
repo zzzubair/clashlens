@@ -9,7 +9,8 @@ import {
 } from "react-router";
 
 import type { RefreshState, WebsiteErrorResponse } from "../../app/lib/contracts";
-import PlayerRoute, { type loader as playerLoader } from "../../app/routes/player";
+import { type loader as playerLoader } from "../../app/pages/data/player.server";
+import PlayerRoute from "../../app/pages/player";
 
 const TAG = "#2PP";
 const OBSERVED_AT = "2026-08-06T12:00:00Z";

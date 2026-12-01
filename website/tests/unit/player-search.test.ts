@@ -10,7 +10,7 @@ import {
 } from "../../app/components/PlayerSearch";
 import type { PlayerSearchLoaderData } from "../../app/lib/player-search-data";
 import { possiblePlayerTag, searchedPlayerTag } from "../../app/lib/player-tag";
-import { loader as searchLoader } from "../../app/routes/search";
+import { loader as searchLoader } from "../../app/pages/data/search.server";
 
 const answer = (query: string, failed = false): PlayerSearchLoaderData => ({
   query,

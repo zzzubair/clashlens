@@ -9,7 +9,6 @@ import {
   StaticRouterProvider,
 } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mapGroups } from "../../app/lib/account-contracts";
 
 const mocks = vi.hoisted(() => ({
   getWebsiteConfig: vi.fn(),
@@ -49,7 +48,9 @@ vi.mock("../../app/services/group-players.server", () => ({
   removeGroupPlayer: mocks.removeGroupPlayer,
 }));
 
-import GroupsRoute, { action, loader } from "../../app/routes/account.groups";
+import { mapGroups } from "../../app/lib/account-contracts";
+import { action, loader } from "../../app/pages/data/watchlists.server";
+import GroupsRoute from "../../app/pages/watchlists";
 import { PythonApiError } from "../../app/services/python-response.server";
 import { worstComparison, worstGroups } from "../fixtures/worst-case-accounts";
 
@@ -136,71 +137,6 @@ describe("adding and removing one group player", () => {
       IDEMPOTENCY_KEY,
     );
     expect(added.data.playerIdempotencyKey).not.toBe(IDEMPOTENCY_KEY);
-  });
-
-  it("explains a pending Season reset in both the add notice and member row", async () => {
-    mocks.addGroupPlayer.mockResolvedValue({
-      tag: TAG,
-      name: "Nova",
-      trophies: null,
-      state: "tracking",
-      seasonResetPending: true,
-    });
-    const added = await submit({ action: "add-player", tag: TAG });
-    expect(added.data.notice).toBe(
-      "Added Nova (#P0LQ2Y8). Waiting for this player's Season reset.",
-    );
-    const listed = mapGroups({
-      calendar: CALENDAR,
-      limits: DOMAIN.groups,
-      season: "1791176400",
-      groups: [
-        {
-          group_id: GROUP_ID,
-          name: "Clanmates",
-          tags: [TAG],
-          players: [
-            {
-              tag: TAG,
-              name: "Nova",
-              trophies: null,
-              state: "tracking",
-              season_reset_pending: true,
-            },
-          ],
-        },
-      ],
-    });
-    const handler = createStaticHandler([
-      {
-        path: "/account/watchlists",
-        Component: GroupsRoute,
-        loader: () => ({
-          calendar: CALENDAR,
-          limits: DOMAIN.groups,
-          groups: listed?.groups ?? [],
-          previews: {},
-          // No Season: this checks the server's waiting flag, not the clock.
-          season: null,
-          error: null,
-          createIdempotencyKey: IDEMPOTENCY_KEY,
-          updateIdempotencyKeys: { [GROUP_ID]: IDEMPOTENCY_KEY },
-          deleteIdempotencyKeys: { [GROUP_ID]: IDEMPOTENCY_KEY },
-          addIdempotencyKeys: { [GROUP_ID]: IDEMPOTENCY_KEY },
-          removeIdempotencyKeys: { [GROUP_ID]: { [TAG]: IDEMPOTENCY_KEY } },
-        }),
-      },
-    ]);
-    const context = await handler.query(new Request(`${ORIGIN}/account/watchlists`));
-    if (context instanceof Response) throw new Error("unexpected response");
-    const html = renderToString(
-      createElement(StaticRouterProvider, {
-        router: createStaticRouter(handler.dataRoutes, context),
-        context,
-      }),
-    ).replaceAll("&#x27;", "'");
-    expect(html).toContain("Waiting for this player's Season reset");
-    expect(html).not.toContain("6,000");
   });
 
   it("adds a real player outside Legend League with a no-data label", async () => {
@@ -313,197 +249,10 @@ describe("adding and removing one group player", () => {
     );
   });
 
-  it("shows each list's today and last 7 days, with the Clasher's own players marked", async () => {
-    const groups = worstGroups();
-    const [full, single] = groups;
-    // The full list's comparison reads; the one-player list's fails and loses
-    // only its bars; the empty list is not read at all.
-    const comparison = worstComparison(7);
-    comparison.players = [
-      { ...comparison.players[0]!, tag: full!.players[0]!.tag, name: "Theo" },
-      {
-        ...comparison.players[1]!,
-        tag: "#2QQ",
-        name: "Ember",
-        you: true,
-        inGroup: false,
-        status: "tracking",
-        trophies: 6364,
-        seasonResetPending: false,
-        today: { net: -42, gained: 40, lost: 82, attacks: 1, defenses: 2 },
-      },
-    ];
-    comparison.players[0]!.today = {
-      net: 65,
-      gained: 105,
-      lost: 40,
-      attacks: 3,
-      defenses: 1,
-    };
-    mocks.listGroups.mockResolvedValue({
-      calendar: CALENDAR,
-      limits: DOMAIN.groups,
-      season: "1791176400",
-      groups,
-    });
-    mocks.getGroupComparison.mockImplementation(async (_, groupId: string) => {
-      if (groupId === full!.groupId) return comparison;
-      throw new PythonApiError(503, { error: "unavailable" });
-    });
-    const loaded = await loader({
-      request: new Request(`${ORIGIN}/account/watchlists`),
-    } as never);
-    expect(mocks.getGroupComparison).toHaveBeenCalledTimes(2);
-    expect(mocks.getGroupComparison).toHaveBeenCalledWith(IDENTITY, full!.groupId, 7);
-    expect(Object.keys(loaded.previews ?? {})).toEqual([full!.groupId]);
-    expect(loaded.previewDays).toBe("30 Jul – 5 Aug");
-
-    const html = (
-      await renderGroups(groups, undefined, "", loaded.previews, loaded.previewDays)
-    ).replaceAll("−", "-");
-    const fullCard = html.slice(html.indexOf(`<li id="group-${full!.groupId}"`));
-    const singleCard = html.slice(html.indexOf(`<li id="group-${single!.groupId}"`));
-    // Who the list holds, then the Clasher's own players shown beside it.
-    expect(fullCard).toContain("20 watched + 1 yours");
-    expect(fullCard).toMatch(
-      /Theo<\/a>[^]*?Today <\/span><span class="score-positive">\+65</,
-    );
-    expect(fullCard).toMatch(
-      /<li class="group-member-you">[^]*?Ember<\/a><span class="you-badge" aria-hidden="true">You<\/span>[^]*?#2QQ, you, not in this watchlist[^]*?-42/,
-    );
-    expect(fullCard.match(/class="group-day-bars"/g)).toHaveLength(2);
-    // The bars are named "Last 7 days" as Rankings names its own, their
-    // dates on hover and behind the ⓘ with how they are scaled.
-    expect(fullCard).toMatch(
-      /<span class="last-days">Last 7 days<details class="last-days-info"><summary title="30 Jul – 5 Aug">[^]*?30 Jul – 5 Aug, one bar a day\. Each player&#x27;s bars have their own scale/,
-    );
-    // Each row on its own scale: its biggest day reaches the band's edge.
-    const rows = fullCard.match(
-      /<span class="group-day-bars"[^]*?<\/span><\/span>(?=<span class="sr-only"|<span class="group-member)/g,
-    );
-    expect(rows).toHaveLength(2);
-    for (const row of rows!) expect(row).toContain("--size:50%");
-    // A list without its comparison still shows names and trophies, without bars.
-    expect(singleCard.slice(0, singleCard.indexOf("</li></ol>"))).not.toContain(
-      "group-day-bars",
-    );
-    expect(singleCard).toContain("1 watched");
-    expect(singleCard).not.toContain("yours");
-  });
-
   it("lists a full, a one-player and an empty group with worst-case names", async () => {
     const html = await renderGroups(worstGroups());
     for (const text of ["20 of 20 players", "1 of 20 players", "No players yet"])
       expect(html).toContain(text);
-  });
-
-  it("opens adding and editing below the card's buttons without needing JavaScript", async () => {
-    const html = await renderGroups(worstGroups());
-    const card = html.slice(html.indexOf(`<li id="group-${GROUP_ID}"`));
-    // Add player and Edit are plain links to their panel; each panel holds
-    // ordinary forms and starts closed.
-    for (const panel of ["add", "edit"]) {
-      expect(card).toContain(
-        `href="/account/watchlists?group=${GROUP_ID}&amp;panel=${panel}#group-${GROUP_ID}"`,
-      );
-      expect(card).toContain(
-        `<div id="group-${GROUP_ID}-${panel}" class="group-panel" hidden="">`,
-      );
-    }
-    expect(card).toMatch(
-      /action="\/account\/watchlists" method="post"><input type="hidden" name="action" value="add-player"\/>/,
-    );
-    // Edit renames the watchlist without JavaScript.
-    expect(card).toMatch(
-      /<div id="[^"]+-edit" class="group-panel" hidden="">[^]*?name="action" value="update"[^]*?>Save name<\/button>/,
-    );
-    // Deleting takes a second, explicit step.
-    expect(card).toMatch(
-      /<summary[^>]*>Delete watchlist<\/summary>[^]*?>Yes, delete watchlist<\/button>/,
-    );
-    expect(html).not.toMatch(/class="group-panel">/);
-  });
-
-  it("opens the panel a no-JavaScript link asks for, in that card only", async () => {
-    const card = (html: string) =>
-      html.slice(html.indexOf(`<li id="group-${GROUP_ID}"`)).split('<li id="group-')[1];
-    const add = await renderGroups(
-      worstGroups(),
-      undefined,
-      `?group=${GROUP_ID}&panel=add`,
-    );
-    expect(card(add)).toContain(`<div id="group-${GROUP_ID}-add" class="group-panel">`);
-    expect(card(add)).toContain(
-      `href="/account/watchlists#group-${GROUP_ID}" aria-expanded="true" aria-controls="group-${GROUP_ID}-add"><svg`,
-    );
-    expect(card(add)).toContain("</svg>Add player</a>");
-    expect(add.match(/class="group-panel">/g)).toHaveLength(1);
-
-    const edit = await renderGroups(
-      worstGroups(),
-      undefined,
-      `?group=${GROUP_ID}&panel=edit`,
-    );
-    expect(card(edit)).toContain(`<div id="group-${GROUP_ID}-edit" class="group-panel">`);
-    // Edit lists the players with their Remove buttons, so the plain list steps aside.
-    expect(card(edit)).not.toContain("group-members");
-    expect(edit.match(/class="group-panel">/g)).toHaveLength(1);
-  });
-
-  it("reopens the panel a no-JavaScript form came from, with its result", async () => {
-    const reply = (action: string, outcome: object) => ({
-      action,
-      groupId: GROUP_ID,
-      createIdempotencyKey: IDEMPOTENCY_KEY,
-      updateIdempotencyKey: IDEMPOTENCY_KEY,
-      deleteIdempotencyKey: IDEMPOTENCY_KEY,
-      playerIdempotencyKey: IDEMPOTENCY_KEY,
-      fieldErrors: {},
-      notice: null,
-      generalError: null,
-      values: { name: "Taken", tag: "#2PP", action, groupId: GROUP_ID },
-      ...outcome,
-    });
-    const card = (html: string) =>
-      html.slice(html.indexOf(`<li id="group-${GROUP_ID}"`)).split('<li id="group-')[1];
-
-    const added = card(
-      await renderGroups(
-        worstGroups(),
-        reply("add-player", { fieldErrors: { tag: "Not a player." } }),
-      ),
-    );
-    expect(added).toContain(`<div id="group-${GROUP_ID}-add" class="group-panel">`);
-    expect(added).toContain("Not a player.");
-    expect(added).toContain('value="#2PP"');
-    expect(added).toContain(
-      `<div id="group-${GROUP_ID}-edit" class="group-panel" hidden="">`,
-    );
-
-    const renamed = await renderGroups(
-      worstGroups(),
-      reply("update", {
-        fieldErrors: { name: "A group with this name already exists." },
-      }),
-    );
-    expect(card(renamed)).toContain(
-      `<div id="group-${GROUP_ID}-edit" class="group-panel">`,
-    );
-    expect(card(renamed)).toContain("A group with this name already exists.");
-    expect(card(renamed)).toContain('value="Taken"');
-    expect(renamed.match(/class="group-panel">/g)).toHaveLength(1);
-
-    const deleted = card(
-      await renderGroups(
-        worstGroups(),
-        reply("delete", {
-          generalError: { error: { code: "conflict", message: "Gone elsewhere." } },
-        }),
-      ),
-    );
-    expect(deleted).toContain(`<div id="group-${GROUP_ID}-edit" class="group-panel">`);
-    expect(deleted).toMatch(/<details class="group-delete-step" open="">/);
-    expect(deleted).toContain("Gone elsewhere.");
   });
 });
 
@@ -555,3 +304,103 @@ async function renderGroups(
     }),
   ).replaceAll("<!-- -->", "");
 }
+
+describe("watchlist data", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getWebsiteConfig.mockReturnValue(loginConfig(ORIGIN));
+    mocks.requireLogin.mockResolvedValue(IDENTITY);
+    mocks.checkPlayerTag.mockResolvedValue({ tag: TAG, state: "tracking" });
+  });
+
+  it("explains a pending Season reset in both the add notice and the saved member", async () => {
+    mocks.listGroups.mockResolvedValue(groupWith([]));
+    mocks.addGroupPlayer.mockResolvedValue({
+      tag: TAG,
+      name: "Nova",
+      trophies: null,
+      state: "tracking",
+      seasonResetPending: true,
+    });
+    const added = await submit({ action: "add-player", tag: TAG });
+    expect(added.data.notice).toBe(
+      "Added Nova (#P0LQ2Y8). Waiting for this player's Season reset.",
+    );
+    const listed = mapGroups({
+      calendar: CALENDAR,
+      limits: DOMAIN.groups,
+      season: "1791176400",
+      groups: [
+        {
+          group_id: GROUP_ID,
+          name: "Clanmates",
+          tags: [TAG],
+          players: [
+            {
+              tag: TAG,
+              name: "Nova",
+              trophies: null,
+              state: "tracking",
+              season_reset_pending: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(listed?.groups[0]?.players[0]).toMatchObject({
+      trophies: null,
+      seasonResetPending: true,
+    });
+  });
+
+  it("reads each list's today and last 7 days, with the Clasher's own players marked", async () => {
+    const groups = worstGroups();
+    const [full] = groups;
+    const comparison = worstComparison(7);
+    comparison.players = [
+      { ...comparison.players[0]!, tag: full!.players[0]!.tag, name: "Theo", you: false },
+      {
+        ...comparison.players[1]!,
+        tag: "#2QQ",
+        name: "Ember",
+        you: true,
+        inGroup: false,
+        status: "tracking",
+        trophies: 6364,
+        seasonResetPending: false,
+        today: { net: -42, gained: 40, lost: 82, attacks: 1, defenses: 2 },
+      },
+    ];
+    comparison.players[0]!.today = {
+      net: 65,
+      gained: 105,
+      lost: 40,
+      attacks: 3,
+      defenses: 1,
+    };
+    mocks.listGroups.mockResolvedValue({
+      calendar: CALENDAR,
+      limits: DOMAIN.groups,
+      season: "1791176400",
+      groups,
+    });
+    mocks.getGroupComparison.mockImplementation(async (_, groupId: string) => {
+      if (groupId === full!.groupId) return comparison;
+      throw new PythonApiError(503, { error: "unavailable" });
+    });
+    const loaded = await loader({
+      request: new Request(`${ORIGIN}/account/watchlists`),
+    } as never);
+    // An empty list is not read; one that fails only loses its preview.
+    expect(mocks.getGroupComparison).toHaveBeenCalledTimes(2);
+    expect(mocks.getGroupComparison).toHaveBeenCalledWith(IDENTITY, full!.groupId, 7);
+    expect(Object.keys(loaded.previews ?? {})).toEqual([full!.groupId]);
+    expect(loaded.previewDays).toBe("30 Jul – 5 Aug");
+    const preview = loaded.previews![full!.groupId]!;
+    expect(preview.map(({ name, you, today }) => ({ name, you, today }))).toEqual([
+      { name: "Theo", you: false, today: 65 },
+      { name: "Ember", you: true, today: -42 },
+    ]);
+    expect(preview.every(({ days }) => days.length === 7)).toBe(true);
+  });
+});

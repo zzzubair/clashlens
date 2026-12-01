@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
-import type { JoinActionData, JoinLoaderData } from "../routes/crews.join.$code";
+import type { JoinActionData, JoinLoaderData } from "./data/crew-join.server";
 import { joiningCount, MAX_CREWS, type InviteAccount } from "../lib/crew-contracts";
 import { usePendingForm } from "../lib/pending-form";
 import { Sky } from "../ui/sky";

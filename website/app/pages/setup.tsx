@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Form, useActionData, useLoaderData } from "react-router";
-import type { SetupActionData, SetupLoaderData } from "../routes/account.setup";
+import type { SetupActionData, SetupLoaderData } from "./data/setup.server";
 import {
   isInappropriateName,
   normalizeDisplayName,

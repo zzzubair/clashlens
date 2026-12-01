@@ -1,5 +1,5 @@
 import { Link, useLoaderData } from "react-router";
-import type { BlogIndexLoaderData } from "../routes/blog";
+import type { BlogIndexLoaderData } from "./data/blog.server";
 import { blogMeta, formatBlogDate } from "../lib/blog";
 import { PageHead } from "../ui/page-head";
 import "./blog.css";

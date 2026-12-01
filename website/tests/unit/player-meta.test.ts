@@ -45,7 +45,8 @@ vi.mock("../../app/services/past-seasons.server", () => ({
 }));
 
 import type { PlayerPage } from "../../app/lib/contracts";
-import { loader, meta, type PlayerLoaderData } from "../../app/routes/player";
+import { loader, type PlayerLoaderData } from "../../app/pages/data/player.server";
+import { meta } from "../../app/pages/player";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const TAG = "#2PP";

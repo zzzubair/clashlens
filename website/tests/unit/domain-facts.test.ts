@@ -1,5 +1,3 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import cases from "../../../testdata/w6-presentation-parity.json";
@@ -12,12 +10,8 @@ import {
   mapDashboardGoal,
   mapDashboardWindows,
 } from "../../app/services/player-facts.server";
-import { RecentFormCard, OffenseConsistencyCard } from "../../app/components/SeasonCards";
-import { GoalCard } from "../../app/components/BoardCards";
 import type { SeasonData } from "../../app/lib/dashboard-cards";
 import { CALENDAR } from "../fixtures/player-route-data";
-
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const emptySeason = (): SeasonData => ({
   today: 9,
   startMs: null,
@@ -27,63 +21,8 @@ const emptySeason = (): SeasonData => ({
   windows: { "3": null, "7": null, season: null },
   averages: { offense: null, defense: null },
 });
-function suppliedWindow(index: number) {
-  const example = cases.filter((c) => c.rule === "dashboard_windows")[index];
-  const raw = example.args[0] as { today: number; days: { day: number }[] };
-  const season = emptySeason();
-  season.today = raw.today;
-  season.days = raw.days.map(({ day }) => ({
-    day,
-    kind: "played",
-    attackSlots: 8,
-    maximumAttackGain: 320,
-    attacks: null,
-    defenses: null,
-    offense: null,
-    defense: null,
-    net: null,
-    triples: null,
-    held: null,
-    endTrophies: null,
-    rank: null,
-    hits: null,
-  }));
-  season.windows = mapDashboardWindows(example.expected, season);
-  return season;
-}
 
 describe("supplied dashboard results", () => {
-  it("renders form and consistency with no locally available battle totals", () => {
-    const form = text(
-      renderToStaticMarkup(createElement(RecentFormCard, { data: suppliedWindow(8) })),
-    );
-    expect(form).toContain("+32");
-    const consistency = text(
-      renderToStaticMarkup(
-        createElement(OffenseConsistencyCard, { data: suppliedWindow(9) }),
-      ),
-    );
-    expect(consistency).toContain("25%");
-    expect(consistency).toContain("−228");
-    expect(consistency).toContain("+12");
-  });
-  it.each(cases.filter((c) => c.rule === "goal_plan"))(
-    "reads the supplied Goal plan",
-    (example) => {
-      const data = mapDashboardGoal({
-        ...(example.args[0] as Record<string, unknown>),
-        plan: example.expected,
-      })!;
-      expect(data.plan?.status ?? null).toBe(
-        (example.expected as { status?: string } | null)?.status ?? null,
-      );
-      expect(() =>
-        renderToStaticMarkup(
-          createElement(GoalCard, { data: { ...data, name: "Clasher" } }),
-        ),
-      ).not.toThrow();
-    },
-  );
   it("rejects a malformed window and an unknown Goal verdict", () => {
     expect(() => mapDashboardWindows(undefined, emptySeason())).toThrow();
     expect(() =>

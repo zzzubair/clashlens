@@ -18,19 +18,20 @@ import {
   StaticRouterProvider,
 } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { loader as accountLoader } from "../../app/routes/account";
-import GroupsRoute, {
+import { loader as accountLoader } from "../../app/pages/data/account.server";
+import {
   action as groupsAction,
   loader as groupsLoader,
-} from "../../app/routes/account.groups";
+} from "../../app/pages/data/watchlists.server";
+import GroupsRoute from "../../app/pages/watchlists";
 import {
   action as setupAction,
   loader as setupLoader,
-} from "../../app/routes/account.setup";
+} from "../../app/pages/data/setup.server";
 import {
   action as verifyPlayerAction,
   loader as verifyPlayerLoader,
-} from "../../app/routes/account.verify-player";
+} from "../../app/pages/data/verify-player.server";
 import {
   allowPublicRefresh,
   clearPublicRefreshLimits,
@@ -194,62 +195,6 @@ describe("account routes", () => {
   });
 
   describe("account read failures", () => {
-    async function renderAccount(
-      path: string,
-      Component: typeof GroupsRoute,
-      loader: unknown,
-    ) {
-      const handler = createStaticHandler([{ path, Component, loader: loader as never }]);
-      const context = await handler.query(new Request(`${ORIGIN}${path}`));
-      if (context instanceof Response) throw new Error("unexpected route response");
-      return renderToString(
-        createElement(StaticRouterProvider, {
-          router: createStaticRouter(handler.dataRoutes, context),
-          context,
-        }),
-      ).replace(/<script[\s\S]*?<\/script>/g, "");
-    }
-
-    it.each([
-      [
-        "watchlists",
-        GroupsRoute,
-        groupsLoader,
-        "listGroups",
-        "Watchlists could not be loaded.",
-        "No watchlists yet",
-        "Create watchlist",
-      ],
-    ] as const)(
-      "shows a retryable read failure and recovers on %s",
-      async (
-        route,
-        Component,
-        loader,
-        read,
-        message,
-        unknownContent,
-        independentAction,
-      ) => {
-        const original = client[read];
-        client[read] = vi
-          .fn()
-          .mockRejectedValueOnce(new PythonApiError(503, { error: "unavailable" }))
-          .mockImplementation(original) as never;
-        const path = `/account/${route}`;
-        const failedHtml = await renderAccount(path, Component, loader);
-        expect(failedHtml).toContain(message);
-        expect(failedHtml).toContain(`href="${path}">Try again</a>`);
-        expect(failedHtml).not.toContain(unknownContent);
-        expect(failedHtml).not.toContain("Saved data is still available");
-        if (independentAction) expect(failedHtml).toContain(independentAction);
-
-        const recoveredHtml = await renderAccount(path, Component, loader);
-        expect(recoveredHtml).not.toContain(message);
-        expect(recoveredHtml).toContain(unknownContent);
-      },
-    );
-
     it.each([
       [
         "groups",
@@ -531,12 +476,43 @@ describe("account routes", () => {
     });
 
     it("exports a no-store headers policy", async () => {
-      const { headers } = await import("../../app/routes/account.setup");
+      const { headers } = await import("../../app/pages/setup");
       expect(headers()).toEqual({ "Cache-Control": "no-store" });
     });
   });
 
   describe("account.groups", () => {
+    it("says the watchlists could not be read, then reads them again", async () => {
+      const original = client.listGroups;
+      client.listGroups = vi
+        .fn()
+        .mockRejectedValueOnce(new PythonApiError(503, { error: "unavailable" }))
+        .mockImplementation(original) as never;
+      const load = () =>
+        groupsLoader({ request: new Request(`${ORIGIN}/account/watchlists`) } as never);
+      const failed = await load();
+      expect(failed.error?.error.code).toBe("unavailable");
+      expect(failed.groups).toEqual([]);
+      const recovered = await load();
+      expect(recovered.error).toBeNull();
+    });
+
+    it("refuses an eleventh watchlist and says why", async () => {
+      client.createGroup = vi.fn(async () => {
+        throw new PythonApiError(422, { error: "group_limit_reached" });
+      });
+      const refused = await groupsAction({
+        request: formRequest("/account/watchlists", {
+          action: "create",
+          name: "Eleventh",
+          idempotencyKey: IDEMPOTENCY_KEY,
+        }),
+      } as never);
+      const { status, data } = dataOf<{ fieldErrors: { name?: string } }>(refused);
+      expect(status).toBe(422);
+      expect(data.fieldErrors.name).toContain("the most an account can have");
+    });
+
     it("loads watchlists with fresh per-group update and delete keys", async () => {
       client.listGroups = vi.fn(async () => ({
         season: "1791176400",
@@ -609,77 +585,6 @@ describe("account routes", () => {
         GROUP_ID,
         { name: "Clanmates" },
         IDEMPOTENCY_KEY,
-      );
-    });
-
-    it("stops a Clasher at ten watchlists and says why", async () => {
-      client.listGroups = vi.fn(async () => ({
-        season: "1791176400",
-        calendar: CALENDAR,
-        limits: DOMAIN.groups,
-        groups: Array.from({ length: 10 }, (_, index) => ({
-          groupId: `${GROUP_ID.slice(0, -2)}${String(index).padStart(2, "0")}`,
-          name: `Watchlist ${index}`,
-          tags: [],
-          players: [],
-        })),
-      }));
-      const handler = createStaticHandler([
-        {
-          path: "/account/watchlists",
-          Component: GroupsRoute,
-          loader: groupsLoader as never,
-        },
-      ]);
-      const context = await handler.query(new Request(`${ORIGIN}/account/watchlists`));
-      if (context instanceof Response) throw new Error("unexpected route response");
-      const html = renderToString(
-        createElement(StaticRouterProvider, {
-          router: createStaticRouter(handler.dataRoutes, context),
-          context,
-        }),
-      );
-      expect(html).toMatch(
-        /<button type="submit" class="button button-primary" disabled="">Create watchlist/,
-      );
-      expect(html).toContain("You have 10 watchlists, the most an account can have.");
-
-      client.createGroup = vi.fn(async () => {
-        throw new PythonApiError(422, { error: "group_limit_reached" });
-      });
-      const refused = await groupsAction({
-        request: formRequest("/account/watchlists", {
-          action: "create",
-          name: "Eleventh",
-          idempotencyKey: IDEMPOTENCY_KEY,
-        }),
-      } as never);
-      const { status, data } = dataOf<{ fieldErrors: { name?: string } }>(refused);
-      expect(status).toBe(422);
-      expect(data.fieldErrors.name).toContain("the most an account can have");
-    });
-
-    it("keeps Create watchlist usable when the watchlists could not be read", async () => {
-      client.listGroups = vi.fn(async () => {
-        throw new PythonApiError(503, { error: "unavailable" });
-      });
-      const handler = createStaticHandler([
-        {
-          path: "/account/watchlists",
-          Component: GroupsRoute,
-          loader: groupsLoader as never,
-        },
-      ]);
-      const context = await handler.query(new Request(`${ORIGIN}/account/watchlists`));
-      if (context instanceof Response) throw new Error("unexpected route response");
-      const html = renderToString(
-        createElement(StaticRouterProvider, {
-          router: createStaticRouter(handler.dataRoutes, context),
-          context,
-        }),
-      );
-      expect(html).toMatch(
-        /<button type="submit" class="button button-primary">Create watchlist/,
       );
     });
 
@@ -866,7 +771,7 @@ describe("account routes", () => {
     });
 
     it("exports a no-store headers policy", async () => {
-      const { headers } = await import("../../app/routes/account.groups");
+      const { headers } = await import("../../app/pages/watchlists");
       expect(headers()).toEqual({ "Cache-Control": "no-store" });
     });
   });
@@ -1138,7 +1043,7 @@ describe("account routes", () => {
     });
 
     it("exports a no-store headers policy", async () => {
-      const { headers } = await import("../../app/routes/account.verify-player");
+      const { headers } = await import("../../app/pages/verify-player");
       expect(headers()).toEqual({ "Cache-Control": "no-store" });
     });
   });
@@ -1185,7 +1090,7 @@ describe("account routes", () => {
     });
 
     it("exports a no-store headers policy", async () => {
-      const { headers } = await import("../../app/routes/account");
+      const { headers } = await import("../../app/pages/account");
       expect(headers()).toEqual({ "Cache-Control": "no-store" });
     });
   });

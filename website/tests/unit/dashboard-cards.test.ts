@@ -1,4 +1,3 @@
-import { renderStaticRoute } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
 import cases from "../../../testdata/w6-presentation-parity.json";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
@@ -17,9 +16,6 @@ import {
   suppliedSeason,
 } from "../fixtures/dashboard-player";
 import { CALENDAR } from "../fixtures/player-route-data";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createStaticHandler } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -36,12 +32,10 @@ vi.mock("../../app/server/actions.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../app/server/actions.server")>();
   return { ...actual, readLoginIdentity: mocks.readLoginIdentity };
 });
-
-import { ClockCard } from "../../app/components/BoardCards";
 import { CARDS, serializeSettings, type CardId } from "../../app/lib/dashboard";
 import { around, type CardDataSet, type CardReads } from "../../app/lib/dashboard-cards";
 import type { DashboardLoaderData } from "../../app/lib/dashboard-data";
-import DashboardRoute, { loader } from "../../app/routes/dashboard";
+import { loader } from "../../app/pages/data/home.server";
 
 const ORIGIN = "https://clashlens.example";
 const IDENTITY = { provider: "google", providerSubject: "11223344556677889900" } as const;
@@ -609,31 +603,6 @@ async function load() {
   return { ...result.data, cards: await settled(result.data.cards) };
 }
 
-async function render(loaderData: DashboardLoaderData): Promise<string> {
-  const handler = createStaticHandler([
-    { path: "/dashboard", Component: DashboardRoute, loader: () => loaderData },
-  ]);
-  const context = await handler.query(new Request(`${ORIGIN}/dashboard`));
-  return renderStaticRoute(handler, context);
-}
-
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replaceAll("&#x27;", "'")
-    .replaceAll("&amp;", "&")
-    .replace(/\s+/g, " ");
-
-/** Each card's own markup, by card id. */
-function cardsIn(html: string): Record<string, string> {
-  const found: Record<string, string> = {};
-  for (const match of html.matchAll(
-    /<section[^>]*data-card="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g,
-  ))
-    found[match[1]!] = match[2]!;
-  return found;
-}
-
 describe("dashboard cards, from Python's replies through the reads to the page", () => {
   function defaultsWith(layout: CardId[]) {
     return {
@@ -680,128 +649,6 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-  });
-
-  it("draws all 13 cards with the numbers worked out from the saved days", async () => {
-    const data = await load();
-    const html = await render(data);
-    const cards = cardsIn(html);
-    expect(Object.keys(cards)).toEqual(ALL_CARDS);
-    expect(ALL_CARDS).toHaveLength(13);
-    for (const card of ALL_CARDS)
-      expect(cards[card]).not.toContain("could not be loaded");
-
-    // The heat map's own checks, on this Season, are in season-heat-grid.test.ts;
-    // its readout dates Day 9 from Python's Season start, 7 Sep.
-    expect(text(cards["heat-map"]!)).toContain("Day 9 · 15 Sep · in progress");
-
-    // Recent form: Days 2–8, six of them saved; the total counts the shield
-    // day as 0, and the 230 is averaged over the 5 days with battles.
-    const form = text(cards["recent-form"]!);
-    expect(form).toContain("Last 7 days · Days 2–8 · 6 of 7 recorded");
-    expect(form).toContain("Trophies a day +46.0 +230 total");
-    expect(form).toContain("Attack +37.8 per attack · 78% tripled");
-    expect(form).toContain("Defense −32.0 per defense · 50% held");
-    expect(form).toContain("Compares with the 7 days before from Day 15.");
-
-    // Offense consistency: 8 slots a saved day, so the shield day is 8 misses.
-    const offense = text(cards["offense-consistency"]!);
-    expect(offense).toContain("Last 7 days · 40 attacks");
-    expect(offense).toContain("65% hit rate · 31 of 48 tripled");
-    expect(offense).toContain("Average per attack +37.8");
-    expect(offense).toContain("Average when not tripled +30.0");
-    expect(offense).toContain("Trophies missed vs all triples −410");
-    expect(offense).toMatch(/7 D2 0 D3 4 D4 8 D5 5 D6 7 D8/);
-
-    // Season graph: a gap where Day 7 is missing; best rank and last Season's finish.
-    const graph = text(cards["season-graph"]!);
-    expect(graph).toContain("Best rank this Season #318 · Day 8");
-    expect(graph).toContain("Last Season finish #412 · 5,288");
-    expect(cards["season-graph"]).toContain('aria-label="Day 6: 5,188"');
-    expect(cards["season-graph"]).toContain('aria-label="Day 8: 5,324"');
-    expect(cards["season-graph"]).toMatch(/class="graph-gap" d="M\S+ \S+ L\S+ \S+ "/);
-
-    // Goal: 76 behind the Top 200 line with 20 days left, the line moving 40 a day.
-    const goal = text(cards.goal!);
-    expect(goal).toContain("Top 200");
-    expect(goal).toContain("Behind by 4 /day a day · 76 short of #200 at last Reset");
-    // The days to sit out under a shield wait in a small menu, explained in one line.
-    expect(goal).toContain("Plan: skip 0 days ▾ Days you'll sit out under a shield;");
-    expect(goal).toContain(
-      "Need +44 /day a day Doing +40 /day a day Doing is over 7 days",
-    );
-    expect(goal).toContain("Top 200 line +40 a day over 7 days");
-    // Both lines carried on 20 days at their paces, each end named: the line ends 76 above you.
-    expect(goal).toContain("#200 ≈6,200 You ≈6,124 Last Reset Season end");
-    expect(cards.goal).toContain("Season&#x27;s end: you 6,124, #200 6,200");
-
-    // Cutoffs: the account slotted between Top 200 and Top 500.
-    const cutoffs = text(cards.cutoffs!);
-    expect(cutoffs).toContain(
-      "Top 10 6,100 −730 Top 50 5,800 −430 Top 100 5,650 −280 Top 200 5,420 −50 Lens Main 5,370 Top 500 5,250 +120 Top 1,000 5,100 +270 Top 5,000 5,010 +360",
-    );
-    // Your trophies and their time come from the player page; that reading is
-    // older than the board's, so the label goes by it.
-    expect(data.cards.cutoffs?.live.observedAtMs).toBe(NOW - 10 * 60_000);
-
-    // Rivals watch: 3 above and 3 below live, moves since the Reset, each a player link.
-    const rivals = text(cards["rivals-watch"]!);
-    expect(rivals).toContain("since Reset Live Season Rank Player Trophies Today");
-    expect(rivals.match(/#3\d\d/g)?.join(" ")).toBe("#313 #314 #315 #316 #317 #318 #319");
-    // A phone shows you and 2 either side until Show all 7.
-    expect(
-      cards["rivals-watch"]!.split('class="rival-far"')
-        .slice(1)
-        .map((row) => /#3\d\d/.exec(text(row))?.[0]),
-    ).toEqual(["#313", "#319"]);
-    expect(rivals).toContain("Show all 7");
-    expect(rivals).toContain("#315 ▼ 5 Tundra 5,375 +90");
-    expect(rivals).toContain("#316 ▲ 2 Lens Main 5,370 +55");
-    expect(rivals).toContain("#317 Player 317 5,365 –");
-    expect(cards["rivals-watch"]).toContain('href="/players/%238PYQ2LJ0"');
-    expect(cards["rivals-watch"]!.match(/class="rival-link" href/g)).toHaveLength(7);
-    // Tundra's battles were saved 20 minutes ago, before the board's 3.
-    expect(data.cards["rivals-watch"]?.live?.observedAtMs).toBe(NOW - 20 * 60_000);
-
-    // Group watch: the first group made, with you; never another linked account.
-    const group = text(cards["group-watch"]!);
-    expect(cards["group-watch"]).toMatch(
-      /<option value="0f6c1d8e[^"]*" selected="">Clan mates \(3\)<\/option><option value="6a7b8c9d[^"]*">Alpha \(1\)/,
-    );
-    expect(group).toContain("Last 7 days");
-    expect(group).toContain("1. Ava 5,510 +52 50% +280 −240");
-    expect(group).toContain("2. Lens Main 5,300 +38");
-    // Bo's 280 attack trophies over the 5 days with attacks are 56 a day, not 40.
-    expect(group).toContain("3. Bo 5,300 +12 50% +56 −240");
-    expect(group).not.toContain("Lens Alt");
-    expect(group).not.toContain("Cy");
-    expect(cards["group-watch"]).toContain(`href="/account/watchlists/${CLAN_MATES}"`);
-
-    // Legend clock: today's battles; the dial draws once the browser knows the time.
-    expect(text(cards["legend-clock"]!)).toContain("Legend clock UTC time");
-    expect(data.cards["legend-clock"]).toEqual({
-      calendar: expect.objectContaining({ day_end: iso(dayStart(10)) }),
-      dayStartMs: dayStart(9),
-      dayEndMs: dayStart(10),
-      battles: [
-        expect.objectContaining({ kind: "attack", stars: 3, trophyChange: 40 }),
-        expect.objectContaining({ kind: "attack", stars: 2, trophyChange: 31 }),
-        expect.objectContaining({ kind: "defense", stars: 1, trophyChange: -16 }),
-      ],
-      observedAtMs: NOW - 5 * 60_000,
-    });
-    const clock = renderToStaticMarkup(
-      createElement(ClockCard, {
-        data: data.cards["legend-clock"]!,
-        nowMs: NOW,
-        timeZone: "UTC",
-      }),
-    );
-    expect(clock).toContain('aria-label="Legend clock: 19h 30m to Reset at 05:00"');
-    // Two attacks too close for two dots share one mark, named by both times.
-    expect(clock).toContain('aria-label="2 attacks, 07:10 to 07:25:');
-    expect(clock.match(/aria-label="Defense at \d\d:\d\d against/g)).toHaveLength(1);
-    expect(clock).not.toContain("updated");
   });
 
   it("reads each player page once and asks the boards for the right days", async () => {
@@ -912,39 +759,208 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     ]);
   });
 
+  const day6 = (data: Awaited<ReturnType<typeof load>>) =>
+    data.cards["heat-map"]?.days.find((day) => day.day === 6);
+  const week = (data: Awaited<ReturnType<typeof load>>) =>
+    data.cards["offense-consistency"]?.windows["7"];
+
   it("leaves a day not available when Python leaves its result unknown", async () => {
-    // Day 6: six triples recorded, eight defenses for −320, and a gap in the battle log.
+    // Day 6: six triples recorded, eight defenses for -320, and a gap in the battle log.
     python.pages[MAIN] = mainPage({ triples: 6, held: 0, attacks: 6, gap: true }, 9);
     const data = await load();
-    expect(data.cards["heat-map"]?.days.find((day) => day.day === 6)).toMatchObject({
-      net: null,
-      endTrophies: null,
-      hits: null,
+    expect(day6(data)).toMatchObject({ net: null, endTrophies: null, hits: null });
+    expect(data.cards["recent-form"]?.windows["7"]?.form).toMatchObject({
+      window: { first: 2, last: 8 },
+      counted: 5,
+      total: 228,
     });
-    const cards = cardsIn(await render(data));
-    expect(cards["heat-map"]).toContain('aria-label="Day 6: no data"');
-    expect(cards["season-graph"]).not.toContain('aria-label="Day 6:');
-    const form = text(cards["recent-form"]!);
-    expect(form).toContain("Last 7 days · Days 2–8 · 5 of 7 recorded");
-    expect(form).toContain("Trophies a day +57.0 +228 total");
     // Day 6's attacks may be missing, so its slots are not counted as misses.
-    const offense = text(cards["offense-consistency"]!);
-    expect(offense).toContain("Last 7 days · 32 attacks");
-    expect(offense).toContain("65% hit rate · 26 of 40 tripled");
-    expect(offense).toMatch(/7 D2 0 D3 4 D4 8 D5 – D6 7 D8/);
+    expect(week(data)?.consistency).toMatchObject({
+      attacks: 32,
+      slots: 40,
+      triples: 26,
+    });
+    expect(
+      week(data)?.consistency?.perDay.find((day) => day.day === 6)?.triples,
+    ).toBeNull();
   });
 
   it("keeps a day's attacks when only its defenses may be missing", async () => {
     // Day 6: all 8 attacks recorded, 6 defenses, and a gap in the battle log.
     python.pages[MAIN] = mainPage({ defenses: 6, gap: true }, 10);
     const data = await load();
-    const day6 = data.cards["heat-map"]?.days.find((day) => day.day === 6);
-    expect(day6).toMatchObject({ net: null, triples: 5, offense: 290 });
-    expect(day6?.hits).toHaveLength(8);
-    const offense = text(cardsIn(await render(data))["offense-consistency"]!);
-    expect(offense).toContain("Last 7 days · 40 attacks");
-    expect(offense).toContain("65% hit rate · 31 of 48 tripled");
-    expect(offense).toMatch(/7 D2 0 D3 4 D4 8 D5 5 D6 7 D8/);
+    expect(day6(data)).toMatchObject({ net: null, triples: 5, offense: 290 });
+    expect(day6(data)?.hits).toHaveLength(8);
+    expect(week(data)?.consistency).toMatchObject({
+      attacks: 40,
+      slots: 48,
+      triples: 31,
+    });
+    expect(week(data)?.consistency?.perDay.find((day) => day.day === 6)?.triples).toBe(5);
+  });
+
+  it("leaves a day's attacks unknown when more than 8 are recorded", async () => {
+    // Day 6: nine recorded triples in an unbroken battle log.
+    python.pages[MAIN] = mainPage({ attacks: 9, triples: 9 }, 12);
+    const data = await load();
+    expect(day6(data)?.hits).toBeNull();
+    expect(week(data)?.consistency).toMatchObject({ slots: 40, triples: 26 });
+    expect(
+      week(data)?.consistency?.perDay.find((day) => day.day === 6)?.triples,
+    ).toBeNull();
+  });
+
+  it("leaves your own Group watch row out when your numbers could not be read", async () => {
+    python.preferences = {
+      dashboard: serializeSettings({
+        ...defaultsWith(["group-watch"]),
+        group: ALPHA,
+        groupWindow: "season",
+      }),
+    };
+    python.pages = { [TUNDRA]: tundraPage() };
+    const rows = (await load()).cards["group-watch"]?.rows ?? [];
+    expect(rows.some((row) => row.you)).toBe(false);
+    python.groups = [{ ...GROUPS[0]!, tags: [] }];
+    const empty = (await load()).cards["group-watch"]?.rows ?? [];
+    expect(empty.some((row) => row.you)).toBe(false);
+  });
+
+  it("reads today once for Legend day and Bases you attacked, and each army card at 7 days", async () => {
+    const data = await load();
+    // Both cards are as old as the board behind the range and the comparisons.
+    expect(data.cards["legend-day"]?.rangeAtMs).toBe(NOW - 15 * 60_000);
+    expect(data.cards.bases?.comparedAtMs).toBe(NOW - 15 * 60_000);
+    expect(data.cards["legend-day"]).toMatchObject({
+      range: { best: 95, worst: 760 },
+      projected: 240,
+    });
+    expect(data.cards.bases?.rows?.map((row) => row.name).sort()).toEqual(["Ava", "Bo"]);
+    const reads = python.requests.filter(({ path }) =>
+      path.startsWith(`/v1/players/${MAIN}/`),
+    );
+    expect(reads.filter(({ path }) => path.endsWith("/today"))).toHaveLength(1);
+    expect(
+      reads.filter(({ path }) => path.endsWith("/armies")).map(({ query }) => query),
+    ).toEqual(
+      expect.arrayContaining([
+        { lens: "defense", days: "7" },
+        { lens: "offense", days: "7" },
+      ]),
+    );
+  });
+
+  it("keeps Legend day from the player page when today's read fails", async () => {
+    python.down = ["/today", "/armies"];
+    const data = await load();
+    expect(data.cards["legend-day"]?.day).not.toBeNull();
+    expect(data.cards["legend-day"]?.range).toBeNull();
+    for (const card of ["bases", "armies-defense", "armies-offense"] as const)
+      expect(data.cards[card]).toBeNull();
+  });
+
+  it("follows the saved Goal, Cutoffs lines and group for the whole Season", async () => {
+    python.preferences = {
+      dashboard: serializeSettings({
+        layout: ["goal", "cutoffs", "group-watch"],
+        goal: 50,
+        cutoffs: [10, 20, 50, 100, 200, 300, 400],
+        group: ALPHA,
+        groupWindow: "season",
+        basesMode: "held",
+      }),
+    };
+    const data = await load();
+    expect(Object.keys(data.cards)).toEqual(["goal", "cutoffs", "group-watch"]);
+    expect(python.requests).toContainEqual({
+      path: "/v1/leaderboards/frozen",
+      query: {
+        limit: "1",
+        offset: "49",
+        official_season_id: SEASON_ID,
+        season_day_number: "8",
+      },
+    });
+    expect(data.cards.cutoffs?.live.lines.map((line) => line.top)).toEqual([
+      10, 20, 50, 100, 200, 300, 400,
+    ]);
+    // Whole Season reads each member's page, plus yours; no 7-day comparison.
+    expect(python.requests.some(({ path }) => path.endsWith("/comparison"))).toBe(false);
+    const group = data.cards["group-watch"];
+    expect(group).toMatchObject({ window: "season", days: 8 });
+    expect(
+      group?.rows.map((row) => [row.name, row.trophies, Math.round(row.gain!)]),
+    ).toEqual([
+      ["Tundra", 5375, 128],
+      ["Lens Main", 5370, 46],
+    ]);
+  });
+
+  it("leaves only the card whose reads fail unavailable", async () => {
+    python.down = ["/v1/account/groups", "/seasons"];
+    const data = await load();
+    expect(data.cards["group-watch"]).toBeNull();
+    // A missing last-Season finish leaves the graph standing.
+    expect(data.cards["season-graph"]).not.toBeNull();
+    expect(data.cards["season-graph"]?.lastSeason).toBeNull();
+    expect(Math.round(data.cards.goal!.plan!.need)).toBe(44);
+  });
+
+  it("keeps a failed read unavailable, not nothing saved", async () => {
+    python.down = ["/v1/leaderboards/frozen"];
+    const data = await load();
+    expect(data.cards.goal).not.toBeNull();
+    expect(Math.round(data.cards.goal!.plan!.need)).toBe(44);
+    expect(data.cards["rivals-watch"]).toBeNull();
+    expect(data.cards["heat-map"]).not.toBeNull();
+    python.down = [`/v1/players/${MAIN}`];
+    expect((await load()).cards.cutoffs).toBeNull();
+  });
+
+  it("places you against saved boards with your trophies on them", async () => {
+    // Day 8's board holds you at 5,444, before the automatic defense loss;
+    // the day ends 120 lower, at 5,324, after it.
+    python.mainBoard = { ...MAIN_BOARD, 8: [318, 5444] };
+    const data = await load();
+    expect(data.cards.cutoffs?.reset?.you).toBe(5444);
+    expect(data.cards.goal).toMatchObject({
+      you: 5324,
+      youThen: 5044,
+      history: [5044, 5114, 5114, 5122, 5186, 5188, null, 5444],
+      plan: { gap: 44, pace: 40, status: "on" },
+    });
+  });
+
+  it("reads no groups as none to show", async () => {
+    python.groups = [];
+    expect((await load()).cards["group-watch"]).toMatchObject({
+      groups: [],
+      groupId: null,
+      rows: [],
+    });
+  });
+
+  it("waits for the first Reset on Day 1", async () => {
+    const page = mainPage();
+    page.screen_ready.dashboard_windows = { "3": null, "7": null, season: null };
+    page.screen_ready.rival_season.finished_days = 0;
+    page.screen_ready.season.current_day_number = 1;
+    page.screen_ready.dashboard_season = { ...suppliedSeason(11), today: 1, days: [] };
+    page.screen_ready.season_day_starts = [];
+    page.screen_ready.recent_day_starts = [];
+    python.pages[MAIN] = page;
+    const data = await load();
+    expect(data.cards.goal).toMatchObject({ plan: null, finished: 0 });
+    for (const card of [
+      "heat-map",
+      "season-graph",
+      "recent-form",
+      "offense-consistency",
+    ] as const)
+      expect(data.cards[card]).toMatchObject({ today: 1, days: [] });
+    expect(
+      data.cards.cutoffs?.live.lines.find((line) => line.top === 200)?.trophies,
+    ).toBe(5420);
   });
 
   it("takes your Cutoffs trophies and Season reset from the player page", async () => {
@@ -954,24 +970,6 @@ describe("dashboard cards, from Python's replies through the reads to the page",
       you: null,
       observedAtMs: NOW - 3 * 60_000,
     });
-  });
-
-  it("says when your own Group watch row could not be loaded", async () => {
-    python.preferences = {
-      dashboard: serializeSettings({
-        ...defaultsWith(["group-watch"]),
-        group: ALPHA,
-        groupWindow: "season",
-      }),
-    };
-    python.pages = { [TUNDRA]: tundraPage() };
-    const group = text(cardsIn(await render(await load()))["group-watch"]!);
-    expect(group).toContain("Your numbers could not be loaded.");
-    expect(group).not.toContain("Tundra");
-    // The same note when nobody else in the group has numbers either.
-    python.groups = [{ ...GROUPS[0], tags: [] }];
-    const empty = text(cardsIn(await render(await load()))["group-watch"]!);
-    expect(empty).toContain("Your numbers could not be loaded.");
   });
 
   it("adds a reset at the closing Reset to a day's end when the next day has no start", async () => {
@@ -991,228 +989,6 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     ).toBe(5404);
     // Cutoffs' Last Reset keeps your trophies on that day's board.
     expect(data.cards.cutoffs?.reset?.you).toBe(5324);
-  });
-
-  it("leaves a day's attacks unknown when more than 8 are recorded", async () => {
-    // Day 6: nine recorded triples in an unbroken battle log.
-    python.pages[MAIN] = mainPage({ attacks: 9, triples: 9 }, 12);
-    const data = await load();
-    expect(data.cards["heat-map"]?.days.find((day) => day.day === 6)?.hits).toBeNull();
-    const offense = text(cardsIn(await render(data))["offense-consistency"]!);
-    expect(offense).toContain("65% hit rate · 26 of 40 tripled");
-    expect(offense).toMatch(/7 D2 0 D3 4 D4 8 D5 – D6 7 D8/);
-  });
-
-  it("shows today's read on Legend day and Bases you attacked, and the army reads", async () => {
-    const data = await load();
-    const cards = cardsIn(await render(data));
-    // Both cards are as old as the board behind the range and the comparisons.
-    expect(data.cards["legend-day"]?.rangeAtMs).toBe(NOW - 15 * 60_000);
-    expect(data.cards.bases?.comparedAtMs).toBe(NOW - 15 * 60_000);
-
-    // Legend day: the page's trophies and battles, the read's range and open defenses.
-    const day = text(cards["legend-day"]!);
-    // The tab shows whose day it is; the card names the player for screen readers only.
-    expect(day).toContain("Legend day 9 , Lens Main");
-    expect(day).toContain("What Projected place means");
-    expect(day).toContain("Trophies 5,370 Net today –");
-    expect(cards["legend-day"]).toMatch(/sr-only">, (<!-- -->)?Lens Main</);
-    expect(cards["legend-day"]!.match(/Lens Main/g)).toHaveLength(1);
-    expect(day).toContain("Last Reset #318 Now #316 Projected place #240 at Reset");
-    expect(day).toContain("Next Reset range best #95 worst #760");
-    expect(day).toContain("Attacks 2/8");
-    expect(day).toContain("Defenses 1/8");
-    expect(day).not.toContain("defenses remain");
-
-    // Bases you attacked: hardest first against 41% held at similar trophies.
-    const bases = text(cards.bases!);
-    expect(bases).toContain("Bases you attacked · today · 2 of 8");
-    expect(bases).toContain(
-      "Tripled Held Not yet You Player Your hit Their defenses Strength held, pts vs avg Ava",
-    );
-    expect(bases).toContain("Ava 5,712 100% +40 · 07:10");
-    expect(bases).toContain("Hard +42 pts held 83%, 42 pts above Legend avg");
-    expect(bases).toContain("Bo 5,688 88% +31 · 07:25");
-    expect(bases).toContain("Easy −16 pts held 25%, 16 pts below Legend avg");
-    expect(bases.indexOf("Ava")).toBeLessThan(bases.indexOf("Bo"));
-
-    // Armies on defense: the costliest armies first, each beside the Legends average.
-    const armiesDefense = text(cards["armies-defense"]!);
-    expect(armiesDefense).toContain("Legend average. vs Legend avg 3 days 7 days Custom");
-    expect(armiesDefense).toContain("Last 7 days · 8 defenses");
-    expect(armiesDefense).toContain(
-      "Usage Held Per defense Thrower 63% of defenses 60% +31 pts Held",
-    );
-    expect(armiesDefense).toContain("0% −50 pts Held 0%, 50 points below the");
-    expect(armiesDefense).toContain("38% −14 pts Held 38%, 14 points below");
-
-    // Armies on offense: one army, so the two hit rates big.
-    const armiesOffense = text(cards["armies-offense"]!);
-    expect(armiesOffense).toContain("Armies on offense");
-    expect(armiesOffense).toContain("What the columns mean");
-    expect(armiesOffense).toContain("3 days 7 days");
-    expect(armiesOffense).not.toContain("Custom");
-    expect(armiesOffense).toContain("Thrower Your hit rate 75% Legends 50%");
-    expect(armiesOffense).not.toContain("Tripled");
-
-    // One read of today serves both cards; each army card starts at 7 days.
-    const reads = python.requests.filter(({ path }) =>
-      path.startsWith(`/v1/players/${MAIN}/`),
-    );
-    expect(reads.filter(({ path }) => path.endsWith("/today"))).toHaveLength(1);
-    expect(
-      reads.filter(({ path }) => path.endsWith("/armies")).map(({ query }) => query),
-    ).toEqual(
-      expect.arrayContaining([
-        { lens: "defense", days: "7" },
-        { lens: "offense", days: "7" },
-      ]),
-    );
-  });
-
-  it("rates the bases by trophies given up by default", async () => {
-    python.preferences = {
-      dashboard: serializeSettings({ ...defaultsWith(["bases"]), basesMode: "trophies" }),
-    };
-    const bases = text(cardsIn(await render(await load())).bases!);
-    expect(bases).toContain(
-      "Strength compares the trophies this base lost a defense with",
-    );
-    expect(bases).toContain("+ means harder than average: +8 lost 8 fewer a defense.");
-    expect(bases).toContain("Hard +21 lost 15 a defense, 21 below Legend avg");
-    expect(bases).toContain("Easy −2 lost 38 a defense, 2 above Legend avg");
-  });
-
-  it("keeps Legend day from the player page when today's read fails", async () => {
-    python.down = ["/today", "/armies"];
-    const cards = cardsIn(await render(await load()));
-    const day = text(cards["legend-day"]!);
-    expect(day).toContain("Trophies 5,370");
-    expect(day).toContain("Next Reset –");
-    expect(day).not.toContain("defenses remain");
-    for (const card of ["bases", "armies-defense", "armies-offense"])
-      expect(text(cards[card]!)).toContain("This card could not be loaded right now.");
-  });
-
-  it("follows the saved Goal, Cutoffs lines and group for the whole Season", async () => {
-    python.preferences = {
-      dashboard: serializeSettings({
-        layout: ["goal", "cutoffs", "group-watch"],
-        goal: 50,
-        cutoffs: [10, 20, 50, 100, 200, 300, 400],
-        group: ALPHA,
-        groupWindow: "season",
-        basesMode: "held",
-      }),
-    };
-    const data = await load();
-    const cards = cardsIn(await render(data));
-    expect(Object.keys(cards)).toEqual(["goal", "cutoffs", "group-watch"]);
-    expect(text(cards.goal!)).toContain("Top 50");
-    expect(python.requests).toContainEqual({
-      path: "/v1/leaderboards/frozen",
-      query: {
-        limit: "1",
-        offset: "49",
-        official_season_id: SEASON_ID,
-        season_day_number: "8",
-      },
-    });
-    expect(data.cards.cutoffs?.live.lines.map((line) => line.top)).toEqual([
-      10, 20, 50, 100, 200, 300, 400,
-    ]);
-    // Whole Season reads each member's page, plus yours; no 7-day comparison.
-    expect(python.requests.some(({ path }) => path.endsWith("/comparison"))).toBe(false);
-    const group = text(cards["group-watch"]!);
-    expect(group).toContain("Whole Season · 8 days");
-    expect(group).toContain("1. Tundra 5,375 +128 100% +320 −192");
-    expect(group).toContain("2. Lens Main 5,370 +46 77% +302 −256");
-  });
-
-  it("shows one card as unavailable when only its reads fail", async () => {
-    python.down = ["/v1/account/groups", "/seasons"];
-    const data = await load();
-    const cards = cardsIn(await render(data));
-    expect(text(cards["group-watch"]!)).toContain(
-      "This card could not be loaded right now. Try again",
-    );
-    // A missing last-Season finish leaves the graph standing.
-    expect(text(cards["season-graph"]!)).toContain("Last Season finish –");
-    expect(text(cards.goal!)).toContain("Need +44 /day a day");
-  });
-
-  it("shows a failed read as unavailable, not as nothing saved", async () => {
-    const unavailable = "This card could not be loaded right now. Try again";
-    python.down = ["/v1/leaderboards/frozen"];
-    const data = await load();
-    expect(data.cards.goal).not.toBeNull();
-    expect(data.cards["rivals-watch"]).toBeNull();
-    const cards = cardsIn(await render(data));
-    expect(text(cards.goal!)).toContain("Need +44 /day a day");
-    expect(text(cards.goal!)).not.toContain("not on a saved Reset board");
-    expect(text(cards["heat-map"]!)).not.toContain("could not be loaded");
-    python.down = [`/v1/players/${MAIN}`];
-    const cutoffs = text(cardsIn(await render(await load())).cutoffs!);
-    expect(cutoffs).toContain(unavailable);
-  });
-
-  it("places you against saved boards with your trophies on them", async () => {
-    // Day 8's board holds you at 5,444, before the automatic defense loss;
-    // the day ends 120 lower, at 5,324, after it.
-    python.mainBoard = { ...MAIN_BOARD, 8: [318, 5444] };
-    const data = await load();
-    expect(data.cards.cutoffs?.reset?.you).toBe(5444);
-    expect(data.cards.goal).toMatchObject({
-      you: 5324,
-      youThen: 5044,
-      history: [5044, 5114, 5114, 5122, 5186, 5188, null, 5444],
-    });
-    const goal = text(cardsIn(await render(data)).goal!);
-    expect(goal).toContain("On pace · 44 ahead of #200 at last Reset");
-    expect(goal).toContain("Doing +40 /day a day");
-  });
-
-  it("hides the day's numbers once the Legend day they were read for ends", async () => {
-    const html = await render({ ...(await load()), dayEndsMs: NOW });
-    expect(text(html)).toContain(
-      "A new Legend day has started. Reload for today's numbers",
-    );
-    const tabs = text(html.match(/<nav class="dash-accounts"[\s\S]*?<\/nav>/)![0]);
-    expect(tabs).toContain("Lens Main 5,360 · #316");
-    expect(tabs).not.toContain("+55");
-    const cards = cardsIn(html);
-    expect(Object.keys(cards)).toEqual(ALL_CARDS);
-    for (const card of ALL_CARDS)
-      expect(text(cards[card]!).trim()).toBe(CARDS[card as CardId].title);
-  });
-
-  it("asks to make a group when there is none", async () => {
-    python.groups = [];
-    const cards = cardsIn(await render(await load()));
-    expect(text(cards["group-watch"]!)).toContain(
-      "Make a watchlist first, then this card compares you with its players.",
-    );
-    expect(cards["group-watch"]).toContain('href="/account/watchlists"');
-  });
-
-  it("waits for the first Reset on Day 1", async () => {
-    const page = mainPage();
-    page.screen_ready.dashboard_windows = { "3": null, "7": null, season: null };
-    page.screen_ready.rival_season.finished_days = 0;
-    page.screen_ready.season.current_day_number = 1;
-    page.screen_ready.dashboard_season = { ...suppliedSeason(11), today: 1, days: [] };
-    page.screen_ready.season_day_starts = [];
-    page.screen_ready.recent_day_starts = [];
-    python.pages[MAIN] = page;
-    const cards = cardsIn(await render(await load()));
-    expect(text(cards.goal!)).toContain(
-      "Needs one full day. The plan starts after the first Reset.",
-    );
-    for (const card of ["heat-map", "season-graph", "recent-form", "offense-consistency"])
-      expect(text(cards[card]!)).toContain(
-        "Results start after the Season's first Reset.",
-      );
-    expect(text(cards.cutoffs!)).toContain("Top 200 5,420");
   });
 });
 

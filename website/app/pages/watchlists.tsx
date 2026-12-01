@@ -13,7 +13,7 @@ import type {
   GroupsActionData,
   GroupsLoaderData,
   PreviewPlayer,
-} from "../routes/account.groups";
+} from "./data/watchlists.server";
 import type { GroupPlayer, ListedGroup } from "../lib/account-contracts";
 import { groupLimit, STATE_LABELS } from "../lib/group-text";
 import { canonicalPlayerPath, MAX_PLAYER_TAG_INPUT_LENGTH } from "../lib/player-tag";

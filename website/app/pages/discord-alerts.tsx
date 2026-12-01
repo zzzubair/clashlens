@@ -1,5 +1,5 @@
 import { Form, Link, useLoaderData, useNavigation } from "react-router";
-import type { DiscordAlertsLoaderData } from "../routes/account.discord-alerts";
+import type { DiscordAlertsLoaderData } from "./data/discord-alerts.server";
 import type { AttackAlertPlayer, AttackAlerts, UndeliveredReason } from "../lib/discord";
 import { PageHead } from "../ui/page-head";
 import { Notice } from "../ui/parts";

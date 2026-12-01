@@ -1,5 +1,5 @@
 import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
-import type { SettingsActionData, SettingsLoaderData } from "../routes/account.settings";
+import type { SettingsActionData, SettingsLoaderData } from "./data/settings.server";
 import type { VerifiedPlayer } from "../lib/account-contracts";
 import { usePendingForm } from "../lib/pending-form";
 import { PageHead } from "../ui/page-head";

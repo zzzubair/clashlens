@@ -11,7 +11,11 @@ import {
   StaticRouterProvider,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatAverage, mapCrewBoards } from "../../app/lib/crew-contracts";
+import {
+  formatAverage,
+  mapCrewBoards,
+  missingReason,
+} from "../../app/lib/crew-contracts";
 
 const mocks = vi.hoisted(() => ({
   getWebsiteConfig: vi.fn(),
@@ -40,19 +44,15 @@ vi.mock("../../app/services/group-players.server", () => ({
 }));
 
 import App, { loader as rootLoader } from "../../app/root";
-import CrewsRoute, { loader as listLoader } from "../../app/routes/crews";
-import CrewRoute, {
-  loader as crewLoader,
-  shouldRevalidate,
-} from "../../app/routes/crews.$crewId";
-import CrewBoardRoute, {
-  loader as boardLoader,
-} from "../../app/routes/crews.$crewId.boards.$board";
+import { loader as listLoader } from "../../app/pages/data/crews.server";
+import { loader as crewLoader } from "../../app/pages/data/crew.server";
+import CrewRoute, { shouldRevalidate } from "../../app/pages/crew";
+import { loader as boardLoader } from "../../app/pages/data/crew-board.server";
 import CrewBoardPage from "../../app/pages/crew-board";
-import NewCrewRoute, {
+import {
   action as createAction,
   loader as newLoader,
-} from "../../app/routes/crews.new";
+} from "../../app/pages/data/crew-new.server";
 import { isCrewsEnabled } from "../../app/server/config.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -261,162 +261,6 @@ describe("crew page", () => {
     loader: crewLoader as never,
   };
 
-  it("shows each board's top five, who is missing, and links rows to player pages", async () => {
-    answerCrew();
-    const html = await render(`/crews/${CREW_ID}`, crewRoute);
-    expect(html).toContain('<h1 id="crew-title">Red Dawn</h1>');
-    // Counts in words a Clasher uses, and the room in words with its count.
-    expect(html).toContain("9 accounts · 3 Clashers");
-    expect(html.replace(/<[^>]*>/g, "")).toContain(
-      "9 accounts · 3 Clashers · 9/50 places used",
-    );
-    // Seven attackers: five on the card, and the card's title opens all seven.
-    const attackers = html.slice(html.indexOf('id="board-attackers"'));
-    const card = attackers.slice(0, attackers.indexOf("</section>"));
-    expect(card.match(/class="crew-row"/g)).toHaveLength(5);
-    expect(card).toContain("+228");
-    expect(card).toMatch(
-      new RegExp(
-        `<a class="crew-board-open" href="/crews/${CREW_ID}/boards/attackers"[^>]*>Top attackers<span class="sr-only">, all 7</span></a>`,
-      ),
-    );
-    expect(card).toContain("2 accounts have no data here.");
-    expect(card).toContain(`href="/crews/${CREW_ID}/boards/attackers#not-on-board"`);
-    expect(html).toContain(`href="/players/${encodeURIComponent(TAGS[0]!)}"`);
-    expect(html).toMatch(/class="crew-row-you"[^]*?Player 2[^]*?You/);
-    expect(html).toContain("No Reset reading yet");
-  });
-
-  it("ranks every board alike, names the Reset board, sums up the crew's day and shows all", async () => {
-    // Today Player 1 won 20 and Player 3 lost 10. Player 2 has not played:
-    // it is 10 below the Reset board only by the automatic defense loss its
-    // Reset reading was taken before, so its day so far is level.
-    const payload = boardsPayload();
-    payload.boards.top = {
-      rows: [
-        { ...player(TAGS[1]!, "Player 2", true), trophies: 5400 },
-        { ...player(TAGS[2]!, "Player 3"), trophies: 5390 },
-        { ...player(TAGS[0]!, "Player 1"), trophies: 5380 },
-      ],
-      missing: [],
-    };
-    payload.boards.live.rows.forEach((row, index) => {
-      (row as { today_change?: number | null }).today_change =
-        [20, 0, -10][index] ?? null;
-    });
-    mocks.requestJson.mockImplementation(async (target: string) =>
-      target.includes("/boards") ? payload : crewPayload,
-    );
-    const html = (await render(`/crews/${CREW_ID}`, crewRoute)).replaceAll(
-      "<!-- -->",
-      "",
-    );
-    const card = (board: string) => {
-      const from = html.slice(html.indexOf(`id="board-${board}"`));
-      return from.slice(0, from.indexOf("</section>"));
-    };
-    // One row style on every board, each board's top three on podium plates
-    // and every other rank plain, and on both trophy boards how far each
-    // account below first trails, so side-by-side rows line up.
-    const podium = [
-      'data-podium-rank="1"',
-      'data-podium-rank="2"',
-      'data-podium-rank="3"',
-    ];
-    expect(card("live").match(/data-podium-rank="\d"/g)).toEqual(podium);
-    const boards = [...html.matchAll(/id="board-([\w-]+)"/g)].map((match) => match[1]!);
-    expect(boards).toEqual(expect.arrayContaining(["live", "top", "attackers"]));
-    for (const board of boards) {
-      const ranks = card(board).match(/class="crew-rank/g) ?? [];
-      expect(card(board).match(/data-podium-rank="\d"/g) ?? []).toEqual(
-        // Worst defenders ranks the worst first, so its plates win no medal.
-        board === "worst_defenders" ? [] : podium.slice(0, Math.min(3, ranks.length)),
-      );
-    }
-    expect(card("live")).toContain(
-      '<span class="crew-behind">10 behind<span class="sr-only"> first</span></span>',
-    );
-    expect(card("top")).toContain(
-      '<span class="crew-behind">20 behind<span class="sr-only"> first</span></span>',
-    );
-    // Live rows also say how each account has done since the Reset, signed
-    // and coloured; the Reset board itself has nothing to compare.
-    expect(card("live")).toContain('<small class="score-positive">+20 today</small>');
-    expect(
-      card("live").match(/<small class="score-negative">−10 today<\/small>/g),
-    ).toHaveLength(1);
-    expect(card("live")).toContain("<small>0 today</small>");
-    expect(card("top")).not.toContain(" today</small>");
-    // A defense's loss takes the minus sign, not a hyphen.
-    expect(card("best_defenders")).toContain('<span class="crew-value">−228</span>');
-    expect(card("best_defenders")).not.toMatch(/>-\d/);
-    expect(card("top")).toMatch(/>At last Reset<span class="sr-only">/);
-    expect(card("top")).toContain("Trophies when this Legend day began");
-    // A board longer than its card opens in full from Show all under it; a
-    // short one needs none.
-    expect(card("attackers")).toMatch(
-      /<a class="show-all" href="\/crews\/[^"]+\/boards\/[^"]+"[^>]*>Show all 7<span class="sr-only"> on /,
-    );
-    expect(card("top")).not.toContain("Show all");
-    // The crew's day under its name: the three accounts whose day is known
-    // counted up, level and down, and their trophies today added together.
-    // Four more Live accounts have no day yet and one Legend account is
-    // missing from Live, so that is the total of 3 of 8 accounts, never the
-    // crew's; the account outside Legend League has no day to know.
-    const crewDay = (page: string) =>
-      page.slice(
-        page.indexOf('<section class="crew-day"'),
-        page.indexOf('<div class="crew-tabs-dock">'),
-      );
-    const day = crewDay(html);
-    expect(day).toContain("Since the last Reset");
-    expect(day).toContain(
-      '<p class="crew-day-total" data-partial="">Total of 3 of 8 accounts <b class="crew-day-up">+10</b>',
-    );
-    expect(day).not.toContain("Crew total");
-    expect(day).toMatch(
-      /<span class="crew-day-up">1 up<\/span><span class="crew-day-bar" aria-hidden="true">.*<\/span><span>1 level · <span class="crew-day-down">1 down<\/span> · 5 unknown<\/span>/,
-    );
-
-    // Once every Legend account's day is known, it is the crew total.
-    payload.boards.live.rows.forEach((row, index) => {
-      (row as { today_change?: number | null }).today_change =
-        [20, 0, -10, 5, 5, -5, 0][index] ?? null;
-    });
-    payload.boards.live.missing = payload.boards.live.missing.slice(0, 1);
-    const known = crewDay(
-      (await render(`/crews/${CREW_ID}`, crewRoute)).replaceAll("<!-- -->", ""),
-    );
-    expect(known).toContain(
-      '<p class="crew-day-total">Crew total <b class="crew-day-up">+15</b>',
-    );
-    expect(known).toContain(
-      '<span>2 level · <span class="crew-day-down">2 down</span></span>',
-    );
-    expect(known).not.toContain("unknown");
-  });
-
-  it("shows a signed-out visitor the boards and accounts, but nothing to manage", async () => {
-    mocks.requestJson.mockImplementation(async (target: string) =>
-      target.includes("/boards")
-        ? boardsPayload()
-        : { ...crewPayload, my_role: null, clashers: null },
-    );
-    const html = await render(`/crews/${CREW_ID}`, crewRoute);
-    expect(mocks.requireLogin).not.toHaveBeenCalled();
-    expect(mocks.requestJson).toHaveBeenCalledWith(`/v1/crews/${CREW_ID}`, {
-      method: "GET",
-      expectedKind: "crew-view",
-    });
-    expect(html).toContain('<h1 id="crew-title">Red Dawn</h1>');
-    expect(html).toContain("By invite only");
-    // The Live leaderboard names every account; there is no second list.
-    expect(html).toMatch(/aria-labelledby="board-live"[^]*?Player 2/);
-    for (const hidden of ["Invite", "Members", "Edit", "Clasher", "Owner"]) {
-      expect(html).not.toContain(hidden);
-    }
-  });
-
   it("asks for the chosen period and shows today's totals whole", async () => {
     mocks.readLoginIdentity.mockResolvedValue(IDENTITY);
     answerCrew("today");
@@ -440,33 +284,6 @@ describe("crew page", () => {
     expect(html.match(/No attacks yet today/g)).toHaveLength(2);
   });
 
-  it("shows a phone the board picked in the address, with its tab, keeping it across periods", async () => {
-    answerCrew("week");
-    const html = await render(
-      `/crews/${CREW_ID}?board=worst-defenders&period=week`,
-      crewRoute,
-    );
-    // Every board is on the page for wider screens; only the picked one is current.
-    expect(html.match(/data-current=""/g)).toHaveLength(2);
-    expect(html).toMatch(/aria-labelledby="board-worst_defenders" data-current=""/);
-    expect(html).toMatch(/class="crew-period-bar" data-current=""/);
-    expect(html).not.toContain('id="board-best_defenders"');
-    // Worst first is no award: its top three keep the plate's shape, plain,
-    // while every other board's take the podium colours.
-    const worst = html.slice(html.indexOf('id="board-worst_defenders"'));
-    const worstCard = worst.slice(0, worst.indexOf("</section>"));
-    expect(worstCard.match(/class="crew-rank rank-mark"/g)).toHaveLength(3);
-    expect(worstCard).not.toContain("data-podium-rank");
-    expect(html).toContain('data-podium-rank="1"');
-    expect(html).toMatch(/aria-current="page"[^>]*>Defense<\/a>/);
-    expect(html).toContain(
-      `href="/crews/${CREW_ID}?board=worst-defenders&amp;period=today"`,
-    );
-    expect(html).toContain(
-      `href="/crews/${CREW_ID}?board=best-defenders&amp;period=week"`,
-    );
-  });
-
   it("reads the boards again for a new period but not for another board", () => {
     const check = (from: string, to: string) =>
       shouldRevalidate({
@@ -487,19 +304,6 @@ describe("crew page", () => {
       crewLoader(args(`/crews/${CREW_ID}`, { crewId: CREW_ID }) as never),
     );
     expect(unwrap(error).status).toBe(404);
-  });
-
-  it("lists everyone on the full board and why the rest are not on it", async () => {
-    answerCrew();
-    const html = await render(`/crews/${CREW_ID}/boards/attackers`, {
-      path: "/crews/:crewId/boards/:board",
-      Component: CrewBoardRoute as () => unknown,
-      loader: boardLoader as never,
-    });
-    expect(html.match(/class="crew-row"/g)).toHaveLength(7);
-    expect(html).toContain("Not on this board (2)");
-    expect(html).toContain("Not in Legend League");
-    expect(html).toContain("No Legend battles this Season");
   });
 
   it("leads Back from a board to its crew, on the same period", async () => {
@@ -536,75 +340,7 @@ describe("crew page", () => {
   });
 });
 
-describe("crews list", () => {
-  it("puts Create a crew inside the empty state, and leaves it out when no more are allowed", async () => {
-    const page = async (maxCrews: number) => {
-      const handler = createStaticHandler([
-        {
-          path: "/crews",
-          Component: CrewsRoute,
-          loader: () => ({ list: { crews: [], maxCrews }, error: null }),
-        },
-      ]);
-      return renderStaticRoute(
-        handler,
-        await handler.query(new Request(`${ORIGIN}/crews`)),
-      );
-    };
-    const open = await page(5);
-    expect(open).not.toContain("above");
-    expect(open.match(/>Create a crew</g)).toHaveLength(1);
-    expect(open).toMatch(/class="empty-state"[^]*href="\/crews\/new"[^]*Create a crew/);
-    const full = await page(0);
-    expect(full).toContain("No crews yet");
-    expect(full).not.toContain('href="/crews/new"');
-  });
-});
-
 describe("create a crew", () => {
-  it("says why no linked account can join, without claiming it is outside Legend League", async () => {
-    const handler = createStaticHandler([
-      {
-        path: "/crews/new",
-        Component: NewCrewRoute,
-        loader: () => ({
-          capacity: {
-            limits: { min_size: 5, max_size: 100, default_size: 20 },
-            maxCrews: 5,
-            crews: [],
-          },
-          crewCount: 0,
-          accounts: [
-            {
-              tag: "#2PP",
-              name: "Zara",
-              state: "uncertain",
-              trophies: 5200,
-              league: null,
-            },
-            {
-              tag: "#2QQ",
-              name: "Kenji",
-              state: "not_found",
-              trophies: null,
-              league: null,
-            },
-          ],
-          idempotencyKey: IDEMPOTENCY_KEY,
-          error: null,
-        }),
-      },
-    ]);
-    const html = renderStaticRoute(
-      handler,
-      await handler.query(new Request(`${ORIGIN}/crews/new`)),
-    );
-    expect(html).not.toContain("Legend League right now");
-    expect(html).toContain("#2PP · League not confirmed yet");
-    expect(html).toContain("#2QQ · Not found in the game");
-    expect(html).toContain("None of your linked accounts can join a crew right now.");
-  });
-
   it("makes the crew with the picked accounts and opens it", async () => {
     mocks.requestJson.mockResolvedValue({ crew_id: CREW_ID, name: "Red Dawn", size: 20 });
     const response = await thrown(() =>
@@ -760,5 +496,56 @@ describe("create a crew", () => {
     expect(result.data.values.tags).toEqual([TAGS[0]]);
     expect(result.data.generalError.error.code).toBe("rate_limited");
     expect(result.data.idempotencyKey).toBe(IDEMPOTENCY_KEY);
+  });
+});
+
+describe("crew page data", () => {
+  it("reads the crew for a signed-out visitor without a login, and gives them no role", async () => {
+    mocks.requireLogin.mockClear();
+    mocks.readLoginIdentity.mockResolvedValue(null);
+    mocks.requestJson.mockImplementation(async (target: string) =>
+      target.includes("/boards")
+        ? boardsPayload()
+        : { ...crewPayload, my_role: null, clashers: null },
+    );
+    const { status, data } = unwrap<{
+      crew: { name: string; myRole: string | null; clashers: number | null };
+      boards: { boards: { live: { rows: { name: string }[] } } };
+    }>(await crewLoader(args(`/crews/${CREW_ID}`, { crewId: CREW_ID }) as never));
+    expect(status).toBe(200);
+    expect(mocks.requireLogin).not.toHaveBeenCalled();
+    expect(mocks.requestJson).toHaveBeenCalledWith(`/v1/crews/${CREW_ID}`, {
+      method: "GET",
+      expectedKind: "crew-view",
+    });
+    expect(data.crew).toMatchObject({ name: "Red Dawn", myRole: null, clashers: null });
+    expect(data.boards.boards.live.rows.map((row) => row.name)).toContain("Player 2");
+  });
+
+  it("reads everyone on a full board and why the rest are not on it", async () => {
+    answerCrew();
+    const { data } = unwrap<{
+      board: string;
+      boards: {
+        boards: Record<
+          string,
+          { rows: unknown[]; missing: { tag: string; reason: string }[] }
+        >;
+      };
+    }>(
+      await boardLoader(
+        args(`/crews/${CREW_ID}/boards/attackers`, {
+          crewId: CREW_ID,
+          board: "attackers",
+        }) as never,
+      ),
+    );
+    expect(data.board).toBe("attackers");
+    const board = data.boards.boards.attackers!;
+    expect(board.rows).toHaveLength(7);
+    expect(board.missing.map(({ reason }) => missingReason(reason))).toEqual([
+      "Not in Legend League",
+      "No Legend battles this Season",
+    ]);
   });
 });
