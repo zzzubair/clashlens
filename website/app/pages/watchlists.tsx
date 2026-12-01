@@ -316,6 +316,16 @@ function Members({
   const rows: (GroupPlayer & Partial<PreviewPlayer>)[] = [
     ...(preview ?? group.players),
   ].sort((a, b) => (b.trophies ?? -1) - (a.trophies ?? -1) || a.tag.localeCompare(b.tag));
+  // Each row's rail runs to the list's leader (the gold line), from a floor
+  // under the last, so the gaps inside the list are what shows.
+  const totals = rows
+    .filter((p) => p.state === "tracking" && !p.seasonResetPending)
+    .map((p) => p.trophies)
+    .filter((t): t is number => t != null);
+  const top = totals.length ? Math.max(...totals) : null;
+  const low = totals.length ? Math.min(...totals) : 0;
+  const floor = top === null ? 0 : low - Math.max(6, (top - low) * 0.25);
+  const at = (t: number) => ((t - floor) / Math.max(1, (top ?? 0) - floor)) * 100;
   return (
     <div className="wl-members">
       {preview ? (
@@ -374,6 +384,11 @@ function Members({
                 <span className="t-num wl-tr">
                   {p.trophies === null ? "–" : num(p.trophies)}
                 </span>
+                {top !== null && totals.length > 1 && p.trophies != null ? (
+                  <span className="mini-rail wl-rail" aria-hidden="true">
+                    <i style={{ width: `${at(p.trophies)}%` }} />
+                  </span>
+                ) : null}
               </>
             )}
           </li>

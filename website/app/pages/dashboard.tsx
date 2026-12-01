@@ -32,6 +32,7 @@ import type { CutoffsData } from "../lib/dashboard-cards";
 import { normalizePlayerTag } from "../lib/player-tag";
 import { outdatedCards } from "../components/DashboardState";
 import { Sky } from "../ui/sky";
+import { RungList, TrophyStep } from "../ui/pixel";
 import {
   Armies,
   Bases,
@@ -180,19 +181,23 @@ export function Dashboard({ data }: { data: SignedIn }) {
               </div>
               {tracking ? (
                 <div className="db-now">
-                  <span className="db-tr t-num">
-                    {selected.trophies === null || selected.seasonResetPending
-                      ? "–"
-                      : num(selected.trophies)}
-                  </span>
-                  <span className="db-now-sub">
-                    {selected.rank ? <b>#{num(selected.rank)}</b> : null}
+                  <TrophyStep
+                    place={selected.rank ? `#${num(selected.rank)}` : null}
+                    value={
+                      <span className="db-tr">
+                        {selected.trophies === null || selected.seasonResetPending
+                          ? "–"
+                          : num(selected.trophies)}
+                      </span>
+                    }
+                  >
+                    <span>trophies</span>
                     {selected.today?.net != null && !dayOver ? (
                       <span>
                         <Delta value={selected.today.net} /> today
                       </span>
                     ) : null}
-                  </span>
+                  </TrophyStep>
                 </div>
               ) : null}
               <div className="db-tools">
@@ -714,41 +719,22 @@ function Rivals({ data }: { data: CardDataMap["rivals-watch"] }) {
   const rows = data.live?.rows ?? data.season?.rows ?? [];
   if (!rows.length) return <p className="t-small db-pending">No board yet.</p>;
   const you = rows.find((r) => r.you);
+  // The race to the top of your stretch of the board, you in orange.
   return (
-    <table className="db-table">
-      <thead>
-        <tr>
-          <th scope="col">Place</th>
-          <th scope="col">Player</th>
-          <th scope="col" className="r">
-            Trophies
-          </th>
-          <th scope="col" className="r">
-            vs you
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.tag} className={r.you ? "is-you" : ""}>
-            <td className="t-num">{num(r.rank)}</td>
-            <td className="ellipsis">
-              {r.you ? (
-                <b>{r.name}</b>
-              ) : (
-                <Link to={playerPath(r.tag)} className="who-name">
-                  {r.name}
-                </Link>
-              )}
-            </td>
-            <td className="r t-num">{num(r.trophies)}</td>
-            <td className="r">
-              {r.you || !you ? "" : <Delta value={r.trophies - you.trophies} />}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <RungList
+      top={Math.max(...rows.map((r) => r.trophies))}
+      topLabel={`#${num(rows[0].rank)} ${num(rows[0].trophies)}`}
+      changeLabel="vs you"
+      rungs={rows.map((r) => ({
+        key: r.tag,
+        to: playerPath(r.tag),
+        rank: r.rank,
+        name: r.name,
+        trophies: r.trophies,
+        you: r.you,
+        change: r.you || !you ? "" : <Delta value={r.trophies - you.trophies} />,
+      }))}
+    />
   );
 }
 

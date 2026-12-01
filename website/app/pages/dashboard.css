@@ -18,8 +18,7 @@
   display: grid;
   gap: 12px 32px;
   grid-template-columns: minmax(0, 1fr) auto;
-  /* The name gets the full width; the two tools sit beside the trophies. */
-  grid-template-areas: "id id" "now tools";
+  grid-template-areas: "id id" "tools tools" "now now";
 }
 .db-id {
   grid-area: id;
@@ -34,53 +33,33 @@
   margin-top: 8px;
   font: 600 15px/1.3 var(--f-ui);
 }
+/* The total is a gold step standing on the horizon, its place on top. */
 .db-now {
   grid-area: now;
-  display: grid;
-  gap: 2px;
-}
-.db-tr {
-  font-size: clamp(52px, 10vw, 104px);
-  font-weight: 800;
-  line-height: 0.92;
-  letter-spacing: -0.04em;
-}
-.db-now-sub {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  font: 650 16px/1.3 var(--f-ui);
-}
-.db-now-sub b {
-  font: 700 22px/1 var(--f-num);
-}
-.sky .db-now-sub .delta {
-  color: inherit;
+  margin-top: 4px;
 }
 .db-tools {
   grid-area: tools;
   display: flex;
   gap: 2px;
-  align-self: end;
 }
 @media (min-width: 900px) {
   .db-head {
     padding-top: 22px;
   }
   .db-hero {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "id now tools";
-    align-items: end;
-  }
-  .db-now {
-    justify-items: end;
-    text-align: right;
-  }
-  .db-now-sub {
-    justify-content: flex-end;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "id now" "tools now";
+    column-gap: 56px;
   }
   .db-tools {
+    align-self: start;
+    margin-bottom: 104px;
+  }
+  .db-now {
     align-self: end;
+    margin-top: 0;
   }
 }
 
@@ -256,8 +235,8 @@
 }
 .db-tick {
   position: absolute;
-  width: 4px;
-  margin-left: -2px;
+  width: 6px;
+  margin-left: -3px;
 }
 .db-tick.attack {
   top: 0;
@@ -341,11 +320,14 @@
   display: block;
   height: 10px;
 }
+.db-group-bar {
+  background: var(--track);
+}
 .db-group-bar .pos {
-  background: var(--grass);
+  background: repeating-linear-gradient(90deg, var(--grass) 0 8px, transparent 8px 10px);
 }
 .db-group-bar .neg {
-  background: var(--ruby);
+  background: repeating-linear-gradient(90deg, var(--ruby) 0 8px, transparent 8px 10px);
 }
 
 /* Armies */
