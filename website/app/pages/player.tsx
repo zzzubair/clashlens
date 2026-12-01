@@ -771,6 +771,12 @@ function PastLog({
     ...gaps.map((gap) => ({ at: gap.lastStart, day: null, gap })),
   ].sort((a, b) => b.at - a.at);
   const moves = rankMoves(summary.dailyEntries);
+  // Totals the game's readings haven't proven yet: one line when most are,
+  // a mark on each when only a few are.
+  const unproven = (d: { endTrophies: number | null; eodState: string | null }) =>
+    d.endTrophies !== null && d.eodState !== "accepted";
+  const mostUnproven =
+    summary.dailyEntries.filter(unproven).length > summary.dailyEntries.length / 2;
   const max = Math.max(
     1,
     ...summary.dailyEntries.map((d) => Math.max(d.attackGain ?? 0, d.defenseLoss ?? 0)),
@@ -782,6 +788,11 @@ function PastLog({
   };
   return (
     <div className="pl-past-log">
+      {mostUnproven ? (
+        <p className="t-small pl-past-note">
+          End totals are provisional until a game reading proves them.
+        </p>
+      ) : null}
       <div className="pl-log-head t-small" aria-hidden="true">
         <span>Day</span>
         <span>Won and lost</span>
@@ -819,7 +830,7 @@ function PastLog({
                 </span>
                 <span className="r t-num pl-day-end">
                   {num(day.endTrophies)}
-                  {day.endTrophies !== null && day.eodState !== "accepted" ? (
+                  {!mostUnproven && unproven(day) ? (
                     <span className="pl-unsure" aria-label="provisional">
                       ?
                     </span>

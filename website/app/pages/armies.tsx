@@ -1019,7 +1019,6 @@ function WinMap({
       ),
     ),
   ];
-  const clear = Math.round(avg * 50) / 1000;
   const focus = lit ?? picked;
   // An army under the cutoff still shows while its row is lit or picked: hollow, held inside the plot.
   const extra = rows.some((r) => r.key === focus)
@@ -1059,7 +1058,8 @@ function WinMap({
         </p>
         <span className="t-label">3-star rate</span>
         <span className="t-small">
-          Dashed line: average {pct(avg)}. Armies with at least 0.5% of attacks
+          Green above the dashed average of {pct(avg)}, red below. Armies with at least
+          0.5% of attacks
         </span>
       </figcaption>
       <div className="wm-plot" ref={plot}>
@@ -1075,7 +1075,7 @@ function WinMap({
         </span>
         {rows.map((r) => {
           const rate = starRate(r, 3);
-          const tone = rate - avg >= clear ? "good" : avg - rate >= clear ? "bad" : "";
+          const tone = rate > avg ? "good" : rate < avg ? "bad" : "";
           const on = r.key === lit || r.key === picked;
           return (
             <button

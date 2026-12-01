@@ -345,12 +345,14 @@
   .pl-log-head {
     display: none;
   }
-  .pl-day > summary {
+  .pl-day > summary,
+  .pl-day-link {
     grid-template-columns: 70px minmax(0, 1fr) 58px 54px;
     gap: 10px;
     padding: 10px 6px;
   }
-  .pl-day > summary > :last-child {
+  .pl-day > summary > :last-child,
+  .pl-day-link > :last-child {
     display: none;
   }
   .pl-battle {
@@ -475,4 +477,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 14px;
+}
+.pl-past-note {
+  margin-bottom: 12px;
 }
