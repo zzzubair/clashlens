@@ -124,6 +124,13 @@ export function WinLadder({
       document.removeEventListener("pointerdown", tap);
     };
   }, [picked, onPick]);
+  // An opened row's details come into view, clear of the phone's tab bar.
+  useEffect(() => {
+    if (!picked) return;
+    const card = figure.current?.querySelector(".ld-card");
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  }, [picked]);
   // Armies under half a percent of attacks have too few battles for a fair rate.
   const rows = all
     .filter((r) => r.usageRate >= 0.005)
