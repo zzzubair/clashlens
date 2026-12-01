@@ -66,10 +66,11 @@ export default function CrewsPage() {
                         ? `, you are ${roleWord(c.role)!.toLowerCase()}`
                         : ""}
                     </span>
-                    <span className="cr-meter" aria-hidden="true">
-                      <i
-                        style={{ width: `${Math.min(100, (c.used / c.size) * 100)}%` }}
-                      />
+                    {/* One pixel seat per place, taken ones filled. */}
+                    <span className="cr-seats" aria-hidden="true">
+                      {Array.from({ length: c.size }, (_, i) => (
+                        <i key={i} className={i < c.used ? "on" : undefined} />
+                      ))}
                     </span>
                   </span>
                 </Link>
