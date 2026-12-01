@@ -330,7 +330,7 @@ describe("who can View as", () => {
         owner: true,
         player: VIEWED_PAYLOAD,
         pinned: null,
-        follow: { attack: false, day_summary: false },
+        follow: { attack: false, daySummary: false },
       },
     ]) {
       mocks.requestJson.mockResolvedValue(payload);
@@ -399,6 +399,29 @@ describe("the owner's View as", () => {
       const { data } = await load(viewUrl(tag));
       expect(data).toMatchObject({ viewAs: "not-found", players: [], cards: {} });
     }
+  });
+
+  it("reads the owner's pin and own switches for the viewed player, and the last save", async () => {
+    const unpinned = await load(viewUrl(VIEWED));
+    expect(unpinned.data).toMatchObject({
+      viewAs: { tag: VIEWED, name: "Curtypie" },
+      ownerChoices: {
+        pinned: null,
+        follow: { attack: false, daySummary: false },
+        saved: null,
+        discord: false,
+      },
+    });
+    pinnedTag = VIEWED;
+    follow = { attack: true, day_summary: false };
+    const pinned = await load(`${viewUrl(VIEWED)}&saved=saved`);
+    expect(pinned.data).toMatchObject({
+      ownerChoices: {
+        pinned: VIEWED,
+        follow: { attack: true, daySummary: false },
+        saved: "saved",
+      },
+    });
   });
 
   it("offers the owner, and only the owner, the View as box", async () => {
