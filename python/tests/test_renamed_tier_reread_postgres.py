@@ -190,13 +190,16 @@ def test_board_members_read_only_under_the_new_name_are_re_read(
         after_preview = _saved(info)
         assert main([*command, "--apply"]) == 0
         # The re-reads alone: the days they recalculate, and the board
-        # corrections a changed day starts, wait.
-        story.run_jobs(*story.jobs("replay_observation"))
-        capsys.readouterr()
+        # corrections a changed day starts, wait. NEW's first, then IDLE's.
         boards = ["republish-current-season", "--database-url", info,
                   "--season", str(int(season.timestamp())), "--boards"]
-        assert main([*boards, "preview"]) == 0
-        listed = json.loads(capsys.readouterr().out.splitlines()[-1])
+        listed = []
+        for tag in (NEW, IDLE):
+            story.run_jobs(*_replay_jobs(info, tag))
+            capsys.readouterr()
+            assert main([*boards, "preview"]) == 0
+            listed.append([(board["boundary_at"], board["profiles_accepted"]) for board in
+                           json.loads(capsys.readouterr().out.splitlines()[-1])["boards"]])
         assert main([*boards, "queue"]) == 0
         story.wait(timedelta(hours=6))
         unfinished = story.unfinished_jobs()
@@ -219,11 +222,12 @@ def test_board_members_read_only_under_the_new_name_are_re_read(
     assert [(entry["readings"], entry["left_off_readings"], entry["would_enqueue"])
             for entry in preview["resets"]] == [(0, 2, 2), (0, 1, 1)]
     assert after_preview == saved
-    # Tuesday's board now ranks NEW by his re-read Monday reading, and both
+    # Tuesday's board now ranks NEW by his re-read Monday reading, then both
     # boards IDLE at 5,000 by his.
-    assert [(board["boundary_at"], board["profiles_accepted"])
-            for board in listed["boards"]] == [
-        (tuesday.isoformat(), 1), (wednesday.isoformat(), 0)]
+    assert listed == [
+        [(tuesday.isoformat(), 1)],
+        [(tuesday.isoformat(), 1), (wednesday.isoformat(), 0)],
+    ]
     # Each player's readings re-read: their Reset readings, and the last
     # before each Reset of those the boards left off.
     resets = [tuesday + READ_AFTER, wednesday + READ_AFTER]
@@ -287,3 +291,20 @@ def _re_read(info: str) -> dict[str, list[datetime]]:
     for tag, at in rows:
         re_read.setdefault(text(tag), []).append(at)
     return re_read
+
+
+def _replay_jobs(info: str, tag: str) -> list[int]:
+    """The re-read jobs of the player's readings still waiting."""
+    with psycopg.connect(info) as connection:
+        return [row[0] for row in connection.execute(
+            """
+            SELECT job.id FROM python_replay_requests AS request
+            JOIN python_processing_jobs AS job ON job.id = request.job_id
+            JOIN collector_observations AS observation
+              ON observation.id = request.observation_id
+            JOIN players AS player ON player.id = observation.player_id
+            WHERE player.normalized_tag = %s AND job.status = 'pending'
+            ORDER BY job.id
+            """,
+            (tag,),
+        ).fetchall()]

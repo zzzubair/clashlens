@@ -817,26 +817,24 @@ def unplayed_profiles(
 
 
 def accepted_since(
-    connection: Any, boundary_at: datetime, frozen: Mapping[int, int | None]
+    connection: Any, boundary_at: datetime, player_ids: list[int]
 ) -> set[int]:
-    """The members among ``frozen``, each left off the board at
-    ``boundary_at`` for their profile with the accepted profile it froze, or
-    None, whose newest accepted profile at the Reset is now another, in
-    Legend I and naming the ended day's Season, so a rebuild ranks them:
+    """The players among ``player_ids``, each left off the board at
+    ``boundary_at`` for their profile (none accepted, or one naming a lower
+    league or an older Season), whose newest accepted profile at the Reset
+    now names Legend I and the ended day's Season, so a rebuild ranks them:
     one re-read since, as the renamed-tier readings before the 17 to 19
     November 2026 Resets were (``operator_recovery.reread_reset_profiles``).
     One re-read naming Season 0 at 5,000 counts in ``unplayed_profiles``."""
-    if not frozen:
+    if not player_ids:
         return set()
     day = boundary_at - RANKED_DAY_DURATION
     return {
         int(row[0])
         for row in connection.execute(
-            ACCEPTED_PROFILES_SQL, {"players": list(frozen), "boundary": boundary_at}
+            ACCEPTED_PROFILES_SQL, {"players": player_ids, "boundary": boundary_at}
         ).fetchall()
-        if int(row[1]) != frozen[int(row[0])]
-        and text_value(row[8]) == "eligible"
-        and season_is_current(text_value(row[9]), day)
+        if text_value(row[8]) == "eligible" and season_is_current(text_value(row[9]), day)
     }
 
 

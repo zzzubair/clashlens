@@ -505,11 +505,18 @@ _RENAMED_TIER_READINGS = """
 _LEFT_OFF_READINGS = """
     SELECT DISTINCT newest.id
     FROM (
-        SELECT generation.snapshot_manifest_id
+        -- As boundary.queue_board_rebuilds reads it: an army-only
+        -- replacement not yet holding its board ranks the board it inherits.
+        SELECT COALESCE(generation.snapshot_manifest_id,
+                        source.snapshot_manifest_id) AS snapshot_manifest_id
         FROM boundary_publication_generations AS generation
+        LEFT JOIN boundary_publication_generations AS source
+          ON source.id = generation.source_generation_id
+         AND generation.snapshot_state = 'pending'
+         AND generation.affected_artifacts = ARRAY['army']::text[]
         WHERE generation.boundary_at = %(reset)s
-          AND generation.snapshot_manifest_id IS NOT NULL
           AND generation.snapshot_state <> 'superseded'
+          AND generation.army_state <> 'superseded'
         ORDER BY generation.generation DESC
         LIMIT 1
     ) AS board
@@ -577,6 +584,7 @@ def reread_reset_profiles(
         "refused_count": 0,
         "resets": [],
     }
+    listed: set[int] = set()
     for reset in dict.fromkeys(resets):
         found: dict[str, list[int]] = {}
         with connection.transaction():
@@ -598,7 +606,13 @@ def reread_reset_profiles(
                         },
                     ).fetchall()
                 ]
-        readings = list(dict.fromkeys(found["readings"] + found["left_off_readings"]))
+        # A reading newest before two Resets is asked for once, in a preview too.
+        readings = [
+            reading
+            for reading in dict.fromkeys(found["readings"] + found["left_off_readings"])
+            if reading not in listed
+        ]
+        listed.update(readings)
         refused: Counter[str] = Counter()
         refused_ids: list[int] = []
         job_ids: list[int] = []

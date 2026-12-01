@@ -1087,8 +1087,7 @@ def queue_board_rebuilds(
                     and text_value(rule[0]) != SNAPSHOT_ORDERING_RULE_VERSION
                 )
                 left_off = connection.execute(
-                    "SELECT player_id, ranked_day_version_id, input_identity->>'snapshot_quality',"
-                    " (input_identity->>'profile_version_id')::bigint"
+                    "SELECT player_id, ranked_day_version_id, input_identity->>'snapshot_quality'"
                     " FROM boundary_publication_manifest_entries(%s)"
                     " WHERE input_identity->>'snapshot_quality' <> 'eligible'",
                     (manifest_id,),
@@ -1105,10 +1104,10 @@ def queue_board_rebuilds(
                     and row[2] not in ("below_legend_i", "league_not_confirmed")
                 }))
                 # Members left off for their profile whom one re-read since ranks.
-                accepted = len(accepted_since(connection, boundary_at, {
-                    int(row[0]): row[3] for row in left_off
+                accepted = len(accepted_since(connection, boundary_at, [
+                    int(row[0]) for row in left_off
                     if row[2] in ("conflicting", "invalid", "season_reset_pending")
-                }))
+                ]))
                 unplayed = len(added) - len(profiles_not_found(
                     connection, boundary_at,
                     {player_id: row[2] for player_id, row in added.items()},
