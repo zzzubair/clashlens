@@ -421,8 +421,9 @@ export function pagePerformance(
  * - `failed`: it could not load; events are dropped until the page loads
  *   again, which is the only retry.
  *
- * Nothing survives a page load. A Decline while `loading` or `ready` is
- * applied before any event leaves (`send`), so nothing is counted after it.
+ * Nothing survives a page load. A Decline, once this tab hears of it, empties
+ * `queue` and is applied before any later event leaves (`send`), so a later
+ * Accept never sends what was waiting before it.
  */
 type ClientLoad =
   | {
@@ -521,7 +522,10 @@ function applyChoice(
 // `withdrawn` is a Decline from another tab, applied even if it was accepted
 // again before this tab heard of it.
 function notifyChoice(withdrawn = false): void {
-  if (withdrawn || analyticsChoice() !== "accepted") withdrawals++;
+  if (withdrawn || analyticsChoice() !== "accepted") {
+    withdrawals++;
+    if ("queue" in load) load.queue.length = 0;
+  }
   const client = readyClient();
   if (client) {
     if (withdrawn) applyChoice(client, false);

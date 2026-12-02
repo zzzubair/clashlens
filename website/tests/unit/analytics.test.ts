@@ -464,4 +464,46 @@ describe("loading PostHog after Accept", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each(["this tab", "another tab"])(
+    "never sends events tracked before a Decline in %s, even after Accept again",
+    async (where) => {
+      vi.resetModules();
+      posthog.capture.mockClear();
+      let saved: string | null = null;
+      let otherTab: (event: { key: string; newValue: string }) => void = () => {};
+      vi.stubGlobal("window", {
+        localStorage: {
+          getItem: () => saved,
+          setItem: (_key: string, value: string) => {
+            saved = value;
+          },
+        },
+        location: { origin: "https://clashlens.app", pathname: "/" },
+        addEventListener: (_type: string, listener: typeof otherTab) => {
+          otherTab = listener;
+        },
+      });
+      const analytics = await import("../../app/lib/analytics");
+      const choose = (choice: "accepted" | "declined") => {
+        if (where === "this tab") return analytics.setAnalyticsChoice(choice);
+        saved = choice;
+        otherTab({ key: analytics.ANALYTICS_CHOICE_KEY, newValue: choice });
+      };
+      try {
+        analytics.onAnalyticsChoiceChange(() => {});
+        analytics.setAnalyticsChoice("accepted");
+        analytics.startAnalytics({ token: TOKEN });
+        analytics.track("ui_error", { kind: "error" });
+        // Still loading: Decline, then Accept again.
+        choose("declined");
+        choose("accepted");
+        analytics.track("$pageview", { signed_in: true });
+        await vi.waitFor(() => expect(posthog.capture).toHaveBeenCalled());
+        expect(posthog.capture.mock.calls.map(([event]) => event)).toEqual(["$pageview"]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
