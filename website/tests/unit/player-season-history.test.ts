@@ -17,6 +17,8 @@ vi.mock("../../app/services/players.server", async (importOriginal) => {
       mocks.createPythonClient().getPlayerSeasons(...args),
     getPlayerSeason: async (...args: Parameters<typeof actual.getPlayerSeason>) =>
       mocks.createPythonClient().getPlayerSeason(...args),
+    getPlayerDay: async (...args: Parameters<typeof actual.getPlayerDay>) =>
+      mocks.createPythonClient().getPlayerDay(...args),
   };
 });
 import { createElement } from "react";
@@ -49,6 +51,7 @@ import type {
   HistoricalSeasonSummary,
   PlayerPage,
   RankedDaySummary,
+  SavedDayBattles,
 } from "../../app/lib/contracts";
 import { selectPlayerHistory } from "../../app/lib/player-lookup-text";
 import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
@@ -777,6 +780,15 @@ describe("past-Season view", () => {
           start: day.start,
         })),
       }),
+      // An ended day's saved battles: none unless a test saves some.
+      getPlayerDay: vi.fn(
+        async (_tag: string, day: string): Promise<SavedDayBattles> => ({
+          day,
+          offenseEvents: [],
+          defenseEvents: [],
+          armyUnits: {},
+        }),
+      ),
     };
   };
 
@@ -819,6 +831,12 @@ describe("past-Season view", () => {
       ...(await client.getPlayer()),
       recentDays: [today, { ...lastDay, offenseEvents: [battle] }, ...older],
     });
+    client.getPlayerDay.mockImplementation(async (_tag: string, day: string) => ({
+      day,
+      offenseEvents: day === "2026-10-04" ? [battle] : [],
+      defenseEvents: [],
+      armyUnits: {},
+    }));
     return client;
   };
 
@@ -827,6 +845,7 @@ describe("past-Season view", () => {
     // The bot's link form: no Season named, and a #battle- part the server never sees.
     const html = await loadAndRender(client, null, "2026-10-04");
     expect(client.getPlayerSeason).toHaveBeenCalledWith(TAG, SEASON);
+    expect(client.getPlayerDay).toHaveBeenCalledWith(TAG, "2026-10-04");
     expect(html.match(/aria-current="date"/g)).toHaveLength(1);
     expect(html).toMatch(
       /id="legend-day-2026-10-04" aria-current="date" open=""><summary.*?<small>Day 28</,
@@ -834,7 +853,13 @@ describe("past-Season view", () => {
     expect(html).toContain(
       `<option value="${SEASON}" selected="">7 Sep – 4 Oct 2026</option>`,
     );
-    expect(html).toContain("Battles on 4 Oct 2026");
+    // The battle sits in its opened day, as the current Season's log shows it,
+    // not again in a section of its own.
+    const day = html.split('id="legend-day-2026-10-04"')[1].split("</details>")[0];
+    expect(day).toContain('id="battle-last-day-attack"');
+    expect(day).toContain("Attacks <span>gained</span>");
+    expect(day).toContain("8 of 8 recorded");
+    expect(html).not.toContain("Battles on 4 Oct 2026");
     expect(html.match(/id="battle-last-day-attack"/g)).toHaveLength(1);
     expect(html).toContain("/players/%239GJ?day=2026-10-04#battle-last-day-attack");
     // With no army the battle has nothing to open: no button, and its name is
@@ -859,21 +884,39 @@ describe("past-Season view", () => {
     expect(html).not.toContain("No saved Legend log");
   });
 
-  it("says when a linked ended-Season day's battles are no longer on the page", async () => {
-    const client = newSeasonClient();
+  it("opens a linked ended-Season day with its saved battles once the latest 28 days pass it", async () => {
+    const client = await lastDayBattleClient();
     const player: PlayerPage = await client.getPlayer();
+    // The player page's 28 latest days no longer hold the linked day.
     client.getPlayer.mockResolvedValue({
       ...player,
       recentDays: player.recentDays.filter(
-        ({ start }) => !start.startsWith("2026-10-03"),
+        ({ start }) => !start.startsWith("2026-10-04"),
       ),
     });
-    const html = await loadAndRender(client, null, "2026-10-03");
-    expect(html).toContain("Battles on 3 Oct 2026");
-    expect(html).toContain(
-      "Attacks and defenses from this day are no longer shown here.",
-    );
+    const html = await loadAndRender(client, SEASON, "2026-10-04");
+    const day = html.split('id="legend-day-2026-10-04"')[1].split("</details>")[0];
+    expect(day).toContain('id="battle-last-day-attack"');
+    expect(day).toContain("/players/%239GJ?day=2026-10-04#battle-last-day-attack");
+    expect(html).not.toContain("no longer shown");
+  });
+
+  it("says in one line when a linked ended-Season day has no saved battles", async () => {
+    const html = await loadAndRender(newSeasonClient(), null, "2026-10-03");
+    const day = html.split('id="legend-day-2026-10-03"')[1].split("</details>")[0];
+    expect(day).toContain("No attacks or defenses were saved for this day.");
+    expect(day).not.toContain("battle-row");
+    expect(html).not.toContain("Battles on");
+  });
+
+  it("reads no day's battles with an ended Season, only when a day opens", async () => {
+    const client = await lastDayBattleClient();
+    const html = await loadAndRender(client, SEASON);
+    expect(client.getPlayerDay).not.toHaveBeenCalled();
     expect(html).not.toContain("battle-row");
+    // Every day stays folded, with its battles one tap away.
+    expect(html).not.toMatch(/class="log-day"[^>]*open=""/);
+    expect(html.match(/Show attacks and defenses/g)).toHaveLength(5);
   });
 
   it("shows no battles for a linked ended-Season day the Season table lacks", async () => {

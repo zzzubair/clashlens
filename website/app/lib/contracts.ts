@@ -276,6 +276,18 @@ export interface RankedBattleEvent {
   armyShareCode?: string | null;
 }
 
+/**
+ * One Legend day's saved attacks and defenses, which an ended Season's day
+ * list loads when the day opens. Both lists empty: none were saved.
+ */
+export interface SavedDayBattles {
+  /** The day's key, YYYY-MM-DD. */
+  day: string;
+  offenseEvents: RankedBattleEvent[];
+  defenseEvents: RankedBattleEvent[];
+  armyUnits: ArmyUnitNames;
+}
+
 export interface RankedDaySummary {
   dayNumber: number | null;
   label: string;

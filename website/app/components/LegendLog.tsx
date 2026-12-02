@@ -279,25 +279,12 @@ function LegendDay({
   scale: BarScale;
 }) {
   const dayKey = legendDayKey(day.start);
-  const dayLabel = legendDayDate(day.start);
   const shown = dayPresentation(day);
   const end = dayEnd(day);
   const { status, reasons } = isCurrentDay ? shown : end;
   const { battleNet } = shown;
   const defense = day.defense.trophyLoss === null ? null : -day.defense.trophyLoss;
   const soFar = isCurrentDay && day.trophyChange === null && day.battlesComplete;
-  // Phones show one side of an open day at a time: Attacks, unless only
-  // defenses are saved yet. A link to a defense opens on Defenses; the server
-  // never sees the #battle- part, so it is read after hydration.
-  const [side, setSide] = useState<"attack" | "defense">(() =>
-    day.offenseEvents.length === 0 && day.defenseEvents.length > 0 ? "defense" : "attack",
-  );
-  const { hash } = useLocation();
-  const defenseIds = day.defenseEvents.map((event) => event.battleId).join(" ");
-  useEffect(() => {
-    const linked = linkedBattleId(hash);
-    if (linked && defenseIds.split(" ").includes(linked)) setSide("defense");
-  }, [hash, defenseIds]);
   const facts = [
     // Phones show an ended day's start in its open row; wider rows have no room.
     day.startTrophies != null ? (
@@ -445,55 +432,112 @@ function LegendDay({
             </details>
           )}
         </div>
-        <fieldset className="battle-switch">
-          <legend className="sr-only">Show</legend>
-          {(
-            [
-              ["attack", "Attacks", day.offense.trophyGain],
-              ["defense", "Defenses", defense],
-            ] as const
-          ).map(([value, title, total]) => (
-            <label key={value}>
-              <input
-                type="radio"
-                name={`side-${dayKey}`}
-                value={value}
-                checked={side === value}
-                onChange={() => setSide(value)}
-              />
-              {value === "attack" ? <SwordIcon /> : <ShieldIcon />}
-              {title} <strong className={valueTone(total)}>{formatSigned(total)}</strong>
-            </label>
-          ))}
-        </fieldset>
-        <FoldedBattles open={openDay === dayKey} day={day}>
-          <BattleList
-            title="Attacks"
-            total={day.offense.trophyGain}
-            count={day.offense.attacks}
-            events={day.offenseEvents}
-            day={dayKey}
-            dayLabel={dayLabel}
-            units={player.armyUnits ?? {}}
-            live={isCurrentDay}
-            confirmed={!isCurrentDay && status === "Verified"}
-          />
-          <BattleList
-            title="Defenses"
-            total={defense}
-            count={day.defense.defenses}
-            events={day.defenseEvents}
-            day={dayKey}
-            dayLabel={dayLabel}
-            units={player.armyUnits ?? {}}
-            live={isCurrentDay}
-            confirmed={!isCurrentDay && status === "Verified"}
-          />
-        </FoldedBattles>
+        <DaySides
+          day={day}
+          dayKey={dayKey}
+          attack={[day.offense.trophyGain, day.offense.attacks]}
+          defense={[defense, day.defense.defenses]}
+          units={player.armyUnits ?? {}}
+          open={openDay === dayKey}
+          live={isCurrentDay}
+          confirmed={!isCurrentDay && status === "Verified"}
+        />
       </div>
     </details>
   );
 }
+
+/**
+ * An open day's Attacks and Defenses: side by side on a wide screen, one at
+ * a time behind a switch carrying their totals on a phone. The current
+ * Season's log and an ended Season's opened day both show them.
+ */
+export function DaySides({
+  day,
+  dayKey,
+  attack: [gained, attacks],
+  defense: [lost, defenses],
+  units,
+  open,
+  live = false,
+  confirmed = false,
+}: {
+  day: Battles;
+  dayKey: string;
+  /** Each side's trophy total and how many battles it recorded. */
+  attack: [number | null, number | null];
+  defense: [number | null, number | null];
+  units: ArmyUnitNames;
+  open: boolean;
+  live?: boolean;
+  confirmed?: boolean;
+}) {
+  // Phones show one side of an open day at a time: Attacks, unless only
+  // defenses are saved yet. A link to a defense opens on Defenses; the server
+  // never sees the #battle- part, so it is read after hydration.
+  const [side, setSide] = useState<"attack" | "defense">(() =>
+    day.offenseEvents.length === 0 && day.defenseEvents.length > 0 ? "defense" : "attack",
+  );
+  const { hash } = useLocation();
+  const defenseIds = day.defenseEvents.map((event) => event.battleId).join(" ");
+  useEffect(() => {
+    const linked = linkedBattleId(hash);
+    if (linked && defenseIds.split(" ").includes(linked)) setSide("defense");
+  }, [hash, defenseIds]);
+  const dayLabel = legendDayDate(dayKey);
+  return (
+    <>
+      <fieldset className="battle-switch">
+        <legend className="sr-only">Show</legend>
+        {(
+          [
+            ["attack", "Attacks", gained],
+            ["defense", "Defenses", lost],
+          ] as const
+        ).map(([value, title, total]) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name={`side-${dayKey}`}
+              value={value}
+              checked={side === value}
+              onChange={() => setSide(value)}
+            />
+            {value === "attack" ? <SwordIcon /> : <ShieldIcon />}
+            {title} <strong className={valueTone(total)}>{formatSigned(total)}</strong>
+          </label>
+        ))}
+      </fieldset>
+      <FoldedBattles open={open} day={day}>
+        <BattleList
+          title="Attacks"
+          total={gained}
+          count={attacks}
+          events={day.offenseEvents}
+          day={dayKey}
+          dayLabel={dayLabel}
+          units={units}
+          live={live}
+          confirmed={confirmed}
+        />
+        <BattleList
+          title="Defenses"
+          total={lost}
+          count={defenses}
+          events={day.defenseEvents}
+          day={dayKey}
+          dayLabel={dayLabel}
+          units={units}
+          live={live}
+          confirmed={confirmed}
+        />
+      </FoldedBattles>
+    </>
+  );
+}
+
+/** A day's saved battles, each side in play order. */
+type Battles = Pick<RankedDaySummary, "offenseEvents" | "defenseEvents">;
 
 /** What today's slots need of a Legend day. */
 export interface TodayBattles {
@@ -586,48 +630,42 @@ function LiveBadge() {
   );
 }
 
-// A linked day's Attacks and Defenses, or a note when the page no longer has them.
+// A linked day's Attacks and Defenses, from the days the page already has.
 export function DayBattles({
   day,
   battles,
   units,
 }: {
   day: string;
-  battles: RankedDaySummary | undefined;
+  battles: RankedDaySummary;
   units: ArmyUnitNames;
 }) {
   return (
     <section className="data-section day-battles" aria-labelledby="day-battles-title">
       <h2 id="day-battles-title">Battles on {legendDayDate(day)}</h2>
-      {battles ? <BattleZone day={battles} /> : null}
-      {battles ? (
-        <div className="log-card battle-sides">
-          {(["Attacks", "Defenses"] as const).map((title) => (
-            <BattleList
-              key={title}
-              title={title}
-              total={
-                title === "Attacks"
-                  ? battles.offense.trophyGain
-                  : battles.defense.trophyLoss === null
-                    ? null
-                    : -battles.defense.trophyLoss
-              }
-              count={
-                title === "Attacks" ? battles.offense.attacks : battles.defense.defenses
-              }
-              events={title === "Attacks" ? battles.offenseEvents : battles.defenseEvents}
-              day={day}
-              dayLabel={legendDayDate(day)}
-              units={units}
-            />
-          ))}
-        </div>
-      ) : (
-        <p className="section-note">
-          Attacks and defenses from this day are no longer shown here.
-        </p>
-      )}
+      <BattleZone day={battles} />
+      <div className="log-card battle-sides">
+        {(["Attacks", "Defenses"] as const).map((title) => (
+          <BattleList
+            key={title}
+            title={title}
+            total={
+              title === "Attacks"
+                ? battles.offense.trophyGain
+                : battles.defense.trophyLoss === null
+                  ? null
+                  : -battles.defense.trophyLoss
+            }
+            count={
+              title === "Attacks" ? battles.offense.attacks : battles.defense.defenses
+            }
+            events={title === "Attacks" ? battles.offenseEvents : battles.defenseEvents}
+            day={day}
+            dayLabel={legendDayDate(day)}
+            units={units}
+          />
+        ))}
+      </div>
     </section>
   );
 }
@@ -863,7 +901,7 @@ function BattleTime({ value }: { value: string }) {
 }
 
 /** An open day's time zone, named once so its battle rows show only the time. */
-function BattleZone({ day }: { day: RankedDaySummary }) {
+export function BattleZone({ day }: { day: Battles }) {
   const first = day.offenseEvents[0] ?? day.defenseEvents[0];
   return first ? (
     <small className="battle-zone" title="Times of these battles">

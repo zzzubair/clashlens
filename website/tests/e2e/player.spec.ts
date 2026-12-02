@@ -13,7 +13,7 @@ import {
   withServerData,
   withServerAge,
 } from "./helpers/player-page";
-import type { RankedBattleEvent } from "../../app/lib/contracts";
+import type { RankedBattleEvent, RankedDaySummary } from "../../app/lib/contracts";
 import { ensureAccount, signIn } from "./helpers/account";
 import { openWorstCasePlayer, refuseRefreshes } from "./helpers/worst-case-player";
 import {
@@ -628,6 +628,27 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
 
 // Opens a battle link as a fresh page load, the way a Discord button does. The
 // server's page shows `served`; every later read of the page data gets `later`.
+// An ended Season's day reads its battles when it opens; any day not given
+// here has none saved. Returns the days asked for, in order.
+async function serveSavedDays(page: Page, days: Record<string, RankedDaySummary>) {
+  const asked: string[] = [];
+  await page.route("**/resources/players/%232PP/days/*", (route) => {
+    const day = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    asked.push(day);
+    return route.fulfill({ json: { battles: savedDay(day, days[day]) } });
+  });
+  return asked;
+}
+
+function savedDay(day: string, saved: RankedDaySummary | undefined) {
+  return {
+    day,
+    offenseEvents: saved?.offenseEvents ?? [],
+    defenseEvents: saved?.defenseEvents ?? [],
+    armyUnits: {},
+  };
+}
+
 async function openBattleLink(
   page: Page,
   link: string,
@@ -777,28 +798,71 @@ for (const [device, size] of [
             seasons: WORST_SEASONS,
             selectedSeason: WORST_SEASON_SUMMARY.seasonId,
             historical: { ...WORST_SEASON_SUMMARY, tag: "#2PP" },
+            dayBattles: savedDay("2026-08-29", lastDay),
           });
+        await serveSavedDays(page, { "2026-08-29": lastDay });
         await openBattleLink(page, link, now, ended, ended);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        await expect(
-          page.getByRole("heading", { name: "Battles on 29 Aug 2026" }),
-        ).toBeVisible();
-        const slot = page.locator(`[id="battle-${battle.battleId}"]`);
+        // The battle opens in its day of the Season, not in a section of its own.
+        const day = page.locator("#legend-day-2026-08-29");
+        const slot = day.locator(`[id="battle-${battle.battleId}"]`);
         await expect(slot).toHaveClass(/battle-arrival/);
         await expect(slot).toBeInViewport();
+        await expect(page.getByRole("heading", { name: /^Battles on/ })).toHaveCount(0);
         await expect(page.locator('[aria-current="date"]')).toHaveCount(1);
         await expect(page.getByText("Daily Legend log")).toHaveCount(0);
         await expect(page).toHaveURL(new URL(link, page.url()).href);
         await expectUsableLayout(page);
+      });
 
-        // A day of that Season whose battles the page no longer has says so.
-        await page.goto("/players/%232PP?day=2026-08-10#battle-not-saved");
+      test("an ended Season's day opens to its saved attacks and defenses", async ({
+        page,
+      }) => {
+        const now = Date.parse("2026-08-30T06:00:00Z");
+        const player = worstCasePlayer("#2PP", now);
+        const lastDay = player.seasonDays[0];
+        const ended = (saved: Record<string, unknown>) =>
+          Object.assign(saved, {
+            player,
+            seasons: WORST_SEASONS,
+            selectedSeason: WORST_SEASON_SUMMARY.seasonId,
+            historical: { ...WORST_SEASON_SUMMARY, tag: "#2PP" },
+          });
+        const asked = await serveSavedDays(page, { "2026-08-29": lastDay });
+        await openBattleLink(
+          page,
+          `/players/%232PP?season=${WORST_SEASON_SUMMARY.seasonId}`,
+          now,
+          ended,
+          ended,
+        );
+        // A day's row, by the date it shows.
+        const day = (date: string) =>
+          page.locator("details.log-day").filter({
+            has: page.locator("summary strong", {
+              hasText: new RegExp(`^${date} 2026$`),
+            }),
+          });
+        await expect(day("29 Aug")).toBeVisible();
+        // The Season loads no day's battles until one opens.
+        expect(asked).toEqual([]);
+
+        await day("29 Aug").locator("summary").click();
+        const battle = lastDay.offenseEvents[0] ?? lastDay.defenseEvents[0];
         await expect(
-          page.getByRole("heading", { name: "Battles on 10 Aug 2026" }),
+          day("29 Aug").locator(`[id="battle-${battle.battleId}"]`),
         ).toBeVisible();
+        await expect(day("29 Aug").locator(".battle-row")).toHaveCount(
+          lastDay.offenseEvents.length + lastDay.defenseEvents.length,
+        );
+        expect(asked).toEqual(["2026-08-29"]);
+        await expectUsableLayout(page);
+
+        await day("10 Aug").locator("summary").click();
         await expect(
-          page.getByText("Attacks and defenses from this day are no longer shown here."),
+          day("10 Aug").getByText("No attacks or defenses were saved for this day."),
         ).toBeVisible();
+        expect(asked).toEqual(["2026-08-29", "2026-08-10"]);
         await expectUsableLayout(page);
       });
     });

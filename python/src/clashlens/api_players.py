@@ -4,7 +4,7 @@ import heapq
 import math
 import time
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
 from . import api_leaderboard, api_player_lookup, live_board
@@ -23,6 +23,7 @@ from .api_player_presentation import (
     json_array,
     player_confidence,
     screen_daily_log_with_events,
+    screen_events,
     summary_bounds_payload,
     withhold_unsupported_entries,
 )
@@ -538,6 +539,42 @@ def read_player_page(
             for key in ("display_start", "display_start_by_reference", "display_end", "presentation"):
                 day.pop(key, None)
     return result
+
+
+def read_saved_day_battles(
+    connection: Any, normalized_tag: str, day: date
+) -> dict[str, Any] | None:
+    """The attacks and defenses saved for the Legend day starting on ``day``,
+    which an ended Season's day list loads when that day opens. They come
+    from the day's newest saved copy, checked, ordered and stripped of
+    repeats as the player page's log does. None for an unknown player."""
+    player = connection.execute(
+        "SELECT id FROM players WHERE normalized_tag = %s", (normalized_tag,)
+    ).fetchone()
+    if player is None:
+        return None
+    # A Legend day starts at that date's 05:00 UTC Reset.
+    start = datetime(day.year, day.month, day.day, 5, tzinfo=UTC)
+    saved = connection.execute(
+        """
+        SELECT battles
+        FROM api_player_daily_logs
+        WHERE player_id = %s AND ranked_day_start = %s
+        ORDER BY version DESC
+        LIMIT 1
+        """,
+        (int(player[0]), start),
+    ).fetchone()
+    offense, defense = screen_events(None if saved is None else saved[0])
+    return {
+        "tag": normalized_tag,
+        "day": day.isoformat(),
+        "offense_events": offense,
+        "defense_events": defense,
+        "army_units": army_units(
+            event.get("army_share_code") for event in (*offense, *defense)
+        ),
+    }
 
 
 def army_units(codes: Iterable[str | None]) -> dict[str, dict[str, Any]]:

@@ -4,6 +4,7 @@ import type {
   PlayerPage,
   RefreshStatus,
   RefreshWork,
+  SavedDayBattles,
   SearchResponse,
   SummarizedSeasonRef,
 } from "../lib/contracts";
@@ -13,6 +14,7 @@ import {
   mapHistoricalSeason,
   mapPlayerPage,
   mapPlayerSeasons,
+  mapSavedDayBattles,
 } from "./player-response.server";
 import {
   isCanonicalPlayerTag,
@@ -83,6 +85,15 @@ export async function getPlayerSeason(
     { method: "GET" },
   );
   return mapHistoricalSeason(payload);
+}
+
+/** One Legend day's saved battles; `day` is its YYYY-MM-DD key. */
+export async function getPlayerDay(tag: string, day: string): Promise<SavedDayBattles> {
+  const payload = await requestJson<unknown>(
+    `/v1/players/${encodeURIComponent(tag)}/days/${encodeURIComponent(day)}`,
+    { method: "GET" },
+  );
+  return mapSavedDayBattles(payload);
 }
 
 export async function requestRefresh(

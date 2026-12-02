@@ -3,6 +3,9 @@ import { useLocation, useRevalidator } from "react-router";
 
 import type { RankedDaySummary } from "../lib/contracts";
 
+/** A linked day's battles: a saved day's, or an ended Season's opened day's. */
+type LinkedDay = Pick<RankedDaySummary, "offenseEvents" | "defenseEvents">;
+
 // Two minutes of checks, one every five seconds.
 const CHECKS = 24;
 const CHECK_EVERY_MS = 5_000;
@@ -20,7 +23,7 @@ export function LinkedBattle({
   day,
 }: {
   log: RankedDaySummary[];
-  day: RankedDaySummary | undefined;
+  day: LinkedDay | undefined;
 }) {
   const location = useLocation();
   const revalidator = useRevalidator();
@@ -129,12 +132,12 @@ export type LinkedBattleArrival =
 
 export function linkedBattleArrival(
   battleId: string | null,
-  day: RankedDaySummary | undefined,
+  day: LinkedDay | undefined,
   log: RankedDaySummary[],
   checksLeft: number,
 ): LinkedBattleArrival {
   if (battleId === null) return { kind: "none" };
-  const holds = (saved: RankedDaySummary) =>
+  const holds = (saved: LinkedDay) =>
     [...saved.offenseEvents, ...saved.defenseEvents].some(
       (event) => event.battleId === battleId,
     );

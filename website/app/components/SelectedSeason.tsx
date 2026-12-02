@@ -1,20 +1,23 @@
 import { formatCount, formatSigned, valueTone } from "../lib/number-format";
 import { legendDayDate, rankMoves, validDay } from "../lib/legend-log-data";
-import { useEffect } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import type {
   HistoricalSeasonDayEntry,
   HistoricalSeasonSummary,
+  SavedDayBattles,
   WebsiteErrorResponse,
 } from "../lib/contracts";
+import { canonicalPlayerPath } from "../lib/player-tag";
+import type { DayBattlesResponse } from "../routes/player-day";
 import { legendDayKey, dayPresentation } from "../lib/player-lookup-text";
 import { seasonDates, unavailableSeasonDates } from "../lib/season-end";
 import { gapLabel, inGap, logGaps } from "../lib/season-shape";
 import { DayMark, DayStatusNote, provisional } from "./DayStatus";
 import { ErrorNotice } from "./ErrorNotice";
 import { ShieldIcon, SwordIcon } from "./GameIcons";
-import { LogDate, LogHead, LogRank } from "./LegendLog";
+import { BattleZone, DaySides, LogDate, LogHead, LogRank } from "./LegendLog";
 import { SeasonStory } from "./SeasonStory";
 import { SeasonSummary, type SummarySide } from "./SeasonSummary";
 
@@ -26,6 +29,7 @@ export function SelectedSeason({
   bounds,
   listUnavailable,
   summary,
+  dayBattles,
   error,
   menu,
 }: {
@@ -33,6 +37,8 @@ export function SelectedSeason({
   bounds: { seasonStart: string | null; seasonEnd: string | null } | null;
   listUnavailable: boolean;
   summary: HistoricalSeasonSummary | null;
+  /** The linked day's saved battles, when the page read them. */
+  dayBattles: SavedDayBattles | null;
   error: WebsiteErrorResponse | null;
   menu: React.ReactNode;
 }) {
@@ -42,7 +48,9 @@ export function SelectedSeason({
       <>
         <SeasonFinish summary={summary} shape={shape} menu={menu} />
         {shape ? <SeasonStory shape={shape} title="The Season in Legend I" /> : null}
-        {shape ? <SeasonDays summary={summary} shape={shape} /> : null}
+        {shape ? (
+          <SeasonDays summary={summary} shape={shape} dayBattles={dayBattles} />
+        ) : null}
       </>
     );
   }
@@ -156,9 +164,11 @@ function finalRank(summary: HistoricalSeasonSummary): string {
 function SeasonDays({
   summary,
   shape,
+  dayBattles,
 }: {
   summary: HistoricalSeasonSummary;
   shape: PastShape;
+  dayBattles: SavedDayBattles | null;
 }) {
   const selectedDay = validDay(useSearchParams()[0].get("day"));
   // Days outside Legend I, or before sign-up, as one row each stretch.
@@ -193,7 +203,12 @@ function SeasonDays({
           ) : "day" in row && row.day ? (
             <SeasonDay
               key={`${row.day.start}-${row.day.dayNumber ?? "unknown"}`}
+              tag={summary.tag}
+              seasonId={summary.seasonId}
               day={row.day}
+              saved={
+                dayBattles?.day === legendDayKey(row.day.start) ? dayBattles : undefined
+              }
               selected={legendDayKey(row.day.start) === selectedDay}
               rankMove={
                 row.day.dayNumber === null ? undefined : moves.get(row.day.dayNumber)
@@ -207,19 +222,36 @@ function SeasonDays({
 }
 
 function SeasonDay({
+  tag,
+  seasonId,
   day,
+  saved,
   selected,
   rankMove,
 }: {
+  tag: string;
+  seasonId: string;
   day: HistoricalSeasonDayEntry;
+  /** The day's battles, when the page came with them. */
+  saved?: SavedDayBattles;
   selected: boolean;
   rankMove?: number;
 }) {
   const { status, reasons, battleNet } = dayPresentation(day);
   const defense = day.defenseLoss === null ? null : -day.defenseLoss;
+  const dayKey = legendDayKey(day.start);
+  const [open, setOpen] = useState(selected);
+  const battles = useDayBattles(tag, dayKey, open, saved);
+  // A day opened before the page's scripts ran loads its battles once they do.
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (details.current?.open) setOpen(true);
+  }, []);
   return (
     <details
+      ref={details}
       className="log-day"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
       {...(selected && {
         id: `legend-day-${legendDayKey(day.start)}`,
         "aria-current": "date",
@@ -294,8 +326,124 @@ function SeasonDay({
             <dd>{formatAdjustment(day)}</dd>
           </div>
         </dl>
+        <SavedBattles
+          battles={battles}
+          dayKey={dayKey}
+          dayLink={`${canonicalPlayerPath(tag)}?season=${encodeURIComponent(seasonId)}&day=${dayKey}`}
+          attack={[day.attackGain, day.attacks]}
+          defense={[defense, day.defenses]}
+          open={open}
+          confirmed={status === "Verified"}
+        />
       </div>
     </details>
+  );
+}
+
+/**
+ * A day's battles, read the first time it opens, never with the Season:
+ * undefined until read, null when the read failed.
+ */
+function useDayBattles(
+  tag: string,
+  dayKey: string,
+  open: boolean,
+  saved: SavedDayBattles | undefined,
+): SavedDayBattles | null | undefined {
+  const [read, setRead] = useState<SavedDayBattles | null>();
+  const asked = useRef(false);
+  const battles = saved ?? read;
+  useEffect(() => {
+    if (!open || battles !== undefined || asked.current) return;
+    asked.current = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    // Not a router fetcher: its failed read would replace the whole page with an error.
+    void fetch(`/resources/players/${encodeURIComponent(tag)}/days/${dayKey}`, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.json() as Promise<DayBattlesResponse>;
+      })
+      .then(({ battles }) => battles ?? null)
+      .catch(() => null)
+      .then((battles) => {
+        clearTimeout(timeout);
+        setRead(battles);
+      });
+  }, [open, battles, tag, dayKey]);
+  return battles;
+}
+
+const noChange = () => () => {};
+
+/**
+ * An opened ended day's attacks and defenses, as the current Season's log
+ * shows them; a short line when none were saved or they can't be read.
+ */
+function SavedBattles({
+  battles,
+  dayKey,
+  dayLink,
+  attack,
+  defense,
+  open,
+  confirmed,
+}: {
+  /** Undefined until read; null when the read failed. */
+  battles: SavedDayBattles | null | undefined;
+  dayKey: string;
+  /** The day's own address, which reads its battles with the page. */
+  dayLink: string;
+  attack: [number | null, number | null];
+  defense: [number | null, number | null];
+  open: boolean;
+  confirmed: boolean;
+}) {
+  const scripted = useSyncExternalStore(
+    noChange,
+    () => true,
+    () => false,
+  );
+  if (battles === undefined)
+    // Without scripts the day's own address brings its battles.
+    return scripted ? (
+      <p className="section-note" role="status">
+        Loading attacks and defenses…
+      </p>
+    ) : (
+      <p className="section-note">
+        <Link to={dayLink}>Show attacks and defenses</Link>
+      </p>
+    );
+  if (battles === null)
+    return (
+      <p className="section-note" role="status">
+        Attacks and defenses for this day could not be loaded.{" "}
+        <Link to={dayLink}>Try again</Link>
+      </p>
+    );
+  if (battles.offenseEvents.length + battles.defenseEvents.length === 0)
+    return (
+      <p className="section-note">No attacks or defenses were saved for this day.</p>
+    );
+  return (
+    <>
+      <div className="log-open-head">
+        <BattleZone day={battles} />
+      </div>
+      <DaySides
+        day={battles}
+        dayKey={dayKey}
+        attack={attack}
+        defense={defense}
+        units={battles.armyUnits}
+        open={open}
+        confirmed={confirmed}
+      />
+    </>
   );
 }
 
