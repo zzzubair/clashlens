@@ -171,7 +171,7 @@
   },
   "app/components/SelectedSeason.tsx": {
     "clashlens/no-comments": {
-      "count": 3
+      "count": 4
     }
   },
   "app/components/SiteMenu.tsx": {
@@ -479,6 +479,11 @@
       "count": 1
     }
   },
+  "app/routes/player-day.ts": {
+    "clashlens/no-comments": {
+      "count": 1
+    }
+  },
   "app/routes/player-search.ts": {
     "clashlens/no-comments": {
       "count": 1
@@ -486,7 +491,7 @@
   },
   "app/routes/player.tsx": {
     "clashlens/no-comments": {
-      "count": 39
+      "count": 37
     }
   },
   "app/routes/refresh.ts": {
@@ -666,7 +671,7 @@
   },
   "server.ts": {
     "clashlens/no-comments": {
-      "count": 17
+      "count": 21
     }
   },
   "tests/e2e/accessibility.spec.ts": {
@@ -771,7 +776,7 @@
   },
   "tests/e2e/player.spec.ts": {
     "clashlens/no-comments": {
-      "count": 68
+      "count": 75
     }
   },
   "tests/e2e/season-reset.spec.ts": {
@@ -871,7 +876,7 @@
   },
   "tests/unit/analytics.test.ts": {
     "clashlens/no-comments": {
-      "count": 9
+      "count": 10
     }
   },
   "tests/unit/army-analytics-client.test.ts": {
@@ -1101,7 +1106,7 @@
   },
   "tests/unit/player-season-history.test.ts": {
     "clashlens/no-comments": {
-      "count": 26
+      "count": 32
     }
   },
   "tests/unit/player-trends.test.ts": {
