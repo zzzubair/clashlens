@@ -34,6 +34,7 @@ Use these exactly.
 - **Legend day**: 05:00 UTC to 05:00 UTC the next day.
 - **Reset**: the Legend day boundary at 05:00 UTC.
 - **EOD**: trophy count at the end of a Legend day.
+- **EOS**: trophy count at the end of a Season, the EOD of its last Legend day.
 - **Season**: exactly 28 Legend days.
 - **Tournament**: a ranked competition period. Weekly in other Ranked Leagues, 28 Legend days in Legend I.
 - **Crew**: an invite-only group of up to 100 Legend League accounts, owned by Clash Lens accounts, with shared boards. Separate from Watchlists.
@@ -111,5 +112,7 @@ Default to 2–4 short sentences or at most 3 short bullets, under 80 words. Cov
 One Fedora box. 8 cores, 16 threads, 16 GiB RAM, 8 GiB swap, roughly 1 TiB NVMe. Swap is not a budget. Before you add anything that grows forever, tell me how fast and how big. If a requirement costs too much to keep, say so instead of keeping it quietly. Don't weaken data integrity or delete kept data without agreeing it with me first.
 
 ## What counts as true
+
+[VISION.md](VISION.md) says what Clash Lens is for and what it refuses. When it settles a design or scope choice, decide from it instead of asking me. It never replaces the ask-first list above.
 
 I define what the product should do. Code, tests and docs show what got built, not what has to stay. Open GitHub issues record what we agreed. When code, docs and issues disagree, tell me. Don't pick one silently.
