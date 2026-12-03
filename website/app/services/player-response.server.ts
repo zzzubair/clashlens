@@ -291,7 +291,6 @@ export function mapHistoricalSeason(payload: unknown): HistoricalSeasonSummary {
   };
 }
 
-// One saved battle, as the Legend log shows it.
 function mapEvent(value: unknown, lens: "offense" | "defense"): RankedBattleEvent {
   if (
     !isRecord(value) ||
@@ -324,7 +323,6 @@ function mapEvent(value: unknown, lens: "offense" | "defense"): RankedBattleEven
   };
 }
 
-/** An ended Season's day's saved battles, loaded when the day opens. */
 export function mapSavedDayBattles(payload: unknown): SavedDayBattles {
   if (
     !isRecord(payload) ||
@@ -695,7 +693,6 @@ function mapDataQuality(value: unknown): PlayerPage["dataQuality"] {
   return value as PlayerPage["dataQuality"];
 }
 
-// A day's rank on its Reset board; absent or null means unknown.
 function mapResetRank(value: unknown): number | null {
   if (value == null) return null;
   if (!isInteger(value) || value < 1) malformed();

@@ -20,8 +20,6 @@ export function SeasonMenu({
   const location = useLocation();
   const path = canonicalPlayerPath(tag);
   // Older finishes without Clash Lens days are in the separate Older history table.
-  // Newest first by the dates each Season is named by: the list arrives oldest
-  // first, and out of order where a Season's saved start is missing.
   const past = seasons
     .filter((season) => season.source === "tracked_summary")
     .map(({ seasonId, seasonStart, seasonEnd }) => ({
@@ -76,7 +74,6 @@ export function SeasonMenu({
   );
 }
 
-// A Season's start for ordering; one without dates sorts last.
 function startTime({ seasonStart }: { seasonStart: string | null }) {
   return seasonStart === null ? Number.NEGATIVE_INFINITY : Date.parse(seasonStart);
 }

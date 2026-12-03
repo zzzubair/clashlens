@@ -5,17 +5,12 @@ import type { SavedDayBattles } from "../lib/contracts";
 import { normalizePlayerTag } from "../lib/player-tag";
 import type { Route } from "./+types/player-day";
 
-/** What an opened day gets: its saved battles, or null when they can't be read. */
 export interface DayBattlesResponse {
   battles: SavedDayBattles | null;
 }
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/**
- * GET /resources/players/:tag/days/:day: one Legend day's saved attacks and
- * defenses, which an ended Season's day list loads when that day opens.
- */
 export async function loader({ params }: Route.LoaderArgs) {
   const tag = normalizePlayerTag(params.tag);
   const day = validDay(params.day);

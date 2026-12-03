@@ -540,7 +540,6 @@ def create_app(
     def player_day(tag: str, day: str, request: Request) -> JSONResponse:
         authorize(request, "player.read", production_database)
         normalized_tag = safe_tag(tag)
-        # A Legend day's YYYY-MM-DD key, as the website's day links name it.
         try:
             legend_day = date.fromisoformat(day) if len(day) == 10 else None
         except ValueError:

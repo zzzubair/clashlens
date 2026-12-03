@@ -43,7 +43,6 @@ export async function searchPlayers(query: string, limit = 50): Promise<SearchRe
   return mapSearch(payload, query);
 }
 
-/** A player's page. Only the Dashboard asks for its Season and rival facts. */
 export async function getPlayer(
   tag: string,
   battles = true,
@@ -87,7 +86,6 @@ export async function getPlayerSeason(
   return mapHistoricalSeason(payload);
 }
 
-/** One Legend day's saved battles; `day` is its YYYY-MM-DD key. */
 export async function getPlayerDay(tag: string, day: string): Promise<SavedDayBattles> {
   const payload = await requestJson<unknown>(
     `/v1/players/${encodeURIComponent(tag)}/days/${encodeURIComponent(day)}`,

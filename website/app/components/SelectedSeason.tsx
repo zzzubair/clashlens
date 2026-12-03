@@ -23,7 +23,6 @@ import { SeasonSummary, type SummarySide } from "./SeasonSummary";
 
 type PastShape = NonNullable<HistoricalSeasonSummary["seasonShape"]>;
 
-/** A chosen past Season: its finish, then its saved days in the log's short rows. */
 export function SelectedSeason({
   seasonId,
   bounds,
@@ -37,7 +36,6 @@ export function SelectedSeason({
   bounds: { seasonStart: string | null; seasonEnd: string | null } | null;
   listUnavailable: boolean;
   summary: HistoricalSeasonSummary | null;
-  /** The linked day's saved battles, when the page read them. */
   dayBattles: SavedDayBattles | null;
   error: WebsiteErrorResponse | null;
   menu: React.ReactNode;
@@ -111,8 +109,6 @@ function SeasonFinish({
           }
         : tracked &&
           summary.coverageState !== "complete" && {
-            // Every day can be saved and the Season still partial, when a day
-            // or a total isn't confirmed.
             meta:
               summary.daysObserved < summary.dayCount
                 ? `${summary.dayCount - summary.daysObserved} of ${summary.dayCount} days missing`
@@ -153,14 +149,11 @@ function SeasonFinish({
   );
 }
 
-// The official in-game placement, never Clash Lens's own leaderboard position.
 function finalRank(summary: HistoricalSeasonSummary): string {
   const placement = summary.officialHistory?.finalPlacement ?? null;
   return placement === null ? "Not published yet" : `#${formatCount(placement)}`;
 }
 
-// Each saved day as one short row, like the Daily Legend log; opening it shows
-// its evidence and the rest of its numbers. A day link opens its day.
 function SeasonDays({
   summary,
   shape,
@@ -171,7 +164,6 @@ function SeasonDays({
   dayBattles: SavedDayBattles | null;
 }) {
   const selectedDay = validDay(useSearchParams()[0].get("day"));
-  // Days outside Legend I, or before sign-up, as one row each stretch.
   const gaps = shape.partial ? logGaps(shape) : [];
   const rows = [
     ...summary.dailyEntries
@@ -181,7 +173,6 @@ function SeasonDays({
   ].sort((a, b) => a.start - b.start);
   const moves = rankMoves(summary.dailyEntries);
   const { hash } = useLocation();
-  // A day link opens at its row unless the link names a place on the page.
   useEffect(() => {
     if (!hash) document.getElementById(`legend-day-${selectedDay}`)?.scrollIntoView();
   }, [hash, selectedDay]);
@@ -232,7 +223,6 @@ function SeasonDay({
   tag: string;
   seasonId: string;
   day: HistoricalSeasonDayEntry;
-  /** The day's battles, when the page came with them. */
   saved?: SavedDayBattles;
   selected: boolean;
   rankMove?: number;
@@ -242,7 +232,6 @@ function SeasonDay({
   const dayKey = legendDayKey(day.start);
   const [open, setOpen] = useState(selected);
   const battles = useDayBattles(tag, dayKey, open, saved);
-  // A day opened before the page's scripts ran loads its battles once they do.
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (details.current?.open) setOpen(true);
@@ -340,10 +329,6 @@ function SeasonDay({
   );
 }
 
-/**
- * A day's battles, read the first time it opens, never with the Season:
- * undefined until read, null when the read failed.
- */
 function useDayBattles(
   tag: string,
   dayKey: string,
@@ -379,10 +364,6 @@ function useDayBattles(
 
 const noChange = () => () => {};
 
-/**
- * An opened ended day's attacks and defenses, as the current Season's log
- * shows them; a short line when none were saved or they can't be read.
- */
 function SavedBattles({
   battles,
   dayKey,
@@ -392,10 +373,8 @@ function SavedBattles({
   open,
   confirmed,
 }: {
-  /** Undefined until read; null when the read failed. */
   battles: SavedDayBattles | null | undefined;
   dayKey: string;
-  /** The day's own address, which reads its battles with the page. */
   dayLink: string;
   attack: [number | null, number | null];
   defense: [number | null, number | null];
@@ -408,7 +387,6 @@ function SavedBattles({
     () => false,
   );
   if (battles === undefined)
-    // Without scripts the day's own address brings its battles.
     return scripted ? (
       <p className="section-note" role="status">
         Loading attacks and defenses…
