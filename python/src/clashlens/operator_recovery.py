@@ -461,9 +461,6 @@ def _request_replay(
         entry.update(outcome="refused", reason=f"replay_request_{_text(status)}")
 
 
-# The saved profile response {reading}'s result, its newest processing
-# outcome's, kept uncertain only because it named a renamed Legend tier of
-# %(tier_ids)s and %(tier_names)s, the response not yet asked to be re-read.
 _KEPT_UNCERTAIN = """
     CROSS JOIN LATERAL (
         SELECT outcome.parser_version
@@ -484,7 +481,6 @@ _KEPT_UNCERTAIN = """
           SELECT FROM python_replay_requests AS request
           WHERE request.observation_id = {reading}
             AND request.target_parser_version = %(new)s)"""
-# Each Reset pair's saved profile so kept uncertain.
 _RENAMED_TIER_READINGS = """
     SELECT DISTINCT work.profile_observation_id
     FROM collector_reset_sweeps AS sweep
@@ -494,14 +490,6 @@ _RENAMED_TIER_READINGS = """
       AND sweep.boundary_at = %(reset)s
     ORDER BY 1
 """.format(kept=_KEPT_UNCERTAIN.format(reading="work.profile_observation_id"))
-# The newest saved profile before the Reset of each member its newest board
-# left off for their profile (none accepted, or the newest accepted naming a
-# lower league or an older Season), when it is so kept uncertain. A board
-# ranks a member by their newest accepted profile before the Reset, or one
-# who has not played yet by their newest profile at 5,000, so on 17 to 19
-# November 2026 it left off 2,539, 1,973 and 1,008 such members, most with
-# Complete days: their readings before the Reset were taken under the new
-# name, and only the Reset pairs' were re-read.
 _LEFT_OFF_READINGS = """
     SELECT DISTINCT newest.id
     FROM (
@@ -606,7 +594,6 @@ def reread_reset_profiles(
                         },
                     ).fetchall()
                 ]
-        # A reading newest before two Resets is asked for once, in a preview too.
         readings = [
             reading
             for reading in dict.fromkeys(found["readings"] + found["left_off_readings"])

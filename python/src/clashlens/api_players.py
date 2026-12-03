@@ -546,7 +546,6 @@ def read_saved_day_battles(
     ).fetchone()
     if player is None:
         return None
-    # A Legend day starts at that date's 05:00 UTC Reset.
     start = datetime(day.year, day.month, day.day, 5, tzinfo=UTC)
     saved = connection.execute(
         """
@@ -976,7 +975,6 @@ def get_player_season_summary(
         return result
 
 
-# Tracked, or with any recorded history: a player a name search can find.
 # Scalar subqueries stop after one row and cannot become a hashed EXISTS
 # subplan that reads the entire history table. The smallest history first,
 # checked in this order: on 8 November 2026 league history settled 15,475 of

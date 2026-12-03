@@ -1063,7 +1063,6 @@ def queue_board_rebuilds(
                     if row[1] is not None
                     and row[2] not in ("below_legend_i", "league_not_confirmed")
                 }))
-                # Members left off for their profile whom one re-read since ranks.
                 accepted = len(accepted_since(connection, boundary_at, [
                     int(row[0]) for row in left_off
                     if row[2] in ("conflicting", "invalid", "season_reset_pending")

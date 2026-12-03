@@ -103,7 +103,6 @@ class SharedCopy[Copy]:
         self._clock = clock
         self._start = _start_thread if start is None else start
         self._lock = Lock()
-        # Told whenever a background read ends, for requests waiting on one.
         self._read_ended = Condition(self._lock)
         # Held for every read, so one runs at a time.
         self._reading = Lock()
@@ -240,9 +239,6 @@ class SharedCopy[Copy]:
                 copy_age = (
                     None if self._copy is None else round(self._clock() - self._copy[1])
                 )
-            # One line per failed read: what failed, how old the copy held is
-            # (null: none; served until a day old), and when the next read
-            # may start.
             print(
                 json.dumps(
                     {

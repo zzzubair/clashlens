@@ -45,14 +45,6 @@ from .job_contracts import ANALYTICS_RULE_VERSION, ARMY_ANALYTICS_RULE_VERSION
 from .league_week import week_start
 from .publication_states import CorrectionState, day_snapshot_status, move_correction
 
-# Whether a player not read at or before the Reset, tagged {tag}, ranks by
-# {ranked}, the result of their ended day the board pins, named by their
-# first Legend I reading after the Reset (``first_readings``): when it is
-# Complete, as a Complete day proves its own total, or when it stores a
-# proven Reset total (a proven total always has a value), the record decided
-# the day's week Legend I and such a reading exists. On 24 November 2026
-# two players found by country lists after the sweep had proven totals in
-# Inconsistent days, and all seven boards left them off.
 _RANKS_LATE = """({ranked}.state = 'Complete' OR (
     {ranked}.formula_components -> 'reset_total' -> 'proven' = 'true'::jsonb
     AND EXISTS (

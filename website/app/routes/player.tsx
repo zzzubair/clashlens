@@ -110,7 +110,6 @@ export interface PlayerLoaderData {
   selectedSeason: string | null;
   historical: HistoricalSeasonSummary | null;
   historicalError: WebsiteErrorResponse | null;
-  // A linked day of an ended Season: its saved battles, null when unread.
   dayBattles?: SavedDayBattles | null;
   lookup: PlayerLookup | null;
   lookupError: WebsiteErrorResponse | null;
@@ -169,7 +168,6 @@ export async function loader({
 
   const selectedSeason = readSeasonParam(url.searchParams.get("season"));
   const linkedDay = validDay(url.searchParams.get("day"));
-  // An ended Season's linked day opens with its battles, read with the Season.
   const savedDay = (day: string | null) =>
     day === null ? Promise.resolve(null) : getPlayerDay(normalizedTag, day);
   const chosenSeasonDay = Promise.allSettled([
@@ -286,7 +284,6 @@ export async function loader({
     selectedSeason: selectedSeason ?? daySeason,
     historical,
     historicalError,
-    // Unread, the opened day reads it again in the browser.
     dayBattles: savedDayResult.status === "fulfilled" ? savedDayResult.value : null,
     lookup,
     lookupError,
@@ -464,15 +461,11 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
     (player?.currentDay && todayEnded && !player.currentDay.presentation!.live_routine
       ? legendDayKey(player.currentDay.start)
       : null);
-  // A linked day outside the current Season's log shows its battles from the
-  // days the page already has; an ended Season's day list opens its own.
   const pastDayKey =
     data.selectedSeason !== null ||
     !history.some(({ day }) => legendDayKey(day.start) === selectedDay)
       ? selectedDay
       : null;
-  // Whether the ended Season's day list has a row for the linked day: a day
-  // in a stretch outside Legend I has none.
   const pastShape =
     data.historical?.source === "tracked_summary" ? data.historical.seasonShape : null;
   const pastGaps = pastShape?.partial ? logGaps(pastShape) : [];

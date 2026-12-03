@@ -291,7 +291,6 @@ export function mapHistoricalSeason(payload: unknown): HistoricalSeasonSummary {
   };
 }
 
-// One saved battle, as the Legend log shows it.
 function mapEvent(value: unknown, lens: "offense" | "defense"): RankedBattleEvent {
   if (
     !isRecord(value) ||
@@ -324,7 +323,6 @@ function mapEvent(value: unknown, lens: "offense" | "defense"): RankedBattleEven
   };
 }
 
-/** An ended Season's day's saved battles, loaded when the day opens. */
 export function mapSavedDayBattles(payload: unknown): SavedDayBattles {
   if (
     !isRecord(payload) ||

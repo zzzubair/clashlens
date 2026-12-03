@@ -86,7 +86,6 @@ export async function getPlayerSeason(
   return mapHistoricalSeason(payload);
 }
 
-/** One Legend day's saved battles; `day` is its YYYY-MM-DD key. */
 export async function getPlayerDay(tag: string, day: string): Promise<SavedDayBattles> {
   const payload = await requestJson<unknown>(
     `/v1/players/${encodeURIComponent(tag)}/days/${encodeURIComponent(day)}`,

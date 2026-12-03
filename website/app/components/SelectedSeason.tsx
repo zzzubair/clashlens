@@ -36,7 +36,6 @@ export function SelectedSeason({
   bounds: { seasonStart: string | null; seasonEnd: string | null } | null;
   listUnavailable: boolean;
   summary: HistoricalSeasonSummary | null;
-  /** The linked day's saved battles, when the page read them. */
   dayBattles: SavedDayBattles | null;
   error: WebsiteErrorResponse | null;
   menu: React.ReactNode;
@@ -224,7 +223,6 @@ function SeasonDay({
   tag: string;
   seasonId: string;
   day: HistoricalSeasonDayEntry;
-  /** The day's battles, when the page came with them. */
   saved?: SavedDayBattles;
   selected: boolean;
   rankMove?: number;
@@ -234,7 +232,6 @@ function SeasonDay({
   const dayKey = legendDayKey(day.start);
   const [open, setOpen] = useState(selected);
   const battles = useDayBattles(tag, dayKey, open, saved);
-  // A day opened before the page's scripts ran loads its battles once they do.
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (details.current?.open) setOpen(true);
@@ -332,10 +329,6 @@ function SeasonDay({
   );
 }
 
-/**
- * A day's battles, read the first time it opens, never with the Season:
- * undefined until read, null when the read failed.
- */
 function useDayBattles(
   tag: string,
   dayKey: string,
@@ -371,10 +364,6 @@ function useDayBattles(
 
 const noChange = () => () => {};
 
-/**
- * An opened ended day's attacks and defenses, as the current Season's log
- * shows them; a short line when none were saved or they can't be read.
- */
 function SavedBattles({
   battles,
   dayKey,
@@ -384,10 +373,8 @@ function SavedBattles({
   open,
   confirmed,
 }: {
-  /** Undefined until read; null when the read failed. */
   battles: SavedDayBattles | null | undefined;
   dayKey: string;
-  /** The day's own address, which reads its battles with the page. */
   dayLink: string;
   attack: [number | null, number | null];
   defense: [number | null, number | null];
@@ -400,7 +387,6 @@ function SavedBattles({
     () => false,
   );
   if (battles === undefined)
-    // Without scripts the day's own address brings its battles.
     return scripted ? (
       <p className="section-note" role="status">
         Loading attacks and defenses…
