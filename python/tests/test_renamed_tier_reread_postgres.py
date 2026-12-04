@@ -7,7 +7,6 @@ UTC, every profile under the new name was kept uncertain, so the 17 and 18
 November Reset pairs failed: the Day 15 board published 98 players proven of
 12,044, Day 16 454 of 12,076. Those readings stay saved, judged by the old
 reader. `./ops failed-items --reread-reset` re-reads them with the fixed one.
-See docs/testing.md.
 """
 
 from __future__ import annotations

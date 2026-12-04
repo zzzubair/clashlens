@@ -4,8 +4,7 @@ On 10 November 2026, 10,090 day results were saved again after the first
 board and 1 changed its end, yet each one rebuilt the whole board and its
 army records: 28 board versions in 9.5 hours. A day result saved again now
 rebuilds the board only when what the board shows for its member changes,
-and the army records only when the battles they read change. See
-docs/testing.md.
+and the army records only when the battles they read change.
 """
 
 from __future__ import annotations

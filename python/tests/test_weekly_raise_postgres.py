@@ -5,7 +5,7 @@ from about 05:20, after every Reset reading had been taken by 05:13. 4,136
 Sunday days whose battles added up to that unraised reading were saved
 Inconsistent and shown uncertain on the Monday board, and their Mondays
 started from the unraised reading instead of 5,000. A reading that shows the
-raise still cannot be followed by an unraised one. See docs/testing.md.
+raise still cannot be followed by an unraised one.
 """
 
 from __future__ import annotations

@@ -1,6 +1,5 @@
 """/stats end to end: saved game data through the real worker to published
-Daily boards, then the bot's Season totals read as the bot's own database role.
-See docs/testing.md."""
+Daily boards, then the bot's Season totals read as the bot's own database role."""
 
 from __future__ import annotations
 

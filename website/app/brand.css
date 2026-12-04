@@ -1,7 +1,7 @@
 /*
  * The Clash Lens look: fonts and the shared style of headings, the top bar,
  * buttons, tabs, panels, tables and badges. Colours are the --cl-* tokens in
- * theme.css (light) and appearance.css (dark). See brand/README.md.
+ * theme.css (light) and appearance.css (dark).
  *
  * Rules start with :root so they win over the older per-page styles, which
  * load later with the route.

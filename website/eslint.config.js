@@ -11,7 +11,7 @@ const noComments = {
     type: "suggestion",
     messages: {
       comment:
-        "No new comments. Make the code say it, or put product rules in docs/domain.md. After deleting comments run `npm run lint -- --prune-suppressions`.",
+        "No new comments. Make the code say it. After deleting comments run `npm run lint -- --prune-suppressions`.",
     },
     schema: [],
   },

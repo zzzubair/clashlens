@@ -9,7 +9,6 @@ promoted player's Monday is one, starting at 5,000, whenever Clash Lens
 first saw them; a Legend I player whose requests failed is still in Legend
 I. The story saves what the collector would have saved, runs the real
 worker against PostgreSQL and reads back the public days and Daily boards.
-See docs/testing.md.
 """
 
 from __future__ import annotations

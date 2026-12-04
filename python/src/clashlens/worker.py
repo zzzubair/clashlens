@@ -87,8 +87,7 @@ MAX_CONCURRENCY = 32
 # responses a minute however many lanes it had.
 MAX_PROCESSES = 2
 # Keep current leaderboard evidence moving during a backlog while reserving
-# claims for daily results and other derived work. See docs/architecture.md
-# for the queue ordering rules.
+# claims for daily results and other derived work.
 NEWEST_PLAN_SIZE = 5000
 NEWEST_PLAN_MAX_AGE_SECONDS = 30.0
 NEWEST_PLAN_EMPTY_RETRY_SECONDS = 1.0
@@ -161,8 +160,7 @@ MAINTENANCE_POOL_SIZE = 2
 MAINTENANCE_STOP_SECONDS = 5.0
 MAX_WORKER_POOL_SIZE = 16
 # Connections all worker processes together may open: each process's lane
-# pool, maintenance pool and maintenance permit. docs/architecture.md owns how
-# this fits the whole database connection budget.
+# pool, maintenance pool and maintenance permit.
 WORKER_CONNECTION_BUDGET = 38
 
 

@@ -3,7 +3,7 @@
 The worker counts no armies from 04:30 to 07:00 UTC. After each Reset the
 view added up the day that had just ended from its attacks, about 90,000 on
 25 October 2026, and every player group timed out until about 07:00. It now
-leaves that day out until its counts are saved. See docs/testing.md.
+leaves that day out until its counts are saved.
 """
 
 from __future__ import annotations
