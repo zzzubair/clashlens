@@ -3,7 +3,7 @@ game data through the real worker to the Legend day card's API response.
 
 A finished Legend day's Daily board publishes, the worker's maintenance saves
 that day's examples, and after the dashboard's board read on the next day a
-separate process imagines the rest of today from them. See docs/testing.md.
+separate process imagines the rest of today from them.
 """
 
 from __future__ import annotations

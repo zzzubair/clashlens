@@ -11,7 +11,7 @@ waited in the worker until 05:45 and 05:48, after the board froze. Each new
 day queued the board's correction. But each late Reset log put its player
 back to waiting on the frozen board, whose army results then waited for
 them for good; a correction starts only once both are published, so at
-10:48 the board still showed 4,899 without the two. See docs/testing.md.
+10:48 the board still showed 4,899 without the two.
 """
 
 from __future__ import annotations
@@ -134,8 +134,7 @@ def test_new_members_after_the_first_board_join_one_hourly_rebuild(
 ) -> None:
     """Three Legend I players the Reset did not sweep, read at 04:50, have
     their ended days saved one after another once the first board is out. A
-    new member follows the newest Reset's hourly pace (docs/domain.md,
-    section 6), so the three join one rebuild an hour after the first board,
+    new member follows the newest Reset's hourly pace, so the three join one rebuild an hour after the first board,
     not one rebuild each at once."""
     start, end = day(2), day(3)
     with domain_database(database_url) as connection_info:

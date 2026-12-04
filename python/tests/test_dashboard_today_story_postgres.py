@@ -9,7 +9,7 @@ read, until the range comes. Neither that board nor the Live Leaderboard
 read it is built on ever serves the next Legend day, even when a read from
 before the Reset finishes after it. Busy mornings took the read 9 to 12
 seconds, so it runs under a 30 second limit, and the connection it used goes
-back to page requests with their 10 seconds. See docs/testing.md.
+back to page requests with their 10 seconds.
 
 The worker and database share the story's controlled clock.
 """

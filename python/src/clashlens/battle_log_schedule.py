@@ -3,14 +3,12 @@
 A battle moves the defender's trophies or count of defenses won, often comes
 minutes after the attacker's previous attack, and shows up in a tracked
 opponent's battle log, so ordinary checks fetch the profile first and the
-battle log only when it can have changed. See
-docs/collector-polling.md#battle-log-only-when-it-can-have-changed.
+battle log only when it can have changed.
 
 A player whose last profile reported Legend I with Season ID 0 and unchanged
 counts, seen by this collector before the last Reset and with no valid Season
 or changed counts since, needs the profile only every 15 minutes; its battle log keeps the rules above, seeing
-profile changes only then. See
-docs/collector-polling.md#season-0-profiles.
+profile changes only then.
 
 Each player's entry holds three explicit states: the battle-log fetches it
 owes (``LogDebt``), whether its Legend day is finished (``DayProgress``) and

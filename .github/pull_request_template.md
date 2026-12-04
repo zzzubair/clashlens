@@ -1,13 +1,9 @@
 ## Intent
 
 <!--
-1 to 3 sentences: what this PR changes and why, stated as fact.
-Plain words throughout the body, no em dashes, no filler.
-Write as the owner, about the change. Never repeat, quote or mention the prompt
-or the owner's request: no "the owner asked", "as requested", "per @zzzubair".
-End this section with the line below, filled in with the real model and the
-tool you run in, never a placeholder. Example:
-Written by Claude Opus 5.5 in Claude Code on behalf of @zzzubair
+Say what changes and why in one to three sentences. Use plain words and skip
+filler and em dashes. Write as the owner about the change itself, leaving out
+the prompt. End Intent with the line below using your actual model and tool.
 -->
 
 Written by <MODEL_NAME> in <HARNESS_NAME> on behalf of @zzzubair
@@ -15,32 +11,26 @@ Written by <MODEL_NAME> in <HARNESS_NAME> on behalf of @zzzubair
 ## What changed
 
 <!--
-Group by file, or by folder for many small files, one bullet each:
-- `path/to/file.py`: the behaviour change in this file
-Describe behaviour, not the diff line by line.
-Evidence is mandatory and goes here: before/after screenshots of the real
-rendered page for any UI change (plus phone width when layout changed), a
-before/after table of measured values for any speed, size or accuracy change,
-and evidence files, JSON or log excerpts for backend changes. Never invent
-numbers. Sanitize first: no secrets, tokens or personal data.
+Group bullets by file or folder and describe what changes for users or operators.
+Show before and after screenshots of the rendered page for changes to the interface,
+including at phone width when layout changes, a before and after table for changes
+to speed, size or accuracy, and evidence files or log excerpts for server changes.
+Use real measurements and remove secrets and personal data from evidence.
 -->
 
 ## Risk Assessment
 
 <!--
-Pick one level, bold, then a short paragraph on why: blast radius,
-data/migration/deploy impact, and how easy it is to roll back.
-Low = isolated, easy revert. Medium = shared code paths, config, or
-user-visible behaviour. High = migrations, auth, money, data loss, prod
-infra, or hard to roll back. Example:
-**Low**: one template file, nothing runs it, a revert undoes it.
+Pick one level in bold. Use Low for isolated, easy-to-undo changes. Use Medium for
+shared code, settings or user-visible behavior. Use High for database structure
+changes, access controls, money, data loss, live infrastructure or changes that
+are hard to undo. Explain what could be affected, including data and deployment,
+and how hard it would be to undo.
 -->
 
 ## Testing
 
 <!--
-List only what actually ran, with real results:
-- `exact command`: result, e.g. 42 passed
-- a manual check and what it showed
-If nothing ran, write "None run" and why. Never invent output.
+List the exact commands and manual checks you ran and what you saw.
+If nothing ran, write "None run" and say why.
 -->

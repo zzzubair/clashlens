@@ -6,7 +6,7 @@ days were Inconsistent (14) or Partial (3) and only a Complete day's total
 could stand in for the reading. Their saved days already held the official
 final. The board now shows it whatever the day's state, and the board
 correction (``republish-current-season --boards``) republishes a board
-published under the old rule. See docs/testing.md.
+published under the old rule.
 """
 
 from __future__ import annotations

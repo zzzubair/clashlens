@@ -13,8 +13,7 @@ and the dashboard's Armies on defense card adds those up by type.
 
 So a rule change relabels the distinct armies only (``RULES_VERSION``), and
 a rename changes ``TYPE_NAMES`` or ``VARIANTS`` names only: the type and
-variant ids saved with each army never change meaning. docs/domain.md says how
-to add a type or a variant.
+variant ids saved with each army never change meaning.
 
 The type comes from home troops weighted by camp space (count x housing
 space). Heroes, pets, equipment, spells, siege machines and Clan Castle troops

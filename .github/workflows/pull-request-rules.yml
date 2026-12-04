@@ -1,0 +1,52 @@
+name: pull-request-rules
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Pull request rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Calculation, job, board and Reset changes come with an end-to-end test
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LOGIC: ^python/src/clashlens/(reconcil[a-z_]*|loss_rule|reading_rule|reset_[a-z_]+|boundary[a-z_]*|board_deadline|snapshots|analytics|day_[a-z_]+|ranked_day_[a-z_]+|queue_refresh|worker[a-z_]*|claimed_jobs|job_contracts|db|late_battle_sweep|league_[a-z_]+|live_board|projected_place|season_[a-z_]+|republish|domain_repair|battle_day_repair|first_battle_log|ingestion|battle_ingestion|profile|promotion_[a-z_]+|weekly_eligibility|collector_reset|publication_states)\.py$
+        run: |
+          base=$(git merge-base "$BASE" HEAD)
+          changed=$(git diff --name-only "$base" HEAD)
+          logic=$(grep -E "$LOGIC" <<<"$changed" | python3 -c '
+          import ast, subprocess, sys
+          def code(source):
+              tree = ast.parse(source)
+              for node in ast.walk(tree):
+                  body = getattr(node, "body", None)
+                  if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+                      node.body = body[1:] or [ast.Pass()]
+              return ast.dump(tree)
+          for name in sys.stdin.read().split():
+              old = subprocess.run(["git", "show", f"{sys.argv[1]}:{name}"], capture_output=True, text=True).stdout
+              new = subprocess.run(["git", "show", f"HEAD:{name}"], capture_output=True, text=True).stdout
+              if not old or not new or code(old) != code(new):
+                  print(name)
+          ' "$base")
+          if [ -n "$logic" ] && ! grep -qE '^python/tests/test_[a-z0-9_]+_postgres\.py$' <<<"$changed"; then
+            echo "::error::This changes calculations, jobs, boards or the Reset without changing an end-to-end test (python/tests/test_*_postgres.py): the real worker against PostgreSQL, from saved game data to a published board, failing on the old code. Files: $(tr '\n' ' ' <<<"$logic")"
+            exit 1
+          fi
+      - name: Pull requests adding over 300 lines say what they delete
+        env:
+          ADDITIONS: ${{ github.event.pull_request.additions }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ "$ADDITIONS" -gt 300 ] && ! grep -qiE 'delet|nothing (can|could) go' <<<"$BODY"; then
+            echo "::error::This pull request adds $ADDITIONS lines. Say in its description what it deletes, or why nothing can go."
+            exit 1
+          fi

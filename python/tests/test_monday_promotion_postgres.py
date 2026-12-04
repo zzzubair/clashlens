@@ -8,7 +8,7 @@ saved Partial and shown unfinished on the Tuesday board, though 1,565 of the
 1,567 with a Tuesday Reset reading had battles adding up to it from exactly
 5,000. With no Legend I day before, the game averaged each one's automatic
 defense loss over that day's own defenses, as on a Season's Day 1: 115 of 119
-read after the loss lost exactly that. See docs/testing.md.
+read after the loss lost exactly that.
 """
 
 from __future__ import annotations

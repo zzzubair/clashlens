@@ -45,6 +45,17 @@ def pytest_collection_modifyitems(config, items) -> None:
     config.hook.pytest_deselected(items=deselected)
 
 
+def pytest_sessionfinish(session) -> None:
+    from test_comment_budget import GROWN, current_counts, grown_comments
+
+    grown = grown_comments(current_counts())
+    if grown:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter:
+            reporter.write_line(f"{GROWN}{grown}", red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 class _FixtureS3Handler(BaseHTTPRequestHandler):
     objects: ClassVar[dict[str, bytes]] = {}
     get_count = 0

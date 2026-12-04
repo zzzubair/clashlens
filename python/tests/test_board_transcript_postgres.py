@@ -6,7 +6,7 @@ pins the board's history (``board_transcript``): every version, its members
 by status, rebuild requests, frozen input lists, identities, events and build
 jobs. The board code is moving behind one owner; these stories must read the
 same before and after each move, so a changed answer here is a changed
-behavior to explain. See docs/testing.md.
+behavior to explain.
 """
 
 from __future__ import annotations

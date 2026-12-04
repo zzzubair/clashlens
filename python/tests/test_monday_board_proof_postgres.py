@@ -6,8 +6,7 @@ about 05:20, so a 5,000 reading after the Reset proves nothing. The
 uncertain, 1,247 of them never played and read at 5,000 during the day. A
 reading taken after the day's last battle landed, with none after it, shows
 the total at the Reset as well as one taken after it. A Complete day no
-reading proves still shows its own total, never an older reading. See
-docs/testing.md.
+reading proves still shows its own total, never an older reading.
 """
 
 from __future__ import annotations
