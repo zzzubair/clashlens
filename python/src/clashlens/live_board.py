@@ -13,7 +13,7 @@ from .domain import SEASON_START_TROPHIES, ranked_day_for, season_opening_reset
 from .season_reset_sql import season_reset_waiting_sql
 
 _OPENING_DAY_WAITING_SQL = season_reset_waiting_sql(
-    "player.id", "profile.trophies", "%(opening_reset)s"
+    "player", "profile.trophies", "%(opening_reset)s"
 )
 _ENTERED_SQL = unplayed_since_sql("player.id", "%(season_start)s", "%(week_start)s")
 _UNPLAYED_SQL = unplayed_sql("player.id", "version", _ENTERED_SQL, "%(season_end)s")
