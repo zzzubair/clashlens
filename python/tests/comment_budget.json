@@ -42,7 +42,7 @@
   "python/src/clashlens/boundary.py": 8,
   "python/src/clashlens/boundary_manifest.py": 48,
   "python/src/clashlens/boundary_members.py": 6,
-  "python/src/clashlens/boundary_publication.py": 56,
+  "python/src/clashlens/boundary_publication.py": 53,
   "python/src/clashlens/catalog.py": 2,
   "python/src/clashlens/claimed_jobs.py": 22,
   "python/src/clashlens/clashking.py": 12,
