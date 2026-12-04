@@ -1082,7 +1082,7 @@ def test_worker_sessions_compile_no_query_code(database_url: str) -> None:
 
 
 # Older accepted profiles per member, and the freeze's budget, set by running
-# this on the code before the fix (docs/testing.md): there the newest-profile
+# this on the code before the fix: there the newest-profile
 # lookup read every one of them.
 HISTORY_DEPTH = 40_000
 FREEZE_BUDGET = "250ms"

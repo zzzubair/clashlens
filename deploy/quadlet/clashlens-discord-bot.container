@@ -1,7 +1,7 @@
 # Managed by Clash Lens ./ops.
 # The Discord bot. ./ops installs this unit in every mode but starts it only
-# when app.env sets CLASHLENS_DISCORD_BOT=on in production; see
-# docs/discord-bot.md. It connects out to Discord and listens on no port.
+# when app.env sets CLASHLENS_DISCORD_BOT=on in production. It connects out
+# to Discord and listens on no port.
 [Unit]
 Description=Clash Lens Discord bot
 PartOf=clashlens.target

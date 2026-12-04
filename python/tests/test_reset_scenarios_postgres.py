@@ -4,7 +4,7 @@ Each test is one Reset as production lives it. It saves the profile
 readings and battle logs the collector would have saved, runs the real
 worker over them against PostgreSQL, publishes the Reset's Daily board and
 reads it back through the API. It then checks each player's saved day, the
-board and what the API serves. See docs/testing.md.
+board and what the API serves.
 
 On 12 October 2026 two players' Sunday days broke a database check, every
 try failed, and the Monday board waited 7 hours for them; these stories are

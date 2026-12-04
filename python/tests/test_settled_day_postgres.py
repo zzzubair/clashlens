@@ -7,8 +7,7 @@ recheck and the day-end recalculation worked out each player's ended day
 again, with 39,727 jobs overdue at 05:30 the next morning. A day whose
 newest result is Complete, with its Reset total proven and its automatic
 loss confirmed or not applicable, is now left alone by readings taken after
-the first hour past its Reset; its battles still reach it. See
-docs/testing.md.
+the first hour past its Reset; its battles still reach it.
 """
 
 from __future__ import annotations

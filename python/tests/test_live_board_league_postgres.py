@@ -10,7 +10,7 @@ promoted players still ranked at a Legend II profile from the Season's first
 week, whose Season ID passed, and 98 promoted back after a drop at a Legend I
 profile from before it, while the game ranked all 415 at 5,000. These stories
 save the readings the collector would have saved, run the real worker over
-them and read the Live board the API serves. See docs/testing.md.
+them and read the Live board the API serves.
 """
 
 from __future__ import annotations

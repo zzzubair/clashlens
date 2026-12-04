@@ -6,7 +6,7 @@ players' logs agreed on 18,140 of their 18,142 battles. The readings were
 late or early, not wrong: a profile can lag its battle log by an hour, and
 show a defense up to 150 seconds before it ends. A player's first Legend day was charged an
 automatic loss the game never took. A day after one saved Inconsistent
-ignored that day's loss. See docs/testing.md.
+ignored that day's loss.
 """
 
 from __future__ import annotations

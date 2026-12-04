@@ -1,6 +1,5 @@
 """Attack alerts end to end: saved game data through the real worker, then the
-bot's alert loop, run as the bot's own database role, sending to a fake Discord.
-See docs/testing.md."""
+bot's alert loop, run as the bot's own database role, sending to a fake Discord."""
 
 from __future__ import annotations
 

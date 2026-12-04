@@ -102,7 +102,7 @@
   "python/src/clashlens/uploader.py": 22,
   "python/src/clashlens/verification.py": 4,
   "python/src/clashlens/weekly_eligibility.py": 3,
-  "python/src/clashlens/worker.py": 97,
+  "python/src/clashlens/worker.py": 95,
   "python/src/clashlens/worker_claims.py": 3,
   "python/src/clashlens/worker_liveness.py": 3,
   "python/tests/alerts_support.py": 12,

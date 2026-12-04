@@ -22,10 +22,6 @@ private API still call them groups.
   private API, workers, and their tests.
 - `website/` — the public TypeScript website and browser tests.
 - `deploy/` — migrations, service definitions, and deployment scripts.
-- [`docs/domain.md`](docs/domain.md) — durable Legend I game and evidence rules.
-- [`docs/ranked-leagues.md`](docs/ranked-leagues.md) — sourced Ranked and Legend League rules, history, capacity and shields.
-- [`docs/product-status.md`](docs/product-status.md) — September 25 product decisions,
-  implementation gaps and the tracking/website launch order, linked to open issues.
 - [`AGENTS.md`](AGENTS.md) — contribution rules and source authority.
 
 The code, migrations, fixtures, and tests are authoritative for implemented
@@ -46,8 +42,8 @@ loopback-only Clash, archive, Google, and Discord fixtures. It uses 200
 synthetic Clashers by default; use `./dev up --players 12500` for the launch
 live-tracking population. The four supplied lists contain 22,157 unique tags
 in the total known-player pool, including the live-tracked players. Automatic
-weekly eligibility checks are [implemented behind a switch that defaults to
-off](docs/collector-polling.md#weekly-eligibility-switch). The known pool is not
+weekly eligibility checks are implemented behind a switch that defaults to
+off. The known pool is not
 a 22,157-player continuous collection load. Verify weekly checks alongside
 12,500 live players using the existing tools. No cloud credentials are needed,
 and the ready message reports the

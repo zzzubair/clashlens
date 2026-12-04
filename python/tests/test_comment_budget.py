@@ -51,6 +51,18 @@ def current_counts() -> dict[str, int]:
     return counts
 
 
+GROWN = (
+    "New comments are not allowed. Make the code say it. (budget, now): "
+)
+
+
+def grown_comments(counts: dict[str, int]) -> dict[str, tuple[int, int]]:
+    budget = json.loads(BUDGET_PATH.read_text(encoding="utf-8"))
+    return {
+        f: (budget.get(f, 0), n) for f, n in counts.items() if n > budget.get(f, 0)
+    }
+
+
 def test_python_comments_only_go_down() -> None:
     counts = current_counts()
     if os.environ.get("CLASHLENS_UPDATE_COMMENT_BUDGET") == "1":
@@ -60,16 +72,11 @@ def test_python_comments_only_go_down() -> None:
         BUDGET_PATH.write_text(json.dumps(counts, indent=2, sort_keys=True) + "\n")
         return
     budget = json.loads(BUDGET_PATH.read_text(encoding="utf-8"))
-    grown = {
-        f: (budget.get(f, 0), n) for f, n in counts.items() if n > budget.get(f, 0)
-    }
+    grown = grown_comments(counts)
     shrunk = {
         f: (n, counts.get(f, 0)) for f, n in budget.items() if counts.get(f, 0) < n
     }
-    assert not grown, (
-        "New comments are not allowed. Make the code say it, or put product "
-        f"rules in docs/domain.md. (budget, now): {grown}"
-    )
+    assert not grown, f"{GROWN}{grown}"
     assert not shrunk, (
         "Comments were removed. Lower the budget with "
         "CLASHLENS_UPDATE_COMMENT_BUDGET=1 uv run pytest tests/test_comment_budget.py. "

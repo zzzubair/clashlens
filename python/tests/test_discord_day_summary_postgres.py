@@ -1,6 +1,6 @@
 """Legend day summaries end to end: saved game data through the real worker to
 a published Daily board, then the bot's summary loop, run as the bot's own
-database role, sending to a fake Discord. See docs/testing.md."""
+database role, sending to a fake Discord."""
 
 from __future__ import annotations
 

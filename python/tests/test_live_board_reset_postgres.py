@@ -16,7 +16,6 @@ worker until the Daily boards publish, and read the Live board the API
 serves. The worker saves a running day only while the database's clock is
 in it, so today's story advances a controlled clock; the others run on past
 dates, when each day saves at its end Reset.
-See docs/testing.md.
 """
 
 from __future__ import annotations

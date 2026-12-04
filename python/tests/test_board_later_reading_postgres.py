@@ -6,7 +6,7 @@ reading, instead of 5,233. A defense stamped 02:51:16, 3 minutes before
 that reading, may or may not have shown in it, so the 8 attacks after it,
 309 trophies, did not count either. Its Reset reading lacked their credits
 too, so its day stayed Partial, but its 05:23:18 reading showed 5,233: the
-reading plus the 8 attacks. See docs/testing.md.
+reading plus the 8 attacks.
 """
 
 from __future__ import annotations
