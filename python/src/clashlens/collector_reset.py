@@ -2,12 +2,21 @@
 
 At each Reset the sweep freezes the active members, then schedules two
 pieces of work for each of them in one transaction: the Reset pair and one
-settlement check, due 20 minutes later. A Season-opening Reset
-also adds one league-history refresh each, due 20 minutes later
-(``league_history_refresh``). The Reset pair holds
-ordinary collection until it finishes; the settlement check never does. It
-fetches a fresh profile, then the battle log that must cover it, and stops
-making requests 23h55m after the Reset.
+settlement check, due 20 minutes later. From Tuesday to Sunday it leaves
+out (``_SWEPT``) a player still tracked after a Legend I week only because
+the weekly league record put this week below Legend I by a pair of
+lower-league answers whose Season checks failed (most name Season 0), the
+second read after the league display window, who is on the promotion list,
+with no evidence about the week still to be processed or decided. On
+4 December 2026 that was 456 of 15,009 swept players. They are no board
+member anyway, are still polled and re-checked each Monday, and one shown
+in Legend I after all joins its board late (``boundary_members``);
+Monday's sweep takes every active player. A Season-opening Reset also adds
+one league-history refresh each, due 20 minutes later
+(``league_history_refresh``). The Reset pair holds ordinary collection
+until it finishes; the settlement check never does. It fetches a fresh
+profile, then the battle log that must cover it, and stops making requests
+23h55m after the Reset.
 
 The Reset pair reads every profile in the minutes after the Reset when no
 battle is running: at all 11 Resets from 29 September to 9 October 2026 the
@@ -26,10 +35,37 @@ from typing import Any
 from .collector_liveness import BULK_STATEMENT_TIMEOUT
 from .domain import RESET_COLLECTION_WINDOW, is_season_boundary
 from .league_history_refresh import REFRESH_DELAY, schedule_refresh
+from .league_week import LEAGUE_DISPLAY_WINDOW, week_start
 
 SETTLEMENT_DELAY = timedelta(minutes=20)
 PROFILE_PASS_FROM = timedelta(minutes=3, seconds=40)
 BATTLE_LOG_PASS_FROM = timedelta(minutes=7, seconds=20)
+_SWEPT = """
+SELECT COALESCE(array_agg(player.id ORDER BY player.id), '{}'::bigint[])
+FROM players AS player
+WHERE player.active AND NOT (%(midweek)s AND EXISTS (
+    SELECT 1
+    FROM player_league_weeks AS week
+    JOIN player_league_weeks AS before
+      ON before.player_id = week.player_id
+     AND before.week_start = week.week_start - interval '7 days'
+     AND before.league = 'legend_i'
+    JOIN collector_observations AS second ON second.id = week.proof_second_id
+    JOIN promotion_candidates AS listed ON listed.normalized_tag = player.normalized_tag
+    WHERE week.player_id = player.id AND week.week_start = %(week)s
+      AND week.league = 'below_legend_i' AND week.proof_kind = 'unconfirmed_pair'
+      AND week.against_kind IS NULL
+      AND second.response_completed_at >= week.week_start + %(window)s
+      AND NOT EXISTS (
+          SELECT 1 FROM league_week_dirty AS mark
+          WHERE mark.player_id = player.id AND mark.week_start = week.week_start)
+      AND NOT EXISTS (
+          SELECT 1 FROM collector_observations AS newer
+          JOIN python_processing_jobs AS job ON job.observation_id = newer.id
+          WHERE newer.player_id = player.id AND newer.endpoint = 'profile'
+            AND newer.response_completed_at > second.response_completed_at
+            AND job.status IN ('pending', 'leased', 'waiting_retry', 'waiting_dependency'))))
+"""
 
 
 def begin_reset(connection: Any, boundary_at: datetime) -> int | None:
@@ -86,8 +122,10 @@ def begin_reset(connection: Any, boundary_at: datetime) -> int | None:
         assert sweep_row is not None
         sweep_id = int(sweep_row[0])
         if first_capture:
+            week = week_start(utc_boundary)
             member_ids = connection.execute(
-                "SELECT COALESCE(array_agg(id ORDER BY id), '{}'::bigint[]) FROM players WHERE active = true"
+                _SWEPT,
+                {"midweek": utc_boundary != week, "week": week, "window": LEAGUE_DISPLAY_WINDOW},
             ).fetchone()[0]
             connection.execute(
                 """
