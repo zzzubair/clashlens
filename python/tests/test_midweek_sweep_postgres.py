@@ -198,6 +198,13 @@ def test_known_dropouts_skip_the_midweek_sweep_and_come_back(
             story.reads(next_monday + timedelta(hours=3, minutes=10), {DROPOUT: 5000})
             story.run_worker()
             swept[next_tuesday] = _sweep(story, collector, next_tuesday)
+            with psycopg.connect(connection_info) as connection:
+                writes = connection.execute(
+                    """
+                    SELECT has_table_privilege('clashlens_collector', 'player_league_weeks', kind)
+                    FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS kind
+                    """
+                ).fetchall()
         finally:
             collector.close()
 
@@ -213,3 +220,4 @@ def test_known_dropouts_skip_the_midweek_sweep_and_come_back(
     assert DROPOUT in due
     assert {STEADY, DROPOUT, PENDING, UNDECIDED, LATE} <= swept[next_monday]
     assert DROPOUT in swept[next_tuesday]
+    assert writes == [(False,)] * 4

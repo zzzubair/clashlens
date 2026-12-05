@@ -7,7 +7,9 @@ out (``_SWEPT``) a player still tracked after a Legend I week only because
 the weekly league record put this week below Legend I by a pair of
 lower-league answers whose Season checks failed (most name Season 0), the
 second read after the league display window, who is on the promotion list,
-with no evidence about the week still to be processed or decided. On
+with no evidence about the week still to be decided and no profile
+response from the week still to be processed (a battle log still to be
+processed does not stop the skip: such a player joins the board late). On
 4 December 2026 that was 456 of 15,009 swept players. They are no board
 member anyway, are still polled and re-checked each Monday, and one shown
 in Legend I after all joins its board late (``boundary_members``);
@@ -63,7 +65,7 @@ WHERE player.active AND NOT (%(midweek)s AND EXISTS (
           SELECT 1 FROM collector_observations AS newer
           JOIN python_processing_jobs AS job ON job.observation_id = newer.id
           WHERE newer.player_id = player.id AND newer.endpoint = 'profile'
-            AND newer.response_completed_at > second.response_completed_at
+            AND newer.response_completed_at >= week.week_start
             AND job.status IN ('pending', 'leased', 'waiting_retry', 'waiting_dependency'))))
 """
 
