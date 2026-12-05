@@ -8,7 +8,7 @@ began, and which league the week after it was in. A public copy of a day
 refuses a public day in any other week; when a decision takes a week out of
 Legend I, ``save_season`` deletes the week's public days before saving it,
 and queues every day a changed decision affects. Whether a player is
-tracked, so polled and swept at each Reset, follows the current week's
+tracked, so polled and swept at Resets (``collector_reset``), follows the current week's
 decision (``track``).
 """
 
@@ -175,7 +175,7 @@ def save_season(
 
 
 class Tracking(StrEnum):
-    """Whether a player is tracked (polled, and swept at each Reset) and
+    """Whether a player is tracked (polled, and swept at Resets: ``collector_reset``) and
     why, saved as ``players.active``, ``next_due_at`` (set while tracked)
     and ``eligibility_state``.
 
