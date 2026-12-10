@@ -17,14 +17,35 @@ const serverRequire = createRequire(
 );
 const compression = serverRequire("compression") as (options: {
   threshold: number;
-  flush: number;
-  brotli: { flush: number };
+  flush?: number;
+  brotli?: { flush: number };
 }) => (request: IncomingMessage, response: ServerResponse, next: () => void) => void;
-const compress = compression({
+const compressStream = compression({
   threshold: 0,
   flush: constants.Z_SYNC_FLUSH,
   brotli: { flush: constants.BROTLI_OPERATION_FLUSH },
 });
+const compressStatic = compression({ threshold: 0 });
+
+const PRECOMPRESSED_EXTENSIONS = new Set([
+  ".webp",
+  ".woff2",
+  ".woff",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".avif",
+  ".ico",
+]);
+
+interface StaticFile {
+  path: string;
+  size: number;
+  etag: string;
+  contentType: string;
+  cacheControl: string;
+  compressible: boolean;
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css",
@@ -79,13 +100,27 @@ export async function createWebsiteServer(
   const live = origin?.origin === LIVE_ORIGIN.origin;
   // Only files found in the built public directory can be served. No request
   // pathname is ever resolved against the filesystem, and symlinks are excluded.
-  const files = new Map<string, string>();
+  const files = new Map<string, StaticFile>();
   const directory = resolve(clientDirectory);
   for (const item of await readdir(directory, { recursive: true, withFileTypes: true })) {
     const path = join(item.parentPath, item.name);
     const name = relative(directory, path);
     if (item.isFile() && !name.split("/").some((part) => part.startsWith("."))) {
-      files.set(`/${name}`, path);
+      const metadata = await stat(path);
+      const pathname = `/${name}`;
+      const extension = extname(path);
+      files.set(pathname, {
+        path,
+        size: metadata.size,
+        etag: `W/"${metadata.size}-${metadata.mtimeMs}"`,
+        contentType: CONTENT_TYPES[extension] ?? "application/octet-stream",
+        cacheControl: pathname.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : pathname.startsWith("/fonts/") || pathname.startsWith("/images/")
+            ? "public, max-age=604800, stale-while-revalidate=86400"
+            : "public, max-age=3600",
+        compressible: !PRECOMPRESSED_EXTENSIONS.has(extension),
+      });
     }
   }
   const entry = build.entry.module as typeof build.entry.module & {
@@ -149,43 +184,38 @@ export async function createWebsiteServer(
     }
     const file = files.get(pathname);
     if (!file || !["GET", "HEAD"].includes(request.method ?? "")) {
-      listener(request, response);
+      compressStream(request, response, () => listener(request, response));
       return;
     }
-    try {
-      const metadata = await stat(file);
-      const etag = `W/"${metadata.size}-${metadata.mtimeMs}"`;
-      const contentType = CONTENT_TYPES[extname(file)] ?? "application/octet-stream";
-      response.setHeader("Content-Type", contentType);
-      response.setHeader(
-        "Cache-Control",
-        pathname.startsWith("/assets/")
-          ? "public, max-age=31536000, immutable"
-          : pathname.startsWith("/fonts/") || pathname.startsWith("/images/")
-            ? "public, max-age=604800, stale-while-revalidate=86400"
-            : "public, max-age=3600",
-      );
-      response.setHeader("ETag", etag);
-      response.setHeader("Content-Length", metadata.size);
-      if (request.headers["if-none-match"] === etag) {
-        response.writeHead(304).end();
-        return;
+    const sendStatic = () => {
+      try {
+        response.setHeader("Content-Type", file.contentType);
+        response.setHeader("Cache-Control", file.cacheControl);
+        response.setHeader("ETag", file.etag);
+        response.setHeader("Content-Length", file.size);
+        if (request.headers["if-none-match"] === file.etag) {
+          response.writeHead(304).end();
+          return;
+        }
+        if (request.method === "HEAD") {
+          response.end();
+          return;
+        }
+        const onError = (error: NodeJS.ErrnoException | null) => {
+          if (error) response.destroy();
+        };
+        pipeline(createReadStream(file.path), response, onError);
+      } catch {
+        response.writeHead(500).end();
       }
-      if (request.method === "HEAD") {
-        response.end();
-        return;
-      }
-      const onError = (error: NodeJS.ErrnoException | null) => {
-        if (error) response.destroy();
-      };
-      pipeline(createReadStream(file), response, onError);
-    } catch {
-      response.writeHead(500).end();
+    };
+    if (file.compressible) {
+      compressStatic(request, response, sendStatic);
+    } else {
+      sendStatic();
     }
   };
-  return createServer((request, response) =>
-    compress(request, response, () => handleRequest(request, response)),
-  );
+  return createServer(handleRequest);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -14,22 +14,34 @@ import { requestJson } from "../services/python-transport.server";
 import type { LoginSession } from "./auth-cookies.server";
 import { createLoginSessionBinding } from "./auth-cookies.server";
 import type { LoginIdentity } from "./auth.server";
+import { dedupRequestRead } from "./request-cache.server";
 
 export async function isLoginRevoked(
   session: LoginSession,
   loginCookieValue: string,
   timeoutMs?: number,
 ): Promise<boolean> {
-  const payload = await requestJson<{ revoked?: unknown }>("/v1/account/session/check", {
-    method: "POST",
-    body: sessionBody(loginCookieValue, session.signedInAtMs),
-    identity: session,
-    timeoutMs: timeoutMs,
-  });
-  if (typeof payload?.revoked !== "boolean") {
-    throw new PythonApiError(502, { error: "malformed" });
-  }
-  return payload.revoked;
+  const binding = createLoginSessionBinding(loginCookieValue);
+  const key = `session:${session.provider}\0${session.providerSubject}\0${session.signedInAtMs}\0${binding}`;
+  return dedupRequestRead(
+    key,
+    async (effectiveTimeoutMs) => {
+      const payload = await requestJson<{ revoked?: unknown }>(
+        "/v1/account/session/check",
+        {
+          method: "POST",
+          body: sessionBody(loginCookieValue, session.signedInAtMs),
+          identity: session,
+          timeoutMs: effectiveTimeoutMs,
+        },
+      );
+      if (typeof payload?.revoked !== "boolean") {
+        throw new PythonApiError(502, { error: "malformed" });
+      }
+      return payload.revoked;
+    },
+    timeoutMs,
+  );
 }
 
 export async function revokeLogin(

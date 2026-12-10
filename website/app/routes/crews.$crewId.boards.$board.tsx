@@ -44,7 +44,15 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const { loadCrewPage } = await import("../services/crews.server");
   const page = await loadCrewPage(request, params.crewId, period);
   return data(
-    { ...page, board, period },
+    {
+      crew: page.crew,
+      selectedBoard: page.boards
+        ? { dayNumber: page.boards.dayNumber, ...page.boards.boards[board] }
+        : null,
+      error: page.error,
+      board,
+      period,
+    },
     { status: page.error ? 503 : 200, headers: NO_STORE },
   );
 }
@@ -64,10 +72,10 @@ export function meta({ loaderData: loaded }: Route.MetaArgs) {
 }
 
 export default function CrewBoardRoute() {
-  const { crew, boards, board, period, error } = useLoaderData<typeof loader>();
+  const { crew, selectedBoard, board, period, error } = useLoaderData<typeof loader>();
   const title = boardTitle(board);
   const backState = useBackState(title);
-  if (crew === null || boards === null) {
+  if (crew === null || selectedBoard === null) {
     return (
       <main id="main-content" tabIndex={-1} className="page-shell crew-page">
         <h1>{title}</h1>
@@ -75,7 +83,7 @@ export default function CrewBoardRoute() {
       </main>
     );
   }
-  const { rows, missing } = boards.boards[board];
+  const { rows, missing, dayNumber } = selectedBoard;
   return (
     <main id="main-content" tabIndex={-1} className="page-shell crew-page">
       <h1>{title}</h1>
@@ -102,10 +110,10 @@ export default function CrewBoardRoute() {
             board={board}
             period={period}
             backLabel={title}
-            today={board === "live" ? sinceReset(boards.boards.live.rows) : undefined}
+            today={board === "live" ? sinceReset(rows) : undefined}
           />
         ) : (
-          <p className="crew-empty">{emptyBoardText(board, period, boards.dayNumber)}</p>
+          <p className="crew-empty">{emptyBoardText(board, period, dayNumber)}</p>
         )}
       </section>
       {missing.length > 0 ? (

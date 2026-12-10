@@ -823,7 +823,11 @@ def create_app(
     @app.post("/v1/account/session/check")
     def check_login_session(body: LoginSessionCheckBody, request: Request) -> JSONResponse:
         context = authorize(
-            request, "session.check", production_database, allow_unresolved_identity=True
+            request,
+            "session.check",
+            production_database,
+            allow_unresolved_identity=True,
+            resolve_account=False,
         )
         assert production_database is not None
         standing = login_sessions.login_standing(
@@ -839,7 +843,11 @@ def create_app(
     @app.post("/v1/account/session/revoke")
     def revoke_login_session(body: LoginSessionBody, request: Request) -> JSONResponse:
         authorize(
-            request, "session.revoke", production_database, allow_unresolved_identity=True
+            request,
+            "session.revoke",
+            production_database,
+            allow_unresolved_identity=True,
+            resolve_account=False,
         )
         assert production_database is not None
         login_sessions.revoke_login_session(production_database, body.session)

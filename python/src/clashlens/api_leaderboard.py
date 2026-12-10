@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import time
+from bisect import bisect_left
+from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any, NamedTuple
+from weakref import WeakKeyDictionary
 
 from .analytics import (
     tie_order_sql,
@@ -39,6 +43,40 @@ from .shared_copy import SharedCopy
 _LIVE_FRESHNESS_SECONDS = 600
 _FOCUS_NEIGHBORS = 5
 RECENT_DAYS = 7
+_FROZEN_META_CACHE_CAPACITY = 256
+_frozen_meta_caches: WeakKeyDictionary[
+    ApiDatabase, tuple[Lock, OrderedDict[tuple[str, int], Any]]
+] = WeakKeyDictionary()
+_frozen_meta_caches_lock = Lock()
+
+
+def _frozen_meta_cache(
+    database: ApiDatabase,
+) -> tuple[Lock, OrderedDict[tuple[str, int], Any]]:
+    with _frozen_meta_caches_lock:
+        entry = _frozen_meta_caches.get(database)
+        if entry is None:
+            entry = (Lock(), OrderedDict())
+            _frozen_meta_caches[database] = entry
+        return entry
+
+
+def _frozen_meta_get(database: ApiDatabase, key: tuple[str, int]) -> Any:
+    lock, cache = _frozen_meta_cache(database)
+    with lock:
+        if key not in cache:
+            return None
+        cache.move_to_end(key)
+        return cache[key]
+
+
+def _frozen_meta_put(database: ApiDatabase, key: tuple[str, int], value: Any) -> None:
+    lock, cache = _frozen_meta_cache(database)
+    with lock:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > _FROZEN_META_CACHE_CAPACITY:
+            cache.popitem(last=False)
 
 
 def _live_candidates_sql(
@@ -135,20 +173,31 @@ def search_live_leaderboard(
     if not query or len(query) > 80:
         raise ValueError("invalid leaderboard search")
     tag = "#" + query.removeprefix("#").upper()
-    ranked = list(enumerate(_live_board(database, now, cache).rows, start=1))
-    exact = [
-        (rank, row)
-        for rank, row in ranked
-        if query.startswith("#") and row.normalized_tag == tag
-    ]
+    board = _live_board(database, now, cache)
+    exact_idx = board.index_by_tag.get(tag) if query.startswith("#") else None
+    if exact_idx is not None:
+        row = board.rows[exact_idx]
+        return {
+            "exact_tag": tag,
+            "has_more": False,
+            "results": [
+                {
+                    "tag": text_value(row.normalized_tag),
+                    "name": text_value(row.name),
+                    "trophies": int(row.trophies),
+                    "rank": exact_idx + 1,
+                }
+            ],
+        }
     needle = query.casefold()
-    found = exact or [
-        (rank, row)
-        for rank, row in ranked
-        if row.normalized_tag == tag or needle in text_value(row.name).casefold()
-    ]
+    found: list[tuple[int, _LiveEntry]] = []
+    for index, (row, folded_name) in enumerate(zip(board.rows, board.search_names), start=1):
+        if row.normalized_tag == tag or needle in folded_name:
+            found.append((index, row))
+            if len(found) > 20:
+                break
     return {
-        "exact_tag": tag if exact else None,
+        "exact_tag": None,
         "has_more": len(found) > 20,
         "results": [
             {
@@ -224,6 +273,27 @@ class _LiveBoard:
     tracked_population: int
     season_reset_pending: int
     rows: list[_LiveEntry]
+    index_by_tag: dict[str, int] = field(init=False, repr=False)
+    search_names: tuple[str, ...] = field(init=False, repr=False)
+    sorted_observed_at: tuple[datetime, ...] = field(init=False, repr=False)
+    oldest_observed_at: datetime | None = field(init=False, repr=False)
+    newest_observed_at: datetime | None = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        index_by_tag: dict[str, int] = {}
+        search_names: list[str] = []
+        observed: list[datetime] = []
+        for idx, row in enumerate(self.rows):
+            index_by_tag[text_value(row.normalized_tag)] = idx
+            search_names.append(text_value(row.name).casefold())
+            if row.observed_at is not None:
+                observed.append(row.observed_at.astimezone(UTC))
+        observed.sort()
+        object.__setattr__(self, "index_by_tag", index_by_tag)
+        object.__setattr__(self, "search_names", tuple(search_names))
+        object.__setattr__(self, "sorted_observed_at", tuple(observed))
+        object.__setattr__(self, "oldest_observed_at", observed[0] if observed else None)
+        object.__setattr__(self, "newest_observed_at", observed[-1] if observed else None)
 
     def tied(self, index: int) -> bool:
         """Whether the row at ``index`` shares its trophies with a neighbor."""
@@ -235,12 +305,12 @@ class _LiveBoard:
 
     def positions(self, tags: list[str]) -> dict[str, int]:
         """Each tag's position on this board; a tag off it is left out."""
-        wanted = set(tags)
-        return {
-            text_value(row.normalized_tag): position
-            for position, row in enumerate(self.rows, start=1)
-            if text_value(row.normalized_tag) in wanted
-        }
+        found: dict[str, int] = {}
+        for tag in tags:
+            idx = self.index_by_tag.get(tag)
+            if idx is not None:
+                found[tag] = idx + 1
+        return found
 
 
 def _read_live_board(connection: Any, now: datetime) -> _LiveBoard:
@@ -339,22 +409,19 @@ def get_live_leaderboard(
     total_entries = len(rows)
     first, last = offset + 1, offset + limit
     if focus_tag is not None:
-        focus_position = next(
-            (index + 1 for index, row in enumerate(rows) if row.normalized_tag == focus_tag),
-            None,
-        )
-        if focus_position is None:
+        focus_idx = board.index_by_tag.get(focus_tag)
+        if focus_idx is None:
             return None
+        focus_position = focus_idx + 1
         offset = (focus_position - 1) // limit * limit
         first = min(offset + 1, focus_position - _FOCUS_NEIGHBORS)
         last = max(offset + limit, focus_position + _FOCUS_NEIGHBORS)
     if offset and offset >= total_entries:
         return None
-    observed = [row.observed_at for row in rows if row.observed_at is not None]
-    stale_before = now - timedelta(seconds=_LIVE_FRESHNESS_SECONDS)
-    stale_count = sum(1 for value in observed if value < stale_before)
-    oldest_observed_at = min(observed, default=None)
-    newest_observed_at = max(observed, default=None)
+    stale_before = now.astimezone(UTC) - timedelta(seconds=_LIVE_FRESHNESS_SECONDS)
+    stale_count = bisect_left(board.sorted_observed_at, stale_before)
+    oldest_observed_at = board.oldest_observed_at
+    newest_observed_at = board.newest_observed_at
     entries = []
     first = max(first, 1)
     for position, row in enumerate(rows[first - 1 : last], start=first):
@@ -746,7 +813,16 @@ def get_frozen_leaderboard(
             return None
         snapshot = None
         if text_value(locator[0]) == "v2":
-            snapshot_query = """
+            snap_id = int(locator[1])
+            cached_meta = _frozen_meta_get(database, ("v2", snap_id))
+            max_observed_sql = (
+                "NULL::timestamptz"
+                if cached_meta is not None
+                else """(SELECT max(entry.profile_observed_at)
+                         FROM leaderboard_snapshot_entries AS entry
+                         WHERE entry.snapshot_id = snapshot.id)"""
+            )
+            snapshot_query = f"""
                 SELECT snapshot.id, snapshot.boundary_at, snapshot.version,
                        snapshot.ordering_rule_version,
                        snapshot.freshness_rule_version,
@@ -759,9 +835,7 @@ def get_frozen_leaderboard(
                        snapshot.excluded_conflicting_count,
                        COALESCE(generation_day.official_season_id, source_day.official_season_id) AS official_season_id,
                        COALESCE(generation_day.season_day_number, source_day.season_day_number) AS season_day_number,
-                       (SELECT max(entry.profile_observed_at)
-                        FROM leaderboard_snapshot_entries AS entry
-                        WHERE entry.snapshot_id = snapshot.id)
+                       {max_observed_sql}
                 FROM leaderboard_snapshots AS snapshot
                 LEFT JOIN ranked_day_versions AS source_day
                   ON source_day.id = snapshot.source_ranked_day_version_id
@@ -787,23 +861,23 @@ def get_frozen_leaderboard(
                 ORDER BY generation.generation DESC NULLS LAST
                 LIMIT 1
             """
-            snapshot = connection.execute(snapshot_query, (locator[1],)).fetchone()
+            snapshot = connection.execute(snapshot_query, (snap_id,)).fetchone()
             assert snapshot is not None
-            snapshot = (*snapshot, locator[2], locator[3])
+            if cached_meta is None:
+                newest_input_at = snapshot[16]
+                _frozen_meta_put(database, ("v2", snap_id), (newest_input_at,))
+            else:
+                newest_input_at = cached_meta[0]
+            snapshot = (*snapshot[:16], newest_input_at, locator[2], locator[3])
         if snapshot is None:
+            legacy_id = int(locator[1])
+            cached_legacy = _frozen_meta_get(database, ("legacy", legacy_id))
             legacy_row = connection.execute(
                 """
                 SELECT leaderboard.id, leaderboard.public_id,
                        leaderboard.boundary_at, leaderboard.version,
                        leaderboard.ordering_rule_version, leaderboard.coverage,
-                       selector.official_season_id, selector.season_day_number,
-                       (SELECT count(*) FROM api_frozen_leaderboard_entries e
-                        WHERE e.leaderboard_id = leaderboard.id),
-                       (SELECT count(*) FROM api_frozen_leaderboard_entries e
-                        WHERE e.leaderboard_id = leaderboard.id
-                          AND e.freshness = 'stale'),
-                       (SELECT max(e.observed_at) FROM api_frozen_leaderboard_entries e
-                        WHERE e.leaderboard_id = leaderboard.id)
+                       selector.official_season_id, selector.season_day_number
                 FROM api_frozen_leaderboards AS leaderboard
                 JOIN LATERAL (
                     SELECT day.official_season_id, day.season_day_number
@@ -813,10 +887,24 @@ def get_frozen_leaderboard(
                 ) AS selector ON true
                 WHERE leaderboard.id = %s
                 """,
-                (locator[1],),
+                (legacy_id,),
             ).fetchone()
             assert legacy_row is not None
-            legacy = (*legacy_row[:8], locator[2], locator[3], *legacy_row[8:])
+            if cached_legacy is None:
+                agg = connection.execute(
+                    """
+                    SELECT count(*),
+                           count(*) FILTER (WHERE freshness = 'stale'),
+                           max(observed_at)
+                    FROM api_frozen_leaderboard_entries
+                    WHERE leaderboard_id = %s
+                    """,
+                    (legacy_id,),
+                ).fetchone()
+                assert agg is not None
+                cached_legacy = (int(agg[0]), int(agg[1]), agg[2])
+                _frozen_meta_put(database, ("legacy", legacy_id), cached_legacy)
+            legacy = (*legacy_row[:8], locator[2], locator[3], *cached_legacy)
             total_entries = int(legacy[10])
             if offset and offset >= total_entries:
                 return None
@@ -833,12 +921,17 @@ def get_frozen_leaderboard(
                                                     entry.position + 1)
                              AND other.trophies = entry.trophies
                        )
-                FROM api_frozen_leaderboard_entries AS entry
+                FROM (
+                    SELECT leaderboard_id, position, player_id, trophies,
+                           observed_at, freshness, confidence, official_rank
+                    FROM api_frozen_leaderboard_entries
+                    WHERE leaderboard_id = %s
+                    ORDER BY position LIMIT %s OFFSET %s
+                ) AS entry
                 JOIN players AS player ON player.id = entry.player_id
                 LEFT JOIN player_profile_versions AS profile
                   ON profile.id = player.current_profile_version_id
-                WHERE entry.leaderboard_id = %s
-                ORDER BY entry.position LIMIT %s OFFSET %s
+                ORDER BY entry.position
                 """,
                 (legacy[0], limit, offset),
             ).fetchall()
@@ -857,19 +950,14 @@ def get_frozen_leaderboard(
         total_entries = int(snapshot[7])
         if offset and offset >= total_entries:
             return None
-        profile_identity_clause = (
-            """
-            version.id = entry.profile_version_id
-               OR (entry.profile_version_id IS NULL
-                   AND version.observation_id = entry.profile_observation_id)
-            """
-        )
         rows = connection.execute(
-            f"""
-            SELECT entry.position, player.normalized_tag, profile.name,
+            """
+            SELECT entry.position, player.normalized_tag,
+                   COALESCE(by_id.name, by_obs.name),
                    entry.trophies, entry.profile_observed_at,
                    entry.profile_freshness, entry.profile_confidence,
-                   entry.official_rank, profile.clan,
+                   entry.official_rank,
+                   COALESCE(by_id.profile_json -> 'clan' ->> 'name', by_obs.clan),
                    -- Equal trophies sit next to each other on the board.
                    EXISTS (
                        SELECT FROM leaderboard_snapshot_entries AS other
@@ -878,16 +966,26 @@ def get_frozen_leaderboard(
                                                 entry.position + 1)
                          AND other.trophies = entry.trophies
                    )
-            FROM leaderboard_snapshot_entries AS entry
+            FROM (
+                SELECT snapshot_id, position, player_id, trophies,
+                       profile_observed_at, profile_freshness,
+                       profile_confidence, official_rank,
+                       profile_version_id, profile_observation_id
+                FROM leaderboard_snapshot_entries
+                WHERE snapshot_id = %s
+                ORDER BY position LIMIT %s OFFSET %s
+            ) AS entry
             JOIN players AS player ON player.id = entry.player_id
+            LEFT JOIN player_profile_versions AS by_id
+              ON by_id.id = entry.profile_version_id
             LEFT JOIN LATERAL (
                 SELECT version.name, version.profile_json -> 'clan' ->> 'name' AS clan
                 FROM player_profile_versions AS version
-                WHERE {profile_identity_clause}
+                WHERE entry.profile_version_id IS NULL
+                  AND version.observation_id = entry.profile_observation_id
                 ORDER BY version.id DESC LIMIT 1
-            ) AS profile ON true
-            WHERE entry.snapshot_id = %s
-            ORDER BY entry.position LIMIT %s OFFSET %s
+            ) AS by_obs ON true
+            ORDER BY entry.position
             """,
             (snapshot[0], limit, offset),
         ).fetchall()
