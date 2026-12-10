@@ -4,6 +4,7 @@ become, and the message itself."""
 from __future__ import annotations
 
 import asyncio
+import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -23,6 +24,7 @@ from discord_alerts_support import (
     delivered,
     stand_in_discord,
 )
+from PIL import Image
 
 from bot import alerts, picture
 from bot.alerts import AlertLoop, AlertStore, Refused, Unreachable
@@ -171,6 +173,24 @@ def test_the_picture_is_light_unless_the_clasher_chose_dark() -> None:
     for dark, paper in ((False, LIGHT), (True, DARK)):
         for defenses in (1, 9):
             assert background(picture.draw(a_day(defenses), dark)) == paper
+
+
+def test_the_picture_is_a_compact_indexed_png_in_light_and_dark() -> None:
+    """Alert and /stats pictures stay 1200x860 indexed PNGs with exact corner
+    backgrounds and substantially smaller payloads than 24-bit RGB PNGs."""
+    full_day = a_day(8)
+    full_day["attacks"] = full_day["attacks"] * 4
+    for dark, paper in ((False, LIGHT), (True, DARK)):
+        for day in (a_day(1), full_day):
+            png = picture.draw(day, dark)
+            assert background(png) == paper
+            assert len(png) < 100_000
+            with Image.open(io.BytesIO(png)) as drawn:
+                assert (drawn.format, drawn.size, drawn.mode) == (
+                    "PNG",
+                    (picture.WIDTH, picture.HEIGHT),
+                    "P",
+                )
 
 
 def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None:

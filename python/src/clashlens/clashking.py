@@ -12,11 +12,8 @@ from __future__ import annotations
 
 import json
 import re
-import ssl
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,9 +21,14 @@ from typing import Any
 from urllib.parse import quote
 
 import certifi
+import urllib3
 
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
-from .http_transport import NoRedirectHandler
+from .http_transport import (
+    GzipDecodeError,
+    decode_gzip_body,
+    is_gzip_encoding,
+)
 from .season_history import official_history_rows
 
 CLASHKING_ORIGIN = "https://api.clashk.ing"
@@ -180,27 +182,61 @@ def _sort_key(finish: SeasonFinish) -> datetime:
 Transport = Callable[[str, float], tuple[int, dict[str, str], bytes]]
 
 
+_HTTP_POOL = urllib3.PoolManager(
+    num_pools=4,
+    maxsize=MAX_CONCURRENT_REQUESTS,
+    cert_reqs="CERT_REQUIRED",
+    ca_certs=certifi.where(),
+    retries=False,
+)
+
+
 def _urllib_transport(url: str, timeout: float) -> tuple[int, dict[str, str], bytes]:
-    context = ssl.create_default_context(cafile=certifi.where())
     # A redirect comes back as a failed fetch instead of leaving api.clashk.ing,
     # and no proxy from the environment sits in between.
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        urllib.request.HTTPSHandler(context=context),
-        NoRedirectHandler(),
+    response = _HTTP_POOL.request(
+        "GET",
+        url,
+        headers={
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+            "User-Agent": "ClashLens",
+        },
+        preload_content=False,
+        redirect=False,
+        retries=False,
+        timeout=urllib3.Timeout(total=timeout, connect=timeout, read=timeout),
     )
-    request = urllib.request.Request(
-        url, headers={"Accept": "application/json", "User-Agent": "ClashLens"}
-    )
+    response_complete = False
     try:
-        with opener.open(request, timeout=timeout) as response:
-            return (
-                response.status,
-                dict(response.headers),
-                response.read(MAX_RESPONSE_BYTES + 1),
-            )
-    except urllib.error.HTTPError as error:
-        return error.code, dict(error.headers or {}), b""
+        status = int(response.status)
+        headers = dict(response.headers.items())
+        if status != 200:
+            return status, headers, b""
+        length = response.headers.get("Content-Length")
+        if length is not None:
+            try:
+                declared = int(length)
+            except ValueError as error:
+                raise ClashKingUnavailable("malformed legend history") from error
+            if declared > MAX_RESPONSE_BYTES:
+                raise ClashKingUnavailable("response too large")
+        body = response.read(MAX_RESPONSE_BYTES + 1, decode_content=False)
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise ClashKingUnavailable("response too large")
+        if is_gzip_encoding(response.headers.get("Content-Encoding")):
+            try:
+                body = decode_gzip_body(body, MAX_RESPONSE_BYTES)
+            except GzipDecodeError as error:
+                raise ClashKingUnavailable("malformed legend history") from error
+        response_complete = True
+        return status, headers, body
+    finally:
+        if response_complete:
+            response.release_conn()
+        else:
+            response.close()
+            response.release_conn()
 
 
 class ClashKingClient:
@@ -256,7 +292,7 @@ class ClashKingClient:
         url = f"{CLASHKING_ORIGIN}/v2/player/{quote(normalized_tag, safe='')}/legend-history"
         try:
             status, headers, body = self._transport(url, REQUEST_TIMEOUT_SECONDS)
-        except OSError as error:
+        except (OSError, urllib3.exceptions.HTTPError) as error:
             self._pause(None)
             raise ClashKingUnavailable("no answer") from error
         if status == 429 or status >= 500:

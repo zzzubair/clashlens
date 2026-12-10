@@ -431,7 +431,10 @@ def draw(day: Mapping[str, Any], dark: bool) -> bytes:
         )
     canvas.text(WIDTH - 32, 834, "Clash Lens", 22, colours["ink"], "label", "right")
     out = io.BytesIO()
-    canvas.image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS).convert("RGB").save(
-        out, "PNG", optimize=True
+    (
+        canvas.image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        .convert("RGB")
+        .quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        .save(out, "PNG", optimize=True)
     )
     return out.getvalue()

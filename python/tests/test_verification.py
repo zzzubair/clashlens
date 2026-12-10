@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -294,3 +295,116 @@ def test_official_client_rejects_missing_or_credentialed_fixed_egress(
             api_key=b"safe-synthetic-api-key",
             proxy_url=proxy_url,
         )
+
+
+def test_verification_and_player_send_gzip_preserve_close_and_decode_gzip() -> None:
+    seen_headers: list[tuple[str, str, str]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None:
+            return
+
+        def _respond(self, status: int, body: bytes, encoding: str | None = "gzip") -> None:
+            seen_headers.append(
+                (
+                    self.path,
+                    self.headers.get("Accept-Encoding", ""),
+                    self.headers.get("Connection", ""),
+                )
+            )
+            payload = gzip.compress(body, mtime=0) if encoding == "gzip" else body
+            self.send_response(status)
+            if encoding is not None:
+                self.send_header("Content-Encoding", encoding)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if "%23AUTHFAIL" in self.path:
+                self._respond(
+                    403,
+                    b'{"reason":"accessDenied","message":"Invalid authorization"}',
+                )
+                return
+            self._respond(200, b'{"tag":"#2PP","token":"fixture-token","status":"ok"}')
+
+        def do_GET(self) -> None:
+            self._respond(200, b'{"tag":"#2PP","name":"Wanderer"}')
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = OfficialVerificationClient(
+            api_key=b"fixture-key",
+            proxy_url="",
+            api_origin=f"http://127.0.0.1:{server.server_port}",
+            allow_insecure_test_origin=True,
+        )
+        ok = client.verify("#2PP", "fixture-token")
+        assert ok == OfficialVerificationResponse(200, b'{"status":"ok"}')
+
+        denied = client.verify("#AUTHFAIL", "fixture-token")
+        assert denied.http_status == 403
+        assert (
+            classify_official_response(denied.http_status, denied.body).key_action
+            is KeyAction.QUARANTINE
+        )
+
+        profile = client.player("#2PP", timeout_seconds=5.0)
+        assert profile == OfficialVerificationResponse(
+            200, b'{"tag":"#2PP","name":"Wanderer"}'
+        )
+
+        assert all(ae == "gzip" and conn.lower() == "close" for _, ae, conn in seen_headers)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_message"),
+    [
+        ("bomb", "too large"),
+        ("corrupt", "invalid"),
+    ],
+)
+def test_verification_rejects_gzip_bomb_and_corrupt_gzip(
+    mode: str, expected_message: str
+) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None:
+            return
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            payload = (
+                gzip.compress(b"x" * 16384, mtime=0)
+                if mode == "bomb"
+                else gzip.compress(b'{"status":"ok"}', mtime=0)[:-4]
+            )
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = OfficialVerificationClient(
+            api_key=b"fixture-key",
+            proxy_url="",
+            api_origin=f"http://127.0.0.1:{server.server_port}",
+            allow_insecure_test_origin=True,
+        )
+        with pytest.raises(VerificationTransportError, match=expected_message):
+            client.verify("#2PP", "fixture-token")
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()

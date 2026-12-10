@@ -321,6 +321,7 @@ def test_queued_request_waits_for_the_first_key_to_leave_its_pause() -> None:
 class _OfficialHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     authorization = ""
+    accept_encoding = ""
     paths_started: ClassVar[dict[str, list[float]]] = defaultdict(list)
     cancel_calls = 0
     cancel_started = threading.Event()
@@ -331,6 +332,7 @@ class _OfficialHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         type(self).authorization = self.headers.get("Authorization", "")
+        type(self).accept_encoding = self.headers.get("Accept-Encoding", "")
         with type(self).state_lock:
             type(self).paths_started[self.path].append(monotonic())
         if self.path.endswith("%23SLOWHEADERS"):
@@ -391,6 +393,48 @@ class _OfficialHandler(BaseHTTPRequestHandler):
             body = gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)
             self.send_response(200)
             self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.endswith("%23GZIPMULTI"):
+            body = gzip.compress(b'{"tag":', mtime=0) + gzip.compress(
+                b'"#GZIPMULTI"}', mtime=0
+            )
+            self.send_response(200)
+            self.send_header("Content-Encoding", "GZIP")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.endswith("%23GZIPBOMB"):
+            body = gzip.compress(b"a" * 1024, mtime=0)
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.endswith("%23GZIPCORRUPT"):
+            body = gzip.compress(b'{"tag":"#GZIPCORRUPT"}', mtime=0)[:-4]
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.endswith("%23GZIPTRAILING"):
+            body = gzip.compress(b'{"tag":"#OK"}', mtime=0) + b"trailing"
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.endswith("%23UNREQUESTED"):
+            body = b"raw-unrequested-bytes"
+            self.send_response(200)
+            self.send_header("Content-Encoding", "br")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -604,7 +648,7 @@ def test_unread_responses_do_not_poison_or_drain_single_connection_pool(
     assert following.body == b"ok"
 
 
-def test_official_client_keeps_content_encoded_response_bytes_exact(
+def test_official_client_requests_and_decodes_gzip_responses(
     official_server: str,
 ) -> None:
     client = OfficialApiClient(official_server, allow_insecure_test_origin=True)
@@ -614,9 +658,49 @@ def test_official_client_keeps_content_encoded_response_bytes_exact(
         concurrency_per_key=1,
     )
 
-    response = asyncio.run(client.fetch_player(pool, "#COMPRESSED", "profile"))
+    compressed = asyncio.run(client.fetch_player(pool, "#COMPRESSED", "profile"))
+    assert _OfficialHandler.accept_encoding == "gzip"
+    assert compressed.body == b'{"tag":"#COMPRESSED"}'
+    assert "content-encoding" not in compressed.headers
 
-    assert response.body == gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)
+    multi = asyncio.run(client.fetch_player(pool, "#GZIPMULTI", "profile"))
+    assert multi.body == b'{"tag":"#GZIPMULTI"}'
+
+    plain = asyncio.run(client.fetch_player(pool, "#2PP", "profile"))
+    assert plain.body == b'{"tag": "#2PP"}'
+
+    unrequested = asyncio.run(client.fetch_player(pool, "#UNREQUESTED", "profile"))
+    assert unrequested.body == b"raw-unrequested-bytes"
+
+
+def test_official_client_rejects_gzip_bomb_and_corrupt_gzip(
+    official_server: str,
+) -> None:
+    client = OfficialApiClient(
+        official_server,
+        allow_insecure_test_origin=True,
+        max_body_bytes=64,
+        max_connections=1,
+    )
+    pool = KeyPool(
+        [ApiKey("regular-1", "secret")],
+        starts_per_second=25,
+        concurrency_per_key=1,
+    )
+
+    with pytest.raises(ProviderFailure, match="response_too_large") as bomb:
+        asyncio.run(client.fetch_player(pool, "#GZIPBOMB", "profile"))
+    assert bomb.value.retryable is False
+
+    for tag in ("#GZIPCORRUPT", "#GZIPTRAILING"):
+        with pytest.raises(
+            ProviderFailure, match="invalid_provider_response"
+        ) as corrupt:
+            asyncio.run(client.fetch_player(pool, tag, "profile"))
+        assert corrupt.value.retryable is False
+
+    following = asyncio.run(client.fetch_player(pool, "#SMALL", "profile"))
+    assert following.body == b"ok"
 
 
 def test_cancellation_keeps_key_permit_until_blocking_request_ends(
