@@ -71,10 +71,154 @@ def _check_progress(
     return LookupState.UNKNOWN
 
 
+def _off_board_profile(
+    newest_eligibility: Any, name: Any, clan: Any, trophies: Any, league: Any, clan_tag: Any
+) -> dict[str, Any]:
+    profile = {
+        "name": text_value(name),
+        "clan": text_value(clan),
+        "clan_tag": text_value(clan_tag),
+        "trophies": trophies,
+    }
+    if text_value(newest_eligibility) == "ineligible" and league is not None:
+        profile["league"] = text_value(league)
+    return profile
+
+
 def read_lookup(
     connection: Any, tag: str, now: datetime | None = None
 ) -> dict[str, Any]:
-    return read_lookups(connection, [tag], now=now)[tag]
+    row = connection.execute(
+        """
+        SELECT player.id, player.active, player.eligibility_state,
+               EXISTS (SELECT 1 FROM player_profile_versions AS profile
+                       WHERE profile.player_id = player.id),
+               player.current_profile_version_id IS NULL,
+               EXISTS (SELECT 1 FROM league_week_dirty AS mark
+                       WHERE mark.player_id = player.id AND mark.failed_at IS NULL)
+        FROM players AS player
+        WHERE player.normalized_tag = %s
+        """,
+        (tag,),
+    ).fetchone()
+    state = LookupState.UNKNOWN
+    if row is not None:
+        player_id, active, eligibility, confirmed, no_current_profile, deciding = row
+        if not active and confirmed and deciding:
+            state = LookupState.CHECKING
+        elif active:
+            effective_now = now or datetime.now(UTC)
+            profile_row = _newest_profile(connection, player_id, effective_now)
+            if profile_row is None:
+                why: dict[str, Any] = {"reason": "pending"}
+            else:
+                (
+                    season, reason, prof_elig, contract, name, clan,
+                    trophies, battles, league, clan_tag,
+                ) = profile_row
+                why = _why_no_results_from_profile(
+                    connection,
+                    tag,
+                    (season, reason, prof_elig, contract, name, clan, trophies, league, clan_tag),
+                    bool(battles),
+                    effective_now,
+                )
+            if no_current_profile or why.get("reason", "pending") != "pending":
+                return {"tag": tag, "state": LookupState.TRACKING, **why}
+            state = LookupState.TRACKING
+        elif confirmed:
+            state = (
+                LookupState.NOT_IN_LEGEND
+                if text_value(eligibility) == "ineligible"
+                else LookupState.UNCERTAIN
+            )
+            _, _, newest, _, name, clan, trophies, _, league, clan_tag = (
+                _newest_profile(connection, player_id)
+            )
+            return {
+                "tag": tag,
+                "state": state,
+                "profile": _off_board_profile(
+                    newest, name, clan, trophies, league, clan_tag
+                ),
+            }
+        else:
+            work_row = connection.execute(
+                """
+                SELECT work.status, work.failure_category,
+                       COALESCE(processing.status, CASE
+                           WHEN work.profile_observation_id IS NOT NULL THEN 'complete'
+                       END),
+                       EXISTS (SELECT 1 FROM player_profile_versions AS profile
+                               WHERE profile.player_id = %s)
+                FROM (
+                    SELECT status, failure_category, profile_observation_id
+                    FROM collector_work
+                    WHERE player_id = %s
+                      AND kind IN ('initial_collection', 'live_refresh', 'discovery_profile')
+                    ORDER BY id DESC LIMIT 1
+                ) AS work
+                LEFT JOIN LATERAL (
+                    SELECT status FROM python_processing_jobs
+                    WHERE observation_id = work.profile_observation_id
+                      AND work_type = 'process_observation'
+                    ORDER BY id DESC LIMIT 1
+                ) AS processing ON true
+                """,
+                (player_id, player_id),
+            ).fetchone()
+            if work_row is not None:
+                work, failure, processing, saved_since = work_row
+                if saved_since:
+                    return read_lookup(connection, tag, now)
+                state = _check_progress(
+                    text_value(work), text_value(failure), text_value(processing)
+                )
+    return {"tag": tag, "state": state}
+
+
+def _newest_profile(
+    connection: Any, player_id: int, now: datetime | None = None
+) -> Any:
+    return connection.execute(
+        """
+        SELECT profile.current_league_season_id, profile.eligibility_reason,
+               profile.eligibility_state, profile.source_contract_state,
+               profile.name, profile.clan_name, profile.trophies,
+               CASE WHEN profile.current_league_season_id = '0'
+                     AND profile.eligibility_reason = 'confirmed_legend_i'
+                     AND profile.source_contract_state = 'conflict'
+                    THEN EXISTS (SELECT 1 FROM api_player_daily_logs AS day
+                                 WHERE day.player_id = profile.player_id
+                                   AND day.ranked_day_start >= %s
+                                   AND jsonb_array_length(day.battles) > 0
+                                   AND NOT EXISTS (
+                                       SELECT 1 FROM api_player_daily_logs AS newer
+                                       WHERE newer.player_id = day.player_id
+                                         AND newer.ranked_day_start = day.ranked_day_start
+                                         AND newer.version > day.version))
+                    ELSE false END,
+               profile.league_tier_name, profile.clan_tag
+        FROM (
+            SELECT profile.player_id, profile.current_league_season_id,
+                   profile.eligibility_reason, profile.eligibility_state,
+                   profile.source_contract_state, profile.name,
+                   profile.profile_json->'clan'->>'name' AS clan_name,
+                   profile.profile_json->'clan'->>'tag' AS clan_tag,
+                   profile.trophies, profile.league_tier_name
+            FROM player_profile_versions AS profile
+            CROSS JOIN LATERAL (
+                SELECT max(observed_at) AS observed_at FROM player_profile_effects
+                WHERE profile_version_id = profile.id
+            ) AS effect
+            WHERE profile.player_id = %s
+            ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
+                     profile.id DESC
+            LIMIT 1
+        ) AS profile
+        """,
+        (ranked_day_for(now or datetime.now(UTC)).season_start, player_id),
+    ).fetchone()
 
 
 def read_lookups(
@@ -164,15 +308,13 @@ def read_lookups(
         # Off the board, the newest saved profile still names the player,
         # and its league when that profile is itself outside Legend I.
         _, _, newest, _, name, clan, trophies, league, clan_tag = profiles[player_id]
-        profile = {
-            "name": text_value(name),
-            "clan": text_value(clan),
-            "clan_tag": text_value(clan_tag),
-            "trophies": trophies,
+        results[tag] = {
+            "tag": tag,
+            "state": state,
+            "profile": _off_board_profile(
+                newest, name, clan, trophies, league, clan_tag
+            ),
         }
-        if text_value(newest) == "ineligible" and league is not None:
-            profile["league"] = text_value(league)
-        results[tag] = {"tag": tag, "state": state, "profile": profile}
 
     if work_entries:
         work_rows = {
