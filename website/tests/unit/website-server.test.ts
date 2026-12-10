@@ -2,11 +2,12 @@ vi.mock("../../app/services/players.server", () => ({
   requestRefresh: async () => ({ state: "queued" }),
 }));
 
+import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import type { ServerBuild } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { action } from "../../app/routes/refresh";
@@ -29,6 +30,13 @@ let port: number;
 let releaseStream: () => void;
 const pageText = "Player page content. ".repeat(200);
 const routeData = "Player route data. ".repeat(200);
+const appAsset = "window.example = true;\n".repeat(40);
+const tinyAsset = "window.tiny = 1;";
+const incompressibleAsset = Buffer.concat(
+  Array.from({ length: 16 }, (_, index) =>
+    createHash("sha256").update(`incompressible-${index}`).digest(),
+  ),
+);
 // Browsers request these paths on their own, whether or not a page links them.
 const icons = {
   "/favicon.ico": 32,
@@ -43,7 +51,9 @@ beforeEach(async () => {
   await mkdir(join(directory, "assets"));
   await mkdir(join(directory, "fonts"));
   await mkdir(join(directory, "images"));
-  await writeFile(join(directory, "assets", "app.js"), "window.example = true;");
+  await writeFile(join(directory, "assets", "app.js"), appAsset);
+  await writeFile(join(directory, "assets", "tiny.js"), tinyAsset);
+  await writeFile(join(directory, "assets", "incompressible.js"), incompressibleAsset);
   await writeFile(join(directory, "fonts", "test.woff2"), "font-bytes");
   await writeFile(join(directory, "images", "test.webp"), "img-bytes");
   await writeFile(join(directory, "site.webmanifest"), '{"name":"Clash Lens"}');
@@ -105,6 +115,11 @@ beforeEach(async () => {
                 }),
                 { headers: { "Content-Type": "text/plain" } },
               );
+            }
+            if (params.kind === "tiny") {
+              return new Response("ok", {
+                headers: { "Content-Type": "text/plain", "Content-Length": "2" },
+              });
             }
             return new Response(
               params.kind === "encoded" ? gzipSync(pageText) : pageText,
@@ -174,7 +189,13 @@ afterEach(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-function getResponse(path: string, encoding = "gzip", method = "GET", host?: string) {
+function getResponse(
+  path: string,
+  encoding = "gzip",
+  method = "GET",
+  host?: string,
+  extraHeaders?: Record<string, string>,
+) {
   return new Promise<{
     status: number | undefined;
     headers: import("node:http").IncomingHttpHeaders;
@@ -186,7 +207,11 @@ function getResponse(path: string, encoding = "gzip", method = "GET", host?: str
         port,
         path,
         method,
-        headers: { "Accept-Encoding": encoding, ...(host ? { Host: host } : {}) },
+        headers: {
+          ...(encoding ? { "Accept-Encoding": encoding } : {}),
+          ...(host ? { Host: host } : {}),
+          ...extraHeaders,
+        },
       },
       (response) => {
         const chunks: Buffer[] = [];
@@ -374,8 +399,8 @@ it("serves built assets with caching, compression and HEAD without exposing othe
   expect(asset.status).toBe(200);
   expect(asset.headers.get("content-type")).toBe("text/javascript");
   expect(asset.headers.get("cache-control")).toContain("immutable");
-  expect(asset.headers.get("content-encoding")).toBe("gzip");
-  expect(await asset.text()).toBe("window.example = true;");
+  expect(["br", "gzip"]).toContain(asset.headers.get("content-encoding"));
+  expect(await asset.text()).toBe(appAsset);
   for (const staticPath of ["/fonts/test.woff2", "/images/test.webp"]) {
     const res = await fetch(`${url}${staticPath}`);
     expect(res.status).toBe(200);
@@ -384,10 +409,10 @@ it("serves built assets with caching, compression and HEAD without exposing othe
     );
   }
   const uncompressed = await fetch(`${url}/assets/app.js`, {
-    headers: { "Accept-Encoding": "gzip;q=0.0, identity" },
+    headers: { "Accept-Encoding": "br;q=0, gzip;q=0.0, identity" },
   });
   expect(uncompressed.headers.get("content-encoding")).toBeNull();
-  expect(await uncompressed.text()).toBe("window.example = true;");
+  expect(await uncompressed.text()).toBe(appAsset);
   const cached = await fetch(`${url}/assets/app.js`, {
     headers: { "If-None-Match": asset.headers.get("etag")! },
   });
@@ -401,6 +426,147 @@ it("serves built assets with caching, compression and HEAD without exposing othe
   for (const path of ["/.secret", "/%2e%2e/package.json", "/assets/../../package.json"]) {
     expect((await fetch(`${url}${path}`)).status).toBe(404);
   }
+});
+
+it("negotiates precompressed br, gzip and identity with q-values, exact Content-Length and HEAD", async () => {
+  const br = await getResponse("/assets/app.js", "gzip, deflate, br");
+  expect(br.status).toBe(200);
+  expect(br.headers["content-encoding"]).toBe("br");
+  expect(br.headers.vary).toBe("Accept-Encoding");
+  expect(br.headers["content-length"]).toBe(String(br.body.byteLength));
+  expect(brotliDecompressSync(br.body).toString()).toBe(appAsset);
+
+  const gz = await getResponse("/assets/app.js", "gzip");
+  expect(gz.status).toBe(200);
+  expect(gz.headers["content-encoding"]).toBe("gzip");
+  expect(gz.headers.vary).toBe("Accept-Encoding");
+  expect(gz.headers["content-length"]).toBe(String(gz.body.byteLength));
+  expect(gunzipSync(gz.body).toString()).toBe(appAsset);
+  expect(br.body.byteLength).toBeLessThan(gz.body.byteLength);
+
+  for (const accept of ["br;q=0.5, gzip;q=0.9", "br;q=0, gzip", "br;q=0, *"]) {
+    const res = await getResponse("/assets/app.js", accept);
+    expect(res.headers["content-encoding"]).toBe("gzip");
+    expect(res.headers["content-length"]).toBe(String(gz.body.byteLength));
+  }
+
+  for (const accept of [
+    "",
+    "identity",
+    "br;q=0, gzip;q=0, identity",
+    "identity;q=1, gzip;q=0.5",
+  ]) {
+    const plain = await getResponse("/assets/app.js", accept);
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.headers["content-length"]).toBe(String(Buffer.byteLength(appAsset)));
+    expect(plain.body.toString()).toBe(appAsset);
+  }
+
+  const headBr = await getResponse("/assets/app.js", "br, gzip", "HEAD");
+  expect(headBr.status).toBe(200);
+  expect(headBr.body.byteLength).toBe(0);
+  expect(headBr.headers["content-encoding"]).toBe("br");
+  expect(headBr.headers["content-length"]).toBe(String(br.body.byteLength));
+  expect(headBr.headers.vary).toBe("Accept-Encoding");
+
+  const headPlain = await getResponse("/assets/app.js", "identity", "HEAD");
+  expect(headPlain.status).toBe(200);
+  expect(headPlain.body.byteLength).toBe(0);
+  expect(headPlain.headers["content-encoding"]).toBeUndefined();
+  expect(headPlain.headers["content-length"]).toBe(String(Buffer.byteLength(appAsset)));
+});
+
+it("returns 304 Not Modified before encoding selection without Content-Encoding", async () => {
+  const fresh = await getResponse("/assets/app.js", "br, gzip");
+  const etag = fresh.headers.etag!;
+  const strong = etag.replace(/^W\//, "");
+
+  for (const ifNoneMatch of [etag, strong, `"other", ${etag}, "another"`, "*"]) {
+    const cached = await getResponse("/assets/app.js", "br, gzip", "GET", undefined, {
+      "If-None-Match": ifNoneMatch,
+    });
+    expect(cached.status).toBe(304);
+    expect(cached.body.byteLength).toBe(0);
+    expect(cached.headers["content-encoding"]).toBeUndefined();
+    expect(cached.headers["content-length"]).toBeUndefined();
+    expect(cached.headers.etag).toBe(etag);
+    expect(cached.headers.vary).toBe("Accept-Encoding");
+  }
+
+  const miss = await getResponse("/assets/app.js", "br, gzip", "GET", undefined, {
+    "If-None-Match": '"different"',
+  });
+  expect(miss.status).toBe(200);
+  expect(miss.headers["content-encoding"]).toBe("br");
+});
+
+it("never expands tiny or incompressible static files", async () => {
+  const tiny = await getResponse("/assets/tiny.js", "br, gzip");
+  expect(tiny.status).toBe(200);
+  expect(tiny.headers["content-encoding"]).toBeUndefined();
+  expect(tiny.headers.vary).toBeUndefined();
+  expect(tiny.headers["content-length"]).toBe(String(Buffer.byteLength(tinyAsset)));
+  expect(tiny.body.toString()).toBe(tinyAsset);
+
+  const random = await getResponse("/assets/incompressible.js", "br, gzip");
+  expect(random.status).toBe(200);
+  expect(random.headers["content-encoding"]).toBeUndefined();
+  expect(random.headers.vary).toBeUndefined();
+  expect(random.headers["content-length"]).toBe(String(incompressibleAsset.byteLength));
+  expect(random.body.equals(incompressibleAsset)).toBe(true);
+});
+
+it("compresses dynamic pages and route data with Brotli and skips tiny responses", async () => {
+  for (const [path, expected] of [
+    ["/players/%232PP", pageText],
+    ["/players/%232PP.data", routeData],
+  ] as const) {
+    const br = await getResponse(path, "br");
+    expect(br.status).toBe(200);
+    expect(br.headers["content-encoding"]).toBe("br");
+    expect(br.headers.vary).toContain("Accept-Encoding");
+    expect(brotliDecompressSync(br.body).toString()).toContain(expected);
+  }
+
+  const tiny = await getResponse("/responses/tiny", "br, gzip");
+  expect(tiny.status).toBe(200);
+  expect(tiny.headers["content-encoding"]).toBeUndefined();
+  expect(tiny.body.toString()).toBe("ok");
+});
+
+it("serves /robots.txt with ETag, Content-Length and 304 Not Modified", async () => {
+  const closed = await getResponse("/robots.txt", "br, gzip", "GET", "clashlens.net");
+  expect(closed.status).toBe(200);
+  expect(closed.headers.etag).toBeDefined();
+  expect(closed.headers["content-length"]).toBe(String(closed.body.byteLength));
+  expect(closed.headers["content-encoding"]).toBeUndefined();
+
+  await startServer("https://clashlens.net");
+  const live = await getResponse("/robots.txt", "br, gzip", "GET", "clashlens.net");
+  expect(live.status).toBe(200);
+  expect(live.headers.etag).toBeDefined();
+  expect(live.headers.etag).not.toBe(closed.headers.etag);
+  expect(live.headers["content-length"]).toBe(String(live.body.byteLength));
+
+  for (const ifNoneMatch of [
+    live.headers.etag!,
+    `W/${live.headers.etag!}`,
+    `"old", ${live.headers.etag!}`,
+    "*",
+  ]) {
+    const cached = await getResponse("/robots.txt", "br, gzip", "GET", "clashlens.net", {
+      "If-None-Match": ifNoneMatch,
+    });
+    expect(cached.status).toBe(304);
+    expect(cached.body.byteLength).toBe(0);
+    expect(cached.headers["content-encoding"]).toBeUndefined();
+    expect(cached.headers.etag).toBe(live.headers.etag);
+  }
+
+  const stale = await getResponse("/robots.txt", "br, gzip", "GET", "clashlens.net", {
+    "If-None-Match": closed.headers.etag!,
+  });
+  expect(stale.status).toBe(200);
 });
 
 it("forbids framing on pages, route data, files, refusals and bad requests", async () => {

@@ -229,8 +229,12 @@ export function Layout({ children }: { children: ReactNode }) {
 
 export default function App() {
   const data = useLoaderData<typeof loader>();
+  if (useBarePage()) return <Outlet />;
+  return <SiteApp data={data} />;
+}
+
+function SiteApp({ data }: { data: RootLoaderData }) {
   const location = useLocation();
-  const bare = useBarePage();
   const previousPath = useRef(location.pathname);
   useRememberShownPage();
   usePreloadInlineAnswerCode();
@@ -243,7 +247,6 @@ export default function App() {
     }
     previousPath.current = location.pathname;
   }, [location.pathname, location.hash]);
-  if (bare) return <Outlet />;
   return (
     <>
       <SiteHeader data={data} />
