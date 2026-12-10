@@ -718,9 +718,12 @@ def player_cards(
         ).fetchall()
     }
     left = left_legend_i(connection, ids, now)
+    lookups = api_player_lookup.read_lookups(
+        connection, [tag for _id, tag, _name, _clan, _league in players], now
+    )
     cards = []
     for player_id, tag, name, clan, league in players:
-        lookup = api_player_lookup.read_lookup(connection, tag, now)
+        lookup = lookups[tag]
         profile = profiles.get(player_id)
         reason = lookup.get("reason")
         if lookup["state"] == "tracking" and reason is None and profile is None:
@@ -1298,7 +1301,13 @@ MEMBER_JOINS = """
 
 
 
-def group_player(connection: Any, row: Any, now: datetime) -> dict[str, Any]:
+def group_player(
+    connection: Any,
+    row: Any,
+    now: datetime,
+    *,
+    lookup_state: str | None = None,
+) -> dict[str, Any]:
     tag, active, name, trophies, season_id, frozen_trophies, day_battles = row
     pending = trophies is not None and awaits_season_reset(
         None if season_id is None else text_value(season_id),
@@ -1314,7 +1323,11 @@ def group_player(connection: Any, row: Any, now: datetime) -> dict[str, Any]:
         "season_reset_pending": pending,
         "state": "tracking"
         if active
-        else api_player_lookup.read_lookup(connection, text_value(tag))["state"],
+        else (
+            lookup_state
+            if lookup_state is not None
+            else api_player_lookup.read_lookup(connection, text_value(tag))["state"]
+        ),
     }
 
 
