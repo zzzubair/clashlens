@@ -31,6 +31,13 @@ from urllib3.exceptions import (
 )
 from urllib3.util import connection as urllib3_connection
 
+from .http_transport import (
+    InvalidCompressedBodyError,
+    ResponseTooLargeError,
+    decode_gzip_body,
+    is_gzip_encoding,
+)
+
 MAX_REDIRECTS = 3
 SAFE_RESPONSE_HEADERS = (
     "cache-control",
@@ -1261,6 +1268,7 @@ class OfficialApiClient:
                         headers={
                             "Authorization": f"Bearer {key_value}",
                             "Accept": "application/json",
+                            "Accept-Encoding": "gzip",
                             "User-Agent": "clashlens-python-collector/1",
                         },
                         preload_content=False,
@@ -1296,6 +1304,17 @@ class OfficialApiClient:
                     deadline.remaining()
                     if len(body) > self.max_body_bytes:
                         raise ProviderFailure("response_too_large", retryable=False)
+                    if is_gzip_encoding(response.headers.get("Content-Encoding")):
+                        try:
+                            body = decode_gzip_body(body, self.max_body_bytes)
+                        except ResponseTooLargeError as error:
+                            raise ProviderFailure(
+                                "response_too_large", retryable=False
+                            ) from error
+                        except InvalidCompressedBodyError as error:
+                            raise ProviderFailure(
+                                "invalid_provider_response", retryable=False
+                            ) from error
                     response_complete = True
                     deadline.complete()
                     return status, body, headers

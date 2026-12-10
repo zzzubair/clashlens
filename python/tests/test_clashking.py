@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import gzip
 import json
+import socket
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -18,6 +20,7 @@ from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.clashking import (
     FIRST_BACKOFF_SECONDS,
+    MAX_RESPONSE_BYTES,
     ClashKingClient,
     ClashKingUnavailable,
     _urllib_transport,
@@ -268,6 +271,99 @@ def test_redirects_are_not_followed() -> None:
     client = ClashKingClient(transport=lambda url, timeout: (302, {}, b""))
     with pytest.raises(ClashKingUnavailable):
         client.fetch_legend_history("#2PP")
+
+
+def test_transport_reuses_connections_and_decodes_gzip() -> None:
+    raw = FIXTURE.read_bytes()
+    compressed = gzip.compress(raw, mtime=0)
+    accept_encodings: list[str] = []
+    accepted_connections = 0
+
+    class CountingServer(ThreadingHTTPServer):
+        def get_request(self):
+            nonlocal accepted_connections
+            accepted_connections += 1
+            return super().get_request()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            accept_encodings.append(self.headers.get("Accept-Encoding", ""))
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(compressed)))
+            self.end_headers()
+            self.wfile.write(compressed)
+
+    server = CountingServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/legend-history"
+        for _ in range(3):
+            status, _headers, body = _urllib_transport(url, 2.0)
+            assert status == 200
+            assert body == raw
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+    assert accept_encodings == ["gzip", "gzip", "gzip"]
+    assert accepted_connections == 1
+
+
+@pytest.mark.parametrize("mode", ["bomb", "corrupt"])
+def test_transport_rejects_gzip_bomb_and_corrupt_gzip(mode: str) -> None:
+    payload = (
+        gzip.compress(b"x" * (MAX_RESPONSE_BYTES + 1024), mtime=0)
+        if mode == "bomb"
+        else gzip.compress(b'{"items":[]}', mtime=0)[:-4]
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/legend-history"
+        with pytest.raises(ClashKingUnavailable):
+            _urllib_transport(url, 2.0)
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_urllib3_connection_failure_pauses_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        unused_port = sock.getsockname()[1]
+    monkeypatch.setattr(
+        clashking_module, "CLASHKING_ORIGIN", f"http://127.0.0.1:{unused_port}"
+    )
+    clock = FakeClock()
+    client = ClashKingClient(clock=clock)
+    with pytest.raises(ClashKingUnavailable, match="no answer"):
+        client.fetch_legend_history("#2PP")
+    clock.now += FIRST_BACKOFF_SECONDS - 1
+    assert not client.try_acquire()
 
 
 class FakeClashKing:

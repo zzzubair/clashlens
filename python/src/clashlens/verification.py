@@ -15,7 +15,13 @@ from typing import Any, Final
 from urllib.parse import quote, urlsplit
 
 from .filesystem import read_small_file
-from .http_transport import NoRedirectHandler
+from .http_transport import (
+    InvalidCompressedBodyError,
+    NoRedirectHandler,
+    ResponseTooLargeError,
+    decode_gzip_body,
+    is_gzip_encoding,
+)
 
 OFFICIAL_API_ORIGIN: Final = "https://api.clashofclans.com"
 
@@ -297,6 +303,28 @@ class _ExplicitProxyHandler(urllib.request.ProxyHandler):
         return None
 
 
+def _read_bounded_body(
+    stream: Any, content_encoding: str | None, max_body_bytes: int
+) -> bytes:
+    body = stream.read(max_body_bytes + 1)
+    if len(body) > max_body_bytes:
+        raise VerificationTransportError(
+            "official verification response is too large"
+        )
+    if is_gzip_encoding(content_encoding):
+        try:
+            return decode_gzip_body(body, max_body_bytes)
+        except ResponseTooLargeError:
+            raise VerificationTransportError(
+                "official verification response is too large"
+            ) from None
+        except InvalidCompressedBodyError:
+            raise VerificationTransportError(
+                "official verification response is invalid"
+            ) from None
+    return body
+
+
 def _urllib_transport(
     request: OfficialVerificationRequest,
     on_tunnel: Callable[[int], None] | None = None,
@@ -330,23 +358,25 @@ def _urllib_transport(
             "Authorization": request.authorization,
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "Accept-Encoding": "gzip",
         },
         method=request.method,
     )
     try:
         with opener.open(http_request, timeout=request.timeout_seconds) as response:
-            body = response.read(request.max_body_bytes + 1)
-            if len(body) > request.max_body_bytes:
-                raise VerificationTransportError(
-                    "official verification response is too large"
-                )
+            body = _read_bounded_body(
+                response,
+                response.headers.get("Content-Encoding"),
+                request.max_body_bytes,
+            )
             return OfficialVerificationResponse(int(response.status), body)
     except urllib.error.HTTPError as error:
-        body = error.read(request.max_body_bytes + 1)
-        if len(body) > request.max_body_bytes:
-            raise VerificationTransportError(
-                "official verification response is too large"
-            ) from None
+        with error:
+            body = _read_bounded_body(
+                error,
+                error.headers.get("Content-Encoding") if error.headers else None,
+                request.max_body_bytes,
+            )
         return OfficialVerificationResponse(int(error.code), body)
     except (OSError, urllib.error.URLError) as error:
         raise VerificationTransportError(
