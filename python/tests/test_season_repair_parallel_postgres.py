@@ -5,7 +5,7 @@ minute. Each job recalculated one player's days of the Season in one
 transaction and took each changed day's Reset lock as it went, holding it
 until the job ended; any other repair job reaching that Reset gave up after
 250 ms. In 30 minutes 4,561 of 5,618 tries (81%) gave up, and about 1 of the
-6 background slots ran. See docs/testing.md.
+6 background slots ran.
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 The collector's saved responses for a 12 October 2026-like Monday go
 through the real worker into PostgreSQL; then the worker's league week thread
 decides each player's weeks. Stage 1 records the weeks and changes no day or
-board, so these tests check the records. See docs/testing.md.
+board, so these tests check the records.
 """
 
 from __future__ import annotations

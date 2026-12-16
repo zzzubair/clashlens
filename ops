@@ -150,7 +150,7 @@ validate_number() {
 load_env_file() {
   [[ "$ENV_FILE" == /* ]] || die "app.env path must be absolute"
   validate_directory_ancestry "${ENV_FILE%/*}"
-  [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || die "missing or unsafe app.env; copy the private template named in docs/deployment.md and chmod 600 app.env"
+  [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || die "missing or unsafe app.env; copy the private template named in the operations runbook and chmod 600 app.env"
   [[ "$(stat -c '%u' "$ENV_FILE")" == "$(id -u)" ]] || die "app.env must belong to the service account"
   [[ "$(stat -c '%a' "$ENV_FILE")" == 600 ]] || die "app.env must have mode 600"
   load_kv_file "$ENV_FILE" CONFIG

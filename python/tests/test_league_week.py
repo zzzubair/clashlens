@@ -1,6 +1,6 @@
 """The weekly league record's rule (league_week.decide_season), one Season
 at a time: which league each week was in, how each Legend I week began, and
-what proved it. See docs/domain.md, Weekly league record."""
+what proved it."""
 
 from __future__ import annotations
 

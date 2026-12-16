@@ -67,8 +67,7 @@ def test_python_comments_only_go_down() -> None:
         f: (n, counts.get(f, 0)) for f, n in budget.items() if counts.get(f, 0) < n
     }
     assert not grown, (
-        "New comments are not allowed. Make the code say it, or put product "
-        f"rules in docs/domain.md. (budget, now): {grown}"
+        f"New comments are not allowed. Make the code say it. (budget, now): {grown}"
     )
     assert not shrunk, (
         "Comments were removed. Lower the budget with "

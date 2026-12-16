@@ -7,7 +7,7 @@ description: Start a throwaway copy of the whole Clash Lens stack (database, col
 
 This skill proves behavior on the running product, not in unit tests. You copy the working tree to `wsl`, start a fresh stack there with the repo's own `./dev e2e-server`, open an SSH tunnel so `127.0.0.1:5173` here reaches it, drive the website with the repo's Playwright, keep the evidence here, and shut everything down.
 
-It does not replace the end-to-end test that `CLAUDE.md` requires for calculations, jobs, boards and the Reset (`docs/testing.md`). Use both.
+It does not replace the end-to-end test that `CLAUDE.md` requires for calculations, jobs, boards and the Reset. Use both.
 
 ## Where things run and why
 

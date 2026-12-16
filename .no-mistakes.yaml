@@ -35,8 +35,8 @@ test:
     This build machine has Ubuntu apt/dpkg and uv but may have no Podman or
     PostgreSQL server installed, Node may be older than 24, and /tmp has a quota.
     Keep the environment, downloads, database, caches, and temporary test files
-    in the ignored .clashlens-dev directory. Do not use the README's /tmp venv
-    path here. Never point these tests at an existing or production database.
+    in the ignored .clashlens-dev directory. Do not use a /tmp venv path here.
+    Never point these tests at an existing or production database.
 
     Setup (Bash, repository root; keep this shell/environment for later blocks):
     ```bash

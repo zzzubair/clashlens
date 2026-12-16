@@ -453,7 +453,7 @@ class Database:
         )
 
     def newest_job_plan(self, *, limit: int) -> list[int]:
-        """Suggest newest eligible jobs using the rules in docs/architecture.md.
+        """Suggest the newest eligible jobs.
 
         ``claim_job(job_id=...)`` rechecks eligibility and lease state because
         a cached plan can become stale before its suggestions are claimed.

@@ -6,7 +6,7 @@ new result of the day before, even one holding the same numbers, made every
 later day of the Season count as built from an outdated day: the late-battle
 check and every later recalculation saved each of them again. A day's result
 now covers the values it used from the day before, not which saved result
-held them. See docs/testing.md.
+held them.
 """
 
 from __future__ import annotations

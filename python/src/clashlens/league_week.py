@@ -1,7 +1,6 @@
 """The weekly league record: which league each player was in each week,
 Monday Reset to Monday Reset, decided from every piece of evidence about the
-week, whatever order it was read or processed in. See docs/domain.md, Weekly
-league record.
+week, whatever order it was read or processed in.
 
 A Legend day exists only in a week the record says was Legend I, and a
 changed decision recalculates the days it affects (``league_days``).

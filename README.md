@@ -22,16 +22,10 @@ private API still call them groups.
   private API, workers, and their tests.
 - `website/` — the public TypeScript website and browser tests.
 - `deploy/` — migrations, service definitions, and deployment scripts.
-- [`docs/domain.md`](docs/domain.md) — durable Legend I game and evidence rules.
-- [`docs/ranked-leagues.md`](docs/ranked-leagues.md) — sourced Ranked and Legend League rules, history, capacity and shields.
-- [`docs/product-status.md`](docs/product-status.md) — September 25 product decisions,
-  implementation gaps and the tracking/website launch order, linked to open issues.
 - [`AGENTS.md`](AGENTS.md) — contribution rules and source authority.
 
 The code, migrations, fixtures, and tests are authoritative for implemented
 behavior. Live GitHub issues are authoritative for current scope and status.
-The domain and operations documents record durable contracts. The dated product
-map links those contracts to the live issue backlog; it does not replace it.
 
 ## Local development
 
@@ -46,8 +40,8 @@ loopback-only Clash, archive, Google, and Discord fixtures. It uses 200
 synthetic Clashers by default; use `./dev up --players 12500` for the launch
 live-tracking population. The four supplied lists contain 22,157 unique tags
 in the total known-player pool, including the live-tracked players. Automatic
-weekly eligibility checks are [implemented behind a switch that defaults to
-off](docs/collector-polling.md#weekly-eligibility-switch). The known pool is not
+weekly eligibility checks are implemented behind a switch that defaults to
+off. The known pool is not
 a 22,157-player continuous collection load. Verify weekly checks alongside
 12,500 live players using the existing tools. No cloud credentials are needed,
 and the ready message reports the
@@ -87,9 +81,9 @@ separate command:
 
 Fixture mode is explicit and uses no live credentials. Production uses
 `./ops build` followed by `./ops up` with a private `app.env`. `./ops down`
-keeps retained data and disables restart after reboot. See
-[`docs/deployment.md`](docs/deployment.md) for Fedora setup and production
-configuration.
+keeps retained data and disables restart after reboot. Fedora setup and
+production configuration steps are kept in a private operations runbook outside
+this repository.
 
 Clash Lens provides data and analysis. Users make the decisions.
 

@@ -6,7 +6,7 @@ read one shared copy of the board. A copy is never served for a Legend day it
 was not read for, one 20 seconds old is replaced in the background instead of
 making a visitor wait, and one 30 seconds old is never served. While the
 one read of a missing copy is slow, other visitors are refused as busy at
-once, so the health checks still answer. See docs/testing.md.
+once, so the health checks still answer.
 """
 
 from __future__ import annotations

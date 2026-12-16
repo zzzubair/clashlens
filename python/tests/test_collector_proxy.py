@@ -448,8 +448,8 @@ def test_a_relay_that_is_down_or_refuses_counts_as_a_relay_failure(relay, failur
 
 
 # Production's callers at full load: eight regular keys and the interactive
-# key at six requests each, and player verification at its share of the relay
-# in docs/deployment.md.
+# key at six requests each, and player verification at its share of the
+# relay, at most 20.
 REGULAR_KEYS, PER_KEY, VERIFICATION_SHARE = 8, 6, 20
 COLLECTOR_LOAD = (REGULAR_KEYS + 1) * PER_KEY
 

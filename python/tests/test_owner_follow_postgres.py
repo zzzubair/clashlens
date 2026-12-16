@@ -4,7 +4,7 @@ a player or follow one it is not linked to, every other account gets one
 answer whatever tag it sends and writes nothing, the owner's switches never
 move with the player's link nor touch the linked account's, removing the
 owner stops the owner's DMs, and the bot sends the owner the same attack
-alert and Legend day summary a linked account gets. See docs/testing.md."""
+alert and Legend day summary a linked account gets."""
 
 from __future__ import annotations
 

@@ -12,8 +12,7 @@ the 11 Oct 2026 blind review, ``unknown`` whenever a pull failed or is
 missing. At R+12 h every country's list is pulled once more (``MIDDAY``),
 only to hand its untracked Legend I players to discovery, so they are tracked
 before the next Reset's sweep and on its first board; the score never reads
-it. Schedule, storage and the score's meaning: docs/collector-polling.md,
-"The game's ranking lists, once a day".
+it.
 """
 
 from __future__ import annotations
