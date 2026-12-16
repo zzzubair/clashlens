@@ -29,8 +29,13 @@ and alert deployment before starting. Run only the database for the initial
 import. A later import during collection can queue real requests as soon as the
 database saves it.
 
-Save each import all at once, keep existing player identities and history,
-reuse valid checks from the same week, and queue checks in batches.
+Save each import in one database transaction that first takes the
+`manual-list-import` advisory lock, so two imports never run at once. Keep
+existing player identities and history, reuse valid checks from the same week,
+and queue checks with `clashlens_enqueue_discovery_profiles`, at most 500
+player IDs per call. Save the transaction's output as the import receipt and
+check that its new and existing counts add up to the number of tags imported
+and that it ends with `COMMIT` before starting tracking.
 
 If you abandon the launch before the import saves, roll back the import,
 discarding all changes from that attempt. After it saves, keep the imported
@@ -67,8 +72,10 @@ no repeats while the problem is unchanged.
 ## Stop safely
 
 Plan a full stop with the launch so collection and alerts stay off after
-reboot. Shut down a failed release and keep backups, stored data, database
-changes and import evidence. Follow the separate
-[recovery procedure](deployment.md#restore-into-a-separate-database) to restore
-a database, and check that older code can read an updated database before
-running it there.
+reboot: run `./ops down`, then check `./ops status` and that
+`systemctl --user is-enabled clashlens.target` prints `disabled`. This also
+stops the website and backup timer. Shut down a failed release this way and
+keep backups, stored data, database changes and import evidence. Follow the
+separate [recovery procedure](deployment.md#restore-into-a-separate-database)
+to restore a database, and check that older code can read an updated database
+before running it there.

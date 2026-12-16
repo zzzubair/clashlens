@@ -24,7 +24,7 @@ Use a strong passphrase and keep it in a separate offline location from the priv
 
 ## Turn it on
 
-1. Install the public key on rogue in a file owned by the service account with mode `600`, so only that account can read or write it. Deploy the key and fresh prefix together.
+1. Install the public key on rogue in a file owned by the service account with mode `600`, so only that account can read or write it. In `app.env`, set `CLASHLENS_BACKUP_PGP_PUBLIC_KEY_FILE` to that file and `CLASHLENS_BACKUP_PREFIX` to a fresh prefix ending in `-pgp`, such as `s3://clashlens-pg-backup/CLUSTER_NAME-pgp`, then run `./ops up`. `./ops` refuses a `-pgp` prefix without the key file and the key file without a `-pgp` prefix.
 2. Make the first full backup immediately with `./ops backup`, then run `./ops backup-status`.
 3. Prove a recent restore from the new prefix before relying on it, and repeat the drill at the oldest end of the recovery window once the prefix holds a full window of history.
 4. Retire the old prefix only after the new prefix holds a full recovery window and a restore passes. Before running `wal-g --config /run/secrets/walg.json delete everything FORCE --confirm`, check that the temporary settings point to the old prefix.
@@ -42,4 +42,4 @@ For an encrypted restore, use the private key on a disposable restore machine or
 
 ## Turn it off
 
-Remove `CLASHLENS_BACKUP_PGP_PUBLIC_KEY_FILE` from the private `app.env` file and switch to a fresh plain prefix before deploying the configuration, including when rolling back to a release that predates encryption. Take and check the first backup in the new prefix. Keep each old private key until every prefix encrypted with it has been retired.
+Remove `CLASHLENS_BACKUP_PGP_PUBLIC_KEY_FILE` from the private `app.env` file and switch to a fresh plain prefix, one not ending in `-pgp`, before deploying the configuration, including when rolling back to a release that predates encryption. Take and check the first backup in the new prefix. Keep each old private key until every prefix encrypted with it has been retired.

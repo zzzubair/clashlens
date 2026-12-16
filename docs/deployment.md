@@ -14,6 +14,8 @@ Use the [manual import](go-live.md#import) for supplied lists so existing player
 
 Have the host administrator set and verify `TimeoutStopSec=240` on the service account's `user@<uid>.service`. This allows the collector, worker and database to stop in order with 30 seconds to spare when the worker has 60 seconds to finish a claimed job. Increase the host limit by the same amount if `CLASHLENS_WORKER_LEASE_SECONDS` increases. After reloading systemd, check that `systemctl show user@$(id -u).service --property=TimeoutStopUSec` reports the intended time when run as the service account.
 
+To stop everything and keep it stopped after a reboot, run `./ops down`. It prints that Clash Lens is disabled and stopped with its data kept; then `./ops status` shows the services stopped and `systemctl --user is-enabled clashlens.target` prints `disabled`. `./ops up` starts it again. Never stop only `clashlens-collector.service`, which leaves the worker and website running.
+
 For a rollback, revert the application code on `main` and keep every applied migration, a numbered database change file. Check that the older code can still read the changed tables before running `./ops build` and `./ops up`.
 
 ### When up restarts the database and collector
@@ -28,7 +30,13 @@ After rebooting the test machine, run `./ops status` and check that the test web
 
 On rogue, copy the private template at `~/.config/clashlens/issue92/app.env.example` to `app.env` in the checkout, fill every `CHANGE_ME` and use `chmod 600 app.env` so only the service account can read and write it.
 
-Follow the Refresh address boundary when setting up incoming website connections and choosing which proxies can report a visitor's address.
+Set up how the website learns each visitor's address:
+
+1. Route visitors through Cloudflare Tunnel to a local proxy, then to the website. Let only the tunnel reach the proxy and only the proxy reach the website.
+2. Have the proxy set `CF-Connecting-IP` to Cloudflare's visitor address, remove `Forwarded`, `X-Forwarded-For`, `X-Real-IP` and `True-Client-IP`, and pass only the `clashlens.net` and `preview.clashlens.net` hosts.
+3. Set `CLASHLENS_TRUSTED_PROXY_IP` in `app.env` to the proxy's address as the website container sees it. Leaving the setting out trusts `10.89.14.2`, the pod's own address; setting it to an empty value trusts no proxy, so every visitor shares the proxy's address.
+4. Through the deployed tunnel, check the connecting address the website receives and that the visitor header holds the real visitor's address, with no Cloudflare transform rule or Worker rewriting it.
+5. Keep the per-visitor limits in [abuse.server.ts](../website/app/server/abuse.server.ts) working: they count requests by that visitor address.
 
 If `./ops up` reports a mismatched private network range, run `./ops down`, remove only the network with `podman network rm clashlens-private`, then run `./ops up` again.
 
@@ -60,9 +68,22 @@ Publish by merging to `main` in the private `zzzubair/clashlens-blog` repository
 
 Set up `clashlens-blog-sync.timer` under the service account to pull every five minutes with `git pull --ff-only`, which updates the copy only when its history can advance without a merge.
 
-Before enabling draft previews, look up the sign-in provider and its account identifier in the owner's linked sign-ins and use them for `CLASHLENS_BLOG_OWNER`. After enabling publishing, check that `/blog/rss.xml` lists only published posts and that the timer has a next run. If the copy is stale, check `journalctl --user -u clashlens-blog-sync.service`.
+Set `CLASHLENS_BLOG_DIR` in `app.env` to the copy's absolute path, with no spaces, then run `./ops up`, which mounts it into the website read-only. Leaving it unset keeps the blog empty.
+
+Before enabling draft previews, look up the sign-in provider and its account identifier in the owner's linked sign-ins and set `CLASHLENS_BLOG_OWNER` to them as `<provider>:<subject>`, comma-separated for more than one. Leaving it unset hides drafts from everyone. After enabling publishing, check that `/blog/rss.xml` lists only published posts and that the timer has a next run. If the copy is stale, check `journalctl --user -u clashlens-blog-sync.service`.
 
 ## PostgreSQL backups and recovery
+
+Backups are off until these are set in `app.env`:
+
+```ini
+CLASHLENS_BACKUP_ENABLED=true
+CLASHLENS_BACKUP_ENDPOINT=https://ACCOUNT_ID.eu.r2.cloudflarestorage.com
+CLASHLENS_BACKUP_PREFIX=s3://clashlens-pg-backup/CLUSTER_NAME
+CLASHLENS_BACKUP_CREDENTIAL_FILE=/srv/clashlens-secrets/clashlens-backup-r2.env
+```
+
+`ACCOUNT_ID` is the 32-character Cloudflare account ID, and `CLUSTER_NAME` uses only letters, digits, `_` and `-`. The credential file belongs to the service account with mode `600` and holds only `AWS_ACCESS_KEY_ID=...` and `AWS_SECRET_ACCESS_KEY=...` lines, without quotes. `./ops up` refuses settings that break these rules.
 
 Keep PostgreSQL on Alpine to preserve the database's text ordering. Use a fresh backup prefix, the storage path for a database's backups, for each new database or major PostgreSQL upgrade. Keep scratch databases on separate prefixes and leave automatic age-based deletion off in the bucket. See [encrypted database backups](backup-encryption.md) for encryption.
 
@@ -74,15 +95,12 @@ Run `./ops backup` once during the initial rollout. Check the [backup timer](../
 
 1. Use the exact PostgreSQL backup image recorded by the release. Make a temporary Podman secret with the backup settings and read-only recovery credentials. Give the restore container a new empty volume, no published port and a unique name outside the production pod. Mount the secret as `/run/secrets/walg.json` with user and group IDs of 70 and mode `0400`, so only the database user can read it. For an encrypted `-pgp` prefix, follow the [encrypted restore steps](backup-encryption.md#restore).
 2. Use WAL-G, the backup tool, as the database user. Run `wal-g --config /run/secrets/walg.json backup-list --detail --json` and choose the newest backup that finished before the desired recovery time. A delta backup also fetches the full backup it depends on. Note the selected backup's `start_lsn`, its starting position in the database change log.
-3. Time `wal-g --config /run/secrets/walg.json backup-fetch /var/lib/postgresql/data/pgdata BACKUP_NAME` on the new volume and create `recovery.signal` in that data directory. Start PostgreSQL with the same volume and secret. Set `PGDATA` to `/var/lib/postgresql/data/pgdata` and use the following recovery settings.
+3. Time `wal-g --config /run/secrets/walg.json backup-fetch /var/lib/postgresql/data/pgdata BACKUP_NAME` on the new volume and create `recovery.signal` in that data directory. Start PostgreSQL with the same volume and secret. Set `PGDATA` to `/var/lib/postgresql/data/pgdata` and start the server with these arguments, replacing the example time with the chosen recovery time in UTC.
 
-   ```ini
-   hba_file=/etc/clashlens/pg_hba.conf
-   archive_mode=off
-   archive_command=
-   restore_command=wal-g --config /run/secrets/walg.json wal-fetch %f %p
-   recovery_target_time=CHOSEN_UTC_TIME
-   recovery_target_action=pause
+   ```sh
+   postgres -c hba_file=/etc/clashlens/pg_hba.conf -c archive_mode=off -c archive_command='' \
+     -c 'restore_command=wal-g --config /run/secrets/walg.json wal-fetch %f %p' \
+     -c 'recovery_target_time=2026-01-31 12:00:00+00' -c recovery_target_action=pause
    ```
 
 4. Confirm `SHOW hba_file` reports the configured password rules, both `pg_is_in_recovery()` and `pg_is_wal_replay_paused()` are true, and the log confirms replay reached the chosen time. Record the replay time and change-log volume from the backup's starting position to `pg_last_wal_replay_lsn()`. Compare expected accounts, group memberships, player history, battle links and army summaries. Time the checks of each retained raw object in the sample and verify its hash, the fingerprint of its bytes. Treat missing required evidence as a failed restore and keep the restored database isolated.
@@ -92,12 +110,16 @@ Point-in-time recovery restores the database to a chosen time inside the recover
 
 ## Raw-response cleanup
 
+Before turning cleanup on, save the cleanup operator's key pair as two one-line files, `clashlens-archive-operator-access-key` and `clashlens-archive-operator-secret-key`, in `CLASHLENS_API_KEY_HOST_DIR`, owned by the service account with mode `600`. Set `CLASHLENS_ARCHIVE_RETENTION_DB_PASSWORD` in `app.env` to 32 to 128 letters, digits, `_` or `-`.
+
 1. Set `CLASHLENS_ARCHIVE_RETENTION=preview`, run `./ops up` and then `./ops archive-prune`. Report the counts and bytes to mark and to delete.
 2. After the report is checked, set `CLASHLENS_ARCHIVE_RETENTION=apply` and run `./ops up`. Compare one day's completed deletions with new arrivals to check whether cleanup keeps up.
 
 ## Private Discord alerts
 
 Use the [alert timer](../deploy/quadlet/clashlens-alert.timer) for the production schedule and [alerts.py](../python/src/clashlens/alerts.py) for alert conditions, delivery and recovery.
+
+Save the private channel's webhook address alone in `/srv/clashlens-secrets/clashlens-discord-alert-webhook`, owned by the service account with mode `600`; `CLASHLENS_DISCORD_ALERT_WEBHOOK_FILE` in `app.env` overrides that path. Keep the address out of `app.env`, commands and logs. `./ops up` installs the alert timer; run `./ops alert-check` to run one check at once.
 
 ### Outside availability check
 
@@ -111,7 +133,7 @@ When switching or rolling back the public origin, update both probe URLs in `/et
 
 Fix archive configuration or credentials before restarting the collector and retrying failed uploads. Escalate when raw bytes fail their stored fingerprint or contradict the archive's records. Investigate league-history, global and calculated-data failures before deciding whether to accept a failure, which records that the operator has reviewed it.
 
-After re-reading Reset profiles, queue a rebuild with `republish-current-season --boards queue` if none of the updated days queued one for the affected board. See the [Daily board repair procedure](operating.md#daily-board-and-army-repair).
+After re-reading Reset profiles, queue a rebuild with `podman exec clashlens-python-worker python -m clashlens.cli republish-current-season --boards queue --season SEASON_ID` if none of the updated days queued one for the affected board. See the [Daily board repair procedure](operating.md#daily-board-and-army-repair).
 
 ## Worker processes
 

@@ -20,7 +20,7 @@ When checking a deployment, read the sample timestamp. Measure board freshness t
 
 Create game access keys for the Paris relay's address, which is where Clash Lens sends its game requests from. Reserve `interactive-1` for interactive requests and split the rest of the developer account's ten keys between regular collection and player discovery.
 
-To add a regular key, create it in the developer portal, save it as `clashlens-<name>` in the configured key directory, add `<name>` to `CLASHLENS_REGULAR_API_KEY_NAMES`, then deploy the configuration.
+To add a regular key, create it in the developer portal, save it alone in a file named `clashlens-<name>` in `CLASHLENS_API_KEY_HOST_DIR`, owned by the service account with mode `600`, add `<name>` to `CLASHLENS_REGULAR_API_KEY_NAMES`, then deploy the configuration.
 
 To measure requests per regular check, read the regular profile and battle-log request counters a few minutes apart outside Reset. Count all outcomes. Divide the increase in battle-log requests by the increase in profile requests and add one. For collection requests per second by key, read `key_requests_started_total` 60 seconds apart and divide each key's increase by 60.
 
@@ -76,23 +76,23 @@ GROUP BY 1, 2 ORDER BY 1, 2;
 SELECT ranked_day_start FROM army_analytics_completed_days ORDER BY 1;
 ```
 
-For bounded current-Season backfill, use `republish-current-season` from the worker container outside 04:45 to 05:15 UTC. Repeat until `evaluated_count` and `enqueued_count` are both zero, let queued jobs finish, then run it again and check `failed_blockers` for failed repairs. Investigate a failed repair for a battle moved to another day before changing its job record or retrying. Check the day is listed in `army_analytics_completed_days`, then check the affected day and group of players on the Analytics page.
+For bounded current-Season backfill, run `podman exec clashlens-python-worker python -m clashlens.cli republish-current-season --max-jobs 100` outside 04:45 to 05:15 UTC. Repeat until `evaluated_count` and `enqueued_count` are both zero, let queued jobs finish, then run it again and check `failed_blockers` for failed repairs. Investigate a failed repair for a battle moved to another day before changing its job record or retrying. Check the day is listed in `army_analytics_completed_days`, then check the affected day and group of players on the Analytics page.
 
-Before activating a repair campaign, use `--campaign preview` to check its current scope and cost.
+Before activating a repair campaign, run the same command with `--campaign preview --season SEASON_ID` in place of `--max-jobs 100` to check its current scope and cost. `--campaign register` saves it without queueing anything; `--campaign activate` refuses until the campaign's repair stages are installed, and none is yet.
 
 #### Season repair after a rule change
 
 Raise `DAY_RULES_REVISION` in `python/src/clashlens/domain_repair.py` for any release that changes a saved day or Daily board result, then run a Season repair once after deployment. Repair only the current or previous Season and run it outside 04:00 to 07:00 UTC.
 
-In the worker container, run `republish-current-season --repair preview --season ID`, then repeat with `queue` until `phase` is `done`. Investigate and retry failed calculations before continuing. Use `receipt` to review the before-and-after counts and keep the receipt for that Season and rule revision.
+Run `podman exec clashlens-python-worker python -m clashlens.cli republish-current-season --repair preview --season SEASON_ID`, then repeat with `--repair queue` until `phase` is `done`. Investigate and retry failed calculations before continuing. Use `--repair receipt` to review the before-and-after counts and keep the receipt for that Season and rule revision.
 
 After the league step repairs the saved public days, validate the database rules `api_player_daily_logs_legend_i_week` and `api_player_daily_logs_names_week` on `api_player_daily_logs`.
 
 #### Daily board and army repair
 
-Use `republish-current-season --boards` when the saved days are right and only the Daily boards need rebuilding. After queueing, use `preview` again to see if anything remains to queue. Confirm the newest version for every affected Reset has published both the board and its army results before calling the repair complete. [Reset publication checks](#reset-publication-missing)
+When the saved days are right and only the Daily boards need rebuilding, run `podman exec clashlens-python-worker python -m clashlens.cli republish-current-season --boards preview --season SEASON_ID`, then the same with `--boards queue`. After queueing, run `--boards preview` again to see if anything remains to queue. Confirm the newest version for every affected Reset has published both the board and its army results before calling the repair complete. [Reset publication checks](#reset-publication-missing)
 
-For an army-only correction, read the number of affected Resets and battle sides in the `--armies` preview before queueing.
+For an army-only correction, run the same command with `--armies preview --season SEASON_ID` and read the number of affected Resets and battle sides before running it with `--armies queue`.
 
 ### Raw-response cleanup failed
 
@@ -140,7 +140,7 @@ podman exec --user postgres clashlens-postgres psql -X -d clashlens -c \
 
 ### Season final ranks missing
 
-If the automatic league-history refresh missed the official results, schedule another with `refresh-league-history` in the collector container.
+If the automatic league-history refresh missed the official results, schedule another with `podman exec clashlens-collector python -m clashlens.cli refresh-league-history --database-url-file /run/secrets/database-url`.
 
 ### When alerts themselves fail
 
