@@ -8,6 +8,7 @@ It owns exactly one thing: the trustworthy record of ranked play, and everything
 
 Every number traces back to the official game data, and the exact responses are kept as proof.
 No outside data is added beyond the sources already in use, even to fill an empty page.
+Tracking stays in-house; the one outside source is ClashKing's public API for past Season finishes, always credited to ClashKing.
 A number that is not proven yet is shown as an estimate, uncertain or unavailable, never as fact.
 A missing battle or reading stays missing; an honest gap beats a tidy guess.
 Where the game publishes its own number, such as a final Season rank, the game's number wins and Clash Lens's own number is never shown under its name.
@@ -24,6 +25,7 @@ What a Clash Lens account keeps, such as Watchlists, links and settings, stays p
 Clash Lens is free forever, and no feature sits behind payment.
 Ads are the maintainer's call alone and are not part of Clash Lens today.
 It meets players where they already are: the website, the Discord bot and the stream overlay.
+Feedback from real players weighs heavily in what gets built and changed.
 
 ## Beautiful, colourful, and faster to read than a table
 

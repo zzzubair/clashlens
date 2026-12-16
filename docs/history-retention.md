@@ -44,6 +44,11 @@ ranges, arbitrary trophy filters, battle drilldown, destruction and
 combinations remain outside the new history scope. Army types joined it later:
 see [Past-Season army types](#past-season-army-types).
 
+## Backup retention
+
+Change backup retention only after a restore rehearsal at real size.
+[deployment.md](deployment.md) owns the backup schedule and procedure.
+
 ## Implemented finalization and detail retirement
 
 Migration 0021 adds the durable completed-season detail-retirement

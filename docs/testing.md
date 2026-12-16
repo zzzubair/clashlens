@@ -204,6 +204,12 @@ story was checked on 12 October 2026:
 | `test_reset_scenarios_postgres.py::test_dropping_out_of_legend_i_keeps_sundays_confirmed_total` | The Monday drop-out fix (24 November 2026), `python/src` | DROPPED_SUNDAY's Sunday, proven at 3,816 by its Reset reading and confirmed on the first board, lost its proof once the new week was recorded below Legend I: a new result saved with the Reset total unproven, the battles and the trophies unchanged, and its board entry turned uncertain instead of staying confirmed |
 | `test_reset_at_full_size` | PR 467 (`2ec9b97b`) | The Monday Reset read the whole battles table about 734 times (about 100 million rows) instead of under 20; the story took 119 seconds instead of about 90 |
 
+## Checking a board against the game
+
+Check a Daily or Live board against the game's own top 200 of every location
+the collector saves (`game_ranking_pulls`), never against the global top 200
+alone.
+
 ## Reset cases and their tests
 
 Every boundary case in section 8 of the three reliability reports of

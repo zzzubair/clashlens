@@ -22,6 +22,15 @@ default, and `/stats` asks which account unless they have only one. Every
 reply is a normal message anyone can forward; only the not-connected pointer
 and plain errors are private to the person.
 
+## The Clash Lens Discord server
+
+- Production alerts go only to the private #ops-alerts channel. Leave
+  #ops-alerts and #moderator-only as they are.
+- Chat channels go in the COMMUNITY category.
+- Read the server's feedback only when the owner asks.
+- When the owner tags the support bot with a request, reply there with a real,
+  near deploy time for it.
+
 ## How it runs
 
 - One container, `clashlens-discord-bot`, in the Clash Lens pod, from the same

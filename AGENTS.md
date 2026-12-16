@@ -23,13 +23,14 @@ I do.
 - Agreeing with a plan in chat is not me telling you to build it. Wait for "do it" or something like it.
 - Once I say go, finish that piece and its checks. Don't stop halfway to ask if you should continue.
 - Stay inside what I asked for. If you spot something else that should change, put it in your report. Don't fix it.
-- Ask me before you: commit, push, open or merge a PR, deploy, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`.
+- Ask me before you: merge a PR, deploy, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`.
 - Don't add rules to this file. Suggest them to me.
 
 ## Product words
 
 Use these exactly.
 
+- **Clash Lens**: the product's name, always two words wherever readers see it, never "ClashLens".
 - **Clasher** or **user**: the player using Clash Lens.
 - **Legend day**: 05:00 UTC to 05:00 UTC the next day.
 - **Reset**: the Legend day boundary at 05:00 UTC.
@@ -81,6 +82,7 @@ If you introduce a new term, add it here in the same PR. One plain sentence.
 
 ## How to build
 
+- Brand work follows [brand/README.md](brand/README.md). In brand and tracking design, decide implementation details yourself, but ask me before a change Clashers can see or one that could lose data.
 - Smallest change that does the job. Reuse what's there. No abstractions for things that don't exist yet.
 - Delete before you add. Any PR adding more than 300 lines says what it deletes, or why nothing can go.
 - No new scripts, harnesses or checkers without asking me. There are already too many.

@@ -2,6 +2,10 @@
 
 Decided by the owner on 2026-10-08. The brand comes from the logo: its thick dark outline, its yellow-to-orange letters, the ember-red base under them and the gold lens. Since UI/UX Redesign v2 (2026-10-28) the site is black and neutral grey, and the logo's yellow and orange are its only colour: accents, and the one main action on each page.
 
+## Name
+
+The name is **Clash Lens**, two words, wherever readers see it, never "ClashLens".
+
 ## Logo
 
 [`website/public/images/clashlens-wordmark.svg`](../website/public/images/clashlens-wordmark.svg) is the Clash Lens logo. The site header shows it.
