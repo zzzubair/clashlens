@@ -18,9 +18,9 @@ When checking a deployment, read the sample timestamp. Measure board freshness t
 
 ## Clash API keys
 
-Create game access keys for the Paris relay's address, which is where Clash Lens sends its game requests from. Reserve `interactive-1` for interactive requests and split the rest of the developer account's ten keys between regular collection and player discovery.
+The developer account's ten game access keys are each allowed for the Paris relay's address, which is where Clash Lens sends its game requests from. Reserve `interactive-1` for interactive requests and split the other nine between regular collection and player discovery.
 
-To add a regular key, create it in the developer portal, save it alone in a file named `clashlens-<name>` in `CLASHLENS_API_KEY_HOST_DIR`, owned by the service account with mode `600`, add `<name>` to `CLASHLENS_REGULAR_API_KEY_NAMES`, then deploy the configuration.
+To move one of those keys from player discovery to regular collection, save it alone in a file named `clashlens-<name>` in `CLASHLENS_API_KEY_HOST_DIR`, owned by the service account with mode `600`, add `<name>` to `CLASHLENS_REGULAR_API_KEY_NAMES`, then deploy the configuration.
 
 To measure requests per regular check, read the regular profile and battle-log request counters a few minutes apart outside Reset. Count all outcomes. Divide the increase in battle-log requests by the increase in profile requests and add one. For collection requests per second by key, read `key_requests_started_total` 60 seconds apart and divide each key's increase by 60.
 

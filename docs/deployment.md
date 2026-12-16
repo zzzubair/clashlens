@@ -6,7 +6,7 @@ Use [Operating Clash Lens on rogue](operating.md) for daily checks, alert respon
 
 Use the [go-live runbook](go-live.md) for the import, alert and tracking startup, warm-up and safe stop.
 
-Before ongoing tracking, prove backup and restore, private alert delivery, repeat imports and data accuracy. Measure cost and capacity for the expected active players and weekly checks before raising trial limits or adding [Clash API keys](operating.md#clash-api-keys).
+Before ongoing tracking, prove backup and restore, private alert delivery, repeat imports and data accuracy. Measure cost and capacity for the expected active players and weekly checks before raising trial limits or changing how the [Clash API keys](operating.md#clash-api-keys) are split.
 
 Use the [manual import](go-live.md#import) for supplied lists so existing player identities carry over. Tracking can start from these lists while the public website and clan discovery are still in preparation. Before a public launch, check the real domain, sign-in, features and invited-user experience, and complete the handover.
 
@@ -51,7 +51,7 @@ If the relay fails, verify its SSH host key, which identifies the server, then c
 #### Production switch-over
 
 1. From rogue, verify a direct Tailscale connection to the relay and confirm that a request without a key through it gets the official game's missing-authorization response with server certificate checks enabled. Remeasure latency and throughput if Tailscale uses its fallback relay.
-2. Allow the reserved public address on every regular game key and on the interactive key used for player verification. Put replacement keys in the [private key files](operating.md#clash-api-keys).
+2. Allow the reserved public address on every regular game key and on the interactive key used for player verification. Replace a key rather than adding one, so the account stays at its ten keys, and put each replacement in the [private key files](operating.md#clash-api-keys).
 3. Set `CLASHLENS_OFFICIAL_API_PROXY_URL` in private `app.env` to the verified relay URL, `http://100.122.10.22:3128` for `clashlens-egress-paris`, then build and deploy the reviewed release.
 4. From the running stack, confirm direct relay connectivity, successful collection and player token verification with healthy keys. Measure successful profile and battle requests under the expected collection and storage load. Aim for at most 60 ms of extra relay delay and a 200 ms average request time, and check per-player gaps across Reset and alert delivery separately.
 5. If checks fail, stop the switch and diagnose it. Returning to direct collection needs keys allowed for the home address and a working route for token verification.
@@ -119,7 +119,7 @@ Before turning cleanup on, save the cleanup operator's key pair as two one-line 
 
 Use the [alert timer](../deploy/quadlet/clashlens-alert.timer) for the production schedule and [alerts.py](../python/src/clashlens/alerts.py) for alert conditions, delivery and recovery.
 
-Save the private channel's webhook address alone in `/srv/clashlens-secrets/clashlens-discord-alert-webhook`, owned by the service account with mode `600`; `CLASHLENS_DISCORD_ALERT_WEBHOOK_FILE` in `app.env` overrides that path. Keep the address out of `app.env`, commands and logs. `./ops up` installs the alert timer; run `./ops alert-check` to run one check at once.
+Save the private channel's webhook address alone in a file named `clashlens-discord-alert-webhook` in `CLASHLENS_API_KEY_HOST_DIR`, owned by the service account with mode `600`; `CLASHLENS_DISCORD_ALERT_WEBHOOK_FILE` in `app.env` overrides that path. Keep the address out of `app.env`, commands and logs. `./ops up` installs the alert timer; run `./ops alert-check` to run one check at once.
 
 ### Outside availability check
 
