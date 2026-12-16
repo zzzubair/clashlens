@@ -4,11 +4,6 @@ Settled with the owner on **2026-10-12**. This is the design for the signed-in p
 
 The dashboard can be built behind the off switch, but nothing goes live until tracking passes the accuracy bar.
 
-## Every page
-
-- **Phones first:** design each screen at 390 px wide first, with tap targets of 44 px or more. Phones and iPads use the bottom tab bar; only mouse-driven desktops get the top bar.
-- **Compact:** almost no paragraphs, short labels, few badges, primary actions up front, a visible one-step Back, and account settings kept apart from features.
-
 ## How the page works
 
 - **One page, no tabs.** Big account tabs at the top (name, live trophies, rank, net today) with a "+ Link player" button after them; the cards follow the selected account. One layout for all of a user's accounts. To the right of the tabs is a toolbar: "Updated N min ago" (only when the Legend day card, which says it itself, is not on the dashboard), "Player page" (opens the selected account's page) and "⚙ Customise". A phone folds the toolbar into one icon button.
@@ -21,7 +16,6 @@ The dashboard can be built behind the off switch, but nothing goes live until tr
 - **Default layout:** each user is either on the default layout or on their own. Users on the default get the new default when it ships, including new cards. Any move, remove or add switches them to their own layout, which we never change for them; "Use default layout" puts them back.
 - **First visit:** a pop-up offers "Use our layout" (recommended) or "Build my own" (starts empty with the card list open), with "Change it any time with ⚙ Customise dashboard".
 - **Watchlists, not saved players.** Watchlist cards show the watchlist's real members plus the selected account (on the viewer's card only). Other linked accounts appear only if they are members; accounts not in Legend I never appear.
-- **Averages and windows:** a day with no battles is left out of every average, and a 7-day or 14-day window stays inside the current Season. Today Armies on defense and Armies on offense still reach into the previous Season's kept days (open item 8).
 - **Names:** long, emoji, symbol or right-to-left names are cut with "…" and shown in full on hover.
 
 ## Default layout
