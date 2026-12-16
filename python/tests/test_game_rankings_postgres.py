@@ -244,6 +244,41 @@ def _database(info: str) -> CollectorDatabase:
     return CollectorDatabase(make_conninfo(info, options=options))
 
 
+def _received(database: CollectorDatabase, monkeypatch) -> list[tuple[int, list[bytes]]]:
+    """Each query result the database sends ``database``'s connections from
+    now on: its row count and the saved lists it carried, unpacked."""
+    received = []
+    bytea = psycopg.postgres.types["bytea"].oid
+
+    class Watched(psycopg.Cursor):
+        def execute(self, *args, **kwargs):
+            super().execute(*args, **kwargs)
+            result = self.pgresult
+            if result is not None:
+                # A bytea value arrives as text: \x and then hex.
+                received.append((result.ntuples, [
+                    gzip.decompress(bytes.fromhex(value[2:].decode()))
+                    for column in range(result.nfields) if result.ftype(column) == bytea
+                    for row in range(result.ntuples)
+                    if (value := result.get_value(row, column)) is not None
+                ]))
+            return self
+
+    pooled = database.connection
+
+    @contextmanager
+    def watched():
+        with pooled() as connection:
+            connection.cursor_factory = Watched
+            try:
+                yield connection
+            finally:
+                connection.cursor_factory = psycopg.Cursor
+
+    monkeypatch.setattr(database, "connection", watched)
+    return received
+
+
 def _day(info: str, origin: str, tmp_path, times: list[timedelta],
          reset: datetime = RESET) -> list[Counter[str]]:
     """Run the collector's pulls at each time after the Reset; each is sent SENT_AFTER later."""
@@ -830,35 +865,47 @@ def test_a_country_list_is_judged_switched_against_the_reset_before() -> None:
 _TAG_CHARACTERS = "0289PYLQGRJCUV"
 
 
-def test_a_day_of_many_countries_reads_only_the_lists_from_the_reset_before_it_needs(
+def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
     database_url: str, tmp_path, capsys, monkeypatch
 ) -> None:
-    """Each scoring run unpacked every country's list from the Reset before
-    as well as the day's own: 522 lists, 88 MB at once, left in a malloc pool
-    of the collector thread that ran it, though in December 2026 only about 3
-    of 255 a day were needed. A list whose own ranks show it has switched is
-    scored without it, the day's lists are unpacked a batch at a time, and a
-    correction's new board version is still scored."""
+    """Each scoring run received every list saved for its day, failed tries
+    included, and every country's list from the Reset before: 522 lists,
+    88 MB in one go in December 2026, left in a malloc pool of the collector
+    thread that ran it, though only about 3 of the lists from the Reset before
+    were needed. A run receives only the lists it scores, at most 16 per
+    query, and a country's list from the Reset before only when its own list
+    can't show it has switched, as the morning sweep reads it; a board
+    rebuild's new version is still scored."""
     monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
-    # One country more than a batch, 10 board players each, 100 trophies apart.
+    # One country more than the 16 lists a query may carry, 10 board players
+    # each, 100 trophies apart.
     many = [(32000300 + index, f"C{index:02d}", 4990 - 100 * index,
              [f"#{_TAG_CHARACTERS[2 + index // 14]}{_TAG_CHARACTERS[index % 14]}{char}{char}"
               for char in "PYLQGRJCUV"])
-            for index in range(game_rankings.BODIES_AT_ONCE + 1)]
+            for index in range(17)]
     *switched, (late, late_code, late_first, late_tags) = many
+    retried = switched[0][0]
+
+    def path(location: int) -> str:
+        return f"/v1/locations/{location}/rankings/players"
+
+    early = _global(TODAY_RANKS)
+    countries = json.dumps({"items": [
+        {"id": location, "name": "Country", "isCountry": True, "countryCode": code}
+        for location, code, _first, _tags in many
+    ], "paging": {"cursors": {}}}).encode()
+    # Each in its own order: switched, whatever the Reset before held.
+    lists = {location: _country(tags, first, list(range(1, 11)))
+             for location, _code, first, tags in switched}
+    # Still the Reset before's ranks.
+    late_list = _country(late_tags, late_first, BEFORE_RANKS)
+    failed = (503, b'{"reason": "inMaintenance"}')
     answers = {
-        "/v1/locations": (200, json.dumps({"items": [
-            {"id": location, "name": "Country", "isCountry": True, "countryCode": code}
-            for location, code, _first, _tags in many
-        ], "paging": {"cursors": {}}}).encode()),
-        "/v1/locations/global/rankings/players": (200, _global(TODAY_RANKS)),
-        # Each in its own order: switched, whatever the Reset before held.
-        **{f"/v1/locations/{location}/rankings/players": (
-            200, _country(tags, first, list(range(1, 11))))
-           for location, _code, first, tags in switched},
-        # Still the Reset before's ranks.
-        f"/v1/locations/{late}/rankings/players": (
-            200, _country(late_tags, late_first, BEFORE_RANKS)),
+        "/v1/locations": failed,
+        "/v1/locations/global/rankings/players": failed,
+        **{path(location): (200, body) for location, body in lists.items()},
+        path(retried): failed,
+        path(late): (200, late_list),
     }
     with domain_database(database_url) as info, _game(answers) as origin:
         _seed(info)
@@ -899,15 +946,38 @@ def test_a_day_of_many_countries_reads_only_the_lists_from_the_reset_before_it_n
                     (RESET - timedelta(days=1), location, code, pulled, pulled,
                      gzip.compress(before[location])),
                 )
-        [morning] = _day(info, origin, tmp_path, [timedelta(seconds=40)])
-        unpacked = []
-        gunzip = game_rankings._gunzip
-        monkeypatch.setattr(game_rankings, "_gunzip",
-                            lambda saved: unpacked.append(gunzip(saved)) or unpacked[-1])
-        printed = _printed_score(info, capsys)
-        read_before = [body for body in unpacked if body in before.values()]
+        asked = []
+        previous_lists = game_rankings.previous_lists
+
+        def recorded(database, boundary, location_id=None, **kwargs):
+            asked.append(location_id)
+            return previous_lists(database, boundary, location_id, **kwargs)
+
+        monkeypatch.setattr(game_rankings, "previous_lists", recorded)
+        # The early list, then the locations list, then one country's list
+        # fail once each and are tried again; the late country is tried again
+        # while it still gives the Reset before's ranks.
+        [early_failed] = _day(info, origin, tmp_path, [timedelta(seconds=40)])
+        answers["/v1/locations/global/rankings/players"] = (200, early)
+        [locations_failed] = _day(info, origin, tmp_path, [timedelta(seconds=110)])
+        answers["/v1/locations"] = (200, countries)
+        [morning] = _day(info, origin, tmp_path, [timedelta(minutes=4)])
+        answers[path(retried)] = (200, lists[retried])
+        [again] = _day(info, origin, tmp_path, [timedelta(minutes=6, seconds=30)])
+        swept = list(asked)
+        # At 17:00 every country's list is pulled once more, 20 trophies up.
+        for location, _code, first, tags in many:
+            answers[path(location)] = (200, _country(tags, first + 20, list(range(1, 11))))
+        [midday] = _day(info, origin, tmp_path, [timedelta(hours=12)])
+        database = _database(info)
+        try:
+            received = _received(database, monkeypatch)
+            game_rankings.score_day(database, RESET)
+        finally:
+            database.close()
+        printed = _printed_score(info, capsys, timedelta(hours=13))
         with psycopg.connect(info) as connection:
-            # An army-only correction publishes the board again as version 4.
+            # A board rebuild publishes the same entries again as version 4.
             connection.execute(
                 """
                 WITH board AS (
@@ -931,10 +1001,19 @@ def test_a_day_of_many_countries_reads_only_the_lists_from_the_reset_before_it_n
                 """,
                 {"old": snapshot},
             )
-        republished = _printed_score(info, capsys)
-    assert morning == Counter(global_early=1, locations=1, country=len(switched),
-                              not_switched=1, added_to_discovery=0)
-    assert read_before == [before[late]]
+        republished = _printed_score(info, capsys, timedelta(hours=13))
+    assert early_failed == Counter(failed=1)
+    assert locations_failed == Counter(global_early=1, failed=1)
+    assert morning == Counter(locations=1, country=len(switched) - 1, failed=1, not_switched=1)
+    assert again == Counter(country=1, not_switched=1)
+    assert midday == Counter(country_midday=len(many))
+    assert swept == [late, late]
+    # The early and locations lists that answered, each switched list, the
+    # late country's two tries (the latest is scored, the first compared with
+    # the board), and only its list from the Reset before.
+    assert Counter(body for _rows, bodies in received for body in bodies) == Counter(
+        [early, countries, *lists.values(), late_list, late_list, before[late]])
+    assert max(len(bodies) for _rows, bodies in received) <= 16
     for result in (printed, republished):
         assert result["status"] == "scored" and result["unknown_reasons"] == []
         assert (result["countries_expected"], result["countries_pulled"]) == (len(many),) * 2
@@ -1039,13 +1118,13 @@ def test_a_midday_pull_hands_new_legend_i_players_to_discovery_and_is_never_scor
     assert printed["s4_tags"] == ["#2RR"]
 
 
-def test_a_morning_of_country_pulls_keeps_no_list_once_it_is_saved(
+def test_a_sweep_of_country_pulls_keeps_no_list_once_it_is_saved(
     database_url: str, tmp_path, monkeypatch
 ) -> None:
-    """The country sweep kept every list's raw body until it ended, though it
-    reads only the early and locations lists again: 255 lists, 38 MB raw, in
-    December 2026. A sweep of 30 lists of about 0.5 MB holds a few lists'
-    worth at once, not all 30."""
+    """Each country sweep, the morning's and 17:00's, kept every list's raw
+    body until it ended, though it reads only the early and locations lists
+    again: 255 lists, 38 MB raw, in December 2026. A sweep of 30 lists of
+    about 0.5 MB holds a few lists' worth at once, not all 30."""
     monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
     countries = range(32000400, 32000430)
     # Legend II players, so none goes to discovery, with long names.
@@ -1075,12 +1154,13 @@ def test_a_morning_of_country_pulls_keeps_no_list_once_it_is_saved(
         tracemalloc.start()
         try:
             [morning] = _day(info, origin, tmp_path, [timedelta(seconds=40)])
+            [midday] = _day(info, origin, tmp_path, [timedelta(hours=12)])
         finally:
             tracemalloc.stop()
-    assert morning == Counter(global_early=1, locations=1, country=len(countries),
-                              added_to_discovery=0)
+    assert morning == Counter(global_early=1, locations=1, country=len(countries))
+    assert midday == Counter(country_midday=len(countries))
     # All 30 lists kept came to 32 lists' worth; one at a time, under 4.
-    assert peaks[0] < 6 * len(large)
+    assert [peak < 6 * len(large) for peak in peaks] == [True, True]
 
 
 TRACKED, NEW = "#2PP", "#2YY"
@@ -1208,28 +1288,9 @@ def test_a_board_version_already_scored_moves_no_rows_on_the_next_check(
         board = story.served_board(end)
         _day(info, origin, tmp_path, [timedelta(seconds=40)], end)
         database = _database(info)
-        received: list[int] = []
-
-        class Counted(psycopg.Cursor):
-            def execute(self, *args, **kwargs):
-                super().execute(*args, **kwargs)
-                received.append(0 if self.pgresult is None else self.pgresult.ntuples)
-                return self
-
-        pooled = database.connection
-
-        @contextmanager
-        def counted():
-            with pooled() as connection:
-                connection.cursor_factory = Counted
-                try:
-                    yield connection
-                finally:
-                    connection.cursor_factory = psycopg.Cursor
-
         try:
             first = game_rankings.score_day(database, end)
-            monkeypatch.setattr(database, "connection", counted)
+            received = _received(database, monkeypatch)
             again = game_rankings.score_day(database, end)
         finally:
             database.close()
@@ -1240,4 +1301,4 @@ def test_a_board_version_already_scored_moves_no_rows_on_the_next_check(
     assert _ranked(board) == {TRACKED: 5140, other: 5090}
     assert first["status"] == "scored" and stored == [("scored", 2)]
     assert again is None
-    assert sum(received) == 0
+    assert sum(rows for rows, _lists in received) == 0

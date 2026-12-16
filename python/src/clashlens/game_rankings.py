@@ -66,6 +66,12 @@ MIN_SWITCH_ROWS = 10
 NOT_SWITCHED = "not_switched"
 # A readable pull's failure when a player in it could not go to discovery.
 NOT_HANDED = "discovery_not_handed"
+# ``country_switched``'s answer when only the same country's list from the
+# Reset before can tell and it was not given: read it and ask again.
+NEEDS_BEFORE = "needs_before"
+# The pulls whose bodies the pull loop and the score read straight from their
+# rows; every other list is read by its pull's id when needed.
+READ_AGAIN = ("global_early", "locations")
 REQUEST_SECONDS = 0.5
 TICK_SECONDS = 15.0
 SCORE_SECONDS = 600.0
@@ -158,10 +164,14 @@ def holds_reset_ranks(rows: list[Row]) -> bool:
     return bool(ranked) and moved < SWITCHED_SHARE * len(ranked)
 
 
-def country_switched(rows: list[Row], before: list[Row] | None) -> bool | None:
+def country_switched(
+    rows: list[Row], before: list[Row] | None | str = NEEDS_BEFORE
+) -> bool | None | str:
     """Whether a country list gives this Reset's ranks as ``previousRank``,
     judged against ``before``, the same country's list from the Reset before;
-    None when fewer than MIN_SWITCH_ROWS rows can be compared.
+    None when fewer than MIN_SWITCH_ROWS rows can be compared; NEEDS_BEFORE
+    when ``before`` was not given and only it can tell, so a caller reads it
+    only then.
 
     The game switches countries one by one after the Reset: on 10 Nov 2026
     Austria (05:00:38) and Bangladesh (05:00:40) still gave every player
@@ -174,19 +184,14 @@ def country_switched(rows: list[Row], before: list[Row] | None) -> bool | None:
         return None
     if holds_reset_ranks(rows):
         return True
+    if before is NEEDS_BEFORE:
+        return NEEDS_BEFORE
     known = {row.tag for row in before or [] if row.previous_rank}
     if sum(row.tag in known for row in ranked) < MIN_SWITCH_ROWS:
         return None
     by_position = [dataclasses.replace(row, previous_rank=position)
                    for position, row in enumerate(before, 1)]
     return switched(rows, before) and switched(rows, by_position)
-
-
-def _needs_before(rows: list[Row]) -> bool:
-    """Whether ``country_switched`` reads ``before`` for ``rows``: with too few
-    ranks, or ranks that hold the Reset's on their own, it does not."""
-    return (sum(row.previous_rank is not None for row in rows) >= MIN_SWITCH_ROWS
-            and not holds_reset_ranks(rows))
 
 
 def _reset_pull(pulls: list[Pull]) -> Pull | None:
@@ -381,18 +386,18 @@ def load_pulls(
 
     An earlier locations pull counts only within its 7-day refresh window at R.
 
-    Only pulls whose purpose is in ``bodies`` carry their raw bytes; the
-    others' are read by ``id``.
+    Only pulls without a failure whose purpose is in ``bodies`` carry their
+    raw bytes; the others' are read by ``id``.
     """
     with database.connection() as connection:
         rows = connection.execute(
             """
             SELECT purpose, location_id, requested_at, failure,
-                   CASE WHEN purpose = ANY(%(bodies)s) THEN body_gzip END, id
+                   CASE WHEN purpose = ANY(%(bodies)s) AND failure IS NULL THEN body_gzip END, id
             FROM game_ranking_pulls WHERE boundary_at = %(boundary)s
             UNION ALL (
                 SELECT purpose, location_id, requested_at, failure,
-                       CASE WHEN purpose = ANY(%(bodies)s) THEN body_gzip END, id
+                       CASE WHEN purpose = ANY(%(bodies)s) AND failure IS NULL THEN body_gzip END, id
                 FROM game_ranking_pulls
                 WHERE purpose = 'locations' AND failure IS NULL AND requested_at < %(until)s
                   AND requested_at > %(expired)s AND boundary_at <> %(boundary)s
@@ -592,7 +597,7 @@ def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any]
                     int(newest.board_position), int(newest.trophies), str(newest.confidence))
     if newest is None:
         return None
-    pulls = load_pulls(database, boundary, ("global_early", "locations"))
+    pulls = load_pulls(database, boundary, READ_AGAIN)
     reasons = []
     early, locations = _latest(pulls, "global_early"), _latest(pulls, "locations")
     reset = _reset_pull(pulls)
@@ -623,12 +628,14 @@ def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any]
         pulled_at[location_id] = pull.requested_at
         first[location_id] = lists[earliest.id]
         first_at[location_id] = earliest.requested_at
+    verdicts = {location_id: country_switched(rows) for location_id, rows in countries.items()}
     before = previous_lists(database, boundary, locations=[
-        location_id for location_id, rows in countries.items() if _needs_before(rows)
+        location_id for location_id, verdict in verdicts.items() if verdict is NEEDS_BEFORE
     ])
     codes, unswitched, too_small = dict(expected), {}, 0
-    for location_id, rows in countries.items():
-        verdict = country_switched(rows, before.get(location_id))
+    for location_id, verdict in verdicts.items():
+        if verdict is NEEDS_BEFORE:
+            verdict = country_switched(countries[location_id], before.get(location_id))
         if verdict is False:
             unswitched[location_id] = codes[location_id]
         too_small += verdict is None
@@ -748,9 +755,7 @@ async def pull_due(collector: Collector, puller: _Puller) -> Counter[str]:
     now = puller.clock()
     boundary = reset_at(now)
     database = collector.database
-    pulls = await collector.database_call(
-        load_pulls, database, boundary, ("global_early", "locations")
-    )
+    pulls = await collector.database_call(load_pulls, database, boundary, READ_AGAIN)
     counts: Counter[str] = Counter()
 
     async def pull(
@@ -764,8 +769,12 @@ async def pull_due(collector: Collector, puller: _Puller) -> Counter[str]:
         if judge is not None and rows is not None and judge(rows):
             purpose = "global_reset"
         if purpose == "country" and rows is not None:
-            before = await collector.database_call(previous_lists, database, boundary, location[0])
-            if country_switched(rows, before.get(location[0])) is False:
+            verdict = country_switched(rows)
+            if verdict is NEEDS_BEFORE:
+                before = await collector.database_call(
+                    previous_lists, database, boundary, location[0])
+                verdict = country_switched(rows, before.get(location[0]))
+            if verdict is False:
                 failure = NOT_SWITCHED
         added, failure = await collector.database_call(
             save_pull, database, boundary, purpose, location, requested_at, response, failure,
@@ -774,9 +783,9 @@ async def pull_due(collector: Collector, puller: _Puller) -> Counter[str]:
         counts["added_to_discovery"] += added
         counts[purpose if failure is None else NOT_SWITCHED if failure == NOT_SWITCHED
                else "failed"] += 1
-        # The loop reads only the early and locations bodies again; keeping
-        # every country's held all 255 (38 MB raw) until the sweep ended.
-        kept = None if response is None or purpose in ("country", MIDDAY) else response.body
+        # Keeping every country's body held all 255 (38 MB raw) until the
+        # sweep ended, though the loop reads none of them again.
+        kept = response.body if failure is None and purpose in READ_AGAIN else None
         pulls.append(Pull(purpose, None if location is None else location[0], requested_at,
                           failure, kept))
 

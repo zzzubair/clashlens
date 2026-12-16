@@ -454,13 +454,13 @@ count, so more slots cannot use more of PostgreSQL's 100 connections
 (production used 52 on 2026-10-03).
 
 With that many threads, glibc would give the collector up to 8 malloc pools
-per processor thread, 128 on rogue, and a pool that once held a large read
-keeps that memory. From 29 November to 16 December 2026 the collector filled
-its memory and swap and was killed four times, at 78 to 97 hours old, most of
-it held in those pools. Its unit sets `MALLOC_ARENA_MAX=2`: in a lab with 384
-threads and the daily ranking score running 30 times, two pools and the
-leaner score grew 9 MB where the default pools and the old score grew
-1,263 MB, with no extra processor time.
+per processor thread, 128 on a server with 16, and a pool that once held a
+large read keeps that memory. From 29 November to 16 December 2026 the
+collector filled its memory and swap and was killed four times, at 78 to 97
+hours old, most of it held in those pools. Its unit sets `MALLOC_ARENA_MAX=2`:
+in a lab with 384 threads and the daily ranking score running 30 times, two
+pools and the leaner score grew 9 MB where the default pools and the old score
+grew 1,263 MB.
 
 On 2026-10-03 production held 250 checks in flight at 66 checks a second,
 about 3.8 s each, with keys at 18 of their 28 requests a second. The Clash API
