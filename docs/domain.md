@@ -38,7 +38,7 @@ A domain change is complete only when every affected source observation, derived
   anchor and mark the new source contract as conflicting.
 - A player can have up to 8 attacks and 8 defenses in one ranked day.
 - Each player's opponents for a ranked day are fixed at its start.
-- Legend I sign-up is optional. A player who stops playing gets one Season (four weeks) of grace before the game moves them down. Players whose profile shows Legend I, Season ID `0` and 5,000 trophies with no battles are most likely in that grace.
+- Legend I sign-up is optional. A player who does not sign up gets one Season (four weeks) of grace before the game moves them down. Players whose profile shows Legend I, Season ID `0` and 5,000 trophies with no battles are most likely in that grace.
 - The Season and Legend day of a battle or reading come from the 28-day 05:00 UTC calendar, not the profile's Season field, which can be wrong; where they disagree, the calendar, trophies and battle logs decide.
 - A battle belongs to the ranked day of its report's `battleTimestamp` less
   5 minutes. No new-day attack can start in the first 5 minutes after the
@@ -162,7 +162,7 @@ Stage 4: Legend days, Daily board members and tracking follow it, and the Live L
   yet". A successful battle log request alone does not move it. These ages, and
   the delayed-updates notice's ages, keep advancing every 30 seconds while the
   page stays open.
-- On a player page only the current trophies and the battle log are live; everything else comes from finished Legend days.
+- On a player page only the current trophies and the battle log are live.
 
 ### Delayed updates notice
 
