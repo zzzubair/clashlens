@@ -13,6 +13,12 @@ Pull=never
 ContainerName=@@PREFIX@@-collector
 StopTimeout=40
 EnvironmentFile=@@ENV_DIR@@/collector.env
+# glibc spreads the collector's ~450 threads over up to 8 malloc pools per
+# processor thread (128 on rogue), and a pool that once held a large read
+# keeps that memory: the collector filled its memory and swap within 4 days
+# before each kill in Nov-Dec 2026. Two pools stay flat under the same load
+# with no extra processor time (docs/collector-polling.md).
+Environment=MALLOC_ARENA_MAX=2
 Volume=@@SPOOL_ROOT@@:/spool:rw,z
 Secret=clashlens-collector-database-url,type=mount,target=/run/secrets/database-url,uid=10001,gid=10001,mode=0400
 Secret=clashlens-collector-archive-access-key,type=mount,target=/run/secrets/archive-access-key,uid=10001,gid=10001,mode=0400

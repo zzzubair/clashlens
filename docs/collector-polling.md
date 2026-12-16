@@ -215,7 +215,11 @@ republished, and one with no entries. Scoring a board republished later is
 best effort: the location list a Reset used can be up to 7 days older than
 its Reset and is deleted 28 days after its own, so once it is gone that
 board's country part is `unknown`, never scored. A board for a Reset older
-than the oldest pull still kept is not scored at all. The score is kept forever in
+than the oldest pull still kept is not scored at all. The check every 10 minutes
+moves no board rows for a version already scored. A scoring run unpacks the
+saved lists 16 at a time, and reads a country's list from the Reset before
+only when that country's own list can't tell whether it has switched (about
+3 of 255 a day in December 2026). The score is kept forever in
 `game_ranking_scores` (about 2 KB a day per board version). A score is `unknown`, never a pass, when any pull
 above failed or is missing, including a day with no pulls since collection
 began; its numbers then cover only what arrived. The game's own faults are
@@ -448,6 +452,15 @@ refuses settings whose save, request and upload threads plus those 64 exceed
 Its database connections stay at 32 whatever the slot
 count, so more slots cannot use more of PostgreSQL's 100 connections
 (production used 52 on 2026-10-03).
+
+With that many threads, glibc would give the collector up to 8 malloc pools
+per processor thread, 128 on rogue, and a pool that once held a large read
+keeps that memory. From 29 November to 16 December 2026 the collector filled
+its memory and swap and was killed four times, at 78 to 97 hours old, most of
+it held in those pools. Its unit sets `MALLOC_ARENA_MAX=2`: in a lab with 384
+threads and the daily ranking score running 30 times, two pools and the
+leaner score grew 9 MB where the default pools and the old score grew
+1,263 MB, with no extra processor time.
 
 On 2026-10-03 production held 250 checks in flight at 66 checks a second,
 about 3.8 s each, with keys at 18 of their 28 requests a second. The Clash API

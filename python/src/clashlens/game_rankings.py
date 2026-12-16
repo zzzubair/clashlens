@@ -29,11 +29,12 @@ import time
 import zlib
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from itertools import batched
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .collector_http import FetchedResponse, ProviderFailure
@@ -68,6 +69,10 @@ NOT_HANDED = "discovery_not_handed"
 REQUEST_SECONDS = 0.5
 TICK_SECONDS = 15.0
 SCORE_SECONDS = 600.0
+# Saved bodies unpacked per query. Reading a day's ~520 lists (88 MB raw) in
+# one go left a full 64 MB malloc pool behind on whichever collector thread
+# ran it, every scoring run.
+BODIES_AT_ONCE = 16
 _DAY = timedelta(days=1)
 
 
@@ -87,6 +92,7 @@ class Pull:
     requested_at: datetime
     failure: str | None
     body: bytes | None
+    id: int | None = None
 
 
 def reset_at(now: datetime) -> datetime:
@@ -174,6 +180,13 @@ def country_switched(rows: list[Row], before: list[Row] | None) -> bool | None:
     by_position = [dataclasses.replace(row, previous_rank=position)
                    for position, row in enumerate(before, 1)]
     return switched(rows, before) and switched(rows, by_position)
+
+
+def _needs_before(rows: list[Row]) -> bool:
+    """Whether ``country_switched`` reads ``before`` for ``rows``: with too few
+    ranks, or ranks that hold the Reset's on their own, it does not."""
+    return (sum(row.previous_rank is not None for row in rows) >= MIN_SWITCH_ROWS
+            and not holds_reset_ranks(rows))
 
 
 def _reset_pull(pulls: list[Pull]) -> Pull | None:
@@ -368,17 +381,18 @@ def load_pulls(
 
     An earlier locations pull counts only within its 7-day refresh window at R.
 
-    Only pulls whose purpose is in ``bodies`` carry their raw bytes.
+    Only pulls whose purpose is in ``bodies`` carry their raw bytes; the
+    others' are read by ``id``.
     """
     with database.connection() as connection:
         rows = connection.execute(
             """
             SELECT purpose, location_id, requested_at, failure,
-                   CASE WHEN purpose = ANY(%(bodies)s) THEN body_gzip END
+                   CASE WHEN purpose = ANY(%(bodies)s) THEN body_gzip END, id
             FROM game_ranking_pulls WHERE boundary_at = %(boundary)s
             UNION ALL (
                 SELECT purpose, location_id, requested_at, failure,
-                       CASE WHEN purpose = ANY(%(bodies)s) THEN body_gzip END
+                       CASE WHEN purpose = ANY(%(bodies)s) THEN body_gzip END, id
                 FROM game_ranking_pulls
                 WHERE purpose = 'locations' AND failure IS NULL AND requested_at < %(until)s
                   AND requested_at > %(expired)s AND boundary_at <> %(boundary)s
@@ -391,9 +405,21 @@ def load_pulls(
         ).fetchall()
     return [
         Pull(row[0], row[1], row[2], row[3],
-             None if row[4] is None else _gunzip(row[4]))
+             None if row[4] is None else _gunzip(row[4]), row[5])
         for row in rows
     ]
+
+
+def _read_lists(
+    connection: Any, query: str, params: dict[str, Any], keys: Iterable[int]
+) -> dict[int, list[Row]]:
+    """Each ``(key, body_gzip)`` row of ``query`` read as a ranking list, run
+    for BODIES_AT_ONCE of ``keys`` at a time as ``%(keys)s``."""
+    lists = {}
+    for batch in batched(sorted(set(keys)), BODIES_AT_ONCE):
+        for key, saved in connection.execute(query, {**params, "keys": list(batch)}):
+            lists[key] = read_rows(_gunzip(saved))
+    return lists
 
 
 # Saved bodies come from answers of at most 4 MiB (collector_http.py).
@@ -429,23 +455,36 @@ def _country_pulls(pulls: list[Pull], location_id: int) -> tuple[Pull, Pull] | N
 
 
 def previous_lists(
-    database: CollectorDatabase, boundary: datetime, location_id: int | None = None
+    database: CollectorDatabase,
+    boundary: datetime,
+    location_id: int | None = None,
+    *,
+    locations: Iterable[int] | None = None,
 ) -> dict[int, list[Row]]:
     """Each country's list to score (``_country_pulls``) from the Reset
-    before ``boundary``, or only ``location_id``'s."""
+    before ``boundary``, or only ``location_id``'s, or only ``locations``'."""
+    before = boundary - _DAY
     with database.connection() as connection:
-        rows = connection.execute(
+        if location_id is not None:
+            locations = [location_id]
+        elif locations is None:
+            locations = [location for (location,) in connection.execute(
+                "SELECT DISTINCT location_id FROM game_ranking_pulls"
+                " WHERE boundary_at = %s AND purpose = 'country'", (before,),
+            )]
+        return _read_lists(
+            connection,
             """
             SELECT DISTINCT ON (location_id) location_id, body_gzip
             FROM game_ranking_pulls
             WHERE boundary_at = %(before)s AND purpose = 'country'
               AND (failure IS NULL OR failure = %(not_switched)s)
-              AND (%(location)s::integer IS NULL OR location_id = %(location)s)
+              AND location_id = ANY(%(keys)s)
             ORDER BY location_id, failure IS NOT NULL, requested_at DESC
             """,
-            {"before": boundary - _DAY, "not_switched": NOT_SWITCHED, "location": location_id},
-        ).fetchall()
-    return {location: read_rows(_gunzip(body)) for location, body in rows}
+            {"before": before, "not_switched": NOT_SWITCHED},
+            locations,
+        )
 
 
 def _last_try(pulls: list[Pull], purpose: str, location_id: int | None = None) -> datetime | None:
@@ -531,19 +570,29 @@ class BoardRow(NamedTuple):
 
 
 def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any] | None:
-    """Score R's published board once per board version; None when there is nothing new."""
+    """Score R's published board once per board version; None when there is nothing new.
+
+    A version already scored returns no rows, so the 10-minute check moves no
+    board: each of up to 29 kept days' boards is about 14,000 rows.
+    """
+    board: dict[str, tuple[int, int, str]] = {}
+    newest = None
     with database.connection() as connection:
-        board_rows = [BoardRow(*row) for row in connection.execute(
-            "SELECT * FROM clashlens_game_ranking_board(%s)", (boundary,)
-        ).fetchall()]
-        if not board_rows or connection.execute(
-            "SELECT 1 FROM game_ranking_scores WHERE boundary_at = %s AND snapshot_id = %s",
-            (boundary, board_rows[0].snapshot_id),
-        ).fetchone():
-            return None
-    pulls = load_pulls(
-        database, boundary, ("global_early", "global_reset", "locations", "country")
-    )
+        for newest in map(BoardRow._make, connection.execute(
+            """
+            SELECT * FROM clashlens_game_ranking_board(%(boundary)s) AS board
+            WHERE NOT EXISTS (SELECT 1 FROM game_ranking_scores AS scored
+                              WHERE scored.boundary_at = %(boundary)s
+                                AND scored.snapshot_id = board.snapshot_id)
+            """,
+            {"boundary": boundary},
+        )):
+            if newest.normalized_tag is not None:
+                board[str(newest.normalized_tag)] = (
+                    int(newest.board_position), int(newest.trophies), str(newest.confidence))
+    if newest is None:
+        return None
+    pulls = load_pulls(database, boundary, ("global_early", "locations"))
     reasons = []
     early, locations = _latest(pulls, "global_early"), _latest(pulls, "locations")
     reset = _reset_pull(pulls)
@@ -555,26 +604,36 @@ def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any]
     expected = [] if locations is None else read_countries(locations.body)
     if locations is None:
         reasons.append("locations_missing")
-    before = previous_lists(database, boundary)
+    chosen = {location_id: found for location_id, _code in expected
+              if (found := _country_pulls(pulls, location_id)) is not None}
+    wanted = {pull.id for found in chosen.values() for pull in found}
+    if reset is not None and reset.body is None:
+        wanted.add(reset.id)
+    with database.connection() as connection:
+        lists = _read_lists(
+            connection, "SELECT id, body_gzip FROM game_ranking_pulls WHERE id = ANY(%(keys)s)",
+            {}, wanted,
+        )
+    early_rows = None if early is None else read_rows(early.body)
+    reset_rows = (None if reset is None else early_rows if reset is early
+                  else lists[reset.id])
     countries, pulled_at, first, first_at = {}, {}, {}, {}
-    unswitched, too_small = {}, 0
-    for location_id, code in expected:
-        found = _country_pulls(pulls, location_id)
-        if found is None:
-            continue
-        pull, earliest = found
-        countries[location_id] = rows = read_rows(pull.body)
+    for location_id, (pull, earliest) in chosen.items():
+        countries[location_id] = lists[pull.id]
         pulled_at[location_id] = pull.requested_at
-        first[location_id] = rows if earliest is pull else read_rows(earliest.body)
+        first[location_id] = lists[earliest.id]
         first_at[location_id] = earliest.requested_at
+    before = previous_lists(database, boundary, locations=[
+        location_id for location_id, rows in countries.items() if _needs_before(rows)
+    ])
+    codes, unswitched, too_small = dict(expected), {}, 0
+    for location_id, rows in countries.items():
         verdict = country_switched(rows, before.get(location_id))
         if verdict is False:
-            unswitched[location_id] = code
+            unswitched[location_id] = codes[location_id]
         too_small += verdict is None
     if len(countries) < len(expected):
         reasons.append(f"countries_missing:{len(expected) - len(countries)}")
-    board = {str(row.normalized_tag): (int(row.board_position), int(row.trophies), str(row.confidence))
-             for row in board_rows if row.normalized_tag is not None}
     # A stuck 5,000 row: the list shows 5,000 trophies and 0 attack wins for a
     # player with a stored Legend battle, attack or defense, earlier this Season.
     at_5000 = sorted({row.tag for rows in countries.values() for row in rows
@@ -606,7 +665,7 @@ def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any]
     country_times = [pull.requested_at for pull in pulls if pull.purpose == "country"]
     result = {
         "unknown_reasons": reasons,
-        "board_measured_coverage": float(board_rows[0].measured_coverage),
+        "board_measured_coverage": float(newest.measured_coverage),
         "global_early_at": None if early is None else _utc(early.requested_at),
         "global_reset_at": None if reset is None else _utc(reset.requested_at),
         "countries_expected": len(expected),
@@ -617,8 +676,8 @@ def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any]
         "last_country_at": _utc(max(country_times)) if country_times else None,
         **score(
             board,
-            None if early is None else read_rows(early.body),
-            None if reset is None else read_rows(reset.body),
+            early_rows,
+            reset_rows,
             countries,
             stuck,
             readings,
@@ -635,10 +694,10 @@ def score_day(database: CollectorDatabase, boundary: datetime) -> dict[str, Any]
             VALUES (%s, %s, %s, %s, %s::jsonb)
             ON CONFLICT (boundary_at, snapshot_id) DO NOTHING
             """,
-            (boundary, board_rows[0].snapshot_id, board_rows[0].snapshot_version,
+            (boundary, newest.snapshot_id, newest.snapshot_version,
              "unknown" if reasons else "scored", json.dumps(result, sort_keys=True)),
         )
-    return {"boundary_at": boundary.isoformat(), "snapshot_version": board_rows[0].snapshot_version,
+    return {"boundary_at": boundary.isoformat(), "snapshot_version": newest.snapshot_version,
             "status": "unknown" if reasons else "scored", "unknown_reasons": reasons}
 
 
@@ -715,8 +774,11 @@ async def pull_due(collector: Collector, puller: _Puller) -> Counter[str]:
         counts["added_to_discovery"] += added
         counts[purpose if failure is None else NOT_SWITCHED if failure == NOT_SWITCHED
                else "failed"] += 1
+        # The loop reads only the early and locations bodies again; keeping
+        # every country's held all 255 (38 MB raw) until the sweep ended.
+        kept = None if response is None or purpose in ("country", MIDDAY) else response.body
         pulls.append(Pull(purpose, None if location is None else location[0], requested_at,
-                          failure, None if response is None else response.body))
+                          failure, kept))
 
     def due(purpose: str, location_id: int | None, gap: timedelta) -> bool:
         last = _last_try(pulls, purpose, location_id)

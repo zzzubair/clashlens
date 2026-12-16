@@ -7,6 +7,7 @@ import dataclasses
 import gzip
 import json
 import threading
+import tracemalloc
 from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -826,6 +827,127 @@ def test_a_country_list_is_judged_switched_against_the_reset_before() -> None:
     assert judge(rows(BEFORE_RANKS), rows(BEFORE_RANKS, AUSTRIA)) is None
 
 
+_TAG_CHARACTERS = "0289PYLQGRJCUV"
+
+
+def test_a_day_of_many_countries_reads_only_the_lists_from_the_reset_before_it_needs(
+    database_url: str, tmp_path, capsys, monkeypatch
+) -> None:
+    """Each scoring run unpacked every country's list from the Reset before
+    as well as the day's own: 522 lists, 88 MB at once, left in a malloc pool
+    of the collector thread that ran it, though in December 2026 only about 3
+    of 255 a day were needed. A list whose own ranks show it has switched is
+    scored without it, the day's lists are unpacked a batch at a time, and a
+    correction's new board version is still scored."""
+    monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
+    # One country more than a batch, 10 board players each, 100 trophies apart.
+    many = [(32000300 + index, f"C{index:02d}", 4990 - 100 * index,
+             [f"#{_TAG_CHARACTERS[2 + index // 14]}{_TAG_CHARACTERS[index % 14]}{char}{char}"
+              for char in "PYLQGRJCUV"])
+            for index in range(game_rankings.BODIES_AT_ONCE + 1)]
+    *switched, (late, late_code, late_first, late_tags) = many
+    answers = {
+        "/v1/locations": (200, json.dumps({"items": [
+            {"id": location, "name": "Country", "isCountry": True, "countryCode": code}
+            for location, code, _first, _tags in many
+        ], "paging": {"cursors": {}}}).encode()),
+        "/v1/locations/global/rankings/players": (200, _global(TODAY_RANKS)),
+        # Each in its own order: switched, whatever the Reset before held.
+        **{f"/v1/locations/{location}/rankings/players": (
+            200, _country(tags, first, list(range(1, 11))))
+           for location, _code, first, tags in switched},
+        # Still the Reset before's ranks.
+        f"/v1/locations/{late}/rankings/players": (
+            200, _country(late_tags, late_first, BEFORE_RANKS)),
+    }
+    with domain_database(database_url) as info, _game(answers) as origin:
+        _seed(info)
+        before = {}
+        with psycopg.connect(info) as connection:
+            snapshot, observation = connection.execute(
+                "SELECT (SELECT id FROM leaderboard_snapshots),"
+                " (SELECT id FROM collector_observations WHERE occurrence_key = 'seed')"
+            ).fetchone()
+            position = len(BOARD)
+            for location, code, first, tags in many:
+                for offset, tag in enumerate(tags):
+                    position += 1
+                    connection.execute(
+                        """
+                        WITH player AS (
+                            INSERT INTO players (normalized_tag, active) VALUES (%s, true)
+                            RETURNING id
+                        )
+                        INSERT INTO leaderboard_snapshot_entries (
+                            snapshot_id, position, player_id, trophies, trophy_observation_id,
+                            trophy_observed_at, observation_age_seconds, freshness, confidence,
+                            tie_hash
+                        ) SELECT %s, %s, id, %s, %s, %s, 0, 'fresh', 'confirmed', repeat('c', 64)
+                        FROM player
+                        """,
+                        (tag, snapshot, position, first - 10 * offset, observation, RESET),
+                    )
+                # Each country's list from the Reset before, which had switched.
+                before[location] = _country(tags, first - 40, BEFORE_RANKS)
+                pulled = RESET - timedelta(days=1) + timedelta(seconds=50)
+                connection.execute(
+                    """
+                    INSERT INTO game_ranking_pulls (boundary_at, purpose, location_id,
+                        country_code, requested_at, completed_at, http_status, body_gzip)
+                    VALUES (%s, 'country', %s, %s, %s, %s, 200, %s)
+                    """,
+                    (RESET - timedelta(days=1), location, code, pulled, pulled,
+                     gzip.compress(before[location])),
+                )
+        [morning] = _day(info, origin, tmp_path, [timedelta(seconds=40)])
+        unpacked = []
+        gunzip = game_rankings._gunzip
+        monkeypatch.setattr(game_rankings, "_gunzip",
+                            lambda saved: unpacked.append(gunzip(saved)) or unpacked[-1])
+        printed = _printed_score(info, capsys)
+        read_before = [body for body in unpacked if body in before.values()]
+        with psycopg.connect(info) as connection:
+            # An army-only correction publishes the board again as version 4.
+            connection.execute(
+                """
+                WITH board AS (
+                    INSERT INTO leaderboard_snapshots (
+                        snapshot_kind, boundary_at, version, ordering_rule_version,
+                        freshness_rule_version, state, measured_coverage,
+                        stale_entry_count, published_at
+                    ) SELECT snapshot_kind, boundary_at, 4, ordering_rule_version,
+                             freshness_rule_version, state, measured_coverage,
+                             stale_entry_count, published_at + interval '1 hour'
+                    FROM leaderboard_snapshots WHERE id = %(old)s
+                    RETURNING id
+                )
+                INSERT INTO leaderboard_snapshot_entries (
+                    snapshot_id, position, player_id, trophies, trophy_observation_id,
+                    trophy_observed_at, observation_age_seconds, freshness, confidence, tie_hash
+                ) SELECT board.id, position, player_id, trophies, trophy_observation_id,
+                         trophy_observed_at, observation_age_seconds, freshness, confidence,
+                         tie_hash
+                FROM leaderboard_snapshot_entries CROSS JOIN board WHERE snapshot_id = %(old)s
+                """,
+                {"old": snapshot},
+            )
+        republished = _printed_score(info, capsys)
+    assert morning == Counter(global_early=1, locations=1, country=len(switched),
+                              not_switched=1, added_to_discovery=0)
+    assert read_before == [before[late]]
+    for result in (printed, republished):
+        assert result["status"] == "scored" and result["unknown_reasons"] == []
+        assert (result["countries_expected"], result["countries_pulled"]) == (len(many),) * 2
+        assert result["countries_not_switched"] == [late_code]
+        assert result["countries_too_small_to_tell"] == 0
+        # Each switched list of 10 board players agrees with the board in all
+        # 45 of its pairs; the late list's ranks count none.
+        assert (result["country_pairs"], result["country_order_breaks"]) == (45 * len(switched), 0)
+        assert (result["daily_trophies_compared"],
+                result["daily_trophies_equal"]) == (10 * len(many),) * 2
+    assert (printed["board_version"], republished["board_version"]) == (3, 4)
+
+
 _EMPTY_LIST = b'{"items": [], "paging": {"cursors": {}}}'
 
 
@@ -915,6 +1037,50 @@ def test_a_midday_pull_hands_new_legend_i_players_to_discovery_and_is_never_scor
     assert (printed["countries_expected"], printed["countries_pulled"]) == (2, 2)
     assert printed["last_country_at"] == (RESET + timedelta(seconds=40) + SENT_AFTER).isoformat()
     assert printed["s4_tags"] == ["#2RR"]
+
+
+def test_a_morning_of_country_pulls_keeps_no_list_once_it_is_saved(
+    database_url: str, tmp_path, monkeypatch
+) -> None:
+    """The country sweep kept every list's raw body until it ended, though it
+    reads only the early and locations lists again: 255 lists, 38 MB raw, in
+    December 2026. A sweep of 30 lists of about 0.5 MB holds a few lists'
+    worth at once, not all 30."""
+    monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
+    countries = range(32000400, 32000430)
+    # Legend II players, so none goes to discovery, with long names.
+    tags = [f"#2{first}{second}" for first in _TAG_CHARACTERS for second in _TAG_CHARACTERS]
+    large = _list([(tag, 4900 - index, 40, index + 1, LEGEND_II)
+                   for index, tag in enumerate(tags[:100])]
+                  ).replace(b'"Player"', b'"' + b"P" * 5000 + b'"')
+    answers = {
+        "/v1/locations": (200, json.dumps({"items": [
+            {"id": location, "name": "Country", "isCountry": True, "countryCode": f"C{location}"}
+            for location in countries
+        ], "paging": {"cursors": {}}}).encode()),
+        "/v1/locations/global/rankings/players": (200, _global(TODAY_RANKS)),
+        **{f"/v1/locations/{location}/rankings/players": (200, large) for location in countries},
+    }
+    pull_due, peaks = game_rankings.pull_due, []
+
+    async def measured(*args):
+        held, _peak = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        counts = await pull_due(*args)
+        peaks.append(tracemalloc.get_traced_memory()[1] - held)
+        return counts
+
+    monkeypatch.setattr(game_rankings, "pull_due", measured)
+    with domain_database(database_url) as info, _game(answers) as origin:
+        tracemalloc.start()
+        try:
+            [morning] = _day(info, origin, tmp_path, [timedelta(seconds=40)])
+        finally:
+            tracemalloc.stop()
+    assert morning == Counter(global_early=1, locations=1, country=len(countries),
+                              added_to_discovery=0)
+    # All 30 lists kept came to 32 lists' worth; one at a time, under 4.
+    assert peaks[0] < 6 * len(large)
 
 
 TRACKED, NEW = "#2PP", "#2YY"
@@ -1010,3 +1176,68 @@ def test_a_player_first_listed_during_the_day_is_on_the_next_resets_first_board(
     assert midday == Counter(country_midday=1, added_to_discovery=1)
     assert checked == [NEW]
     assert swept == [TRACKED, NEW]
+
+
+def test_a_board_version_already_scored_moves_no_rows_on_the_next_check(
+    database_url: str, archive_server, tmp_path, monkeypatch
+) -> None:
+    """The check every 10 minutes read each kept day's whole board, up to 29
+    days of about 14,000 rows each in December 2026, only to find it already
+    scored. The real worker publishes a Reset's board from saved game data and
+    the collector pulls that morning's lists and scores it; the next check
+    receives no rows from the database."""
+    start, end = day(2), day(3)
+    other = "#2QQ"
+    monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
+    listed = _list([(TRACKED, 5140, 41, 1, LEGEND_I), (other, 5090, 41, 2, LEGEND_I)])
+    answers = {
+        "/v1/locations": (200, json.dumps({"items": [
+            {"id": 32000087, "name": "France", "isCountry": True, "countryCode": "FR"},
+        ], "paging": {"cursors": {}}}).encode()),
+        "/v1/locations/global/rankings/players": (200, listed),
+        FRANCE_PATH: (200, listed),
+    }
+    with domain_database(database_url) as info, _game(answers) as origin:
+        story = _story(info, archive_server, monkeypatch, TRACKED, other)
+        story.players[TRACKED].battles = attacks(start, 40)
+        story.players[other].battles = attacks(start + timedelta(hours=1), 30)
+        story.reset(start, {TRACKED: (5100, SEASON), other: (5060, SEASON)})
+        story.reads(end - timedelta(minutes=10), {TRACKED: 5140, other: 5090})
+        story.run_worker()
+        story.reset(end, {TRACKED: (5140, SEASON), other: (5090, SEASON)})
+        board = story.served_board(end)
+        _day(info, origin, tmp_path, [timedelta(seconds=40)], end)
+        database = _database(info)
+        received: list[int] = []
+
+        class Counted(psycopg.Cursor):
+            def execute(self, *args, **kwargs):
+                super().execute(*args, **kwargs)
+                received.append(0 if self.pgresult is None else self.pgresult.ntuples)
+                return self
+
+        pooled = database.connection
+
+        @contextmanager
+        def counted():
+            with pooled() as connection:
+                connection.cursor_factory = Counted
+                try:
+                    yield connection
+                finally:
+                    connection.cursor_factory = psycopg.Cursor
+
+        try:
+            first = game_rankings.score_day(database, end)
+            monkeypatch.setattr(database, "connection", counted)
+            again = game_rankings.score_day(database, end)
+        finally:
+            database.close()
+        with psycopg.connect(info) as connection:
+            stored = connection.execute(
+                "SELECT status, (score->>'board_entries')::integer FROM game_ranking_scores"
+                " WHERE boundary_at = %s", (end,)).fetchall()
+    assert _ranked(board) == {TRACKED: 5140, other: 5090}
+    assert first["status"] == "scored" and stored == [("scored", 2)]
+    assert again is None
+    assert sum(received) == 0
