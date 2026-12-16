@@ -99,7 +99,8 @@ measured resource use requires it.
 
 Saved armies keep the game's raw unit ids and quantities. Unit names are
 resolved when a page shows them, never by decoding saved armies again. Army
-classification runs in its own workers and queue.
+classification runs in its own workers and queue. Today army redecodes are
+their own kind of job but still share the worker's derived threads (below).
 
 ## Durable seams
 

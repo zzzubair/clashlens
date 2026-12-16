@@ -162,7 +162,7 @@ Stage 4: Legend days, Daily board members and tracking follow it, and the Live L
   yet". A successful battle log request alone does not move it. These ages, and
   the delayed-updates notice's ages, keep advancing every 30 seconds while the
   page stays open.
-- On a player page only the current trophies and the battle log are live.
+- On a player page only the current trophies and the battle log are live. Today the page also shows a live Leaderboard place and the player's clan.
 
 ### Delayed updates notice
 

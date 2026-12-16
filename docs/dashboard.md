@@ -21,7 +21,7 @@ The dashboard can be built behind the off switch, but nothing goes live until tr
 - **Default layout:** each user is either on the default layout or on their own. Users on the default get the new default when it ships, including new cards. Any move, remove or add switches them to their own layout, which we never change for them; "Use default layout" puts them back.
 - **First visit:** a pop-up offers "Use our layout" (recommended) or "Build my own" (starts empty with the card list open), with "Change it any time with ⚙ Customise dashboard".
 - **Watchlists, not saved players.** Watchlist cards show the watchlist's real members plus the selected account (on the viewer's card only). Other linked accounts appear only if they are members; accounts not in Legend I never appear.
-- **Averages and windows:** a day with no battles is left out of every average, and a 7-day or 14-day window stays inside the current Season.
+- **Averages and windows:** a day with no battles is left out of every average, and a 7-day or 14-day window stays inside the current Season. Today Armies on defense and Armies on offense still reach into the previous Season's kept days (open item 8).
 - **Names:** long, emoji, symbol or right-to-left names are cut with "…" and shown in full on hover.
 
 ## Default layout
