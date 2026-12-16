@@ -46,7 +46,7 @@ Read the affected service's logs for the error before it restarted. Fix the caus
 
 ### Backup failed or stale
 
-Check `./ops backup-status`, then compare alert, backup and PostgreSQL database logs for the same time window. Fix the timer, storage, network or credential problem before deciding whether to run a manual backup.
+Check `./ops backup-status`, then compare alert, backup and PostgreSQL database logs for the same time window. Fix the timer, storage, network or credential problem before deciding whether to run a manual backup. A manual `./ops backup` also deletes backups older than the recovery window, as `./ops backup-prune --apply` does.
 
 Restore the scheduled backup service even if a manual backup succeeds. If the backup refuses because the running release differs from the checkout, repair it through the release procedure. Check backup status and Discord recovery. Test a restore separately to prove the backup can be used. [Backup operations](deployment.md#postgresql-backups-and-recovery)
 
