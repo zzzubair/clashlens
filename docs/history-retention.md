@@ -46,8 +46,10 @@ see [Past-Season army types](#past-season-army-types).
 
 ## Backup retention
 
-Change backup retention only after a restore rehearsal at real size.
-[deployment.md](deployment.md) owns the backup schedule and procedure.
+A backup runs every 12 hours: a full copy at 00:00 UTC and a changes-only copy
+at 12:00 UTC. A restore can reach any point in the last 7 days. Change backup
+retention only after a restore rehearsal at real size.
+[deployment.md](deployment.md) owns the backup procedure.
 
 ## Implemented finalization and detail retirement
 
