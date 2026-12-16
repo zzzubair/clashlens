@@ -4,17 +4,17 @@ Use [Operating Clash Lens on rogue](operating.md) for daily checks, alert respon
 
 ## Launch order
 
-Use the [go-live runbook](go-live.md) for the approved import, alert and tracking startup, warm-up and safe stop.
+Use the [go-live runbook](go-live.md) for the import, alert and tracking startup, warm-up and safe stop.
 
-Before approving ongoing tracking, prove backup and restore, private alert delivery, repeat imports and data accuracy. Measure cost and capacity for the expected active players and weekly checks before raising trial limits or adding [Clash API keys](operating.md#clash-api-keys).
+Before ongoing tracking, prove backup and restore, private alert delivery, repeat imports and data accuracy. Measure cost and capacity for the expected active players and weekly checks before raising trial limits or adding [Clash API keys](operating.md#clash-api-keys).
 
-Use the [manual import](go-live.md#import) for supplied lists so existing player identities carry over. Approved tracking can start from these lists while the public website and clan discovery are still in preparation. Approve public launch separately after checking the real domain, sign-in, features and invited-user experience, and completing the handover.
+Use the [manual import](go-live.md#import) for supplied lists so existing player identities carry over. Tracking can start from these lists while the public website and clan discovery are still in preparation. Before a public launch, check the real domain, sign-in, features and invited-user experience, and complete the handover.
 
 ## Existing service lifecycle
 
 Have the host administrator set and verify `TimeoutStopSec=240` on the service account's `user@<uid>.service`. This allows the collector, worker and database to stop in order with 30 seconds to spare when the worker has 60 seconds to finish a claimed job. Increase the host limit by the same amount if `CLASHLENS_WORKER_LEASE_SECONDS` increases. After reloading systemd, check that `systemctl show user@$(id -u).service --property=TimeoutStopUSec` reports the intended time when run as the service account.
 
-For an approved rollback, revert the application code on `main` and keep every applied migration, a numbered database change file. Check that the older code can still read the changed tables before running `./ops build` and `./ops up`.
+For a rollback, revert the application code on `main` and keep every applied migration, a numbered database change file. Check that the older code can still read the changed tables before running `./ops build` and `./ops up`.
 
 ### When up restarts the database and collector
 
@@ -30,7 +30,7 @@ On rogue, copy the private template at `~/.config/clashlens/issue92/app.env.exam
 
 Follow the Refresh address boundary when setting up incoming website connections and choosing which proxies can report a visitor's address.
 
-If `./ops up` reports a mismatched private network range, get approval, run `./ops down`, remove only the network with `podman network rm clashlens-private`, then run `./ops up` again.
+If `./ops up` reports a mismatched private network range, run `./ops down`, remove only the network with `podman network rm clashlens-private`, then run `./ops up` again.
 
 Before adding the PostHog project token, confirm in PostHog that discarding visitors' network addresses is enabled.
 
@@ -40,19 +40,19 @@ The Paris relay sends game requests from the reserved public address `163.172.18
 
 If the relay fails, verify its SSH host key, which identifies the server, then check Tailscale, Docker, the listening port and the relay's logs. Restart only the relay container if needed. To rebuild, move the reserved public address to the replacement server in the same zone, authorize the replacement in Tailscale, and copy [deploy/egress-proxy](../deploy/egress-proxy) to `/opt/clashlens/egress-proxy`. Deploy with `PROXY_LISTEN_IP` set to the relay's actual private address and `PROXY_CLIENT_IP` set to rogue's. Verify connectivity, blocked destinations and latency before updating the shared proxy address.
 
-#### Production switch-over, separate approval required
+#### Production switch-over
 
 1. From rogue, verify a direct Tailscale connection to the relay and confirm that a request without a key through it gets the official game's missing-authorization response with server certificate checks enabled. Remeasure latency and throughput if Tailscale uses its fallback relay.
 2. Allow the reserved public address on every regular game key and on the interactive key used for player verification. Put replacement keys in the [private key files](operating.md#clash-api-keys).
-3. After production approval, set `CLASHLENS_OFFICIAL_API_PROXY_URL` in private `app.env` to the verified relay URL, `http://100.122.10.22:3128` for `clashlens-egress-paris`, then build and deploy the reviewed release.
+3. Set `CLASHLENS_OFFICIAL_API_PROXY_URL` in private `app.env` to the verified relay URL, `http://100.122.10.22:3128` for `clashlens-egress-paris`, then build and deploy the reviewed release.
 4. From the running stack, confirm direct relay connectivity, successful collection and player token verification with healthy keys. Measure successful profile and battle requests under the expected collection and storage load. Aim for at most 60 ms of extra relay delay and a 200 ms average request time, and check per-player gaps across Reset and alert delivery separately.
-5. If checks fail, stop the switch and diagnose it. Returning to direct collection requires approved key access from the home address and a working route for token verification.
+5. If checks fail, stop the switch and diagnose it. Returning to direct collection needs keys allowed for the home address and a working route for token verification.
 
 ### Production archive: Scaleway Object Storage
 
 Use the private `clashlens-raw-evidence` bucket, a storage container in Scaleway's `nl-ams` region. Use separate credentials for the collector to create new raw responses and read an exact object, the worker to read exact objects, and the cleanup operator to delete them.
 
-Review these permissions in Scaleway's bucket policy. If the policy blocks an approved bucket configuration change, use the account's own credentials to remove the policy, make the change and reapply the restrictive policy immediately. Rotate each key on its current identity, deploy the replacement and verify health before revoking the old key.
+Review these permissions in Scaleway's bucket policy. If the policy blocks a bucket configuration change, use the account's own credentials to remove the policy, make the change and reapply the restrictive policy immediately. Rotate each key on its current identity, deploy the replacement and verify health before revoking the old key.
 
 ## Blog posts
 
@@ -68,7 +68,7 @@ Keep PostgreSQL on Alpine to preserve the database's text ordering. Use a fresh 
 
 Keep the read-only recovery credential out of the running services, with a protected copy off rogue. For credential rotation, deploy the replacement, verify backup and restore, then revoke the old key.
 
-Run `./ops backup` once during the approved initial rollout. Check the [backup timer](../deploy/quadlet/clashlens-backup.timer) for the schedule and use `./ops backup-status` to diagnose failures. If it refuses a checkout that differs from the running release, build and deploy the intended release with the saved fingerprint, its record of the release files, intact. If uploads fail, investigate before retained changes fill the database disk and preserve all unarchived change logs for recovery.
+Run `./ops backup` once during the initial rollout. Check the [backup timer](../deploy/quadlet/clashlens-backup.timer) for the schedule and use `./ops backup-status` to diagnose failures. If it refuses a checkout that differs from the running release, build and deploy the intended release with the saved fingerprint, its record of the release files, intact. If uploads fail, investigate before retained changes fill the database disk and preserve all unarchived change logs for recovery.
 
 ### Restore into a separate database
 
@@ -86,20 +86,18 @@ Run `./ops backup` once during the approved initial rollout. Check the [backup t
    ```
 
 4. Confirm `SHOW hba_file` reports the configured password rules, both `pg_is_in_recovery()` and `pg_is_wal_replay_paused()` are true, and the log confirms replay reached the chosen time. Record the replay time and change-log volume from the backup's starting position to `pg_last_wal_replay_lsn()`. Compare expected accounts, group memberships, player history, battle links and army summaries. Time the checks of each retained raw object in the sample and verify its hash, the fingerprint of its bytes. Treat missing required evidence as a failed restore and keep the restored database isolated.
-5. Rehearse a genuine seven-day-old recovery point and verify recovery across a host reboot. If the restore could take over two days while production still runs, get approval to pause `clashlens-archive-retention.timer` first. Repeat affected recovery checks after changes to retained data or cleanup.
+5. Rehearse a recovery point at the oldest end of the recovery window and verify recovery across a host reboot. If the restore could take over two days while production still runs, pause `clashlens-archive-retention.timer` first. Repeat affected recovery checks after changes to retained data or cleanup.
 
-Keep seven days of point-in-time recovery, which can restore the database to a chosen time. Wait for seven days of uninterrupted archived changes before relying on that window. Target about an hour to restore and at most five minutes of data loss plus upload delay. Measure actual loss and verify the restored raw references before approving recovery readiness. Measure real workload costs against the approved €60 monthly budget and investigate failed uploads or pruning before a backlog grows.
+Point-in-time recovery restores the database to a chosen time inside the recovery window that `./ops backup` keeps; `./ops backup-status` says while that window is still warming up. Wait for a full window of uninterrupted archived changes before relying on it. Target about an hour to restore and at most five minutes of data loss plus upload delay. Measure actual loss and verify the restored raw references before calling recovery ready. Measure real workload costs and investigate failed uploads or pruning before a backlog grows.
 
 ## Raw-response cleanup
 
-Use the raw expiry and recovery rules to judge whether deletion is safe.
-
-1. With approval, set `CLASHLENS_ARCHIVE_RETENTION=preview`, run `./ops up` and then `./ops archive-prune`. Report the counts and bytes to mark and to delete.
-2. Only after the owner approves the report, set `CLASHLENS_ARCHIVE_RETENTION=apply` and run `./ops up`. Compare one day's completed deletions with new arrivals to check whether cleanup keeps up.
+1. Set `CLASHLENS_ARCHIVE_RETENTION=preview`, run `./ops up` and then `./ops archive-prune`. Report the counts and bytes to mark and to delete.
+2. After the report is checked, set `CLASHLENS_ARCHIVE_RETENTION=apply` and run `./ops up`. Compare one day's completed deletions with new arrivals to check whether cleanup keeps up.
 
 ## Private Discord alerts
 
-Use the [alert timer](../deploy/quadlet/clashlens-alert.timer) for the production schedule and alert conditions for delivery and recovery rules.
+Use the [alert timer](../deploy/quadlet/clashlens-alert.timer) for the production schedule and [alerts.py](../python/src/clashlens/alerts.py) for alert conditions, delivery and recovery.
 
 ### Outside availability check
 
@@ -119,9 +117,9 @@ After re-reading Reset profiles, queue a rebuild with `republish-current-season 
 
 When verified live capacity allows more background work, reduce the share of worker threads dedicated to processing responses before adding database connections.
 
-Get owner approval before enabling a second worker process. First use a development trial to prove the two processes stay under 3 GB with a build running, barely use swap, stay within 38 worker database connections and finish an interrupted 20,000-job backlog with every job done once.
+Before enabling a second worker process, use a development trial to prove the two processes stay under 3 GB with a build running, barely use swap, stay within 38 worker database connections and finish an interrupted 20,000-job backlog with every job done once.
 
-After both gates pass, deploy outside 04:00 to 07:00 UTC with these settings in `app.env`, then run `./ops up`:
+After the trial passes, deploy outside 04:00 to 07:00 UTC with these settings in `app.env`, then run `./ops up`:
 
 ```ini
 CLASHLENS_WORKER_PROCESSES=2
@@ -136,6 +134,6 @@ At the first Reset, check that board inputs freeze by 05:25 UTC and the board pu
 
 Direct account support to private Discord tickets and keep them separate from public discussion and private operator alerts. Keep the support link available while signed out. Verify ownership through the protected in-game token prompt and keep tokens out of ticket messages.
 
-## Data and launch boundary
+## Old storage buckets
 
-Get separate approval for tracking, public launch, deployment, spending and deletion. Leave the old Google Cloud Storage and Backblaze B2 buckets untouched.
+The old Google Cloud Storage and Backblaze B2 buckets are outside `./ops`; nothing here reads or changes them.

@@ -1,6 +1,6 @@
 # Operating Clash Lens on rogue
 
-Use the approved production checkout as `zubair`, the service account.
+Use the production checkout as `zubair`, the service account.
 
 ## Reading timing measurements
 
@@ -20,15 +20,15 @@ When checking a deployment, read the sample timestamp. Measure board freshness t
 
 Create game access keys for the Paris relay's address, which is where Clash Lens sends its game requests from. Reserve `interactive-1` for interactive requests and split the rest of the developer account's ten keys between regular collection and player discovery.
 
-To add a regular key, create it in the developer portal, save it as `clashlens-<name>` in the configured key directory, add `<name>` to `CLASHLENS_REGULAR_API_KEY_NAMES`, then deploy the approved configuration.
+To add a regular key, create it in the developer portal, save it as `clashlens-<name>` in the configured key directory, add `<name>` to `CLASHLENS_REGULAR_API_KEY_NAMES`, then deploy the configuration.
 
 To measure requests per regular check, read the regular profile and battle-log request counters a few minutes apart outside Reset. Count all outcomes. Divide the increase in battle-log requests by the increase in profile requests and add one. For collection requests per second by key, read `key_requests_started_total` 60 seconds apart and divide each key's increase by 60.
 
 ## Respond to alerts
 
-Keep incident times in UTC, the time standard used for Reset. Share errors with secrets and player lists removed. Get Zubair's approval before a production restart, deployment, deletion or spending change. Diagnose a recurring failure before restarting again. [Stop and restart procedures](deployment.md#existing-service-lifecycle)
+Keep incident times in UTC, the time standard used for Reset. Share errors with secrets and player lists removed. Diagnose a recurring failure before restarting again. [Stop and restart procedures](deployment.md#existing-service-lifecycle)
 
-Confirm the affected measurement recovers and the private Discord channel receives its recovery message. Alert conditions and delivery
+Confirm the affected measurement recovers and the private Discord channel receives its recovery message.
 
 ### Tracker stopped
 
@@ -36,19 +36,19 @@ Read collector logs first, then check service status, last successful fetch time
 
 ### Disk or spool over 80%
 
-If database disk use is rising, check `./ops backup-status` for change logs waiting to upload. Fix blocked uploads or processing with approval. If space is still running out, ask for a collection pause or more space before the disk fills. Preserve saved game responses, spool files and unuploaded change logs.
+If database disk use is rising, check `./ops backup-status` for change logs waiting to upload. Fix blocked uploads or processing. If space is still running out, pause collection or add space before the disk fills. Preserve saved game responses, spool files and unuploaded change logs.
 
 Confirm disk and spool use fall below their limits and hold steady or fall.
 
 ### Service restart loop
 
-Read the affected service's logs for the error before it restarted. Fix the cause before an approved restart and keep the logs.
+Read the affected service's logs for the error before it restarted. Fix the cause before restarting and keep the logs.
 
 ### Backup failed or stale
 
-Check `./ops backup-status`, then compare alert, backup and PostgreSQL database logs for the same time window. Fix the timer, storage, network or credential problem with approval before deciding whether to run a manual backup.
+Check `./ops backup-status`, then compare alert, backup and PostgreSQL database logs for the same time window. Fix the timer, storage, network or credential problem before deciding whether to run a manual backup.
 
-Restore the scheduled backup service even if a manual backup succeeds. If the backup refuses because the running release differs from the checkout, repair it through the approved release procedure. Check backup status and Discord recovery. Test a restore separately to prove the backup can be used. [Backup operations](deployment.md#postgresql-backups-and-recovery)
+Restore the scheduled backup service even if a manual backup succeeds. If the backup refuses because the running release differs from the checkout, repair it through the release procedure. Check backup status and Discord recovery. Test a restore separately to prove the backup can be used. [Backup operations](deployment.md#postgresql-backups-and-recovery)
 
 ### Data reads failing
 
@@ -62,7 +62,7 @@ Check collection, processing and Live Leaderboard freshness separately. A growin
 
 Read upload measurements a few minutes apart and compare them with uploader health and restart logs. Long `database_wait` or `claim` times point to PostgreSQL. Long `archive_write` times point to archive storage or the network. If game requests also pile up, check whether uploads and game requests are competing for the same connection.
 
-Fix the cause with approval and preserve the saved responses and upload records. Confirm the oldest waiting upload is under two minutes and the recovery message arrives.
+Fix the cause and preserve the saved responses and upload records. Confirm the oldest waiting upload is under two minutes and the recovery message arrives.
 
 ### Analytics page empty
 
@@ -96,27 +96,27 @@ For an army-only correction, read the number of affected Resets and battle sides
 
 ### Raw-response cleanup failed
 
-Fix the reported storage, network, credential or database problem with approval. Leave deletion and marking to the cleanup command.
+Fix the reported storage, network, credential or database problem. Leave deletion and marking to the cleanup command.
 
 ### Finished-job cleanup failed
 
-Wait for the next batch after a single timeout. If failures repeat, investigate the database error and refresh the cleanup account's credentials through an approved deployment if needed. Leave job deletion to the cleanup service. Use `./ops history-prune` for an approved single batch.
+Wait for the next batch after a single timeout. If failures repeat, investigate the database error and refresh the cleanup account's credentials through a deployment if needed. Leave job deletion to the cleanup service. Use `./ops history-prune` for a single batch.
 
 ### Work failed permanently
 
-Get owner approval before accepting a job whose saved response cannot be processed. Record why and preserve the job, attempts and saved response.
+To accept a job whose saved response cannot be processed, record why and preserve the job, attempts and saved response.
 
 To retry a weekly league decision the worker set aside, fix its cause first, then clear `failed_at` in `league_week_dirty` for that player.
 
 ### Reset publication missing
 
-Check the Reset work queue and worker logs first. Read website logs if the public board check failed. Escalate a missing publication for an approved repair.
+Check the Reset work queue and worker logs first. Read website logs if the public board check failed. Escalate a missing publication for a repair.
 
-Confirm the latest Daily board is readable on the website. Check that the newest version for every Reset since the first shows `snapshot_state` and `army_state` both `published` in `boundary_publication_generations`. Accept an original failed army build only after its replacement publishes, with approval and a reason that records the replacement.
+Confirm the latest Daily board is readable on the website. Check that the newest version for every Reset since the first shows `snapshot_state` and `army_state` both `published` in `boundary_publication_generations`. Accept an original failed army build only after its replacement publishes, with a reason that records the replacement.
 
 ### Deploy failed
 
-Fix the reported cause and retry with approval. If permissions caused the failure, isolate the container setting involved before deciding whether to revert it. When rolling back code, keep applied database changes. [Rollback procedure](deployment.md#existing-service-lifecycle)
+Fix the reported cause and retry. If permissions caused the failure, isolate the container setting involved before deciding whether to revert it. When rolling back code, keep applied database changes. [Rollback procedure](deployment.md#existing-service-lifecycle)
 
 ### Untracked Legend I battlers
 
@@ -148,4 +148,4 @@ Check the alert timer, logs and network. Check who owns the Discord secret file 
 
 ## Restore
 
-Use the read-only recovery key and an isolated empty storage volume for a restore drill. Verify that recovery reached the requested time and check the saved records and raw game responses they reference. Keep the restored copy isolated. Get a separate decision from Zubair before production recovery, including how it handles applied database changes. [Separate database restore](deployment.md#restore-into-a-separate-database)
+Use the read-only recovery key and an isolated empty storage volume for a restore drill. Verify that recovery reached the requested time and check the saved records and raw game responses they reference. Keep the restored copy isolated. For production recovery, also plan how it handles applied database changes. [Separate database restore](deployment.md#restore-into-a-separate-database)
