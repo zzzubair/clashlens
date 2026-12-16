@@ -412,9 +412,10 @@ def _read_lists(
     connection: Any, query: str, params: dict[str, Any], keys: Iterable[int]
 ) -> dict[int, list[Row]]:
     """Each ``(key, body_gzip)`` row of ``query`` read as a ranking list, run
-    for BODIES_AT_ONCE of ``keys`` at a time as ``%(keys)s``: reading a day's
-    ~520 lists (88 MB raw) in one query left a full 64 MB malloc pool behind
-    on whichever collector thread ran it, every scoring run."""
+    for BODIES_AT_ONCE of ``keys`` at a time as ``%(keys)s``. Reading a day's
+    ~520 lists (88 MB raw) in two requests, the day's and the Reset before's,
+    left 42 to 51 MB more per scoring run, on average, in collector threads'
+    malloc pools in two labs; 16 lists keep a request to about 3 MB raw."""
     lists = {}
     for batch in batched(sorted(set(keys)), BODIES_AT_ONCE):
         for key, saved in connection.execute(query, {**params, "keys": list(batch)}):
