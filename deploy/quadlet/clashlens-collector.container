@@ -16,8 +16,7 @@ EnvironmentFile=@@ENV_DIR@@/collector.env
 # glibc spreads the collector's ~450 threads over up to 8 malloc pools per
 # processor thread, and a pool that once held a large read keeps that memory:
 # the collector filled its memory and swap 78 to 97 hours after each start
-# before four kills in Nov-Dec 2026. Two pools stay flat under the same load
-# (docs/collector-polling.md).
+# before four kills in Nov-Dec 2026. Two pools stay flat under the same load.
 Environment=MALLOC_ARENA_MAX=2
 Volume=@@SPOOL_ROOT@@:/spool:rw,z
 Secret=clashlens-collector-database-url,type=mount,target=/run/secrets/database-url,uid=10001,gid=10001,mode=0400
