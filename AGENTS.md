@@ -23,7 +23,7 @@ I do.
 - Agreeing with a plan in chat is not me telling you to build it. Wait for "do it" or something like it.
 - Once I say go, finish that piece and its checks. Don't stop halfway to ask if you should continue.
 - Stay inside what I asked for. If you spot something else that should change, put it in your report. Don't fix it.
-- Ask me before you: merge a PR, deploy, restart, stop or reconfigure production, accept a job that failed for good, change spending, start tracking or anything public, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`.
+- Ask me before you: merge a PR, deploy, restart, stop or reconfigure production, retry failed work by hand, accept a job that failed for good, change spending, start tracking or anything public, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`.
 - Don't add rules to this file. Suggest them to me.
 
 ## Product words
