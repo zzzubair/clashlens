@@ -26,8 +26,6 @@ private API still call them groups.
 
 The code, migrations, fixtures, and tests are authoritative for implemented
 behavior. Live GitHub issues are authoritative for current scope and status.
-The domain and operations documents record durable contracts. The dated product
-map links those contracts to the live issue backlog; it does not replace it.
 
 ## Local development
 
