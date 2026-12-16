@@ -23,13 +23,14 @@ I do.
 - Agreeing with a plan in chat is not me telling you to build it. Wait for "do it" or something like it.
 - Once I say go, finish that piece and its checks. Don't stop halfway to ask if you should continue.
 - Stay inside what I asked for. If you spot something else that should change, put it in your report. Don't fix it.
-- Ask me before you: commit, push, open or merge a PR, deploy, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`.
+- Ask me before you: merge a PR, deploy, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`.
 - Don't add rules to this file. Suggest them to me.
 
 ## Product words
 
 Use these exactly.
 
+- **Clash Lens**: the product's name, always two words wherever readers see it, never "ClashLens".
 - **Clasher** or **user**: the player using Clash Lens.
 - **Legend day**: 05:00 UTC to 05:00 UTC the next day.
 - **Reset**: the Legend day boundary at 05:00 UTC.
@@ -81,15 +82,26 @@ If you introduce a new term, add it here in the same PR. One plain sentence.
 
 ## How to build
 
+- Brand work follows [brand/README.md](brand/README.md). In brand and tracking design, decide implementation details yourself, but ask me before a change Clashers can see or one that could lose data.
 - Smallest change that does the job. Reuse what's there. No abstractions for things that don't exist yet.
 - Delete before you add. Any PR adding more than 300 lines says what it deletes, or why nothing can go.
 - No new scripts, harnesses or checkers without asking me. There are already too many.
 - A file over 1,500 lines, tests included, is something you report, not somewhere you add more.
 - Check line counts before editing source or test files. If a target is over 1,500 lines, report its path and count and propose a way to make the change without growing it.
 - Use `gh` for issues, PRs and checks.
+- Phones first: design each screen at 390 px wide first, with tap targets of 44 px or more. Phones and iPads use the bottom tab bar; only mouse-driven desktops get the top bar.
+- Keep the UI compact: almost no paragraphs, short labels, few badges, primary actions up front, a visible one-step Back, and account settings kept apart from features.
 
 ## Testing
 - Any change to calculations, jobs, boards or the Reset ships with an end-to-end test: the real worker against a real PostgreSQL, from saved game data to a published board. It must fail on the old code; unit tests alone are not enough. See docs/testing.md.
+- Check a board against the game's own top 200 of every location the collector saves (`game_ranking_pulls`), never against the global top 200 alone.
+
+## Running Clash Lens
+
+- Feedback from real players weighs heavily in what gets built and changed.
+- Tracking stays in-house. Past Season finishes come from ClashKing's public API and are always credited to ClashKing.
+- Discord: production alerts go only to the private #ops-alerts channel; leave #ops-alerts and #moderator-only as they are. Chat channels go in the COMMUNITY category. Read the server's feedback only when I ask. When I tag the support bot with a request, reply there with a real, near deploy time.
+- Change backup retention only after a restore rehearsal at real size.
 
 ## Reporting
 
