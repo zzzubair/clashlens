@@ -633,7 +633,7 @@ def reconcile_line(counts: list[int]) -> str:
         f" ({', '.join(f'{name} {count}' for name, count in found.items())});"
         f" {queued} recalculations queued; {escalated} still wrong after their"
         f" recalculation; {open_findings} open, {failed} of them with a failed"
-        " recalculation. Next step: docs/operating.md, Nightly re-check line."
+        " recalculation. Next step: the operations runbook, Nightly re-check line."
     )
 
 

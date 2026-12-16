@@ -81,9 +81,9 @@ separate command:
 
 Fixture mode is explicit and uses no live credentials. Production uses
 `./ops build` followed by `./ops up` with a private `app.env`. `./ops down`
-keeps retained data and disables restart after reboot. See
-[`docs/deployment.md`](docs/deployment.md) for Fedora setup and production
-configuration.
+keeps retained data and disables restart after reboot. Fedora setup and
+production configuration steps are kept in a private operations runbook outside
+this repository.
 
 Clash Lens provides data and analysis. Users make the decisions.
 

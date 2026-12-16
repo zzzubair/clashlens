@@ -44,7 +44,7 @@ write_config() {
   chmod 0755 "$PROXY_STATE_DIR"
   # Tinyproxy runs a thread per connection. Callers' total stays under 96:
   # the collector holds at most 64 (python/src/clashlens/collector_http.py)
-  # and player verification at most 20; see docs/deployment.md.
+  # and player verification at most 20.
   cat >"$PROXY_STATE_DIR/tinyproxy.conf" <<EOF
 User tinyproxy
 Group tinyproxy
