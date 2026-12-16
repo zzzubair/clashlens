@@ -134,8 +134,8 @@ def test_new_members_after_the_first_board_join_one_hourly_rebuild(
 ) -> None:
     """Three Legend I players the Reset did not sweep, read at 04:50, have
     their ended days saved one after another once the first board is out. A
-    new member follows the newest Reset's hourly pace, so the three join one rebuild an hour after the first board,
-    not one rebuild each at once."""
+    new member follows the newest Reset's hourly pace, so the three join one
+    rebuild an hour after the first board, not one rebuild each at once."""
     start, end = day(2), day(3)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, ON_TIME, *JOINERS)
