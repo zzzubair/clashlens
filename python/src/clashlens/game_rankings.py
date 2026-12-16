@@ -66,18 +66,11 @@ MIN_SWITCH_ROWS = 10
 NOT_SWITCHED = "not_switched"
 # A readable pull's failure when a player in it could not go to discovery.
 NOT_HANDED = "discovery_not_handed"
-# ``country_switched``'s answer when only the same country's list from the
-# Reset before can tell and it was not given: read it and ask again.
 NEEDS_BEFORE = "needs_before"
-# The pulls whose bodies the pull loop and the score read straight from their
-# rows; every other list is read by its pull's id when needed.
 READ_AGAIN = ("global_early", "locations")
 REQUEST_SECONDS = 0.5
 TICK_SECONDS = 15.0
 SCORE_SECONDS = 600.0
-# Saved bodies unpacked per query. Reading a day's ~520 lists (88 MB raw) in
-# one go left a full 64 MB malloc pool behind on whichever collector thread
-# ran it, every scoring run.
 BODIES_AT_ONCE = 16
 _DAY = timedelta(days=1)
 
@@ -419,7 +412,9 @@ def _read_lists(
     connection: Any, query: str, params: dict[str, Any], keys: Iterable[int]
 ) -> dict[int, list[Row]]:
     """Each ``(key, body_gzip)`` row of ``query`` read as a ranking list, run
-    for BODIES_AT_ONCE of ``keys`` at a time as ``%(keys)s``."""
+    for BODIES_AT_ONCE of ``keys`` at a time as ``%(keys)s``: reading a day's
+    ~520 lists (88 MB raw) in one query left a full 64 MB malloc pool behind
+    on whichever collector thread ran it, every scoring run."""
     lists = {}
     for batch in batched(sorted(set(keys)), BODIES_AT_ONCE):
         for key, saved in connection.execute(query, {**params, "keys": list(batch)}):
@@ -751,7 +746,12 @@ class _Puller:
 
 
 async def pull_due(collector: Collector, puller: _Puller) -> Counter[str]:
-    """Make every pull due now for the current Reset; returns counts for the log."""
+    """Make every pull due now for the current Reset; returns counts for the log.
+
+    Only a usable early or locations reply's body stays in memory for the rest
+    of the tick (``READ_AGAIN``): keeping every country's held all 255 lists
+    (38 MB raw) until the sweep ended, though the loop reads none of them again.
+    """
     now = puller.clock()
     boundary = reset_at(now)
     database = collector.database
@@ -783,8 +783,6 @@ async def pull_due(collector: Collector, puller: _Puller) -> Counter[str]:
         counts["added_to_discovery"] += added
         counts[purpose if failure is None else NOT_SWITCHED if failure == NOT_SWITCHED
                else "failed"] += 1
-        # Keeping every country's body held all 255 (38 MB raw) until the
-        # sweep ended, though the loop reads none of them again.
         kept = response.body if failure is None and purpose in READ_AGAIN else None
         pulls.append(Pull(purpose, None if location is None else location[0], requested_at,
                           failure, kept))

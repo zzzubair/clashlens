@@ -246,7 +246,8 @@ def _database(info: str) -> CollectorDatabase:
 
 def _received(database: CollectorDatabase, monkeypatch) -> list[tuple[int, list[bytes]]]:
     """Each query result the database sends ``database``'s connections from
-    now on: its row count and the saved lists it carried, unpacked."""
+    now on: its row count and the saved lists it carried, unpacked from the
+    hex text a bytea value arrives as."""
     received = []
     bytea = psycopg.postgres.types["bytea"].oid
 
@@ -255,7 +256,6 @@ def _received(database: CollectorDatabase, monkeypatch) -> list[tuple[int, list[
             super().execute(*args, **kwargs)
             result = self.pgresult
             if result is not None:
-                # A bytea value arrives as text: \x and then hex.
                 received.append((result.ntuples, [
                     gzip.decompress(bytes.fromhex(value[2:].decode()))
                     for column in range(result.nfields) if result.ftype(column) == bytea
@@ -875,10 +875,19 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
     were needed. A run receives only the lists it scores, at most 16 per
     query, and a country's list from the Reset before only when its own list
     can't show it has switched, as the morning sweep reads it; a board
-    rebuild's new version is still scored."""
+    rebuild's new version is still scored.
+
+    Of 17 countries, one more than a query may carry, with 10 board players
+    each, 16 lists are in their own order, switched whatever the Reset before
+    held, and the late country's still gives the Reset before's ranks. The
+    early list, the locations list and one country's list fail once each and
+    are tried again, the late country's is tried again too, and at 17:00 every
+    list is pulled once more, 20 trophies up. Scoring receives the early and
+    locations lists that answered, each switched list, the late country's two
+    tries (the latest is scored, the first compared with the board) and only
+    its list from the Reset before. A board rebuild publishes the same entries
+    again as version 4."""
     monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
-    # One country more than the 16 lists a query may carry, 10 board players
-    # each, 100 trophies apart.
     many = [(32000300 + index, f"C{index:02d}", 4990 - 100 * index,
              [f"#{_TAG_CHARACTERS[2 + index // 14]}{_TAG_CHARACTERS[index % 14]}{char}{char}"
               for char in "PYLQGRJCUV"])
@@ -894,10 +903,8 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
         {"id": location, "name": "Country", "isCountry": True, "countryCode": code}
         for location, code, _first, _tags in many
     ], "paging": {"cursors": {}}}).encode()
-    # Each in its own order: switched, whatever the Reset before held.
     lists = {location: _country(tags, first, list(range(1, 11)))
              for location, _code, first, tags in switched}
-    # Still the Reset before's ranks.
     late_list = _country(late_tags, late_first, BEFORE_RANKS)
     failed = (503, b'{"reason": "inMaintenance"}')
     answers = {
@@ -934,7 +941,6 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
                         """,
                         (tag, snapshot, position, first - 10 * offset, observation, RESET),
                     )
-                # Each country's list from the Reset before, which had switched.
                 before[location] = _country(tags, first - 40, BEFORE_RANKS)
                 pulled = RESET - timedelta(days=1) + timedelta(seconds=50)
                 connection.execute(
@@ -954,9 +960,6 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
             return previous_lists(database, boundary, location_id, **kwargs)
 
         monkeypatch.setattr(game_rankings, "previous_lists", recorded)
-        # The early list, then the locations list, then one country's list
-        # fail once each and are tried again; the late country is tried again
-        # while it still gives the Reset before's ranks.
         [early_failed] = _day(info, origin, tmp_path, [timedelta(seconds=40)])
         answers["/v1/locations/global/rankings/players"] = (200, early)
         [locations_failed] = _day(info, origin, tmp_path, [timedelta(seconds=110)])
@@ -965,7 +968,6 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
         answers[path(retried)] = (200, lists[retried])
         [again] = _day(info, origin, tmp_path, [timedelta(minutes=6, seconds=30)])
         swept = list(asked)
-        # At 17:00 every country's list is pulled once more, 20 trophies up.
         for location, _code, first, tags in many:
             answers[path(location)] = (200, _country(tags, first + 20, list(range(1, 11))))
         [midday] = _day(info, origin, tmp_path, [timedelta(hours=12)])
@@ -977,7 +979,6 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
             database.close()
         printed = _printed_score(info, capsys, timedelta(hours=13))
         with psycopg.connect(info) as connection:
-            # A board rebuild publishes the same entries again as version 4.
             connection.execute(
                 """
                 WITH board AS (
@@ -1008,9 +1009,6 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
     assert again == Counter(country=1, not_switched=1)
     assert midday == Counter(country_midday=len(many))
     assert swept == [late, late]
-    # The early and locations lists that answered, each switched list, the
-    # late country's two tries (the latest is scored, the first compared with
-    # the board), and only its list from the Reset before.
     assert Counter(body for _rows, bodies in received for body in bodies) == Counter(
         [early, countries, *lists.values(), late_list, late_list, before[late]])
     assert max(len(bodies) for _rows, bodies in received) <= 16
@@ -1019,8 +1017,6 @@ def test_a_scoring_run_receives_only_the_lists_it_scores_16_at_a_time(
         assert (result["countries_expected"], result["countries_pulled"]) == (len(many),) * 2
         assert result["countries_not_switched"] == [late_code]
         assert result["countries_too_small_to_tell"] == 0
-        # Each switched list of 10 board players agrees with the board in all
-        # 45 of its pairs; the late list's ranks count none.
         assert (result["country_pairs"], result["country_order_breaks"]) == (45 * len(switched), 0)
         assert (result["daily_trophies_compared"],
                 result["daily_trophies_equal"]) == (10 * len(many),) * 2
@@ -1124,10 +1120,11 @@ def test_a_sweep_of_country_pulls_keeps_no_list_once_it_is_saved(
     """Each country sweep, the morning's and 17:00's, kept every list's raw
     body until it ended, though it reads only the early and locations lists
     again: 255 lists, 38 MB raw, in December 2026. A sweep of 30 lists of
-    about 0.5 MB holds a few lists' worth at once, not all 30."""
+    about 0.5 MB, Legend II players with long names so none goes to
+    discovery, holds under 6 lists' worth at once, where keeping all 30 came
+    to 32."""
     monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
     countries = range(32000400, 32000430)
-    # Legend II players, so none goes to discovery, with long names.
     tags = [f"#2{first}{second}" for first in _TAG_CHARACTERS for second in _TAG_CHARACTERS]
     large = _list([(tag, 4900 - index, 40, index + 1, LEGEND_II)
                    for index, tag in enumerate(tags[:100])]
@@ -1159,7 +1156,6 @@ def test_a_sweep_of_country_pulls_keeps_no_list_once_it_is_saved(
             tracemalloc.stop()
     assert morning == Counter(global_early=1, locations=1, country=len(countries))
     assert midday == Counter(country_midday=len(countries))
-    # All 30 lists kept came to 32 lists' worth; one at a time, under 4.
     assert [peak < 6 * len(large) for peak in peaks] == [True, True]
 
 
