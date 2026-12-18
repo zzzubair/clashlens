@@ -392,15 +392,10 @@ def _solo(canvas: _Canvas, x0: float, y0: float, battle: Mapping[str, Any], atta
     colours = canvas.colours
     centre = x0 + WIDTH / 4
     tag = _measure("New", canvas.s(44), "strong") / _SCALE + 24 if battle["new"] else 0
-    room = WIDTH / 2 - 2 * _PAD - tag
-    size = 64.0
-    while size > 55 and _measure(battle["name"], canvas.s(size), "words") > canvas.s(room):
-        size -= 0.5
-    name = min(_measure(battle["name"], canvas.s(size), "words") / _SCALE, room)
-    left = centre - (name + tag) / 2
-    canvas.text(left, y0 + 104, battle["name"], size, colours["name"], "words", width=room)
+    name = canvas.fitted(centre - tag / 2, y0 + 104, battle["name"], 64, colours["name"],
+                         WIDTH / 2 - 2 * _PAD - tag, anchor="middle", least=55 / 64)
     if battle["new"]:
-        canvas.text(left + name + 24, y0 + 102, "New", 44, colours["new"], "strong")
+        canvas.text(centre - tag / 2 + name / 2 + 24, y0 + 102, "New", 44, colours["new"], "strong")
     star, gap, destruction = 64, 32, str(battle["destruction"])
     widths = (3 * star, _measure(destruction, canvas.s(64), "words") / _SCALE + _measure(
         "%", canvas.s(64 * 0.8), "words") / _SCALE + 1,

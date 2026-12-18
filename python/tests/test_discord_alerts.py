@@ -202,10 +202,10 @@ def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None
 
 
 def test_each_side_lists_its_newest_battle_first() -> None:
-    """The chosen redesign lists each side newest first, so the battle an
-    alert is about sits at the top: renaming the newest of 8 defenses changes
-    the picture only in its right half and above its middle, where the
-    defense column's first row is, not in that column's bottom row."""
+    """The chosen redesign lists each side newest first: renaming the newest
+    of 8 defenses changes the picture only in its right half and above its
+    middle, where the defense column's first row is, not in that column's
+    bottom row."""
     day = a_day(8)
     renamed = {**day, "defenses": [*day["defenses"][:-1], {**day["defenses"][-1], "name": "Kestrel"}]}
     with (Image.open(io.BytesIO(picture.draw(day, False))) as before,
