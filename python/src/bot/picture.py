@@ -310,14 +310,16 @@ def _tone(colours: Mapping[str, Any], value: int | None, sky: bool = False) -> s
 
 
 def _sky(canvas: _Canvas, day: Mapping[str, Any], early: bool) -> None:
-    """The day, the player and the date, then trophies, rank and net now."""
+    """The day, the player and the date, then trophies, rank and net now. In
+    the large layout the sun sits level with the name, so a long name gets
+    less room there, smaller sooner, to keep the date off the sun."""
     colours = canvas.colours
-    big, small, title_line, label_line, value_line, centres = (
-        (104, 52, 166, 292, 394, (396, 800, 1204)) if early
-        else (84, 46, 102, 176, 260, (428, 800, 1172))
+    big, small, title_line, label_line, value_line, centres, room, least = (
+        (104, 52, 166, 292, 394, (396, 800, 1204), 600, 2 / 3) if early
+        else (84, 46, 102, 176, 260, (428, 800, 1172), 880, 3 / 4)
     )
-    title = canvas.fitted(WIDTH / 2, title_line, day["name"], big, colours["title"], 880, "bold",
-                          "middle", least=3 / 4)
+    title = canvas.fitted(WIDTH / 2, title_line, day["name"], big, colours["title"], room, "bold",
+                          "middle", least=least)
     canvas.text(WIDTH / 2 - title / 2 - 64, title_line - 6, f"Day {_number(day['day_number'])}",
                 small, colours["sky"], "words", "right")
     canvas.text(WIDTH / 2 + title / 2 + 64, title_line - 6, f"{day['date']:%-d %b}",
@@ -340,7 +342,7 @@ def _side(canvas: _Canvas, x0: float, battles: Sequence[Mapping[str, Any]], atta
     title = "Attacks" if attack else "Defenses"
     head = top + 76
     width = canvas.text(x0 + _PAD, head, title, 52, colours["head"], "bold")
-    canvas.text(x0 + _PAD + width + 20, head, f"{len(battles)}/{_BATTLES_PER_SIDE}", 44,
+    canvas.text(x0 + _PAD + width + 16, head, f"{len(battles)}/{_BATTLES_PER_SIDE}", 44,
                 colours["muted"], "strong")
     if len(battles) > 1:
         total = sum(battle["trophies"] for battle in battles)
@@ -384,10 +386,10 @@ def _row(canvas: _Canvas, x0: float, y0: float, battle: Mapping[str, Any], attac
     canvas.stars(stars, middle, star, battle["stars"])
     room = stars - gap - (x0 + _PAD)
     if new:
-        room -= _measure("New", canvas.s(36), "strong") / _SCALE + 14
+        room -= _measure("New", canvas.s(36), "strong") / _SCALE + 16
     named = canvas.fitted(x0 + _PAD, baseline, battle["name"], 46, colours["name"], room)
     if new:
-        canvas.text(x0 + _PAD + named + 14, baseline - 1, "New", 36, colours["new"], "strong")
+        canvas.text(x0 + _PAD + named + 16, baseline - 1, "New", 36, colours["new"], "strong")
 
 
 def _solo(canvas: _Canvas, x0: float, y0: float, battle: Mapping[str, Any], attack: bool) -> None:
@@ -404,7 +406,7 @@ def _solo(canvas: _Canvas, x0: float, y0: float, battle: Mapping[str, Any], atta
     canvas.text(left, y0 + 104, battle["name"], size, colours["name"], "words", width=room)
     if battle["new"]:
         canvas.text(left + name + 24, y0 + 102, "New", 44, colours["new"], "strong")
-    star, gap, destruction = 64, 36, str(battle["destruction"])
+    star, gap, destruction = 64, 32, str(battle["destruction"])
     widths = (3 * star, _measure(destruction, canvas.s(64), "words") / _SCALE + _measure(
         "%", canvas.s(64 * 0.8), "words") / _SCALE + 1,
         _measure("−40", canvas.s(64 * 1.2), "bold") / _SCALE)
@@ -428,7 +430,7 @@ def _foot(canvas: _Canvas, day: Mapping[str, Any]) -> None:
         x += canvas.text(x, baseline, f"#{_number(start)}", size, colours["head"], "strong") + 16
         if now is not None and now != start:
             colour = colours["gain" if now < start else "loss"]
-            x += canvas.arrow(x, baseline, size, now < start, colour) + 6
+            x += canvas.arrow(x, baseline, size, now < start, colour) + 8
             canvas.text(x, baseline, f"{abs(now - start):,}", size, colour, "strong")
     site = canvas.text(WIDTH - _PAD, baseline, "clashlens.net", size, colours["head"], "strong",
                        "right")
