@@ -116,7 +116,6 @@
   "python/tests/collector_uploads_postgres_support.py": 3,
   "python/tests/conftest.py": 7,
   "python/tests/crews_postgres_support.py": 2,
-  "python/tests/discord_alerts_support.py": 1,
   "python/tests/discord_bot_support.py": 11,
   "python/tests/domain_test_support.py": 5,
   "python/tests/late_battle_sweep_postgres_support.py": 1,

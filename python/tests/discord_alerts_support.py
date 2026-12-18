@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 import discord
 from aiohttp import web
-from PIL import Image
+from PIL import Image, ImageStat
 
 from bot import picture
 from bot.commands import Commands
@@ -20,8 +20,7 @@ from bot.replies import Site
 SITE = Site("https://clashlens.test")
 
 
-# The website's light and dark page backgrounds.
-LIGHT, DARK = (0xF4, 0xF4, 0xF5), (0x05, 0x05, 0x06)
+LIGHT, DARK = "light", "dark"
 
 
 def a_day(defenses: int = 1) -> dict:
@@ -35,11 +34,13 @@ def a_day(defenses: int = 1) -> dict:
                          for index in range(defenses)]}
 
 
-def background(png: bytes) -> tuple[int, ...]:
-    """The colour of a picture's bottom left corner."""
+def theme(png: bytes) -> str:
+    """Whether a picture is light or dark overall: its average grey, from 0
+    for black to 255 for white, above 160 or below 80; otherwise neither."""
     with Image.open(io.BytesIO(png)) as drawn:
         assert (drawn.format, drawn.size) == ("PNG", (picture.WIDTH, picture.HEIGHT))
-        return drawn.convert("RGB").getpixel((4, picture.HEIGHT - 4))
+        grey = ImageStat.Stat(drawn.convert("L")).mean[0]
+    return LIGHT if grey > 160 else DARK if grey < 80 else "neither"
 
 
 def _json(payload: dict, status: int = 200, **headers: str) -> web.Response:

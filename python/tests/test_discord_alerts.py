@@ -4,6 +4,7 @@ become, and the message itself."""
 from __future__ import annotations
 
 import asyncio
+import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -19,10 +20,11 @@ from discord_alerts_support import (
     SITE,
     _rate_limited,
     a_day,
-    background,
     delivered,
     stand_in_discord,
+    theme,
 )
+from PIL import Image, ImageChops, features
 
 from bot import alerts, picture
 from bot.alerts import AlertLoop, AlertStore, Refused, Unreachable
@@ -165,12 +167,12 @@ def test_an_alert_leaves_out_what_is_not_known_about_the_attacker() -> None:
 
 
 def test_the_picture_is_light_unless_the_clasher_chose_dark() -> None:
-    """The picture is a PNG on the website's light background, or its dark
-    one; a day of more than 8 defenses still fits, and a rank not known yet
-    is drawn as a dash rather than failing."""
+    """The picture is a light PNG, or a dark one when the Clasher chose dark;
+    a day of more than 8 defenses still fits, and a rank not known yet is
+    drawn as a dash rather than failing."""
     for dark, paper in ((False, LIGHT), (True, DARK)):
         for defenses in (1, 9):
-            assert background(picture.draw(a_day(defenses), dark)) == paper
+            assert theme(picture.draw(a_day(defenses), dark)) == paper
 
 
 def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None:
@@ -195,8 +197,32 @@ def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None
     assert partial is not None
     assert (partial["start_trophies"], partial["trophies"], partial["complete"]) == (
         5000, None, False)
-    assert background(picture.draw(partial, False)) == LIGHT
+    assert theme(picture.draw(partial, False)) == LIGHT
     assert day(True, [event("2", -40)])["trophies"] == 5000  # type: ignore[index]
+
+
+def test_each_side_lists_its_newest_battle_first() -> None:
+    """The chosen redesign lists each side newest first, so the battle an
+    alert is about sits at the top: renaming the newest of 8 defenses changes
+    the picture only in its right half and above its middle, where the
+    defense column's first row is, not in that column's bottom row."""
+    day = a_day(8)
+    renamed = {**day, "defenses": [*day["defenses"][:-1], {**day["defenses"][-1], "name": "Kestrel"}]}
+    with (Image.open(io.BytesIO(picture.draw(day, False))) as before,
+          Image.open(io.BytesIO(picture.draw(renamed, False))) as after):
+        changed = ImageChops.difference(before.convert("RGB"), after.convert("RGB")).getbbox()
+    assert changed is not None
+    left, _top, _right, bottom = changed
+    assert left >= picture.WIDTH / 2 and bottom <= picture.HEIGHT / 2
+
+
+@pytest.mark.skipif(not features.check_feature("raqm"), reason="needs Pillow's raqm text layout")
+def test_every_figure_is_one_width_so_numbers_line_up() -> None:
+    """The redesign asks for every number to line up down its column: in the
+    picture's typeface, at its regular and bold weights, 100, 111 and 888 are
+    each as wide as the others."""
+    for style in ("words", "bold"):
+        assert len({picture._measure(number, 84, style) for number in ("100", "111", "888")}) == 1
 
 
 def test_a_slow_picture_does_not_hold_up_the_next_alert(monkeypatch) -> None:

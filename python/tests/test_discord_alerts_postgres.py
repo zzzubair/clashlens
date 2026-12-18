@@ -25,9 +25,9 @@ from discord_alerts_support import (
     LIGHT,
     _rate_limited,
     a_day,
-    background,
     delivered,
     stand_in_discord,
+    theme,
 )
 from discord_bot_postgres_support import DISCORD_ID, _account, _verify
 from domain_test_support import as_api_role, as_bot_role, domain_database
@@ -227,7 +227,7 @@ def test_an_attack_the_worker_saves_sends_one_dm_with_the_attackers_hit_rate(
     # from 4,980, both defenses named as the player page names them, from
     # DEFENDER's log, the one that alert is about marked new.
     assert sorted(message for message, _ in discord.pictures) == sorted(discord.tries[1:])
-    assert [background(png) for _, png in discord.pictures] == [LIGHT, LIGHT]
+    assert [theme(png) for _, png in discord.pictures] == [LIGHT, LIGHT]
     assert {
         tuple((battle["name"], battle["trophies"], battle["new"]) for battle in day["defenses"])
         for day, _dark in drawn
@@ -364,7 +364,7 @@ def test_the_dark_picture_switch_draws_each_next_picture_dark_until_turned_off(
         [asyncio.run(loop.tick()) for _ in range(2)]
 
     assert (before, after) == (False, True)
-    assert [background(png) for _, png in discord.pictures] == [DARK, LIGHT]
+    assert [theme(png) for _, png in discord.pictures] == [DARK, LIGHT]
 
 
 def test_turning_alerts_on_confirms_once_and_reconnecting_tries_again(
