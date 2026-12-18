@@ -167,9 +167,9 @@ def test_an_alert_leaves_out_what_is_not_known_about_the_attacker() -> None:
 
 
 def test_the_picture_is_light_unless_the_clasher_chose_dark() -> None:
-    """The picture is a light PNG, or a dark one when the Clasher chose dark;
-    a day of more than 8 defenses still fits, and a rank not known yet is
-    drawn as a dash rather than failing."""
+    """The picture is a light PNG, or a dark one when the Clasher chose dark,
+    and it still draws for a day of more than 8 defenses and a day whose
+    start rank is not known yet."""
     for dark, paper in ((False, LIGHT), (True, DARK)):
         for defenses in (1, 9):
             assert theme(picture.draw(a_day(defenses), dark)) == paper

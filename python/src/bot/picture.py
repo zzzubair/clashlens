@@ -72,15 +72,15 @@ _DAY = {
     "art": "day", "title": "#0b2340", "sky": "#1d4467", "trophies": "#6b4300",
     "sky_gain": "#0b6631", "sky_loss": "#a8141f", "head": "#0f2a45", "muted": "#5b6d80",
     "name": "#0f2a45", "figure": "#43586d", "gain": "#13793d", "loss": "#c0262b",
-    "new": "#9a5200", "band": "#ffc95c78", "stripe": "#ffffff38", "rule": "#b48a5444",
-    "line": "#a87b4270", "unlit": ("#ecdab8", "#c8a777"), "rim": "#b8731f",
+    "new": "#9a5200", "band": "#ffc95c78", "rule": "#b48a5444", "line": "#a87b4270",
+    "unlit": ("#ecdab8", "#c8a777"),
 }
 _NIGHT = {
     "art": "night", "title": "#f5f8ff", "sky": "#c9d7ef", "trophies": "#fff0c5",
     "sky_gain": "#7adeb7", "sky_loss": "#ff9ea7", "head": "#f8faff", "muted": "#aec5ee",
     "name": "#f0f6ff", "figure": "#c2d5f4", "gain": "#7adeb7", "loss": "#ff9ea7",
-    "new": "#ffe7a3", "band": "#6489e35c", "stripe": "#90bdf80d", "rule": "#9fbeed35",
-    "line": "#8fb3ec70", "unlit": ("#091633", "#4d6691"), "rim": None,
+    "new": "#ffe7a3", "band": "#6489e35c", "rule": "#9fbeed35", "line": "#8fb3ec70",
+    "unlit": ("#091633", "#4d6691"),
 }
 WIDTH, HEIGHT = 1600, 1200
 # Drawn at twice the size, then shrunk, for smooth edges.
@@ -185,10 +185,9 @@ def _fade(colour: str, length: int, thickness: int, edge: float) -> Image.Image:
 
 
 @cache
-def _star(size: int, lit: bool, unlit: tuple[str, str], rim: str | None) -> Image.Image:
-    """The design's gold star, set in a `rim` when given, or its empty
-    outline in `unlit` (fill, edge), `size` pixels across: drawn 8 times
-    larger, then shrunk."""
+def _star(size: int, lit: bool, unlit: tuple[str, str]) -> Image.Image:
+    """The design's gold star, or its empty outline in `unlit` (fill, edge),
+    `size` pixels across: drawn 8 times larger, then shrunk."""
     scale = size * 8 / 24
     tile = Image.new("RGBA", (size * 8, size * 8))
     draw = ImageDraw.Draw(tile)
@@ -198,9 +197,6 @@ def _star(size: int, lit: bool, unlit: tuple[str, str], rim: str | None) -> Imag
 
     outline = at(_STAR)
     fill, edge, width = (_GOLD["fill"], _GOLD["edge"], 1.55) if lit else (*unlit, 1.2)
-    if lit and rim:
-        draw.line([*outline, outline[0], outline[1]], fill=rim, width=round(3.1 * scale),
-                  joint="curve")
     draw.polygon(outline, fill=fill)
     draw.line([*outline, outline[0], outline[1]], fill=edge, width=round(width * scale),
               joint="curve")
@@ -271,8 +267,7 @@ class _Canvas:
     def stars(self, x: float, middle: float, size: int, count: int) -> None:
         """Three stars from `x`, `count` of them gold, centred on `middle`."""
         for index in range(3):
-            tile = _star(self.s(size - 2), index < count, self.colours["unlit"],
-                         self.colours["rim"])
+            tile = _star(self.s(size - 2), index < count, self.colours["unlit"])
             self.image.alpha_composite(tile, (self.s(x + index * size + 1),
                                               self.s(middle) - tile.height // 2))
 
