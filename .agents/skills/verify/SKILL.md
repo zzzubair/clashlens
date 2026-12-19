@@ -1,75 +1,94 @@
 ---
 name: verify
-description: Start a throwaway copy of the whole Clash Lens stack (database, collector, worker, API, website, fake Clash/Google/Discord services) on the `lab` VM and drive the website there in a real browser to prove a change works the way a Clasher sees it, or run the website's own tests and browser tests there. Use after changing website pages, account/crew/dashboard flows, or anything a Clasher sees, when you want the website's tests run, and whenever asked to "verify", "prove it in the app" or "check it in the browser".
+description: Start a throwaway copy of the whole Clash Lens stack (database, collector, worker, API, website, fake Clash/Google/Discord services) on a new InstaBox cloud machine and drive the website there in a real browser to prove a change works the way a Clasher sees it, at desktop and phone size, or run the website's own tests and browser tests there. Use after changing website pages, account/crew/dashboard flows, or anything a Clasher sees, when you want the website's tests run, and whenever asked to "verify", "prove it in the app" or "check it in the browser".
 ---
 
 # Verify Clash Lens in the real app
 
-This skill proves behavior on the running product, not in unit tests. You copy the files git tracks to `lab`, start a fresh stack there with the repo's own `./dev e2e-server`, drive the website there with the repo's Playwright, copy the evidence back here, and shut everything down. [Website tests on lab](#website-tests-on-lab) runs the website's own checks there too.
+This skill proves behavior on the running product, not in unit tests. You copy the files git tracks to a new InstaBox machine, start a fresh stack there with the repo's own `./dev e2e-server`, drive the website there with the repo's Playwright, copy the evidence back here, and delete the machine. [Website tests on InstaBox](#website-tests-on-instabox) runs the website's own checks the same way.
 
 It does not replace the end-to-end test that `CLAUDE.md` requires for calculations, jobs, boards and the Reset. Use both.
 
 ## Where things run and why
 
-- **`lab`** runs the stack, the tests and the browser. It is an Arch Linux VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with Node 24 and npm as in CI, rootless Podman and Playwright's Chromium. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait.
-- **This machine (shake)** keeps the evidence and runs nothing: it has Node 22, no Podman, and its ports 5173, 8011 and 8012 are taken.
-- Start nothing on lab while Zubair games: Launch and the test command go on only when `ssh dabba "pgrep -f '[F]ortniteClient'"` answers that no game runs (status 1). A game, or no answer, prints `BUSY`. When he asks to pause lab, run `ssh dabba incus pause lab`; `ssh dabba incus resume lab` continues.
-- Never send `app.env`, secrets or production data to lab. Only files git tracks go, without anything a tracked path that became a folder holds; to send a new file, run `git add -N <file>` first. **Never** run this on the Fedora server (`rogue`); it is production.
-
-**One stack at a time, and no waiting.** The stack and the browser tests both publish ports 5173, 8011 and 8012 on lab, so each holds `lab:~/web.lock` while it runs, and `lab:~/heavy.lock` shared so a Python heavy replay keeps them off. Neither waits for a lock: a busy lab prints `BUSY` and starts nothing. Run the whole command again later; it checks for a game again first. Each run works only in its own folder under `lab:~/runs/` and removes only what it made.
+- **An InstaBox machine** runs the stack, the tests and the browser. Each Launch or test run makes its own from InstaBox's `ci` template (Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner), 4 vCPU and 8 GiB, and deletes it after, so runs never share ports or files. It installs Node 24 as CI does, rootless Podman with CI's registry mirror, and Playwright's browsers. It costs about $0.034 an hour while it runs.
+- **This machine (shake)** keeps the evidence and runs nothing: it has Node 22, no Podman, and its ports 5173, 8011 and 8012 are taken. It drives the machines with the `instabox` command line tool, installed and signed in, in `~/.bun/bin`. Use only the `ci` template, and ask Zubair before any GPU or macOS machine.
+- Before it makes a machine, each command checks, as the [Python tests](../clashlens-python-checks/SKILL.md#tests-run-on-throwaway-instabox-machines) do, that at least $1 of this month's credit is left and that Clash Lens machines would stay within 8 vCPU and 16 GiB running at once. If not, it prints `BUSY`, exits 75 and makes nothing; run it again later.
+- Never send `app.env`, secrets or production data. Only files git tracks go, without anything a tracked path that became a folder holds; to send a new file, run `git add -N <file>` first. Machines get no InstaBox Secrets or Vault items. **Never** run this on the Fedora server (`rogue`); it is production.
 
 ## Launch
 
-Run from the repository root (or your worktree). It prints `R=` and lab's run folder: set `R` to it at the top of every later command, as with `OUT`. If it stops after printing `R=`, run Cleanup with that `R`. Measured on lab on 19 December 2026: ready 186 seconds after start, building the images with some layers cached. The running stack uses about 1 GiB on lab.
+Run from the repository root (or your worktree). It prints `M=` and the machine's name: set `M` to it at the top of every later command, as with `OUT`. If it stops after printing `M=`, run Cleanup with that `M`. A machine nobody cleans up pauses after 10 idle or 120 running minutes, and InstaBox deletes it 4 hours after it was made.
 
-1. **Check for a game, reserve a run folder and copy the tracked files; then, holding lab's locks, install the locked website packages and Chromium and start a fresh stack.** `e2e-server` always starts from empty data (200 fake Clashers), and removes its pod and data volumes when it gets `SIGTERM`:
+**1. Make the machine, copy the tracked files, then install Node 24, Podman, the locked website packages and Chromium and start a fresh stack.** `e2e-server` always starts from empty data (200 fake Clashers):
 
-   ```sh
-   (
-   set -o pipefail
-   timeout 20 ssh dabba "pgrep -f '[F]ortniteClient'" >/dev/null; g=$?
-   [ $g = 1 ] || { echo "BUSY: a game is running on dabba, or dabba did not answer ($g)"; exit 75; }
-   R=$(ssh zubair@lab 'mkdir -p ~/runs && mktemp -d ~/runs/verify-XXXXXX') || exit 1
-   echo "R=$R"
-   git ls-files -z | while IFS= read -rd '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
-     tar --null --no-recursion -T - -cf - | ssh zubair@lab "mkdir $R/src && tar -x -C $R/src" &&
-     { git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16 | ssh zubair@lab "cat > $R/source" || exit 1
-   ssh zubair@lab bash -s -- "$R" <<'EOF'
-   R=$1; cd "$R/src" || exit 1
-   setsid nohup flock -n -E 75 --verbose -o ~/web.lock flock -n -s -E 75 --verbose -o ~/heavy.lock sh -c \
-     'echo $$ > ../dev.pid; cd website && npm ci --ignore-scripts --no-audit --no-fund >/dev/null &&
-      npx playwright install chromium >/dev/null && cd .. && exec ./dev e2e-server' > "$R/dev.log" 2>&1 < /dev/null &
-   for i in $(seq 600); do grep -q 'failed to get lock\|Building development images' "$R/dev.log" && break
-     [ -s "$R/dev.pid" ] && ! kill -0 "$(cat "$R/dev.pid")" 2>/dev/null && break; sleep 1; done
-   grep -q 'Building development images' "$R/dev.log" && echo started && exit
-   cat "$R/dev.log"; grep -q 'failed to get lock' "$R/dev.log" || exit 1
-   echo "BUSY: another stack, browser test run or Python heavy replay holds lab"; exit 75
-   EOF
-   )
-   ```
+```sh
+(
+export PATH="$HOME/.bun/bin:$PATH"
+M=clashlens-verify-$(date -u +%m%d-%H%M%S)-$$
+room() {
+  u=$(instabox usage --json) && l=$(instabox ls --meta use=clashlens-checks --json) || return 1
+  python3 -Ic '
+import json, sys
+cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
+up = [m for m in ours if m.get("state") not in ("paused", "suspended", "stopped")]
+cpu = add + sum(m.get("vcpus", 8) for m in up)
+mem = add * 2048 + sum(m.get("memMiB", 16384) for m in up)
+left = cost["creditRemainingUSD"]
+print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
+if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
+    print("BUSY: under $1 of credit left, or no room within 8 vCPU and 16 GiB")
+    sys.exit(75)
+' "$u" "$l" "$1"
+}
+room 4 || exit
+echo "M=$M"
+instabox create --name "$M" --template ci --vcpus 4 --mem-mib 8192 --secrets none --no-vault --fail-fast \
+  --auto-suspend 10m --max-run-minutes 120 --delete-after 4h --ready-timeout 5m --meta use=clashlens-checks >/dev/null || exit
+room 0 || { s=$?; instabox rm "$M" --yes >/dev/null; exit $s; }
+git ls-files -z | while IFS= read -rd '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
+  tar --null --no-recursion -T - -cf - | instabox exec "$M" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
+  { git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16 | instabox exec "$M" --stdin -- 'cat >source' &&
+  instabox exec "$M" --stdin -- 'cat >launch.sh' <<'SH' &&
+set -e
+curl -fsSO https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt
+n=$(grep -o 'node-v24[.0-9]*-linux-x64\.tar\.xz' SHASUMS256.txt)
+curl -fsSO "https://nodejs.org/dist/latest-v24.x/$n" && grep " $n\$" SHASUMS256.txt | sha256sum -c --quiet
+mkdir node && tar -xJf "$n" -C node --strip-components=1 && export PATH=$HOME/node/bin:$PATH
+sudo apt-get update -qq && sudo apt-get install -y -qq podman >/dev/null
+printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
+  sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
+grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+sudo loginctl enable-linger "$(id -un)" && timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
+cd src/website && node --version && npm ci --ignore-scripts --no-audit --no-fund >/dev/null
+npx playwright install --with-deps chromium >/dev/null && cd .. && echo $$ >~/dev.pid && exec ./dev e2e-server
+SH
+  instabox exec --background "$M" -- 'bash launch.sh >dev.log 2>&1' </dev/null >/dev/null && echo started
+)
+```
 
-2. **Wait until ready.** Ready means the line `Clash Lens is ready at http://127.0.0.1:5173` is in the log: the database is migrated, the 200 fake Clashers are registered, `#2PP` has been collected, and the player page, fake Google and fake Discord all answer. A healthy `/healthz` alone is not ready. Poll with a background command or Monitor, not a foreground sleep:
+**2. Wait until ready.** Ready means the line `Clash Lens is ready at http://127.0.0.1:5173` is in the log: the database is migrated, the 200 fake Clashers are registered, `#2PP` has been collected, and the player page, fake Google and fake Discord all answer. A healthy `/healthz` alone is not ready. Poll with a background command or Monitor, not a foreground sleep:
 
-   ```sh
-   ssh zubair@lab "grep -q 'Clash Lens is ready at' $R/dev.log && echo ready || tail -3 $R/dev.log"
-   ```
+```sh
+~/.bun/bin/instabox exec "$M" -- 'grep -q "Clash Lens is ready at" dev.log && echo ready || tail -3 dev.log' </dev/null
+```
 
-   If the log ends with `dev: ...did not become ready`, read the readiness diagnostics above it, then run Cleanup.
+If the log ends with `dev: ...did not become ready` or an install error, read the lines above it, then run Cleanup.
 
 ## Doctor
 
 Read-only. Run it after launch and whenever anything looks off. Every line must pass before you drive:
 
 ```sh
-ssh zubair@lab bash -s -- "$R" <<'EOF'
-R=$1; p=clashlens-dev-$(printf %s "$R/src" | sha256sum | cut -c1-10)-e2e
-kill -0 "$(cat "$R/dev.pid")" && echo "stack process: up"
-podman pod ps --filter name="^$p\$" --format '{{.Name}} {{.Status}}'
-podman ps --filter pod="$p" --format '{{.Names}} {{.Status}}'
-echo "source: $(cat "$R/source")"
+~/.bun/bin/instabox exec "$M" -- "$(cat <<'SH'
+kill -0 "$(cat dev.pid)" && echo "stack process: up"
+podman pod ps --format '{{.Name}} {{.Status}}'
+podman ps --format '{{.Names}} {{.Status}}'
+echo "source: $(cat source)"
 curl -fsS http://127.0.0.1:5173/healthz && echo
 curl -fsS http://127.0.0.1:5173/players/%232PP | grep -c 'Synthetic Clasher 001'
-EOF
+SH
+)" </dev/null
 echo "here:   $({ git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16)"
 ```
 
@@ -79,39 +98,58 @@ echo "here:   $({ git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16)
 
 ## Drive
 
-There is no driver tool. Write a throwaway CommonJS Playwright script in your scratchpad (never in the repo), run it on lab with the copy's Playwright and Chromium, then copy what it saved into your evidence folder. Use the browser tests' handles: roles and accessible names, as in `website/tests/e2e/`. Each Drive writes a fresh `out-` folder inside the run and deletes nothing; it keeps the script's result and copies its evidence even when the script fails:
+There is no driver tool. Write a throwaway CommonJS Playwright script in your scratchpad (never in the repo), run it on the machine with the copy's Playwright and Chromium, then copy what it saved into your evidence folder. Use the browser tests' handles: roles and accessible names, as in `website/tests/e2e/`. Each Drive writes a fresh `out-` folder on the machine and deletes nothing; it keeps the script's result and copies its evidence even when the script fails. A script may run up to 10 minutes:
 
 ```sh
 (
-set -o pipefail
-o=$(ssh zubair@lab "mktemp -d $R/out-XXXXXX") && ssh zubair@lab "cat > $o/drive.cjs" < "$SCRATCH/drive.cjs" || exit 1
-ssh zubair@lab "cd $o && OUT=$o NODE_PATH=$R/src/website/node_modules node drive.cjs"; d=$?
-ssh zubair@lab "tar -C $o -c ." | tar -x -C "$OUT" || { echo "evidence copy failed"; exit 1; }
+export PATH="$HOME/.bun/bin:$PATH"
+case $M in clashlens-verify-*) ;; *) echo "not a verify machine: $M"; exit 1 ;; esac
+o=$(instabox exec "$M" -- 'mktemp -d ~/out-XXXXXX' </dev/null) &&
+  instabox exec "$M" --stdin -- "cat >$o/drive.cjs" <"$SCRATCH/drive.cjs" || exit 1
+instabox exec "$M" --timeout 600 -- \
+  "cd $o && OUT=$o NODE_PATH=~/src/website/node_modules PATH=~/node/bin:\$PATH node drive.cjs" </dev/null; d=$?
+instabox pull "$M" "$o/" "$OUT" >/dev/null || { echo "evidence copy failed"; exit 1; }
 exit $d
 )
 ```
 
-Skeleton (`$SCRATCH/drive.cjs`; on lab, `OUT` is the folder the evidence is copied from):
+Skeleton (`$SCRATCH/drive.cjs`; on the machine, `OUT` is the folder the evidence is copied from). Check every screen at phone size, 390 px wide, in light and dark, as well as at desktop size:
 
 ```js
 const { chromium, expect } = require("@playwright/test");
+const fs = require("fs");
 const out = process.env.OUT;
-(async () => {
-  const browser = await chromium.launch();
-  const context = await browser.newContext({ baseURL: "http://127.0.0.1:5173" });
-  await context.tracing.start({ screenshots: true, snapshots: true });
-  const page = await context.newPage();
-  const errors = [];
+const baseURL = "http://127.0.0.1:5173";
+const errors = [];
+const watch = (page) => {
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && errors.push(`console: ${m.text()}`));
+};
+(async () => {
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ baseURL });
+  await context.tracing.start({ screenshots: true, snapshots: true });
+  const page = await context.newPage();
+  watch(page);
   try {
     await page.goto("/players/%232PP");
     await expect(page.getByRole("heading", { name: "Synthetic Clasher 001" })).toBeVisible();
     await page.screenshot({ path: `${out}/01-player.png`, fullPage: true });
-    require("fs").writeFileSync(`${out}/01-player.aria.txt`, await page.locator("main").ariaSnapshot());
+    fs.writeFileSync(`${out}/01-player.aria.txt`, await page.locator("main").ariaSnapshot());
+    for (const colorScheme of ["light", "dark"]) {
+      const phone = await browser.newContext({
+        baseURL, colorScheme, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+      });
+      const p = await phone.newPage();
+      watch(p);
+      await p.goto("/players/%232PP");
+      await expect(p.getByRole("heading", { name: "Synthetic Clasher 001" })).toBeVisible();
+      await p.screenshot({ path: `${out}/02-player-phone-${colorScheme}.png`, fullPage: true });
+      await phone.close();
+    }
   } finally {
     await context.tracing.stop({ path: `${out}/trace.zip` });
-    require("fs").writeFileSync(`${out}/page-errors.txt`, errors.join("\n"));
+    fs.writeFileSync(`${out}/page-errors.txt`, errors.join("\n"));
     await browser.close();
   }
   if (errors.length) process.exit(1);
@@ -124,10 +162,8 @@ const out = process.env.OUT;
 - **Database side effects** (read-only):
 
   ```sh
-  ssh zubair@lab bash -s -- "$R" <<'EOF'
-  p=clashlens-dev-$(printf %s "$1/src" | sha256sum | cut -c1-10)-e2e
-  podman exec "$p-postgres" psql -U clashlens -d clashlens -c "SELECT count(*) FROM players"
-  EOF
+  ~/.bun/bin/instabox exec "$M" -- 'p=$(podman pod ps --format "{{.Name}}")
+  podman exec "$p-postgres" psql -U clashlens -d clashlens -c "SELECT count(*) FROM players"' </dev/null
   ```
 
 Feature recipes live in [`features/`](features/README.md). Read the index first.
@@ -139,16 +175,14 @@ Put each run's proof here in `OUT=~/clashlens-verify-evidence/$(date -u +%Y%m%dT
 Keep, at minimum:
 
 - A screenshot and an accessibility snapshot after each action that matters, numbered in order, so the action and its result are both visible.
+- A phone-size screenshot, 390 px wide, in light and in dark, of each screen the change touches.
 - `trace.zip` (open with `npx playwright show-trace`) and `page-errors.txt`. A page with a JavaScript error has not passed, even if it looks right.
 - For anything that saves data: a second, read-only view of it (reload the page, or the `psql` query above), saved as text.
 - `stack.txt`: the source fingerprint and the last 100 lines of the worker and website logs, taken **before** Cleanup:
 
   ```sh
-  ssh zubair@lab bash -s -- "$R" <<'EOF' > "$OUT/stack.txt"
-  p=clashlens-dev-$(printf %s "$1/src" | sha256sum | cut -c1-10)-e2e
-  echo "source $(cat "$1/source")"
-  for s in worker website api; do echo "[$s]"; podman logs --tail 100 "$p-$s" 2>&1; done
-  EOF
+  ~/.bun/bin/instabox exec "$M" -- 'p=$(podman pod ps --format "{{.Name}}"); echo "source $(cat source)"
+  for s in worker website api; do echo "[$s]"; podman logs --tail 100 "$p-$s" 2>&1; done' </dev/null >"$OUT/stack.txt"
   ```
 
 Proof rules:
@@ -159,79 +193,82 @@ Proof rules:
 
 ## Cleanup
 
-Always run this with your `R`, including after a failed launch or drive. It stops only this run's stack and removes only this run's pod, volumes, images and folder on lab, then checks each is gone. It leaves the evidence folder here alone.
-
-```sh
-ssh zubair@lab bash -s -- "$R" <<'EOF'
-R=$1; case $R in "$HOME"/runs/verify-??????) ;; *) echo "not a verify run folder: $R"; exit 1 ;; esac
-k=clashlens-dev-$(printf %s "$R/src" | sha256sum | cut -c1-10); p=$k-e2e
-if pid=$(cat "$R/dev.pid" 2>/dev/null); then
-  kill -TERM "$pid" 2>/dev/null
-  for i in $(seq 90); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  kill -0 "$pid" 2>/dev/null && { echo "LEFTOVER: stack process $pid still runs"; exit 1; }
-fi
-{ podman pod rm -f "$p"; podman volume rm -f "$p-postgres-data" "$p-archive-data" "$p-spool"
-  for i in fixtures collector python website login; do podman rmi "localhost/$k-$i"; done
-  podman unshare rm -rf "$R"; } >/dev/null 2>&1
-ok=0
-for x in "pod $p" "volume $p-postgres-data" "volume $p-archive-data" "volume $p-spool" \
-  "image localhost/$k-fixtures" "image localhost/$k-collector" "image localhost/$k-python" \
-  "image localhost/$k-website" "image localhost/$k-login"; do
-  podman ${x% *} exists ${x#* }; case $? in 1) ;; 0) echo "LEFTOVER: $x"; ok=1 ;; *) echo "CANNOT CHECK: $x"; ok=1 ;; esac
-done
-[ ! -e "$R" ] || { echo "LEFTOVER: $R"; ok=1; }
-[ $ok = 0 ] && echo "removed: nothing of this run is left on lab"; exit $ok
-EOF
-```
-
-Expect `removed: nothing of this run is left on lab` and status 0; then `ls "$OUT"` lists your evidence. Any `LEFTOVER` or `CANNOT CHECK` line is a failed cleanup: report it.
-
-## Website tests on lab
-
-This runs the website's own checks on lab; GitHub's checks stay the final gate before merge. From your worktree's root, with your work committed, it sends `HEAD` to lab and runs what CI's website job runs, except the dependency audit, with `CI=true` as on GitHub: `npm ci` from the lock file, `npm test` (types, lint, format and unit tests), then `npm run test:e2e` (the production build, a fresh `./dev e2e-server` stack and every browser test, in one go instead of CI's two halves). Measured on 19 December 2026: about 10 minutes.
+Always run this with your `M`, including after a failed launch or drive. It deletes this run's machine, with its stack and files, then checks it is gone. It leaves the evidence folder here alone.
 
 ```sh
 (
-timeout 20 ssh dabba "pgrep -f '[F]ortniteClient'" >/dev/null; g=$?
-[ $g = 1 ] || { echo "BUSY: a game is running on dabba, or dabba did not answer ($g)"; exit 75; }
-S=$(cat <<'SH'
-export CI=true
-mkdir -p ~/runs && d=$(mktemp -d ~/runs/web-XXXXXX) || exit 1
-k=clashlens-dev-$(printf %s "$d" | sha256sum | cut -c1-10); p=$k-e2e; b=${d##*/}-browsers
-clean() {
-  s=$?; [ $s = 75 ] && s=1
-  { podman rm -f -t 5 "$b"; podman pod rm -f "$p"
-    podman volume rm -f "$p-postgres-data" "$p-archive-data" "$p-spool"
-    for i in fixtures collector python website login; do podman rmi "localhost/$k-$i"; done
-    cd ~ && podman unshare rm -rf "$d"; } >/dev/null 2>&1
-  ok=0
-  for x in "container $b" "pod $p" "volume $p-postgres-data" "volume $p-archive-data" "volume $p-spool" \
-    "image localhost/$k-fixtures" "image localhost/$k-collector" "image localhost/$k-python" \
-    "image localhost/$k-website" "image localhost/$k-login"; do
-    podman ${x% *} exists ${x#* }; case $? in 1) ;; 0) echo "LEFTOVER: $x"; ok=1 ;; *) echo "CANNOT CHECK: $x"; ok=1 ;; esac
-  done
-  [ ! -e "$d" ] || { echo "LEFTOVER: $d"; ok=1; }
-  [ $s != 0 ] || s=$ok; exit $s
-}
-trap clean EXIT; trap 'exit 1' HUP INT TERM
-tar -x -C "$d" && cd "$d/website" || exit 1
-node --version && npm ci --ignore-scripts --no-audit --no-fund && npm test || exit 1
-v=$(node -p 'require("@playwright/test/package.json").version')
-podman run -d --rm --name "$b" --init --network host --ipc host --user pwuser \
-  -v "$PWD/node_modules:/pw/node_modules:ro" "mcr.microsoft.com/playwright:v$v-noble" \
-  node /pw/node_modules/@playwright/test/cli.js run-server --host 127.0.0.1 --port 3999 >/dev/null &&
-timeout 120 sh -c 'until curl -so /dev/null http://127.0.0.1:3999/; do sleep 1; done' || exit 1
-PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:3999/ npm run test:e2e -- --reporter=dot
-SH
-)
-set -o pipefail
-git archive HEAD | ssh zubair@lab "flock -n -E 75 -o ~/web.lock flock -n -s -E 75 -o ~/heavy.lock bash -c $(printf %q "$S")"
-s=$?; [ $s = 75 ] && echo "BUSY: another stack, browser test run or Python heavy replay holds lab"
-exit $s
+export PATH="$HOME/.bun/bin:$PATH"
+case $M in clashlens-verify-*) ;; *) echo "not a verify machine: $M"; exit 1 ;; esac
+instabox rm "$M" --yes >/dev/null 2>&1; instabox get "$M" >/dev/null 2>&1
+case $? in 4) echo "removed: machine $M is gone" ;; 0) echo "LEFTOVER: machine $M"; exit 1 ;; *) echo "CANNOT CHECK: machine $M"; exit 1 ;; esac
 )
 ```
 
-- Only committed files reach lab. When it ends, even after a failure, it removes its stack, browser container, images and run folder, and prints `LEFTOVER` or `CANNOT CHECK` for anything it could not prove gone; that fails a passing run, and a failing run keeps its own status.
-- A lost connection does not stop the run: it finishes and cleans up on lab, but its result is lost, so run it again.
-- Playwright's WebKit needs Ubuntu libraries that Arch lacks, so both browsers run in Playwright's own Ubuntu image for the locked Playwright version, and the tests reach them through `PW_TEST_CONNECT_WS_ENDPOINT`. A new Playwright version downloads its 2.5 GB image once.
-- To run only some browser tests, add their files after `--reporter=dot`, such as `tests/e2e/player.spec.ts`.
+Expect `removed: machine ... is gone` and status 0; then `ls "$OUT"` lists your evidence. Any `LEFTOVER` or `CANNOT CHECK` line is a failed cleanup: report it.
+
+## Website tests on InstaBox
+
+This runs the website's own checks on a new InstaBox machine; GitHub's checks stay the final gate before merge. From your worktree's root, with your work committed, it sends `HEAD` and runs what CI's website job runs, except the dependency audit, with `CI=true` as on GitHub: `npm ci` from the lock file, `npm test` (types, lint, format and unit tests), then `npm run test:e2e` (the production build, a fresh `./dev e2e-server` stack and every browser test in Chromium and WebKit, in one go instead of CI's two halves). To run only some browser tests, set `E` to their files, such as `E=tests/e2e/player.spec.ts`; `E='--repeat-each=10 tests/e2e/player.spec.ts'` runs one ten times.
+
+```sh
+E=
+(
+export PATH="$HOME/.bun/bin:$PATH"
+M=clashlens-web-$(date -u +%m%d-%H%M%S)-$$ f=
+room() {
+  u=$(instabox usage --json) && l=$(instabox ls --meta use=clashlens-checks --json) || return 1
+  python3 -Ic '
+import json, sys
+cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
+up = [m for m in ours if m.get("state") not in ("paused", "suspended", "stopped")]
+cpu = add + sum(m.get("vcpus", 8) for m in up)
+mem = add * 2048 + sum(m.get("memMiB", 16384) for m in up)
+left = cost["creditRemainingUSD"]
+print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
+if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
+    print("BUSY: under $1 of credit left, or no room within 8 vCPU and 16 GiB")
+    sys.exit(75)
+' "$u" "$l" "$1"
+}
+gone() {
+  s=$?; [ -z "$f" ] || kill "$f" 2>/dev/null
+  instabox rm "$M" --yes >/dev/null 2>&1; instabox get "$M" >/dev/null 2>&1
+  case $? in 4) ;; 0) echo "LEFTOVER: machine $M"; [ $s != 0 ] || s=1 ;; *) echo "CANNOT CHECK: machine $M"; [ $s != 0 ] || s=1 ;; esac
+  exit $s
+}
+S=$(cat <<'SH'
+set -e
+export CI=true
+t=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
+(while :; do awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int((t - a) / 1024)}' /proc/meminfo; sleep 2; done) >~/mem.log 2>&1 </dev/null & w=$!
+trap 'kill $w || :; echo "peak memory: $(sort -n ~/mem.log | tail -n 1) of $t MiB used"' EXIT
+curl -fsSO https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt
+n=$(grep -o 'node-v24[.0-9]*-linux-x64\.tar\.xz' SHASUMS256.txt)
+curl -fsSO "https://nodejs.org/dist/latest-v24.x/$n" && grep " $n\$" SHASUMS256.txt | sha256sum -c --quiet
+mkdir node && tar -xJf "$n" -C node --strip-components=1 && export PATH=$HOME/node/bin:$PATH
+sudo apt-get update -qq && sudo apt-get install -y -qq podman >/dev/null
+printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
+  sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
+grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+sudo loginctl enable-linger "$(id -un)" && timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
+cd src/website && node --version && npm ci --ignore-scripts --no-audit --no-fund && npm test
+npx playwright install --with-deps chromium webkit >/dev/null
+npm run test:e2e -- --reporter=dot $E
+SH
+)
+room 4 || exit
+trap gone EXIT; trap 'exit 1' HUP INT TERM
+instabox create --name "$M" --template ci --vcpus 4 --mem-mib 8192 --secrets none --no-vault --fail-fast \
+  --auto-suspend 10m --max-run-minutes 60 --delete-after 3h --ready-timeout 5m --meta use=clashlens-checks >/dev/null || exit
+room 0 || exit
+git archive HEAD | instabox exec "$M" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
+  { printf 'E=%q\n' "$E"; printf '%s\n' "$S"; } | instabox exec "$M" --stdin -- 'cat >run.sh' &&
+  j=$(instabox exec --background "$M" --json -- bash run.sh </dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["jobId"])') ||
+  exit 1
+instabox jobs logs "$M" "$j" -f & f=$!
+wait $f; s=$?; f=; [ $s = 75 ] && s=1; exit $s
+)
+```
+
+- Only committed files reach the machine. When the run ends, even after a failure or Ctrl-C, it deletes the machine and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run, and a failing run keeps its own status. The output ends with the machine's peak memory use.
+- If the connection drops, the run fails here and deletes the machine; run it again.

@@ -31,32 +31,76 @@ PostgreSQL-backed tests also need `CLASHLENS_TEST_DATABASE_URL`, for example `po
 
 Resolve executable and test paths against the command's actual working directory. From `python/`, use `tests/...`, not `python/tests/...`. If the configured environment is unavailable, report the missing prerequisite rather than substituting an interpreter that lacks the project dependencies.
 
-## Full suite groups and heavy replays run on lab
+## Tests run on throwaway InstaBox machines
 
-`lab` is an Arch VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with PostgreSQL 18, uv 0.13.5 and Python 3.12 as in CI. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait. GitHub's checks stay the final gate before merge.
+Every test runs on an InstaBox cloud machine made for that run and deleted when it ends: all four groups, targeted tests, repeat rounds and heavy replays. shake only sends the committed code and reads the result. GitHub's checks stay the final gate before merge. The website's checks and browser tests run the same way, from the verify skill's [Website tests on InstaBox](../verify/SKILL.md#website-tests-on-instabox).
 
-- Every test runs on lab, targeted ones included: all four groups and every heavy replay. shake only sends the work and reads the results. For a targeted test or a replay, replace the script's last two lines with `CLASHLENS_TEST_DATABASE_URL="postgresql:///clashlens?host=$d" <your command>`, such as `uv run --locked --python 3.12 pytest -q tests/<file>.py`, so no group filter drops your tests.
-- From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on lab. Each run gets its own folder and its own throwaway PostgreSQL server, because the tests create cluster-wide roles, and deletes both after, even when the copy or connection fails. Odd groups share one run slot and even groups the other, so at most two run at once.
+- The `instabox` command line tool is installed and signed in on shake, in `~/.bun/bin`. Use only its `ci` template, and ask Zubair before any GPU or macOS machine.
+- Each machine comes from InstaBox's `ci` template: Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner. It sets itself up as CI's Python job does, with CI's PostgreSQL 18 image, uv 0.13.5 and Python 3.12. A 4 vCPU, 8 GiB machine costs about $0.034 an hour while it runs, out of the plan's monthly credit.
+- Before it makes a machine, a run checks that at least $1 of this month's credit is left and that Clash Lens machines would stay within 8 vCPU and 16 GiB running at once. If not, it prints `BUSY`, exits 75 and makes nothing. Two 4 vCPU runs fit at once: run groups 1 and 2 together, then 3 and 4.
+- Only committed files reach the machine, and it gets no InstaBox Secrets or Vault items. Never send `app.env`, secrets or production data.
+- When the run ends, even after a failure or Ctrl-C, it deletes the machine and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run. If the shell is killed outright, the machine pauses after 10 idle or 60 running minutes, and InstaBox deletes it 3 hours after it was made.
+- The output ends with the machine's peak memory use, sampled every 2 seconds.
+
+From your worktree's root, with your work committed, this runs group `N` (1 to 4) as CI does: `uv sync --locked`, Ruff, compile and the group's tests, and in group 1 the fake-service tests in `development/`. For a targeted test, repeat rounds or a replay, set `T` to the command to run from `python/` instead, such as `T='uv run --locked pytest -q tests/<file>.py'` or ten rounds with `T='for i in $(seq 10); do uv run --locked pytest -q tests/<file>.py || exit; done'`; no group filter applies then. A heavy replay sets `V=8` (8 vCPU, 16 GiB), so it runs alone.
 
 ```sh
-N=3; R=g$N-$(date -u +%Y%m%d%H%M%S)-$$; A=$(mktemp)
+N=3 T= V=4
+(
+export PATH="$HOME/.bun/bin:$PATH"
+M=clashlens-py$N-$(date -u +%m%d-%H%M%S)-$$ f=
+room() {
+  u=$(instabox usage --json) && l=$(instabox ls --meta use=clashlens-checks --json) || return 1
+  python3 -Ic '
+import json, sys
+cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
+up = [m for m in ours if m.get("state") not in ("paused", "suspended", "stopped")]
+cpu = add + sum(m.get("vcpus", 8) for m in up)
+mem = add * 2048 + sum(m.get("memMiB", 16384) for m in up)
+left = cost["creditRemainingUSD"]
+print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
+if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
+    print("BUSY: under $1 of credit left, or no room within 8 vCPU and 16 GiB")
+    sys.exit(75)
+' "$u" "$l" "$1"
+}
+gone() {
+  s=$?; [ -z "$f" ] || kill "$f" 2>/dev/null
+  instabox rm "$M" --yes >/dev/null 2>&1; instabox get "$M" >/dev/null 2>&1
+  case $? in 4) ;; 0) echo "LEFTOVER: machine $M"; [ $s != 0 ] || s=1 ;; *) echo "CANNOT CHECK: machine $M"; [ $s != 0 ] || s=1 ;; esac
+  exit $s
+}
 S=$(cat <<'SH'
-d=~/runs/$1; mkdir -p ~/runs && mkdir "$d" || exit 1
-trap 'pg_ctl -D "$d/pg" -m immediate stop >/dev/null 2>&1; rm -rf "$d"' EXIT HUP INT TERM
-tar -x -C "$d" || exit 1
-exec 9>~/slot$((2 - $2 % 2)); flock 9 || exit 1
-exec 8>~/heavy.lock; flock -s 8 || exit 1
-initdb -D "$d/pg" -A trust -E UTF8 --locale=C.UTF-8 >/dev/null &&
-pg_ctl -D "$d/pg" -l "$d/pg.log" -w -o "-c listen_addresses= -k $d -c fsync=off" start >/dev/null &&
-createdb -h "$d" clashlens && cd "$d/python" || exit 1
-CLASHLENS_TEST_DATABASE_URL="postgresql:///clashlens?host=$d" CLASHLENS_TEST_GROUP=$2 \
-  uv run --locked --python 3.12 pytest -q --durations=30
+set -e
+t=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
+(while :; do awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int((t - a) / 1024)}' /proc/meminfo; sleep 2; done) >~/mem.log 2>&1 </dev/null & w=$!
+trap 'kill $w || :; echo "peak memory: $(sort -n ~/mem.log | tail -n 1) of $t MiB used"' EXIT
+sudo docker run -d --name pg -p 127.0.0.1:5432:5432 -e POSTGRES_DB=clashlens -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+  mirror.gcr.io/library/postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336 >/dev/null
+python3 -m venv uv && uv/bin/pip install -q uv==0.13.5 && export PATH=$HOME/uv/bin:$PATH
+export UV_PYTHON=3.12 CLASHLENS_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/clashlens
+cd src/python && uv --version && uv sync --locked -q
+timeout 60 sh -c 'until sudo docker exec pg pg_isready -q -h 127.0.0.1 -U postgres -d clashlens; do sleep 1; done'
+[ -z "$T" ] || { bash -c "$T"; exit; }
+uv run --locked ruff check . ../development/*.py
+uv run --locked python -m compileall -q src
+CLASHLENS_TEST_GROUP=$N uv run --locked pytest -q --durations=30
+[ "$N" != 1 ] || PYTHONPATH=.. uv run --locked pytest -q ../development/test_fixtures.py
 SH
 )
-git archive -o "$A" HEAD && ssh zubair@lab "bash -c $(printf %q "$S") - $R $N" <"$A"; s=$?; rm -f "$A"; (exit $s)
+room "$V" || exit
+trap gone EXIT; trap 'exit 1' HUP INT TERM
+instabox create --name "$M" --template ci --vcpus "$V" --mem-mib $((V * 2048)) --secrets none --no-vault --fail-fast \
+  --auto-suspend 10m --max-run-minutes 60 --delete-after 3h --ready-timeout 5m --meta use=clashlens-checks >/dev/null || exit
+room 0 || exit
+git archive HEAD | instabox exec "$M" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
+  { printf 'N=%q T=%q\n' "$N" "$T"; printf '%s\n' "$S"; } | instabox exec "$M" --stdin -- 'cat >run.sh' &&
+  j=$(instabox exec --background "$M" --json -- bash run.sh </dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["jobId"])') ||
+  exit 1
+instabox jobs logs "$M" "$j" -f & f=$!
+wait $f; s=$?; f=; [ $s = 75 ] && s=1; exit $s
+)
 ```
 
-- Only committed files reach lab. Never send `app.env`, secrets or production data there.
-- Start no full group or heavy replay while Zubair games: wait until `ssh dabba pgrep -f FortniteClient` finds nothing. Targeted tests may run meanwhile.
-- A heavy replay runs alone: run it the same way with `flock 8` in place of `flock -s 8` and the last two lines replaced as for a targeted test.
-- When Zubair asks to pause lab, run `ssh dabba incus pause lab`; runs freeze where they are. `ssh dabba incus resume lab` continues them.
+- The run's commands go through InstaBox's web API (`instabox exec` and its background jobs), not SSH. If the connection drops, the run fails here and deletes the machine; run it again.
+- A test command that exits 75 is reported as 1, so `BUSY` always means nothing ran.
