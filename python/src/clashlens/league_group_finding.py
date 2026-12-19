@@ -5,7 +5,7 @@ names its player's group for the week (``currentLeagueGroupTag``, with the
 week's Monday Reset in Unix seconds as ``currentLeagueSeasonId``). Any group
 a downloaded profile names is saved once (``promotion_recheck.save_groups``):
 the promotion scan's own profiles, every profile the collector downloads for
-its own work (``note_profile``, read by the finder's next step), then the
+its own work (``note_profile``, saved by the finder's next step), then the
 finder's, which it reads on the group key (``collector.group_keys``, shared
 with the group reader inside its rate). The reader then reads the group,
 which names all its members, so the finder skips every member of a group
@@ -21,7 +21,8 @@ Each finding read is saved as a try before it is sent
 each player's tries, including reads that failed or whose answer could not be
 saved; a crash between saving and sending loses that try. A request no key
 started (the key's quiet hours or outage pause, a key the game refused, no
-start in time) gives its try back and pauses the finding.
+start in time) gives its try back and pauses the finding. Both writes name
+the try, so one the database runs twice after a lost reply counts it once.
 
 Players join a week's group only once its battles open at 17:00 UTC on
 Monday; until then a Legend II or III profile names no group of that week
@@ -72,29 +73,33 @@ GROUP_READ_WAIT = timedelta(minutes=2)
 POLL_SECONDS = 5.0
 IDLE_SECONDS = 60.0
 COMPARED_GROUPS_PER_PASS = 200
-# Profiles naming a group kept between two finder steps, one per group; past
-# this many, as while the finder waits out quiet hours, the rest are left to
-# finding reads.
+# Groups kept between two finder steps; past this many, as while the finder
+# waits out quiet hours, the rest are left to finding reads.
 NOTED_GROUPS = 500
 # A group tag longer than Legend I's "#0", so a Legend I profile, nearly every
-# profile the collector downloads, is passed over.
-_NAMES_A_GROUP = re.compile(rb'"currentLeagueGroupTag"\s*:\s*"(#[0-9A-Z]{2,})"')
+# profile the collector downloads, is passed over without being parsed.
+_NAMES_A_GROUP = re.compile(rb'"currentLeagueGroupTag"\s*:\s*"#[0-9A-Z]{2,}"')
 # Leagues with no Legend II or III group all week. A Legend II or III answer
 # read before finding starts, such as a proof, leaves the player findable.
 _NO_GROUP_THIS_WEEK = ("legend_i", "below_legend_iii", "not_found")
 
 
 def note_profile(collector: Collector, tag: str, response: FetchedResponse) -> None:
-    """Keep a profile the collector downloaded for its own work that names a
-    group, one per group, for the finder's next step to read. It is parsed
-    there, so a profile that cannot be read never fails the player's own
-    collection."""
+    """Keep the Legend II or III group a profile the collector downloaded for
+    its own work names, with its player's answer, for the finder's next step
+    to save if it is of that step's week. Only a readable answer of the
+    player asked about is kept, one per group and week, so a stale or
+    unreadable profile never takes the place of a later member's."""
     noted = collector.noted_groups
-    if collector.group_keys is None or response.http_status != 200 or len(noted) >= NOTED_GROUPS:
+    if (
+        collector.group_keys is None
+        or len(noted) >= NOTED_GROUPS
+        or not _NAMES_A_GROUP.search(response.body)
+    ):
         return
-    named = _NAMES_A_GROUP.search(response.body)
-    if named:
-        noted.setdefault(named.group(1), (tag, response))
+    reading = promotion_recheck.interpret(tag, response, "collector-profile")
+    if reading is not None and reading.group is not None:
+        noted.setdefault(reading.group, reading)
 
 
 def save_noted(
@@ -208,46 +213,49 @@ def finding_reads(database: CollectorDatabase, week: datetime) -> int:
         ).fetchone()[0])
 
 
-def reserve_read(database: CollectorDatabase, week: datetime, tag: str) -> None:
-    """Save one more try for ``tag`` before its finding read is sent."""
+def reserve_read(database: CollectorDatabase, week: datetime, tag: str, tries: int) -> None:
+    """Save ``tag``'s try number ``tries`` before its finding read is sent."""
     with database.connection() as connection:
         connection.execute(
             """
-            INSERT INTO league_group_finding_attempts AS attempt (week_start, player_tag, tries)
-            VALUES (%s, %s, 1)
-            ON CONFLICT (week_start, player_tag) DO UPDATE SET tries = attempt.tries + 1
+            INSERT INTO league_group_finding_attempts (week_start, player_tag, tries)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (week_start, player_tag) DO UPDATE SET tries = EXCLUDED.tries
             """,
-            (week, tag),
+            (week, tag, tries),
         )
 
 
-def release_read(database: CollectorDatabase, week: datetime, tag: str) -> None:
-    """Give back the try of a read no key started."""
-    with database.connection() as connection, connection.transaction():
-        connection.execute(
-            "DELETE FROM league_group_finding_attempts"
-            " WHERE week_start = %s AND player_tag = %s AND tries = 1",
-            (week, tag),
-        )
-        connection.execute(
-            "UPDATE league_group_finding_attempts SET tries = tries - 1"
-            " WHERE week_start = %s AND player_tag = %s AND tries > 1",
-            (week, tag),
-        )
+def release_read(database: CollectorDatabase, week: datetime, tag: str, tries: int) -> None:
+    """Give back ``tag``'s try number ``tries``, whose read no key started."""
+    with database.connection() as connection:
+        if tries == 1:
+            connection.execute(
+                "DELETE FROM league_group_finding_attempts"
+                " WHERE week_start = %s AND player_tag = %s AND tries = 1",
+                (week, tag),
+            )
+        else:
+            connection.execute(
+                "UPDATE league_group_finding_attempts SET tries = %s"
+                " WHERE week_start = %s AND player_tag = %s AND tries = %s",
+                (tries - 1, week, tag, tries),
+            )
 
 
 def finding_due(
     database: CollectorDatabase, week: datetime, skip: list[str], limit: int
-) -> list[str]:
-    """The next candidates no found group or earlier answer covers this week.
+) -> dict[str, int]:
+    """The next candidates no found group or earlier answer covers this week,
+    each with its tries so far.
 
     A group's first read names all its members, so only first reads are
     joined; the found member stands in until that read.
     """
     with database.connection() as connection:
-        return [
-            str(tag)
-            for (tag,) in connection.execute(
+        return {
+            str(tag): int(tries)
+            for tag, tries in connection.execute(
                 """
                 WITH week_group AS (
                     SELECT id, found_tag FROM league_groups WHERE week_start = %(week)s
@@ -279,7 +287,11 @@ def finding_due(
                     SELECT normalized_tag, CASE league_tier_id WHEN %(legend_ii)s THEN 1 ELSE 2 END
                     FROM promotion_candidates
                 )
-                SELECT tag FROM candidate
+                SELECT tag, coalesce((
+                    SELECT tries FROM league_group_finding_attempts
+                    WHERE week_start = %(week)s AND player_tag = candidate.tag
+                ), 0)
+                FROM candidate
                 WHERE NOT EXISTS (SELECT 1 FROM covered WHERE covered.tag = candidate.tag)
                 GROUP BY tag
                 ORDER BY min(rank), tag
@@ -296,7 +308,7 @@ def finding_due(
                     "limit": limit,
                 },
             )
-        ]
+        }
 
 
 def record_readings(
@@ -393,14 +405,9 @@ class Finder:
         if week != self.week:
             self._start_week(week, await collector.database_call(finding_reads, database, week))
         noted, collector.noted_groups = collector.noted_groups, {}
-        readings = [
-            promotion_recheck.interpret(tag, response, "collector-profile")
-            for tag, response in noted.values()
-        ]
-        named = [reading for reading in readings if reading is not None]
-        if named:
+        if noted:
             self.stretch.update(groups_noted=await collector.database_call(
-                save_noted, database, week, named, now
+                save_noted, database, week, list(noted.values()), now
             ))
         added = await collector.database_call(compare_finals, database, week, self.compared)
         if added:
@@ -422,23 +429,25 @@ class Finder:
             return POLL_SECONDS
         # A promotion whose proof failed waits for its own retry after the
         # pause, so it never takes a finding read from another candidate.
-        tags = await collector.database_call(
+        due = await collector.database_call(
             finding_due, database, week, sorted(self.held | self.proof_failed),
             min(BATCH_SIZE, READ_CAP - self.reads),
         )
-        if not tags:
+        if not due:
             return IDLE_SECONDS
-        return await self._read(week, tags, "finding_reads")
+        return await self._read(week, list(due), "finding_reads", due)
 
-    async def _read(self, week: datetime, tags: list[str], kind: str) -> float:
+    async def _read(
+        self, week: datetime, tags: list[str], kind: str, tries: dict[str, int] | None = None
+    ) -> float:
         """Read the players' profiles and save the answers; returns the
-        seconds to wait first. A finding read's try is saved before it is
-        sent; a request no key started gives it back and pauses the work,
-        since the key has no room for it now."""
+        seconds to wait first. A finding read, one with its player's
+        ``tries`` so far, saves its try before it is sent; a request no key
+        started gives it back and pauses the work, since the key has no room
+        for it now."""
         collector = self.collector
         database = collector.database
         gate = asyncio.Semaphore(IN_FLIGHT)
-        finding = kind == "finding_reads"
         unsent = False
 
         async def ask(tag: str) -> Reading | None:
@@ -446,8 +455,9 @@ class Finder:
             async with gate:
                 if collector.stopping.is_set():
                     return None
-                if finding:
-                    await collector.database_call(reserve_read, database, week, tag)
+                if tries is not None:
+                    attempt = tries[tag] + 1
+                    await collector.database_call(reserve_read, database, week, tag, attempt)
                     self.reads += 1
                 try:
                     response = await collector.group_client.fetch_player(
@@ -456,8 +466,10 @@ class Finder:
                 except ProviderFailure as failure:
                     if not failure.sent:
                         unsent = True
-                        if finding:
-                            await collector.database_call(release_read, database, week, tag)
+                        if tries is not None:
+                            await collector.database_call(
+                                release_read, database, week, tag, attempt
+                            )
                             self.reads -= 1
                         return None
                     response = None
@@ -465,7 +477,7 @@ class Finder:
                 reading = response and promotion_recheck.interpret(
                     tag, response, "league-group-finding"
                 )
-                if reading is None and not finding:
+                if reading is None and tries is None:
                     self.proof_failed.add(tag)
                 return reading
 

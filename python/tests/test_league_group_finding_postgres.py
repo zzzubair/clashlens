@@ -27,6 +27,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 
 import psycopg
 import pytest
@@ -284,8 +285,8 @@ def test_finding_waits_for_sign_ups_and_stops_at_the_read_cap_across_a_restart(
 def test_a_restart_keeps_the_weeks_read_count_and_each_players_two_tries(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
-    # Zubair's review choice: the week's read count and each player's tries
-    # are saved before a read is sent, so a restart keeps both.
+    # The week's 75,000 reads and each player's two tries are a firm limit:
+    # a read counts even when it failed or its answer could not be saved.
     monkeypatch.setattr(league_group_finding, "BATCH_SIZE", 1)
     monkeypatch.setattr(league_group_finding, "READ_CAP", 3)
     monkeypatch.setattr("clashlens.async_runtime.retry_delay", lambda _attempt: 0.0)
@@ -347,6 +348,63 @@ def test_a_promotion_whose_proof_read_fails_is_asked_again_after_each_pause(
             assert _steps(finder, 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#Y0UR8PRPQ"] * 3
         assert _checks(connection_info) == [("#Y0UR8PRPQ", "legend_i", "legend_i", None)]
+
+
+def test_a_try_is_saved_once_before_its_request_when_the_database_reply_is_lost(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The two tries are a firm limit: a write the database runs again after
+    # its reply was lost still saves one try, and giving back a try no key
+    # started gives back only that one.
+    monkeypatch.setattr("clashlens.async_runtime.retry_delay", lambda _attempt: 0.0)
+
+    def reply_lost_once(write):
+        calls = []
+
+        def replayed(*args):
+            write(*args)
+            calls.append(args)
+            if len(calls) % 2:
+                raise psycopg.OperationalError("the database's reply was lost")
+
+        return replayed
+
+    for name in ("reserve_read", "release_read"):
+        monkeypatch.setattr(
+            league_group_finding, name, reply_lost_once(getattr(league_group_finding, name))
+        )
+    answers = {"#29JCRU8UY": (503, b'{"reason":"inMaintenance"}')}
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        saved_when_asked = []
+        answer = _Provider.do_GET
+
+        def do_get(handler: _Provider) -> None:
+            with psycopg.connect(connection_info) as connection:
+                saved_when_asked.append(connection.execute(
+                    "SELECT tries FROM league_group_finding_attempts WHERE player_tag = %s",
+                    (unquote(handler.path.rsplit("/", 1)[-1]),),
+                ).fetchone())
+            answer(handler)
+
+        monkeypatch.setattr(_Provider, "do_GET", do_get)
+        _list(connection_info, ("#29JCRU8UY", LEGEND_II))
+        clock, _advance = _clock(FINDING)
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            finder = Finder(collector, hand_on=False, clock=clock)
+            assert _steps(finder, 1) == [0]
+            # The second try, on a key the game refused, is given back.
+            working = collector.group_keys
+            collector.group_keys = KeyPool(
+                [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
+            )
+            collector.group_keys.quarantine("normal-6")
+            assert _steps(finder, 1) == [IDLE_SECONDS]
+            collector.group_keys = working
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            # After a restart: the second try, then the player is skipped.
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
+        assert _Provider.asked == ["#29JCRU8UY", "#29JCRU8UY"]
+        assert saved_when_asked == [(1,), (2,)]
 
 
 def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_candidate(
@@ -431,24 +489,36 @@ def test_a_group_a_scan_answer_names_costs_no_finding_read(
 
 
 def test_a_group_a_profile_collected_for_tracking_names_costs_no_finding_read(
-    database_url: str, tmp_path: Path
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Zubair's review choice: also use the group tags in the profiles the
-    # collector downloads for its own work, as they arrive.
+    # A profile the collector downloads anyway names its player's group, so
+    # that group needs no finding read. A stale profile naming last week's
+    # group never takes its place; past the bound a profile is still
+    # collected, and its group is left to finding reads.
+    monkeypatch.setattr(league_group_finding, "NOTED_GROUPS", 2)
+    status, body = _profile("#QL9RVYJLY", LEGEND_II, THIS_GROUP)
+    stale = {**json.loads(body), "currentLeagueSeasonId": int(LAST_WEEK.timestamp())}
     answers = {
+        "#QL9RVYJLY": (status, json.dumps(stale).encode()),
         "#29JCRU8UY": _profile("#29JCRU8UY", LEGEND_II, THIS_GROUP),
-        "#QL9RVYJLY": _profile("#QL9RVYJLY", LEGEND_II, THIS_GROUP),
+        "#2JLLRC9UJ": _profile("#2JLLRC9UJ", LEGEND_II, LAST_GROUP),
     }
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
         _list(connection_info, ("#29JCRU8UY", LEGEND_II), ("#QL9RVYJLY", LEGEND_II))
-        (player_id,) = _players(connection_info, "#29JCRU8UY")
+        players = zip(_players(connection_info, *answers), answers, strict=True)
         clock, advance = _clock(FINDING)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            work = CollectorWork(player_id, "#29JCRU8UY", datetime.now(UTC))
-            outcome = asyncio.run(
-                collector.collect_player(work, lane="ordinary", endpoints=("profile",))
-            )
-            assert outcome == ["recorded"]
+
+            async def collect() -> list[list[str]]:
+                return [
+                    await collector.collect_player(
+                        CollectorWork(player_id, tag, datetime.now(UTC)),
+                        lane="ordinary", endpoints=("profile",),
+                    )
+                    for player_id, tag in players
+                ]
+
+            assert asyncio.run(collect()) == [["recorded"]] * 3
             finder = Finder(collector, hand_on=False, clock=clock)
             # The finder saves the group, then waits for the reader's first read.
             assert _steps(finder, 1) == [POLL_SECONDS]
@@ -456,8 +526,8 @@ def test_a_group_a_profile_collected_for_tracking_names_costs_no_finding_read(
             _first_read(connection_info, THIS_GROUP, ["#29JCRU8UY", "#QL9RVYJLY"])
             advance(timedelta(seconds=5))
             assert _steps(finder, 1) == [IDLE_SECONDS]
-        # The tracking read alone: no finding read.
-        assert _Provider.asked == ["#29JCRU8UY"]
+        # The tracking reads alone: no finding read.
+        assert _Provider.asked == list(answers)
 
 
 def _monday_world(connection_info: str) -> None:
@@ -645,7 +715,8 @@ def test_the_finder_keeps_the_readers_quiet_hours_which_end_on_monday_once_group
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, groups_decide: bool
 ) -> None:
     """The reader's quiet check: nothing from 04:30 to 07:30 UTC, and on a
-    Monday until the scan has asked everyone, unless the scan is retired."""
+    Monday until the scan has asked everyone, through midnight, unless the
+    scan is retired."""
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.delenv("CLASHLENS_PROMOTION_RECHECK_PER_SECOND", raising=False)
     if groups_decide:
@@ -665,11 +736,81 @@ def test_the_finder_keeps_the_readers_quiet_hours_which_end_on_monday_once_group
                 assert _Provider.asked == []
                 now[0] = WEEK + timedelta(hours=3)
                 await asyncio.sleep(0.5)
+                assert _Provider.asked == (["#Y0UR8PRPQ"] if groups_decide else [])
+                now[0] = WEEK + timedelta(hours=19, minutes=30)
+                await asyncio.sleep(0.5)
                 stop.set()
                 await asyncio.wait_for(finder, timeout=2)
 
             asyncio.run(scenario())
-        assert _Provider.asked == (["#Y0UR8PRPQ"] if groups_decide else [])
+        # Past midnight, the week's finding reads have started only if the
+        # scan is retired.
+        assert len(_Provider.asked) > 1 if groups_decide else _Provider.asked == []
+
+
+SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
+
+
+def test_the_finder_waits_past_midnight_until_a_season_end_board_has_no_correction_waiting(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader's quiet check after a Season's last Reset, also with the
+    scan retired: nothing until that Daily board is final, with no correction
+    waiting for its next rebuild, even past midnight."""
+    assert is_season_boundary(SEASON_END)
+    monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
+    monkeypatch.setenv("CLASHLENS_GROUP_PROMOTIONS_ENABLED", "true")
+    with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
+        _list(connection_info, ("#29JCRU8UY", LEGEND_II))
+        with psycopg.connect(connection_info) as connection:
+            # Published with none of its Reset's work left, and a day saved
+            # after its deadline queues a correction for the next rebuild.
+            connection.execute(
+                """
+                WITH board AS (
+                    INSERT INTO leaderboard_snapshots (
+                        snapshot_kind, boundary_at, version, ordering_rule_version,
+                        freshness_rule_version, state, measured_coverage, stale_entry_count
+                    ) VALUES ('frozen', %s, 1, 'ordering-v1', 'freshness-v1', 'published', 1.0, 0)
+                    RETURNING id, boundary_at
+                ), generation AS (
+                    INSERT INTO boundary_publication_generations (
+                        boundary_at, generation, ordering_rule_version, freshness_rule_version,
+                        expected_population_count, expected_population_hash, target_at,
+                        snapshot_id, snapshot_state
+                    )
+                    SELECT boundary_at, 1, 'ordering-v1', 'freshness-v1', 1, repeat('c', 64),
+                           boundary_at, id, 'published'
+                    FROM board
+                    RETURNING id, boundary_at
+                )
+                INSERT INTO boundary_publication_corrections
+                    (boundary_at, source_generation_id, affected_artifacts)
+                SELECT boundary_at, id, ARRAY['snapshot'] FROM generation
+                """,
+                (SEASON_END,),
+            )
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            now = [SEASON_END + timedelta(hours=19, minutes=30)]
+
+            async def scenario() -> None:
+                stop = asyncio.Event()
+                finder = asyncio.create_task(league_group_finding.run(
+                    collector, stop, league_group_reader.quiet, clock=lambda: now[0]
+                ))
+                await asyncio.sleep(0.5)
+                assert _Provider.asked == []
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        "UPDATE boundary_publication_corrections"
+                        " SET state = 'finalized', finalized_at = clock_timestamp()"
+                    )
+                await asyncio.sleep(0.5)
+                stop.set()
+                await asyncio.wait_for(finder, timeout=2)
+
+            asyncio.run(scenario())
+        assert _Provider.asked == ["#29JCRU8UY"]
 
 
 @pytest.mark.parametrize(

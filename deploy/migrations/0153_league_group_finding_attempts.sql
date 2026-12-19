@@ -1,4 +1,4 @@
--- Clash Lens deployment migration 0150.
+-- Clash Lens deployment migration 0153.
 -- The group finder's weekly read count and each player's tries, saved before
 -- a finding read is sent, so a restart keeps the week's 75,000-read cap and
 -- the two tries each player gets, whether a read failed, got an answer that
@@ -22,6 +22,6 @@ REVOKE ALL ON TABLE league_group_finding_attempts
 GRANT SELECT, INSERT, DELETE ON TABLE league_group_finding_attempts TO clashlens_collector;
 GRANT UPDATE (tries) ON TABLE league_group_finding_attempts TO clashlens_collector;
 
-INSERT INTO clash_lens_schema_migrations(version) VALUES (150)
+INSERT INTO clash_lens_schema_migrations(version) VALUES (153)
 ON CONFLICT (version) DO NOTHING;
 COMMIT;
