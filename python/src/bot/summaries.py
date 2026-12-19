@@ -160,6 +160,36 @@ def _board(connection: Any, reset: datetime) -> int | None:
     return None if row is None else int(row[0])
 
 
+def _standing(
+    connection: Any, reset: datetime, board: int, tags: list[str]
+) -> dict[str, tuple[Any, ...]]:
+    """Each of `tags`' place on the Reset's Daily board `board`, whether that
+    board went without its day, and its place on the board of the Reset
+    before, by tag."""
+    return {
+        tag: (position, unfinished, earlier)
+        for tag, position, unfinished, earlier in connection.execute(
+            """
+            SELECT player.normalized_tag, entry.position, EXISTS (
+                SELECT 1 FROM boundary_publication_generations AS g
+                JOIN boundary_publication_generation_members AS member
+                    ON member.generation_id = g.id
+                WHERE g.snapshot_id = %(board)s AND member.player_id = player.id
+                  AND member.snapshot_status IN ('pending', 'unavailable', 'failed')
+            ), earlier.position
+            FROM players AS player
+            LEFT JOIN leaderboard_snapshot_entries AS entry
+                ON entry.snapshot_id = %(board)s AND entry.player_id = player.id
+            LEFT JOIN leaderboard_snapshot_entries AS earlier
+                ON earlier.snapshot_id = %(previous)s AND earlier.player_id = player.id
+            WHERE player.normalized_tag = ANY(%(tags)s::text[])
+            """,
+            {"board": board, "previous": _board(connection, reset - timedelta(days=1)),
+             "tags": tags},
+        ).fetchall()
+    }
+
+
 class Summaries:
     """The summary reads and the summary delivery log."""
 
@@ -186,7 +216,6 @@ class Summaries:
             board = _board(connection, reset)
             if board is None:
                 return []
-            previous = _board(connection, reset - timedelta(days=1))
             accounts = connection.execute(
                 """
                 SELECT account.id, identity.provider_subject,
@@ -208,28 +237,9 @@ class Summaries:
                 """,
                 {"reset": reset, "batch": BATCH},
             ).fetchall()
-            standing = {
-                tag: (position, unfinished, earlier)
-                for tag, position, unfinished, earlier in connection.execute(
-                    """
-                    SELECT player.normalized_tag, entry.position, EXISTS (
-                        SELECT 1 FROM boundary_publication_generations AS g
-                        JOIN boundary_publication_generation_members AS member
-                            ON member.generation_id = g.id
-                        WHERE g.snapshot_id = %(board)s AND member.player_id = player.id
-                          AND member.snapshot_status IN ('pending', 'unavailable', 'failed')
-                    ), earlier.position
-                    FROM players AS player
-                    LEFT JOIN leaderboard_snapshot_entries AS entry
-                        ON entry.snapshot_id = %(board)s AND entry.player_id = player.id
-                    LEFT JOIN leaderboard_snapshot_entries AS earlier
-                        ON earlier.snapshot_id = %(previous)s AND earlier.player_id = player.id
-                    WHERE player.normalized_tag = ANY(%(tags)s::text[])
-                    """,
-                    {"board": board, "previous": previous,
-                     "tags": [tag for _, _, tags in accounts for tag in tags]},
-                ).fetchall()
-            }
+            standing = _standing(
+                connection, reset, board, [tag for _, _, tags in accounts for tag in tags]
+            )
         due = []
         for account_id, discord_user_id, tags in accounts:
             summary = self._read(account_id, discord_user_id, tags, reset, standing, now)
@@ -242,6 +252,20 @@ class Summaries:
                 case Readiness.UNREADABLE:
                     pass  # Unlogged, so the next round reads this account again.
         return due
+
+    def latest(self, account_id: int, discord_user_id: str, tags: list[str]) -> Summary | None:
+        """The account's summary of the Legend day the latest Reset ended for
+        the players `tags`, read as `due` reads one, whatever their summary
+        switches and the delivery log say, and logging nothing; None before
+        that Reset's Daily board is published or when it could not be read."""
+        now = self.now()
+        reset = ranked_day_for(now).start
+        with self.database.pool.connection() as connection:
+            board = _board(connection, reset)
+            if board is None:
+                return None
+            standing = _standing(connection, reset, board, tags)
+        return self._read(account_id, discord_user_id, tags, reset, standing, now)
 
     def _read(
         self, account_id: int, discord_user_id: str, tags: list[str], reset: datetime,
