@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -34,7 +35,7 @@ from reset_scenarios_postgres_support import (
 )
 from reset_settlement_collection_postgres_support import _collector
 
-from clashlens import season_lists
+from clashlens import api_leaderboard, season_lists
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.api_players import get_player_season_summary
@@ -115,7 +116,11 @@ def test_late_list_waits_for_every_page_then_keeps_the_exact_answers(
 
 
 def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(database_url, tmp_path):
-    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, answers):
+    with (
+        domain_database(database_url) as info,
+        _reader(info, tmp_path) as (reader, answers),
+        asyncio.Runner() as loop,
+    ):
         first = answers[OCTOBER][""]
         second = answers[OCTOBER][first["paging"]["cursors"]["after"]]
         for broken in (
@@ -127,7 +132,7 @@ def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(database_url,
         ):
             answers[OCTOBER][first["paging"]["cursors"]["after"]] = {**second, **broken}
             with pytest.raises((ValueError, KeyError)):
-                asyncio.run(season_lists.collect(reader, SEASON))
+                loop.run(season_lists.collect(reader, SEASON))
         with psycopg.connect(info) as connection:
             assert connection.execute("SELECT count(*) FROM season_list_pages").fetchone() == (0,)
 
@@ -150,6 +155,10 @@ def test_list_does_not_replace_the_sweep_or_reopen_a_day(
         story.reads(SEASON + timedelta(minutes=20), {"#2PP": 5000})
         story.wait(timedelta(hours=1))
         before = story.saved_day("#2PP", day(28, PREVIOUS_SEASON))
+        monkeypatch.setattr(
+            api_leaderboard, "get_frozen_leaderboard",
+            partial(api_leaderboard.get_frozen_leaderboard, now=story.clock),
+        )
         board = story.served_board(SEASON)
         assert before["state"] == "Complete" and _ranked(board) == {"#2PP": 5418}
         with psycopg.connect(info) as connection:
@@ -187,8 +196,9 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
         with psycopg.connect(info) as connection:
             connection.execute("INSERT INTO players (normalized_tag) VALUES ('#2PP')")
-        for end in (FEBRUARY, AUGUST, SEASON):
-            asyncio.run(season_lists.collect(reader, end))
+        with asyncio.Runner() as loop:
+            for end in (FEBRUARY, AUGUST, SEASON):
+                loop.run(season_lists.collect(reader, end))
         database = ApiDatabase(as_api_role(info))
         try:
             app = create_app(
