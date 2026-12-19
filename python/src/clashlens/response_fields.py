@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Container
 from typing import Any
+
+from .profile import built_in_name
 
 # The profile fields Clash Lens uses, per the standing decision on issue #110.
 # Everything else in the body (donations, achievements, troop and equipment
@@ -57,11 +60,14 @@ def content_fingerprint(
     *,
     http_status: int,
     response_hash: str,
+    tier_names: Container[tuple[int, str]] = (),
 ) -> str:
     """Digest of the fields Clash Lens uses, else the raw body digest.
 
     Endpoints without a field list, error responses, and unparseable bodies
     fall back to the raw-response digest so their behaviour is unchanged.
+    A new name can arrive in profiles before the daily list. Count its first
+    proven sighting as changed even when the player has done nothing since.
     """
     if not 200 <= http_status < 300 or endpoint not in _FIELD_ENDPOINTS:
         return response_hash
@@ -76,6 +82,13 @@ def content_fingerprint(
     )
     if projection is None:
         return response_hash
+    if endpoint == "profile" and tier_names:
+        tier = projection.get("leagueTier")
+        if isinstance(tier, dict):
+            number, name = tier.get("id"), tier.get("name")
+            if (type(number) is int and isinstance(name, str) and not built_in_name(number, name)
+                    and (number, name) in tier_names):
+                projection["listed_tier_name"] = True
     canonical = json.dumps(projection, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

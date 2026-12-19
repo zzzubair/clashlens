@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
+from collections.abc import Container
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
@@ -248,7 +249,8 @@ class _Player:
 
 
 class BattleLogSchedule:
-    def __init__(self) -> None:
+    def __init__(self, tier_names: Container[tuple[int, str]] = ()) -> None:
+        self._tier_names = tier_names
         self._players: dict[str, _Player] = {}
 
     def note_response(
@@ -267,7 +269,7 @@ class BattleLogSchedule:
                 return False
             player = self._players.setdefault(normalized_tag, _Player())
             if player.profile_at is None or completed_at >= player.profile_at:
-                season_zero = _season_zero(body, normalized_tag, completed_at)
+                season_zero = _season_zero(body, normalized_tag, completed_at, self._tier_names)
                 if not season_zero and isinstance(player.checks, SeasonZeroChecks):
                     # A valid Season counts as a change, so the log is fetched.
                     player.signals = None
@@ -495,7 +497,9 @@ def _profile_signals(body: bytes) -> tuple[int | None, ...] | None:
     return (*signals, defenses_won)
 
 
-def _season_zero(body: bytes, normalized_tag: str, observed_at: datetime) -> bool:
+def _season_zero(
+    body: bytes, normalized_tag: str, observed_at: datetime, tier_names: Container[tuple[int, str]]
+) -> bool:
     """Whether the worker rejects this profile as Legend I with Season ID 0."""
     try:
         season = json.loads(body).get("currentLeagueSeasonId")
@@ -509,6 +513,7 @@ def _season_zero(body: bytes, normalized_tag: str, observed_at: datetime) -> boo
             expected_tag=normalized_tag,
             observed_at=observed_at,
             endpoint_version="collector-schedule",
+            tier_names=tier_names,
             parser_version=PROFILE_PARSER_VERSION,
         )
     except ProfileParseError:

@@ -1046,6 +1046,9 @@ class OfficialApiClient:
         path, query = endpoint_target(endpoint, location)
         return await self._fetch(pool, endpoint, self.origin + path + "?" + query)
 
+    async def fetch_league_tiers(self, pool: KeyPool) -> FetchedResponse:
+        return await self._fetch(pool, "league_tiers", self.origin + "/v1/leaguetiers")
+
     async def fetch_locations(self, pool: KeyPool) -> FetchedResponse:
         return await self._fetch(pool, "locations", self.origin + "/v1/locations?limit=1000")
 
