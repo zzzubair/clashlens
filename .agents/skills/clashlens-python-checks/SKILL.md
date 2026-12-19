@@ -38,7 +38,7 @@ Every test runs on an InstaBox cloud machine made for that run and deleted when 
 - The `instabox` command line tool is installed and signed in on shake, in `~/.bun/bin`. Use only its `ci` template, and ask Zubair before any GPU or macOS machine.
 - Each machine comes from InstaBox's `ci` template: Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner. It sets itself up as CI's Python job does, with CI's PostgreSQL 18 image, uv 0.13.5 and Python 3.12. A 4 vCPU, 8 GiB machine costs about $0.034 an hour while it runs, out of the plan's monthly credit.
 - Before it makes a machine, a run checks that at least $1 of this month's credit is left and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing. Runs started together on shake take turns at this check and the machine's creation, so two never count the same room. Two 4 vCPU runs fit at once: run groups 1 and 2 together, then 3 and 4.
-- Only committed files reach the machine, and it gets no InstaBox Secrets or Vault items. A run stops before it makes a machine if git would send a file such as `.env`, `app.env`, `.npmrc` or a private key. Never send `app.env`, secrets or production data.
+- Only the commit `HEAD` named when the run started reaches the machine, and it gets no InstaBox Secrets or Vault items. A run stops before it makes a machine if git would send a file its ignore rules exclude, or one such as `.env`, a copy of `app.env`, `.npmrc`, a `secrets/` folder, a private key or a database copy. Never send `app.env`, secrets or production data.
 - When the run ends, even after a failure or Ctrl-C, it deletes its own machine, by the ID InstaBox returned or the run's random name, and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run. If the shell is killed outright, the machine pauses after 10 idle or 60 running minutes, and InstaBox deletes it 3 hours after it was made; until then it still counts against the 8 vCPU and 16 GiB.
 - The output ends with the machine's peak memory use, sampled every 2 seconds.
 
@@ -92,10 +92,12 @@ CLASHLENS_TEST_GROUP=$N uv run --locked pytest -q --durations=30
 [ "$N" != 1 ] || PYTHONPATH=.. uv run --locked pytest -q ../development/test_fixtures.py
 SH
 )
-p=$(git ls-tree -rz --name-only HEAD | tr '\0' '\n') || exit
-if printf '%s\n' "$p" | grep -E '(^|/)(\.env(\.[^/]*)?|[^/]*\.env|\.npmrc|\.netrc|credentials[^/]*\.json|id_(rsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12))$' | grep -v '\.env\.example$'; then
-  echo "PRIVATE: git would send the files above; take them out of git first"; exit 1
-fi
+h=$(git rev-parse --verify HEAD) || exit
+p=$(git ls-tree -rz --name-only "$h" | tr '\0' '\n') || exit
+k=$(printf '%s\n' "$p" | git check-ignore --no-index --stdin; [ $? != 128 ] || echo "git check-ignore failed"
+  printf '%s\n' "$p" | grep -E '(^|/)(\.env(\.[^/]*)?|\.?app\.env[^/]*|[^/]*\.env|\.npmrc|\.netrc|credentials[^/]*\.json|id_(rsa|ecdsa|ed25519)[^/]*|[^/]*\.(secret|pem|key|p12|sqlite3?|db|dump))$|(^|/)secrets/' |
+  grep -vE '(^|/)\.env\.example$'; :)
+[ -z "$k" ] || { printf '%s\n' "$k" | sort -u; echo "PRIVATE: git would send the files above; take them out of git first"; exit 1; }
 exec 9>>"$HOME/.cache/clashlens-instabox.lock"
 flock -w 600 9 || { echo "BUSY: another Clash Lens run is still making its machine"; exit 75; }
 room "$V" || exit
@@ -104,7 +106,7 @@ c=$(instabox create --name "$M" --template ci --vcpus "$V" --mem-mib $((V * 2048
   --auto-suspend 10m --max-run-minutes 60 --delete-after 3h --ready-timeout 5m --meta use=clashlens-checks --json 9>&-) || exit
 I=$(printf '%s' "$c" | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["id"])') || exit 1
 exec 9>&-
-git archive HEAD | instabox exec "$I" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
+git archive "$h" | instabox exec "$I" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
   { printf 'N=%q T=%q\n' "$N" "$T"; printf '%s\n' "$S"; } | instabox exec "$I" --stdin -- 'cat >run.sh' &&
   j=$(instabox exec --background "$I" --json -- bash run.sh </dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["jobId"])') ||
   exit 1
