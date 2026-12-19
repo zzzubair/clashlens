@@ -18,28 +18,40 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Callable
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from . import api_requests
+from . import api_leaderboard, api_requests
+from . import live_board as live_board_sql
 from .api_db import ApiDatabase
 from .api_http import (
     ApiError,
     StrictBody,
     authorize,
+    etag_matches,
     operation_response,
     request_binding,
     safe_tag,
+)
+from .api_player_presentation import (
+    daily_log,
+    day_net,
+    player_confidence,
+    screen_daily_log_with_events,
 )
 from .api_players import linked_players
 from .api_requests import OperationResult, RequestBinding
 from .collector_overlays import PRESENCE_SQL, ViewerPresence
 from .db_rows import text_value
+from .domain import SEASON_DAY_COUNT
+from .shared_copy import CopyBusy
 
 _LINK = re.compile(r"[A-Za-z0-9_-]{22}")
 # Each setting and the values it may take; numbers are stream pixels.
@@ -218,7 +230,12 @@ def new_link(database: ApiDatabase, account_id: int, *, replaces: str) -> dict[s
     return {"kind": "obs-overlay", **_overlay(row)}
 
 
-def read_link(database: ApiDatabase, link_id: str) -> dict[str, Any] | None:
+def read_link(
+    database: ApiDatabase,
+    link_id: str,
+    *,
+    include_contract: bool = True,
+) -> dict[str, Any] | None:
     """What an overlay in OBS shows, by its private link, or None for a link
     that does not exist or was replaced. Marks the overlay open."""
     with database.pool.connection() as connection:
@@ -238,7 +255,139 @@ def read_link(database: ApiDatabase, link_id: str) -> dict[str, Any] | None:
         )
     result = _overlay(row)
     del result["link"]
-    return {"kind": "obs-overlay-link", "settings_contract": settings_contract(), **result}
+    if include_contract:
+        return {"kind": "obs-overlay-link", "settings_contract": settings_contract(), **result}
+    return {"kind": "obs-overlay-link", **result}
+
+
+def _overlay_etag(version: int, tag: str | None) -> str:
+    suffix = f"-{tag.removeprefix('#')}" if tag else ""
+    return f'W/"v{version}{suffix}"'
+
+
+def _overlay_battle(event: dict[str, Any], kind: str) -> dict[str, Any]:
+    return {
+        "id": f"{kind}-{event['battle_id']}",
+        "kind": kind,
+        "at": event["battle_timestamp"],
+        "stars": event["stars"],
+        "destruction": event["destruction_percentage"],
+        "trophies": event["trophy_change"],
+        "opponent": event["opponent"]["name"] or None,
+    }
+
+
+def read_player_overlay(
+    database: ApiDatabase,
+    normalized_tag: str,
+    *,
+    now: datetime,
+    live_board: api_leaderboard.LiveBoardCache | None = None,
+) -> dict[str, Any] | None:
+    """One player's live profile, current Legend day and Live Leaderboard rank
+    for the OBS overlay, without reading past days or army data."""
+    now_utc = now.astimezone(UTC)
+    with database.pool.connection() as connection:
+        unplayed = connection.execute(
+            api_leaderboard.UNPLAYED_PROFILE_SQL,
+            {**live_board_sql.season_params(now_utc), "tag": normalized_tag},
+        ).fetchone()
+        unplayed_id = None if unplayed is None else int(unplayed[0])
+        row = connection.execute(
+            """
+            SELECT player.id, player.normalized_tag, player.active,
+                   player.eligibility_state, profile.name, profile.trophies,
+                   player.current_observed_at, player.current_profile_confirmed_at
+            FROM players AS player
+            JOIN player_profile_versions AS profile
+                ON profile.id = COALESCE(%s::bigint, player.current_profile_version_id)
+            WHERE player.normalized_tag = %s
+              AND (profile.source_contract_state = 'accepted'
+                   OR profile.id = %s::bigint)
+            """,
+            (unplayed_id, normalized_tag, unplayed_id),
+        ).fetchone()
+        if row is None:
+            return None
+        player_id = int(row[0])
+        daily_row = connection.execute(
+            """
+            SELECT ranked_day_start, ranked_day_end, official_season_id,
+                   season_day_number, version, state, coverage, confidence,
+                   attack_count, attack_three_star_count, attack_gain,
+                   defense_count, defense_three_star_count, defense_loss,
+                   net_trophy_change, adjustments, battles, partial_reasons
+            FROM api_player_daily_logs
+            WHERE player_id = %s
+              AND ranked_day_start <= %s
+              AND ranked_day_end > %s
+            ORDER BY ranked_day_start DESC, version DESC
+            LIMIT 1
+            """,
+            (player_id, now_utc, now_utc),
+        ).fetchone()
+
+    active = bool(row[2])
+    eligibility = text_value(row[3])
+    state = (
+        "legend"
+        if active
+        else "not_in_legend"
+        if eligibility == "ineligible"
+        else "uncertain"
+    )
+    observed_at = (
+        max(row[6], row[7] or row[6]) if unplayed is None else unplayed[1]
+    ).astimezone(UTC)
+
+    day_payload: dict[str, Any] | None = None
+    if daily_row is not None:
+        public_confidence = player_confidence(active, eligibility)
+        screen_day = screen_daily_log_with_events(
+            daily_log((*daily_row, None, None)), public_confidence, now_utc
+        )
+        battles = sorted(
+            [
+                *(_overlay_battle(event, "attack") for event in screen_day["offense_events"]),
+                *(_overlay_battle(event, "defense") for event in screen_day["defense_events"]),
+            ],
+            key=lambda item: item["at"],
+        )
+        complete = bool(screen_day["battles_complete"])
+        day_payload = {
+            "number": screen_day["season_day_number"],
+            "of": SEASON_DAY_COUNT,
+            "gained": screen_day["attack_gain"] if complete else None,
+            "lost": screen_day["defense_loss"] if complete else None,
+            "net": day_net(screen_day),
+            "battles": battles,
+        }
+
+    rank: int | None = None
+    if state == "legend":
+        if live_board is not None:
+            try:
+                rank = live_board.current(database, now_utc).positions([normalized_tag]).get(
+                    normalized_tag
+                )
+            except CopyBusy:
+                rank = None
+        else:
+            with database.pool.connection() as connection:
+                rank = api_leaderboard.live_positions(
+                    connection, [normalized_tag], now=now_utc
+                ).get(normalized_tag)
+
+    return {
+        "kind": "obs-overlay-player",
+        "tag": text_value(row[1]),
+        "state": state,
+        "name": text_value(row[4]),
+        "trophies": int(row[5]),
+        "profile_read_at": observed_at.isoformat(),
+        "rank": rank,
+        "day": day_payload,
+    }
 
 
 _OVERLAY_SQL = """
@@ -260,7 +409,13 @@ def _overlay(row: Any) -> dict[str, Any]:
     }
 
 
-def register_overlay_routes(app: FastAPI, *, database: ApiDatabase | None) -> None:
+def register_overlay_routes(
+    app: FastAPI,
+    *,
+    database: ApiDatabase | None,
+    current_time: Callable[[], datetime] = lambda: datetime.now(UTC),
+    live_board: api_leaderboard.LiveBoardCache | None = None,
+) -> None:
     def account(request: Request, operation: str) -> int:
         context = authorize(request, operation, database)
         assert database is not None and context.account is not None
@@ -296,13 +451,36 @@ def register_overlay_routes(app: FastAPI, *, database: ApiDatabase | None) -> No
         ))
 
     @app.get("/v1/overlays/{link_id}")
-    def by_link(link_id: str, request: Request) -> JSONResponse:
+    def by_link(
+        link_id: str,
+        request: Request,
+        include_contract: bool = True,
+    ) -> Response:
         authorize(request, "overlay.read", database)
         if database is None:
             raise ApiError(404, "overlay_not_found")
-        result = read_link(database, _link(link_id))
+        result = read_link(database, _link(link_id), include_contract=include_contract)
         if result is None:
             raise ApiError(404, "overlay_not_found")
+        etag = _overlay_etag(result["version"], result["tag"])
+        if etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers={"ETag": etag})
+        return JSONResponse(content=result, headers={"ETag": etag})
+
+    @app.get("/v1/players/{tag}/overlay")
+    def player_overlay(tag: str, request: Request) -> JSONResponse:
+        authorize(request, "player.read", database)
+        normalized_tag = safe_tag(tag)
+        if database is None:
+            raise ApiError(404, "player_not_found")
+        result = read_player_overlay(
+            database,
+            normalized_tag,
+            now=current_time(),
+            live_board=live_board,
+        )
+        if result is None:
+            raise ApiError(404, "player_not_found")
         return JSONResponse(content=result)
 
 

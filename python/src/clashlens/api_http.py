@@ -185,3 +185,26 @@ def api_error_response(error: ApiError) -> JSONResponse:
     if error.affected_days is not None:
         content["affected_days"] = error.affected_days
     return JSONResponse(status_code=error.status_code, content=content)
+
+
+def _weak_etag(value: str) -> str | None:
+    token = value.strip()
+    if token.startswith("W/"):
+        token = token[2:].strip()
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        return token
+    return None
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Weak ETag comparison for conditional GET If-None-Match."""
+    if not if_none_match:
+        return False
+    target = _weak_etag(etag)
+    if target is None:
+        return False
+    for candidate in if_none_match.split(","):
+        token = candidate.strip()
+        if token == "*" or _weak_etag(token) == target:
+            return True
+    return False
