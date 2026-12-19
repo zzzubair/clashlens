@@ -67,6 +67,11 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **Season rule**: a start of 5,000 on a Season's Day 1, or on any Legend day a Legend I player begins at 5,000 before their first Legend battle of the Season or since their latest promotion into Legend I, or at a mid-Season Monday Reset to a player promoted into Legend I there, taken from the game's rule that every Legend I player starts a Season there, used when the Reset reading can't give the start itself.
 - **Boundary settlement**: whether a Reset's trophy count is proven to include the previous day's automatic defense loss; until then it is provisional.
 - **Promotion list**: Legend II and III players saved so the Monday re-check can find the ones promoted into Legend I.
+- **League group**: up to 100 Legend II or Legend III players the game ranks against each other for one week, Monday Reset to Monday Reset, found through one member's profile.
+- **Group read**: one request for a League group's standings, saved as a light record of when, which member asked and where the raw response is archived.
+- **Standings change**: a League group member's trophies, wins, losses and place from one Group read, saved only when they differ from that member's last saved ones.
+- **Group final table**: each member's final place, trophies, name and clan in a League group once its week has ended.
+- **Monday comparison**: each Monday, a player's new league as their Group final table, their own profile and the Monday re-check each say it, side by side, to show whether the groups could decide promotions.
 - **Unsettled loss**: the previous day's automatic defense loss that a Reset reading was taken before the game applied, so the next day starts from the reading less it.
 - **Season repair**: the one operator command that recalculates a Season's saved days, Daily boards and Season summaries under the current rules, with a before-and-after receipt.
 - **Board deadline**: 05:30 UTC, when a Reset's Daily board publishes without at most 50 players whose day result is still unfinished, and 06:00 UTC, when it publishes without every one still unfinished; each is shown as unavailable until their day saves and the board is rebuilt with them.
