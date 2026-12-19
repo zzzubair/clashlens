@@ -77,8 +77,8 @@ def test_a_check_after_the_reset_recalculates_an_unproven_reset_total_at_once(
     # an hour of the Reset, each such check of a day whose newest result stores
     # the total unproven recalculates it at the day's own priority, above the
     # day recheck lane; one while that waits, even for a newer result, joins it;
-    # one after a worker ran it, while that result is Live, an hour after the
-    # Reset, or once the total is proven, queues nothing more.
+    # one while that result is Live, an hour after the Reset, or once the total
+    # is proven, queues nothing.
     reset = datetime(2026, 11, 15, 5, tzinfo=UTC)
     day_start = reset - timedelta(days=1)
     with domain_database(database_url) as connection_info:
