@@ -15,14 +15,14 @@ import psycopg
 from domain_test_support import as_api_role, domain_database
 
 PLAYERS = 2_000
-# Each player's finished Refreshes and finished discovery checks, an hour
-# apart and all older than the cooldown.
 REFRESHES = 10
 DISCOVERY_CHECKS = 10
 COOLDOWN_SECONDS = 30
 
 
 def _seed_finished_work(connection_info: str) -> None:
+    """Give each player REFRESHES finished Refreshes and DISCOVERY_CHECKS finished
+    discovery checks, an hour apart and all older than the cooldown."""
     with psycopg.connect(connection_info, autocommit=True) as connection:
         connection.execute(
             """
@@ -91,6 +91,8 @@ def _refresh(connection_info: str, tag: str) -> tuple[int, str, int]:
 
 
 def test_refresh_reads_only_the_asking_players_work(database_url: str) -> None:
+    """Of the PLAYERS * (REFRESHES + DISCOVERY_CHECKS) saved work rows, a Refresh
+    may read at most its own player's REFRESHES finished Refreshes."""
     with domain_database(database_url) as connection_info:
         _seed_finished_work(connection_info)
         with psycopg.connect(connection_info, autocommit=True) as connection:
@@ -120,7 +122,5 @@ def test_refresh_reads_only_the_asking_players_work(database_url: str) -> None:
 
     assert within_cooldown[:2] == (finished, "cooldown_hit")
     assert after_cooldown[1] == "created"
-    # Each player's own finished interactive work is REFRESHES rows; the
-    # table holds PLAYERS * (REFRESHES + DISCOVERY_CHECKS) = 40,000.
     assert within_cooldown[2] <= REFRESHES
     assert after_cooldown[2] <= REFRESHES
