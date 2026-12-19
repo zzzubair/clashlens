@@ -6,9 +6,9 @@ from .domain import MAX_BATTLE_TROPHIES, SEASON_START_TROPHIES
 def frozen_trophies_sql(player_id: str, reset_at: str) -> str:
     """A player's trophies on the published frozen final board of the day
     that ended at ``reset_at``, or NULL. A NULL ``reset_at`` matches nothing.
-    The board is found once per statement, not once per player, when
-    ``reset_at`` is a parameter: on 30 November 2026 the Live board found it
-    again for each of about 11,000 players and timed out for four hours."""
+    Each use of this expression finds the board once, not once per player,
+    when ``reset_at`` is a parameter: on 30 November 2026 the Live board found
+    it again for each of about 11,000 players and timed out for four hours."""
     return f"""(
         SELECT frozen_entry.trophies
         FROM leaderboard_snapshot_entries AS frozen_entry
@@ -28,8 +28,9 @@ def opening_day_battles_sql(
 ) -> str:
     """A Legend I player's recorded net trophy change and battle count on the
     Legend day starting at ``reset_at``, as a two-item array ([0, 0] with
-    none recorded), or NULL for a player outside Legend I. A caller that has
-    the player's row passes its ``eligibility_state`` instead of a lookup."""
+    none recorded), or NULL for a player outside Legend I. Given
+    ``eligibility_state``, an expression on the player's row, it uses that;
+    without it, it looks the player's eligibility up."""
     if eligibility_state is None:
         eligibility_state = (
             f"(SELECT eligibility_state FROM players WHERE players.id = {player_id})"

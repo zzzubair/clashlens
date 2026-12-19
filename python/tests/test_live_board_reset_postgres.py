@@ -401,3 +401,71 @@ def test_today_starts_from_the_days_settled_start_as_on_the_dashboard(
     # Today is the day's battles so far.
     assert {tag: row[1:4] for tag, row in midday.items()} == {
         STEADY: (5580, 1, 20), LOSER: (5020, 2, -100)}
+
+
+FIVE, MOVED, FROZEN, NO_LOG, OLD = "#2PP", "#8PP", "#9PP", "#2PY", "#8PY"
+
+
+def _counted_live_board(story: Story, now) -> tuple[object, dict[str, int]]:
+    """The Live board the API reads at ``now``, after the worker's minute's
+    save of 5,000 profiles, and how many times that read looked in each table
+    a Season's first Legend day checks."""
+    with psycopg.connect(story.connection_info) as connection:
+        live_board.save_live_unplayed(connection, now)
+
+        def looked() -> dict[str, int]:
+            return dict(connection.execute(
+                "SELECT relname, seq_scan + COALESCE(idx_scan, 0) FROM pg_stat_xact_user_tables"
+                " WHERE relname IN ('players', 'leaderboard_snapshots', 'api_player_daily_logs')"
+            ).fetchall())
+
+        with connection.transaction():
+            before = looked()
+            board = api_leaderboard._read_live_board(connection, now)
+            after = looked()
+    return board, {table: count - before.get(table, 0) for table, count in after.items()}
+
+
+def test_a_seasons_first_legend_day_finds_the_final_board_once(
+    database_url: str, archive_server, monkeypatch, fixed_clock
+) -> None:
+    """The Season ending at the 5 October 2026 Reset. Each player ends Day 28
+    at 5,320 on the final board the worker publishes at that Reset. On Day 1
+    the Live board ranks a total other than 5,000 only when the player's
+    saved battles today explain it and it is not their final total. FIVE has
+    not played; MOVED wins an attack of 40; FROZEN's profile names the new
+    Season but still shows its final 5,320; NO_LOG reads 5,120 with no battle
+    today; OLD's profile still names the ended Season.
+
+    On 30 November 2026 this read looked up the final board again for every
+    player, and each player's day twice, and ran past the API's 10 seconds
+    from 05:07 to 09:21 UTC. It finds the board once, reads the players once,
+    and looks up the day only of MOVED and NO_LOG, whose totals the final
+    board does not decide."""
+    day_28, day_1 = day(28, PREVIOUS_SEASON), day(1)
+    old, new = PREVIOUS_SEASON, SEASON
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch,
+                       FIVE, MOVED, FROZEN, NO_LOG, OLD, wall_clock=fixed_clock)
+        for player in story.players.values():
+            player.battles = attacks(day_28, 40, 40, 40) + defenses(day_28, *[30] * 8)
+        story.players[MOVED].battles += attacks(day_1, 40)
+        story.reset(day_28, {tag: (5440, old) for tag in story.players})
+        finals = {tag: 5320 for tag in story.players}
+        story.reads(day_1 - timedelta(minutes=10), finals, old)
+        story.reset(day_1, {FIVE: (5000, new), MOVED: (5000, new), FROZEN: (5320, new),
+                            NO_LOG: (5000, new), OLD: (5320, old)})
+        story.reads(day_1 + 2 * HOUR, {MOVED: 5040, NO_LOG: 5120})
+        story.run_worker()
+        final_board = story.served_board(day_1)
+        board, looked = _counted_live_board(story, day_1 + 3 * HOUR)
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert _ranked(final_board) == finals
+    assert [(row.normalized_tag, row.trophies) for row in board.rows] == [
+        (MOVED, 5040), (FIVE, 5000)]
+    assert board.season_reset_pending == 3
+    assert looked["leaderboard_snapshots"] == 1, looked
+    assert looked["players"] == 1, looked
+    assert looked["api_player_daily_logs"] <= 2, looked
