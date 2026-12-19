@@ -21,6 +21,7 @@ from . import (
     collector_liveness,
     collector_overlays,
     game_rankings,
+    league_tiers,
     promotion_recheck,
     weekly_eligibility,
 )
@@ -94,7 +95,8 @@ class Collector:
         self.weekly_eligibility_enabled = weekly_eligibility_enabled
         self.regular_parallelism = regular_parallelism
         self.uploads = uploads
-        self.battle_logs = BattleLogSchedule()
+        self.tier_names = league_tiers.CollectorNames()
+        self.battle_logs = BattleLogSchedule(self.tier_names)
         self.overlay_players = partial(collector_overlays.players_in_use, database)
         self._overlays: list[tuple[int, str]] = []
         self._overlays_after = 0.0
@@ -516,6 +518,7 @@ class Collector:
                 response.body,
                 http_status=response.http_status,
                 response_hash=digest,
+                tier_names=self.tier_names,
             ),
             byte_size=len(response.body),
             spool_key=f"sha256/{digest[:2]}/{digest}",
@@ -563,6 +566,8 @@ class Collector:
         try:
             await self.commits.recover()
             await drain_to_thread(self.spool.cleanup_stale, 60.0)
+            if league_tiers.enabled():
+                await league_tiers.check(self)
             tasks += [
                 asyncio.create_task(self._regular_loop(stop_requested, idle_seconds)),
                 asyncio.create_task(
@@ -574,6 +579,8 @@ class Collector:
                 tasks.append(asyncio.create_task(weekly_eligibility.run(self, stop_requested)))
             tasks.append(asyncio.create_task(promotion_recheck.run(self, stop_requested)))
             tasks.append(asyncio.create_task(game_rankings.run(self, stop_requested)))
+            if league_tiers.enabled():
+                tasks.append(asyncio.create_task(league_tiers.run(self, stop_requested)))
             done, _pending = await asyncio.wait(
                 [*tasks, stop_task], return_when=asyncio.FIRST_COMPLETED
             )
@@ -976,6 +983,8 @@ class Collector:
             *getattr(self.client, "metric_lines", list)(),
             *(() if self.uploads is None else self.uploads.metric_lines()),
         ]
+        if league_tiers.enabled() and self.tier_names.last_read_ok is not None:
+            lines.append(f"clashlens_collector_league_tiers_last_read_ok {int(self.tier_names.last_read_ok)}")
         for pool_name, pool in (
             ("regular", self.regular_keys),
             ("interactive", self.interactive_keys),

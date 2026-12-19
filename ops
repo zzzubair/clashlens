@@ -189,7 +189,7 @@ load_production_config() {
   [[ "$(setting CLASHLENS_ENABLE_WEEKLY_ELIGIBILITY true)" =~ ^(true|false)$ ]] || \
     die "CLASHLENS_ENABLE_WEEKLY_ELIGIBILITY must be true or false"
   [[ "$(setting CLASHLENS_DASHBOARD_ENABLED false)" =~ ^(true|false)$ ]] || die "CLASHLENS_DASHBOARD_ENABLED must be true or false"
-  [[ "$(setting CLASHLENS_GAME_RANKINGS_ENABLED false)" =~ ^(true|false)$ ]] || die "CLASHLENS_GAME_RANKINGS_ENABLED must be true or false"
+  for name in CLASHLENS_GAME_RANKINGS_ENABLED CLASHLENS_LEAGUE_TIERS_ENABLED; do [[ "$(setting "$name" false)" =~ ^(true|false)$ ]] || die "$name must be true or false"; done
   local previous_id previous_file
   previous_id=$(setting CLASHLENS_HMAC_PREVIOUS_KEY_ID)
   previous_file=$(setting CLASHLENS_HMAC_PREVIOUS_SECRET_FILE)
@@ -800,7 +800,7 @@ write_environment() {
     "CLASHLENS_ARCHIVE_MARKER_PAYLOAD_VERSION=$archive_version" "CLASHLENS_ARCHIVE_SECURE=$archive_secure" CLASHLENS_SPOOL_ROOT=/spool
     "CLASHLENS_SPOOL_MAX_BYTES=$(setting CLASHLENS_SPOOL_MAX_BYTES 17179869184)" "CLASHLENS_SPOOL_MAX_OBJECTS=$(setting CLASHLENS_SPOOL_MAX_OBJECTS 1000000)"
     "CLASHLENS_SPOOL_FREE_SPACE_FLOOR=$(setting CLASHLENS_SPOOL_FREE_SPACE_FLOOR 1073741824)" "CLASHLENS_SPOOL_FREE_INODE_FLOOR=$(setting CLASHLENS_SPOOL_FREE_INODE_FLOOR 10000)"
-    "CLASHLENS_MAX_BODY_BYTES=$(setting CLASHLENS_MAX_BODY_BYTES 4194304)")
+    "CLASHLENS_MAX_BODY_BYTES=$(setting CLASHLENS_MAX_BODY_BYTES 4194304)" "CLASHLENS_LEAGUE_TIERS_ENABLED=$(setting CLASHLENS_LEAGUE_TIERS_ENABLED false)")
   local collector_optional=() item
   [[ -z "$official_proxy" ]] || collector_optional+=("CLASHLENS_OFFICIAL_API_PROXY_URL=$official_proxy")
   for item in CLASHLENS_REGULAR_PARALLELISM CLASHLENS_PROMOTION_RECHECK_PER_SECOND CLASHLENS_GAME_RANKINGS_ENABLED; do [[ -z "$(setting "$item" '')" ]] || collector_optional+=("$item=$(setting "$item" '')"); done

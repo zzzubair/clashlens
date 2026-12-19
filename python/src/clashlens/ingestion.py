@@ -83,6 +83,8 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
     fingerprint = content_fingerprint(
         "profile", json.dumps(profile.profile_json).encode(),
         http_status=http_status, response_hash=response_hash,
+        tier_names=((profile.league_tier_id, profile.league_tier_name),)
+        if profile.eligibility_state != "uncertain" else (),
     )
     with database.connection() as connection:
         with connection.transaction():
