@@ -10,7 +10,9 @@ Legend II group #8V92PYG in its week from Monday 12 October, where
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from time import monotonic, sleep
 
 import psycopg
 import pytest
@@ -397,3 +399,82 @@ def test_a_read_links_only_a_verified_archive_copy_and_the_copy_still_retires(
                 "SELECT availability FROM archive_catalogue WHERE archive_reference = %s",
                 (reference,),
             ).fetchone() == ("expired",)
+
+
+LINKS = (
+    """
+    UPDATE league_group_reads SET archive_reference = %(reference)s
+    WHERE response_hash = %(hash)s
+    """,
+    """
+    INSERT INTO league_group_reads (
+        group_id, read_at, asked_tag, response_hash, archive_reference
+    )
+    SELECT id, '2026-10-12 18:30+00', '#QL9RVYJLY', %(hash)s, %(reference)s
+    FROM league_groups
+    """,
+)
+
+
+def _link_as_collector(connection_info: str, statement: str, values: dict[str, str]) -> None:
+    with psycopg.connect(
+        connection_info, autocommit=True, application_name="racing-group-link"
+    ) as racing:
+        racing.execute("SET ROLE clashlens_collector")
+        racing.execute("SET statement_timeout = '5s'")
+        racing.execute(statement, values)
+
+
+def test_a_link_set_while_cleanup_retires_its_copy_waits_and_is_refused(
+    database_url: str,
+) -> None:
+    """Archive cleanup locks a copy's catalogue row while it decides to retire
+    it (archive_retention.py). A link set in that moment, with a new read or
+    added to a saved one, waits for cleanup and is then refused instead of
+    being saved on the copy's old verified state (VISION.md: the exact
+    responses are kept as proof)."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection, psycopg.connect(
+            connection_info, autocommit=True
+        ) as cleanup:
+            _as_collector(connection)
+            group_id = _group(connection)
+            cleanup.execute("SET ROLE clashlens_archive_retention")
+            for number, link in enumerate(LINKS):
+                connection.execute("SET ROLE clashlens_collector")
+                answer = f"answer read while cleanup decides {number}"
+                _read(connection, group_id, WEEK + timedelta(hours=13 + number), answer)
+                values = {"hash": _answer(answer), "reference": _archive(connection, _answer(answer))}
+                connection.execute("RESET ROLE")
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    with cleanup.transaction():
+                        cleanup.execute(
+                            "SELECT 1 FROM archive_catalogue WHERE archive_reference = %s FOR UPDATE",
+                            (values["reference"],),
+                        )
+                        future = executor.submit(_link_as_collector, connection_info, link, values)
+                        deadline = monotonic() + 3
+                        while not connection.execute(
+                            """
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity
+                                WHERE application_name = 'racing-group-link'
+                                  AND wait_event_type = 'Lock'
+                            )
+                            """
+                        ).fetchone()[0]:
+                            assert monotonic() < deadline, "the link did not wait for cleanup"
+                            sleep(0.01)
+                        cleanup.execute(
+                            """
+                            UPDATE archive_catalogue
+                            SET availability = 'retiring', retiring_since = clock_timestamp()
+                            WHERE archive_reference = %s
+                            """,
+                            (values["reference"],),
+                        )
+                    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                        future.result(timeout=5)
+            assert connection.execute(
+                "SELECT count(*), count(archive_reference) FROM league_group_reads"
+            ).fetchone() == (2, 0)

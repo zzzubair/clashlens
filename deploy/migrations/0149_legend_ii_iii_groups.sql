@@ -12,15 +12,15 @@
 -- nothing else is changed or deleted.
 --
 -- Size at 2,800 groups (700 Legend II, 2,100 Legend III) read every 30
--- minutes, measured on PostgreSQL 18 with indexes at the planned load of
--- 12.3 million standings changes (at most two per battle) and 6.4 million
--- battles a week, each battle kept from both sides: about 0.55 GB a day,
--- 200 GB a year (battles 0.30, standings changes 0.19, reads 0.04, finals
--- and Monday comparison 0.01 each). If every group were as busy as a
--- Legend II group it would be 0.71 GB a day; saving a row for every place
--- that moves only because others moved would make it 1.63. Archiving each
--- changed answer the way other responses are archived adds rows outside
--- these tables.
+-- minutes, measured on PostgreSQL 18 with indexes. At the plan's estimate
+-- of 6.4 million battles a week, each kept from both sides, and 12.3 million
+-- standings changes, two per battle: about 0.55 GB a day, 200 GB a year
+-- (battles 0.30, standings changes 0.19, reads 0.04, finals and Monday
+-- comparison 0.01 each). Every group as busy as a Legend II group: 0.71 GB
+-- a day. Upper bound with every member saved on every read: 1.63 GB a day;
+-- places that move only because others moved fall between the two.
+-- Archiving each changed answer the way other responses are archived adds
+-- rows outside these tables.
 BEGIN;
 
 -- found_tag is the member whose profile named the group: the game answers a
@@ -61,16 +61,22 @@ CREATE INDEX league_group_reads_unarchived ON league_group_reads (response_hash)
 -- The catalogue keeps a copy's row after retention marks it retiring and
 -- deletes its bytes, so the foreign key alone would accept a copy that is
 -- gone. A pointer is checked when it is set, as saved observations are;
--- retention later retires a linked copy without touching the read.
+-- retention later retires a linked copy without touching the read. The
+-- check locks the copy's row: retention holds it while deciding, so a link
+-- set meanwhile waits, then sees the copy's new state and is refused if it
+-- is retiring. Without the lock it would read the old verified state.
 CREATE FUNCTION clashlens_league_group_read_archived()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.archive_reference IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM archive_catalogue
-        WHERE response_hash = NEW.response_hash
-          AND archive_reference = NEW.archive_reference
-          AND availability = 'verified'
-    ) THEN
+    IF NEW.archive_reference IS NULL THEN
+        RETURN NEW;
+    END IF;
+    PERFORM 1 FROM archive_catalogue
+    WHERE response_hash = NEW.response_hash
+      AND archive_reference = NEW.archive_reference
+      AND availability = 'verified'
+    FOR SHARE;
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'a group read can link only a currently verified archive copy'
             USING ERRCODE = 'foreign_key_violation';
     END IF;
@@ -81,10 +87,8 @@ CREATE TRIGGER league_group_reads_archived
 BEFORE INSERT OR UPDATE OF archive_reference ON league_group_reads
 FOR EACH ROW EXECUTE FUNCTION clashlens_league_group_read_archived();
 
--- A member's numbers in a read where their trophies, wins or losses differ
--- from that member's last saved ones, so at most the two players of each
--- battle; a group's first read saves every member. A place that moves only
--- because other members moved saves no row. place is the member's
+-- A member's numbers in a read where they differ from that member's last
+-- saved ones; a group's first read saves all of them. place is the member's
 -- position in the answer's member list, the game's own order: for 10 tied
 -- players of a finished Legend II week it matched their official place 10
 -- times out of 10. tied: another member had the same trophies in that read.
