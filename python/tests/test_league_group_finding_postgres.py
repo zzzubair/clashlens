@@ -440,6 +440,45 @@ def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_cand
         ]
 
 
+def test_a_player_the_scan_showed_in_legend_i_leaves_the_last_read_to_another_candidate(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no final table saved, Monday's scan showed a listed Legend II
+    player in Legend I, which has no group all week; the scan stays in charge
+    of handing it on. The week's last finding read goes to a Legend III
+    player no read has shown in a group yet, not to the Legend II one listed
+    ahead of it."""
+    monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
+    answers = {
+        "#Y0UR8PRPQ": _profile("#Y0UR8PRPQ", LEGEND_I),
+        "#2YL2R0QLU": _profile("#2YL2R0QLU", LEGEND_III),
+    }
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        _list(connection_info, ("#Y0UR8PRPQ", LEGEND_II), ("#2YL2R0QLU", LEGEND_III))
+        with psycopg.connect(connection_info) as connection:
+            # Monday's Reset collection has finished, so the scan may run.
+            connection.execute(
+                "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
+                (WEEK,),
+            )
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            _scan(collector)
+            answers["#2YL2R0QLU"] = _profile("#2YL2R0QLU", LEGEND_III, THIS_GROUP)
+            clock, _advance = _clock(FINDING)
+            # The one read, then the week's reads are spent.
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
+        assert _Provider.asked == ["#Y0UR8PRPQ", "#2YL2R0QLU", "#2YL2R0QLU"]
+        assert _found(connection_info) == [(THIS_GROUP, LEGEND_III, "#2YL2R0QLU")]
+        assert _checks(connection_info) == [
+            ("#2YL2R0QLU", None, "legend_iii", "legend_iii"),
+            ("#Y0UR8PRPQ", None, None, "legend_i"),
+        ]
+        with psycopg.connect(connection_info) as connection:
+            assert connection.execute(
+                "SELECT player_tag, tries FROM league_group_finding_attempts"
+            ).fetchall() == [("#2YL2R0QLU", 1)]
+
+
 def test_a_promotion_another_job_holds_is_handed_on_after_the_next_pause(
     database_url: str, tmp_path: Path
 ) -> None:

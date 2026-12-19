@@ -15,8 +15,9 @@ already found: each group costs about one profile read instead of 100.
 
 Order of candidates: last week's group members first (their final tables),
 then the promotion list, Legend II before Legend III. A candidate is skipped
-for the week once any read shows it: in a found group, in Legend I, below
-Legend III, not found, or in no group yet. Two tries skip it too. The
+for the week once any read of the week, the promotion scan's included, shows
+it in a found group, in Legend I, below Legend III or not found, or a read
+after sign-ups shows it in no group yet. Two tries skip it too. The
 week's finding stops when no candidate is left or after ``READ_CAP`` reads.
 Each finding read is saved as a try before it is sent
 (``league_group_finding_attempts``), so a restart keeps the week's count and
@@ -82,7 +83,8 @@ NOTED_GROUPS = 500
 # profile the collector downloads, is passed over without being parsed.
 _NAMES_A_GROUP = re.compile(rb'"currentLeagueGroupTag"\s*:\s*"#[0-9A-Z]{2,}"')
 # Leagues with no Legend II or III group all week. A Legend II or III answer
-# read before finding starts, such as a proof, leaves the player findable.
+# read before finding starts, such as a proof or the scan's, leaves the
+# player findable.
 _NO_GROUP_THIS_WEEK = ("legend_i", "below_legend_iii", "not_found")
 
 
@@ -274,7 +276,8 @@ def finding_due(
                     UNION ALL
                     SELECT player_tag FROM league_group_promotion_checks
                     WHERE monday_at = %(week)s
-                      AND (proof_at >= %(from)s OR proof_league = ANY(%(no_group)s::text[]))
+                      AND (proof_at >= %(from)s OR proof_league = ANY(%(no_group)s::text[])
+                           OR scan_league = ANY(%(no_group)s::text[]))
                     UNION ALL
                     SELECT player_tag FROM league_group_finding_attempts
                     WHERE week_start = %(week)s AND tries >= %(tries)s
