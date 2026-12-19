@@ -15,9 +15,24 @@ from domain_test_support import as_api_role, domain_database, store_observation
 from reconciliation_postgres_support import PROFILE_FIXTURE, _processor
 from reset_scenarios_postgres_support import SEASON, _even, _story, day
 from reset_settlement_collection_postgres_support import _collector
-from test_game_rankings_postgres import LOCATIONS, MORNINGS, _Game, _country, _database, _day, _game, _saved
+from test_game_rankings_postgres import (
+    LOCATIONS,
+    MORNINGS,
+    _country,
+    _database,
+    _day,
+    _Game,
+    _game,
+    _saved,
+)
 
-from clashlens import api_overlays, game_rankings, league_tiers, profile, promotion_recheck
+from clashlens import (
+    api_overlays,
+    game_rankings,
+    league_tiers,
+    profile,
+    promotion_recheck,
+)
 from clashlens.api_db import ApiDatabase
 from clashlens.collector_db import CollectorWork
 from clashlens.collector_http import ProviderFailure
