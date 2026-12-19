@@ -1270,3 +1270,44 @@ def test_readings_after_the_reset_share_one_proof_of_its_total(
     assert follow_up == [("processed", None)]
     assert (total["value"], total["proven"]) == (5212, True)
     assert newest == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "confirmed")}
+
+
+def test_a_defense_before_the_reading_that_proved_a_settled_day_recalculates_it(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The speed scope for the Reset board plan (December 2026) leaves a
+    settled day alone for a battle first reported an hour or more into the
+    next day, but not for one before the reading that proved the day's Reset
+    total. LATE_CREDIT's Wednesday Reset reading lacks its 02:00 attack of
+    12. Its 06:25 reading shows it, and the 06:26 log covering that reading
+    does not yet show a 06:20 defense of 30: the total is proven, the day
+    settled and confirmed on the board. The 06:40 log first shows that
+    defense, which the 06:25 reading may lag, so the day is calculated
+    again: its total is unproven, and the board marks it uncertain."""
+    tuesday, wednesday = day(9), day(10)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, STEADY, LATE_CREDIT)
+        story.players[STEADY].battles = _even(day(8)) + _even(tuesday)
+        story.players[LATE_CREDIT].battles = _even(day(8)) + _even(tuesday) + [
+            Battle(wednesday - timedelta(hours=3), 12, True)]
+        story.reset(day(8), {tag: (5200, SEASON) for tag in story.players})
+        story.reset(tuesday, {tag: (5200, SEASON) for tag in story.players})
+        story.reset(wednesday, {tag: (5200, SEASON) for tag in story.players})
+        story.read(LATE_CREDIT, wednesday + timedelta(minutes=85), 5212)
+        story.read(LATE_CREDIT, wednesday + timedelta(minutes=86))
+        story.wait(timedelta(hours=1))
+        proven = (_reset_total(info, LATE_CREDIT, tuesday),
+                  _marks(story.served_board(wednesday)))
+        story.players[LATE_CREDIT].battles.append(
+            Battle(wednesday + timedelta(minutes=80), -30, False))
+        story.read(LATE_CREDIT, wednesday + timedelta(minutes=100))
+        story.wait(timedelta(hours=1))
+        unfinished = story.unfinished_jobs()
+        total = _reset_total(info, LATE_CREDIT, tuesday)
+        newest = _marks(story.served_board(wednesday))
+
+    assert unfinished == []
+    assert (proven[0]["value"], proven[0]["proven"]) == (5212, True)
+    assert proven[1] == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "confirmed")}
+    assert (total["value"], total["proven"]) == (5212, False)
+    assert newest == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "uncertain")}

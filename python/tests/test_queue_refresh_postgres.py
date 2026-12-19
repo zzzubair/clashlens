@@ -76,9 +76,10 @@ def test_a_check_after_the_reset_recalculates_an_unproven_reset_total_at_once(
     # only once a battle log covers it, and the collector's unchanged check
     # covers it without saving a log. Within an hour of the Reset, each such
     # check of a day whose newest result stores the total unproven
-    # recalculates it at the day's own priority, above the day recheck lane;
-    # one while that result is still Live, an hour after the Reset, or once
-    # the total is proven, queues nothing.
+    # recalculates it at the day's own priority, above the day recheck lane,
+    # and one while it waits, even for a newer result, joins it; one while
+    # that result is still Live, an hour after the Reset, or once the total
+    # is proven, queues nothing.
     reset = datetime(2026, 11, 15, 5, tzinfo=UTC)
     day_start = reset - timedelta(days=1)
     with domain_database(database_url) as connection_info:
@@ -127,19 +128,23 @@ def test_a_check_after_the_reset_recalculates_an_unproven_reset_total_at_once(
         save(2, False)
         check("log-3", 24)
         seen.append(queued())
+        # A newer unproven result joins the recalculation still waiting.
+        save(3, False)
+        check("log-4", 26)
+        seen.append(queued())
         # A worker ran it, so a later check that queued would add one.
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE python_processing_jobs SET status = 'complete',"
                 " completed_at = clock_timestamp() WHERE input_json ->> 'trigger' = 'reset_proof'")
-        check("log-4", 61)
-        save(3, True)
-        check("log-5", 30)
+        check("log-5", 61)
+        save(4, True)
+        check("log-6", 30)
         seen.append(queued())
         collector.close()
 
     day = "2026-11-14T05:00:00Z"
-    assert seen == [[], [(day, True)], [(day, True)]]
+    assert seen == [[], [(day, True)], [(day, True)], [(day, True)]]
 
 
 def test_only_new_battle_reports_queue_their_day_and_the_day_before(
