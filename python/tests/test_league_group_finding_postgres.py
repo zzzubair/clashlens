@@ -803,61 +803,97 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
         )
 
 
+def _restarted_finder_asks(collector, *moments: datetime) -> list[str]:
+    """Starts the finder with the reader's quiet check as a restarted
+    collector does, forgetting the waits it remembered as done, lets its
+    clock show each moment in turn, and returns what the game was asked."""
+    collector.group_settled.clear()
+    now = [moments[0]]
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        finder = asyncio.create_task(league_group_finding.run(
+            collector, stop, league_group_reader.quiet, clock=lambda: now[0]
+        ))
+        for moment in moments:
+            now[0] = moment
+            await asyncio.sleep(0.5)
+        stop.set()
+        await asyncio.wait_for(finder, timeout=2)
+
+    asyncio.run(scenario())
+    return sorted(_Provider.asked)
+
+
+# The Monday proof read of last week's third place, then one finding read of
+# each other member of last week's two groups, the listed players among them.
+MONDAY_AND_FINDING_READS = [
+    "#29JCRU8UY", "#2JLLRC9UJ", "#2VQ02CCV9", "#2YL2R0QLU", "#QL9RVYJLY", "#Y0UR8PRPQ"
+]
+
+
 @pytest.mark.parametrize("groups_decide", [False, True])
-def test_the_finder_keeps_the_readers_quiet_hours_which_end_on_monday_once_groups_decide(
+def test_the_finder_keeps_the_readers_quiet_hours_and_the_scans_wait_unless_groups_decide(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, groups_decide: bool
 ) -> None:
-    """The reader's quiet check: nothing from 04:30 to 07:30 UTC, and on a
-    Monday until the scan has asked everyone, through midnight, unless the
-    scan is retired."""
+    """The reader's quiet check: nothing from 04:30 to 07:30 UTC, and from a
+    Monday's 04:30 until the scan has asked everyone, past midnight, the next
+    day's 07:30 and a restart, unless the scan is retired."""
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.delenv("CLASHLENS_PROMOTION_RECHECK_PER_SECOND", raising=False)
     if groups_decide:
         monkeypatch.setenv("CLASHLENS_GROUP_PROMOTIONS_ENABLED", "true")
+    tuesday = WEEK + timedelta(days=1)
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         # The list is not yet asked this Monday, and a promotion waits for its proof.
         _monday_world(connection_info)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            now = [WEEK + timedelta(hours=1)]
-
-            async def scenario() -> None:
-                stop = asyncio.Event()
-                finder = asyncio.create_task(league_group_finding.run(
-                    collector, stop, league_group_reader.quiet, clock=lambda: now[0]
-                ))
-                await asyncio.sleep(0.5)
-                assert _Provider.asked == []
-                now[0] = WEEK + timedelta(hours=3)
-                await asyncio.sleep(0.5)
-                assert _Provider.asked == (["#Y0UR8PRPQ"] if groups_decide else [])
-                now[0] = WEEK + timedelta(hours=19, minutes=30)
-                await asyncio.sleep(0.5)
-                stop.set()
-                await asyncio.wait_for(finder, timeout=2)
-
-            asyncio.run(scenario())
-        # Past midnight, the week's finding reads have started only if the
-        # scan is retired.
-        assert len(_Provider.asked) > 1 if groups_decide else _Provider.asked == []
+            assert _restarted_finder_asks(collector, WEEK + timedelta(hours=1)) == []
+            assert _restarted_finder_asks(collector, WEEK + timedelta(hours=3)) == (
+                ["#Y0UR8PRPQ"] if groups_decide else []
+            )
+            # Tuesday 00:30, then 08:00 in the same run, then 08:00 again
+            # after a restart.
+            assert _restarted_finder_asks(
+                collector, tuesday - timedelta(hours=4, minutes=30), tuesday + timedelta(hours=3)
+            ) == (MONDAY_AND_FINDING_READS if groups_decide else [])
+            assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == (
+                MONDAY_AND_FINDING_READS if groups_decide else []
+            )
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE promotion_candidates SET checked_at = %s", (tuesday + timedelta(hours=3),)
+                )
+            # The scan has asked everyone: the finder starts in the run it is in.
+            assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == (
+                MONDAY_AND_FINDING_READS
+            )
 
 
 SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
 
 
-def test_the_finder_waits_past_midnight_until_a_season_end_board_has_no_correction_waiting(
+def test_the_finder_waits_through_the_next_day_until_a_season_end_board_is_final(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The reader's quiet check after a Season's last Reset, also with the
     scan retired: nothing until that Daily board is final, with no correction
-    waiting for its next rebuild, even past midnight."""
+    waiting for its next rebuild, past midnight, the next day's 07:30 and a
+    restart."""
     assert is_season_boundary(SEASON_END)
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.setenv("CLASHLENS_GROUP_PROMOTIONS_ENABLED", "true")
+    tuesday = SEASON_END + timedelta(days=1)
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _list(connection_info, ("#29JCRU8UY", LEGEND_II))
         with psycopg.connect(connection_info) as connection:
-            # Published with none of its Reset's work left, and a day saved
+            # Legend I collected that Reset, so its board is awaited. The board
+            # is published with none of its Reset's work left, and a day saved
             # after its deadline queues a correction for the next rebuild.
+            connection.execute(
+                "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
+                (SEASON_END,),
+            )
             connection.execute(
                 """
                 WITH board AS (
@@ -884,26 +920,16 @@ def test_the_finder_waits_past_midnight_until_a_season_end_board_has_no_correcti
                 (SEASON_END,),
             )
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            now = [SEASON_END + timedelta(hours=19, minutes=30)]
-
-            async def scenario() -> None:
-                stop = asyncio.Event()
-                finder = asyncio.create_task(league_group_finding.run(
-                    collector, stop, league_group_reader.quiet, clock=lambda: now[0]
-                ))
-                await asyncio.sleep(0.5)
-                assert _Provider.asked == []
-                with psycopg.connect(connection_info) as connection:
-                    connection.execute(
-                        "UPDATE boundary_publication_corrections"
-                        " SET state = 'finalized', finalized_at = clock_timestamp()"
-                    )
-                await asyncio.sleep(0.5)
-                stop.set()
-                await asyncio.wait_for(finder, timeout=2)
-
-            asyncio.run(scenario())
-        assert _Provider.asked == ["#29JCRU8UY"]
+            assert _restarted_finder_asks(
+                collector, tuesday - timedelta(hours=4, minutes=30), tuesday + timedelta(hours=3)
+            ) == []
+            assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == []
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE boundary_publication_corrections"
+                    " SET state = 'finalized', finalized_at = clock_timestamp()"
+                )
+            assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == ["#29JCRU8UY"]
 
 
 @pytest.mark.parametrize(
