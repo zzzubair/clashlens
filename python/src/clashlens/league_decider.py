@@ -39,11 +39,10 @@ def _now() -> datetime:
 
 
 def decide_until(database: Any, stop: Event) -> None:
-    """The worker's league week thread: decide marked Seasons until ``stop``
-    is set."""
+    """Decide marked Seasons until ``stop`` is set. Check for missing profiles
+    separately: neither a repeated 404 nor reaching 30 days marks a league week."""
     next_check = float("-inf")
     while not stop.is_set():
-        # Neither repeated 404s nor the passage of 30 days mark a league week.
         if monotonic() >= next_check:
             next_check = monotonic() + 300
             try:
@@ -101,7 +100,9 @@ def decide_due(database: Any) -> bool:
 def _decide_batch(database: Any, deadline: float) -> bool:
     """Decide one batch of marked Seasons in one transaction; whether any
     mark was found. Marks are deleted in the transaction reading the
-    evidence: evidence committed later leaves a new mark.
+    evidence: evidence committed later leaves a new mark. A decision can
+    restore tracking before the next refresh. Count the return only after
+    both the player decision and the whole batch have committed.
 
     Each player is decided on their own, so one cannot stop the rest. A
     player whose lock is busy, as a Reset's board's while it freezes, keeps
@@ -165,8 +166,6 @@ def _decide_batch(database: Any, deadline: float) -> bool:
                       flush=True)
             if monotonic() >= deadline:
                 break
-    # A successful profile can restore tracking here before the next refresh.
-    # Only count it once both the player savepoint and the batch have committed.
     if restored:
         missing_profiles.HEALTH.add("restored", restored)
     return bool(marked)

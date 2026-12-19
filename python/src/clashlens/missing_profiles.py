@@ -4,6 +4,8 @@ The worker alone can change players.active. An inactive player with a
 next_due_at and a not-found record is waiting for a daily profile, unlike a
 player who left Legend I (no due time). The collector also checks the cutoff when
 claiming and freezing: a player can cross it between worker passes.
+Player pages and accounts still follow the weekly decision: a pause must not
+replace the saved history and not-found warning with a demotion.
 """
 
 from __future__ import annotations
@@ -22,8 +24,6 @@ PROFILE_KEY = """profile.scope = 'player' AND profile.identity_key = player.norm
                  AND profile.endpoint = 'profile'"""
 PROFILE_JOIN = f"LEFT JOIN collector_response_state AS profile ON {PROFILE_KEY}"
 
-# On player pages and in accounts, tracking is the weekly decision. A pause
-# must not replace the saved history and not-found warning with a demotion.
 TRACKED = f"""(player.active OR (player.next_due_at IS NOT NULL AND (
     SELECT profile.last_not_found_at FROM collector_response_state AS profile
     WHERE {PROFILE_KEY}
@@ -34,10 +34,10 @@ def enabled() -> bool:
     return os.environ.get("CLASHLENS_PAUSE_MISSING_PLAYERS", "true") == "true"
 
 
-# A fresh 404 cannot establish a month of absence by itself. With no success
-# on record, look for an old 404 through the profile-by-player time index.
-# Once paused, a provider error or expiry of that old proof is not a return.
 def pause_sql(cutoff: str, *, paused: str = PAUSED) -> str:
+    """A fresh 404 alone cannot prove a month of absence. Without a saved
+    success, require a 404 at or before the cutoff. Once paused, neither a
+    provider error nor expiry of the old evidence proves a return."""
     return f"""CASE
         WHEN profile.last_not_found_at IS NULL
           OR profile.last_success_at >= profile.last_not_found_at
@@ -79,14 +79,13 @@ def refresh_missing_profiles(connection: Any, now: datetime) -> tuple[int, int]:
 
 
 def admit_discovery_profiles(connection: Any, now: datetime) -> None:
-    """Both admission paths must leave paused players to the daily schedule."""
+    """A repeated 404 points to an older observation, so weekly selection
+    can request another check and ordinary discovery can retry it. Cancel
+    both before commit, leaving the daily check and user Refresh alone.
+    Use the two waiting indexes to avoid scanning the entire Reset queue."""
     connection.execute("SELECT clashlens_admit_discovery_profiles(%s)", (now,))
     if not enabled():
         return
-    # A repeated 404 points to an older observation. Weekly selection can
-    # therefore add another check, and ordinary admission can retry it.
-    # Cancel those before commit, not the daily check or a user's Refresh.
-    # As in 0147, use the two waiting indexes, not the entire Reset queue.
     connection.execute(
         f"""
         WITH waiting AS MATERIALIZED (
@@ -108,9 +107,9 @@ def admit_discovery_profiles(connection: Any, now: datetime) -> None:
 
 
 def schedule_rechecks(connection: Any, now: datetime) -> None:
-    """Use the existing profile-only queue. A requested check counts too."""
-    # Share the admission lock and 500 waiting checks with ordinary discovery
-    # (clashlens_admit_due_eligibility). A full queue leaves the due time intact.
+    """A requested profile counts towards the daily interval. Share the lock
+    and 500 waiting places with ordinary discovery so a full queue delays
+    the check without moving its due time."""
     if not connection.execute(
         "SELECT pg_try_advisory_xact_lock(hashtextextended('discovery-queue', 0))"
     ).fetchone()[0]:
