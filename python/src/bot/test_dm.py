@@ -60,7 +60,8 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class NotSent(Exception):
-    """Why no test DM was sent."""
+    """Why the test DMs stopped: before any was sent, or part way, naming
+    the DM Discord refused or did not confirm, or the picture not added."""
 
 
 @dataclass(frozen=True)
@@ -311,6 +312,9 @@ async def run(token: str, database_url: str, origin: str, arguments: argparse.Na
             else:
                 await test.summary(arguments.tags, note=arguments.note)
     except NotSent as error:
-        print(f"bot: test DMs stopped, any sent are printed above: {error}", file=sys.stderr)
+        print(
+            f"bot: test DMs stopped; only those Discord confirmed are printed above: {error}",
+            file=sys.stderr,
+        )
         return 1
     return 0

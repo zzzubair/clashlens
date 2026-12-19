@@ -1,7 +1,7 @@
 """The owner's test DM command takes a picture to try only when it is a PNG
 small enough to upload, refusing anything else before it connects to the
-database or Discord: its review asked that a mistaken path never send a
-private file or use up the bot's memory."""
+database or Discord, so a mistaken path never sends a private file or uses
+up the bot's memory."""
 
 from __future__ import annotations
 

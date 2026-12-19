@@ -1,10 +1,9 @@
 """The owner's test DMs end to end (`python -m bot test-dm`): saved game data
 through the real worker to a published Daily board, then the test DM code,
-run as the bot's own database role, sending to a fake Discord. The owner
-asked for a reusable command that sends them a TEST alert or summary and
-never DMs anyone else; its review asked that it send only to the account and
-Discord the person running it names, say what went as it goes, and stop a
-send Discord leaves unanswered."""
+run as the bot's own database role, sending to a fake Discord. Test DMs
+must never reach anyone but the site owner, so a changed owner or Discord
+connection gets nothing; and a run cut short must say which DMs went, so
+nobody sends one twice."""
 
 from __future__ import annotations
 
