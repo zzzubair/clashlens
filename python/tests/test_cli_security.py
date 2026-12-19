@@ -322,7 +322,7 @@ CONFIG[CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED]=$3
 validate_runtime_values
 write_environment
 """, "test-monitor-setting", str(ops), str(tmp_path), value],
-        capture_output=True, text=True,
+        check=False, capture_output=True, text=True,
     )
     name = "CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED"
     if value == "off":
