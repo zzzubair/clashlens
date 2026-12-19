@@ -89,8 +89,7 @@ The Reset monitor records missed sweeps once and normally rechecks only the
 latest 14 Legend days. `CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL=true` restores
 rechecks of all unfinished sweeps (default `false`). Applying a change recreates
 the worker, a production restart subject to the owner's approval and the private
-runbook's restart window. After deployment, compare sweeps rechecked per minute
-and each battle alert check's duration and database reads.
+runbook's restart window.
 
 Clash Lens provides data and analysis. Users make the decisions.
 
