@@ -106,9 +106,10 @@ class Answer(NamedTuple):
 
 
 class NamedGroup(NamedTuple):
-    """The Legend II or III group a profile names, and the week it is for."""
+    """The Legend II or III group a profile names, and the week it is for:
+    that week's Monday Reset in Unix seconds, as the profile words it."""
 
-    week: datetime
+    week: str
     tier: int
     tag: str
 
@@ -289,15 +290,14 @@ def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Rea
 
 
 def _named_group(tier: int, group_tag: object, season_id: str | None) -> NamedGroup | None:
-    """A player not yet in a group names week 0 and no group tag."""
+    """A player not yet in a group names week 0 and no group tag. The week
+    stays text: it only ever matches a known week (``save_groups``), so a
+    number no date can hold costs the group, never the answer."""
     if not isinstance(group_tag, str) or group_tag == _NO_GROUP or not _GROUP_TAG.match(group_tag):
         return None
-    if season_id is None or not season_id.isdigit():
+    if season_id is None:
         return None
-    week = datetime.fromtimestamp(int(season_id), UTC)
-    if week != week_start(week):
-        return None
-    return NamedGroup(week, tier, group_tag)
+    return NamedGroup(season_id, tier, group_tag)
 
 
 async def _ask(collector: Collector, tag: str) -> Reading | None:
@@ -316,7 +316,7 @@ def save_groups(
     named = [
         (reading.answer.tag, reading.group)
         for reading in readings
-        if reading.group is not None and reading.group.week == week
+        if reading.group is not None and reading.group.week == str(int(week.timestamp()))
     ]
     return len(connection.execute(
         """

@@ -99,7 +99,7 @@ def _collector_with_groups(origin: str, connection_info: str, tmp_path: Path, gr
         starts_per_second=25, concurrency_per_key=6,
     )
     collector.group_keys = KeyPool(
-        [ApiKey("normal-6", "secret")], starts_per_second=10, concurrency_per_key=4
+        [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
     ) if groups else None
     collector.group_client = OfficialApiClient(
         origin, allow_insecure_test_origin=True, max_body_bytes=4096
@@ -475,16 +475,22 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
     """Started as the collector starts them: the group key from its settings
     (``league_group_api.attach``), the scan, then the finder with the
     reader's quiet check."""
+    now = WEEK + timedelta(hours=3)
+    admission = promotion_recheck.Admission
+    monkeypatch.setattr(
+        promotion_recheck, "Admission",
+        lambda collector, rate: admission(collector, rate, clock=lambda: now),
+    )
+    monkeypatch.setattr(promotion_recheck, "IDLE_SECONDS", 0.05)
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.delenv("CLASHLENS_PROMOTION_RECHECK_PER_SECOND", raising=False)
     monkeypatch.delenv("CLASHLENS_LEAGUE_GROUPS_PER_SECOND", raising=False)
     monkeypatch.setenv(
-        "CLASHLENS_LEAGUE_GROUP_API_KEY", "" if setup.endswith("key") else "normal-6=secret"
+        "CLASHLENS_LEAGUE_GROUP_API_KEY", "" if setup.endswith("key") else "normal-6=group-secret"
     )
     monkeypatch.setenv(
         "CLASHLENS_GROUP_PROMOTIONS_ENABLED", "false" if setup == "switch off" else "true"
     )
-    now = WEEK + timedelta(hours=3)
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _monday_world(connection_info)
         if setup == "switch off":
@@ -499,12 +505,12 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
 
             async def scenario() -> None:
                 stop = asyncio.Event()
-                tasks = [asyncio.create_task(league_group_finding.run(
-                    collector, stop, league_group_reader.quiet, clock=lambda: now
-                ))]
-                if retired:
-                    # Otherwise the scan would run by the real clock.
-                    tasks.append(asyncio.create_task(promotion_recheck.run(collector, stop)))
+                tasks = [
+                    asyncio.create_task(promotion_recheck.run(collector, stop)),
+                    asyncio.create_task(league_group_finding.run(
+                        collector, stop, league_group_reader.quiet, clock=lambda: now
+                    )),
+                ]
                 await asyncio.sleep(0.5)
                 stop.set()
                 await asyncio.wait_for(asyncio.gather(*tasks), timeout=2)
@@ -523,7 +529,10 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
         if json.loads(line)["event"] == "promotion_recheck"
     ]
     if setup == "switch on without a group key":
-        assert (retired, _Provider.asked, handed) == (False, [], [])
+        # The scan stays in charge and hands its promoted player on.
+        assert (retired, sorted(_Provider.asked), handed) == (
+            False, ["#29JCRU8UY", "#2YL2R0QLU", "#Y0UR8PRPQ"], [("#Y0UR8PRPQ",)]
+        )
     elif setup == "switch off":
         assert (retired, _Provider.asked, handed, refreshed) == (
             False, ["#Y0UR8PRPQ"], [], (False,)
@@ -566,24 +575,76 @@ def test_the_finder_keeps_the_readers_quiet_hours_which_end_on_monday_once_group
         assert _Provider.asked == (["#Y0UR8PRPQ"] if groups_decide else [])
 
 
-def test_a_read_the_group_key_holds_back_is_not_a_failure(
-    database_url: str, tmp_path: Path
+@pytest.mark.parametrize(
+    "held_back_by", ["Legend I's outage pause", "a key the game refused", "no start in time"]
+)
+def test_a_request_no_key_started_costs_no_read_and_pauses_finding(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_back_by: str
 ) -> None:
-    # Legend I's outage pause holds group requests back at the key, even mid-batch.
+    # With a cap of one read, a charged or failed request would end the week's finding.
+    monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _list(connection_info, ("#29JCRU8UY", LEGEND_II))
         clock, _advance = _clock(FINDING)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            collector.group_keys = KeyPool(
-                [ApiKey("normal-6", "secret")], starts_per_second=10, concurrency_per_key=4,
-                before_start=league_group_api.gate(collector, clock),
-            )
+            working = collector.group_keys, collector.group_client
             outage = collector.client.provider_outage
-            for _failure in range(outage.threshold):
-                outage.record(failed=True, probe=False)
+            if held_back_by == "Legend I's outage pause":
+                collector.group_keys = KeyPool(
+                    [ApiKey("normal-6", "group-secret")], starts_per_second=10,
+                    concurrency_per_key=4, before_start=league_group_api.gate(collector, clock),
+                )
+                for _failure in range(outage.threshold):
+                    outage.record(failed=True, probe=False)
+            elif held_back_by == "a key the game refused":
+                collector.group_keys = KeyPool(
+                    [ApiKey("normal-6", "group-secret")], starts_per_second=10,
+                    concurrency_per_key=4,
+                )
+                collector.group_keys.quarantine("normal-6")
+            else:
+                # The reader's requests hold the key past the client's wait for a start.
+                collector.group_keys = KeyPool(
+                    [ApiKey("normal-6", "group-secret")], starts_per_second=10,
+                    concurrency_per_key=4, before_start=lambda: asyncio.sleep(1),
+                )
+                collector.group_client = OfficialApiClient(
+                    origin, allow_insecure_test_origin=True, max_body_bytes=4096,
+                    total_timeout_seconds=0.2,
+                )
             finder = Finder(collector, hand_on=False, clock=clock)
-            _steps(finder, 3)
+            assert _steps(finder, 3) == [IDLE_SECONDS] * 3
             assert _Provider.asked == []
-            outage.record(failed=False, probe=False)
+            if outage.active:
+                outage.record(failed=False, probe=False)
+            collector.group_keys, collector.group_client = working
             assert _steps(finder, 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#29JCRU8UY"]
+
+
+@pytest.mark.parametrize("groups", [False, True])
+def test_a_profile_week_no_date_can_hold_costs_the_group_not_the_scan_answer(
+    database_url: str, tmp_path: Path, groups: bool
+) -> None:
+    # The week in milliseconds, not seconds: a year past any date's range.
+    status, body = _profile("#29JCRU8UY", LEGEND_II, THIS_GROUP)
+    profile = {**json.loads(body), "currentLeagueSeasonId": int(WEEK.timestamp()) * 1000}
+    answers = {"#29JCRU8UY": (status, json.dumps(profile).encode())}
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        _list(connection_info, ("#29JCRU8UY", LEGEND_II))
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
+                (WEEK,),
+            )
+        with _collector_with_groups(origin, connection_info, tmp_path, groups) as collector:
+            _scan(collector, FINDING)
+        with psycopg.connect(connection_info) as connection:
+            listed = connection.execute(
+                "SELECT league_tier_id, checked_at > %s FROM promotion_candidates", (WEEK,)
+            ).fetchall()
+        assert listed == [(LEGEND_II, True)]
+        assert _found(connection_info) == []
+        assert _checks(connection_info) == (
+            [("#29JCRU8UY", None, None, "legend_ii")] if groups else []
+        )

@@ -15,8 +15,10 @@ then the promotion list, Legend II before Legend III. A candidate is skipped
 for the week once any read shows it: in a found group, in Legend I, below
 Legend III, not found, or in no group yet. Two failed reads skip it too. The
 week's finding stops when no candidate is left or after ``READ_CAP`` reads:
-counted as they are sent, and from the saved answers after a restart, which
-forgets reads that got no answer.
+counted once a key starts them, and from the saved answers after a restart,
+which forgets reads that got no answer. A request no key started (the key's
+quiet hours or outage pause, a key the game refused, no start in time) costs
+nothing and pauses the finding.
 
 Players join a week's group only once its battles open at 17:00 UTC on
 Monday; until then a Legend II or III profile names no group of that week
@@ -336,8 +338,7 @@ class Finder:
             skip = sorted(self.held | self.proof_failed)
             tags = await collector.database_call(proof_due, database, week, skip)
             if tags:
-                await self._read(week, tags, "proof_reads")
-                return 0.0
+                return await self._read(week, tags, "proof_reads")
             self.proof_left = False
         if now < week + FINDING_FROM:
             return IDLE_SECONDS
@@ -354,16 +355,19 @@ class Finder:
         )
         if not tags:
             return IDLE_SECONDS
-        await self._read(week, tags, "finding_reads")
-        return 0.0
+        return await self._read(week, tags, "finding_reads")
 
-    async def _read(self, week: datetime, tags: list[str], kind: str) -> None:
-        """Read the players' profiles and save the answers; a finding read
-        counts toward the cap once sent."""
+    async def _read(self, week: datetime, tags: list[str], kind: str) -> float:
+        """Read the players' profiles and save the answers; returns the
+        seconds to wait first. A finding read counts toward the cap once a key
+        starts it; a request no key started costs nothing and pauses the
+        work, since the key has no room for it now."""
         collector = self.collector
         gate = asyncio.Semaphore(IN_FLIGHT)
+        unsent = False
 
         async def ask(tag: str) -> Reading | None:
+            nonlocal unsent
             async with gate:
                 if collector.stopping.is_set():
                     return None
@@ -372,9 +376,8 @@ class Finder:
                         collector.group_keys, tag, "profile"
                     )
                 except ProviderFailure as failure:
-                    # The group key's gate holds a request back in quiet hours
-                    # and Legend I's outage pause; it never went out.
-                    if failure.category == "league_groups_paused":
+                    if not failure.sent:
+                        unsent = True
                         return None
                     response = None
                 self.stretch[kind] += 1
@@ -414,6 +417,7 @@ class Finder:
                 record_readings, collector.database, week, readings, self.clock()
             )
         )
+        return IDLE_SECONDS if unsent else 0.0
 
     async def report(self) -> None:
         """Print one line for the work since the last line, if any."""
