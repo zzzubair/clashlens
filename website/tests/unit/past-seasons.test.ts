@@ -134,6 +134,24 @@ describe("past Seasons on the player page", () => {
     expect(html).toMatch(/From.*<a href="https:\/\/clashk.ing"[^>]*>ClashKing<\/a>/);
   });
 
+  it("credits only the saved ClashKing fallback beside an official finish", async () => {
+    mocks.getPastSeasons.mockResolvedValue([
+      { ...FINISHES[0], source: "game" },
+      {
+        seasonId: "2025-09",
+        seasonStart: null,
+        seasonEnd: null,
+        trophies: 6232,
+        globalRank: 399,
+        source: "clashking",
+      },
+    ]);
+    const html = await renderStreamed(await loadPage());
+    expect(html).toContain('href="https://clashk.ing"');
+    expect(html).toMatch(/13 Jul – 9 Aug 2026<\/th><td[^>]*>#1<\/td><td>5,856<\/td>/);
+    expect(html).toMatch(/Sep 2025<sup[^>]*>\*<\/sup><\/th><td[^>]*>#399<\/td><td>6,232/);
+  });
+
   it("keeps the player page working when ClashKing finishes are unavailable", async () => {
     mocks.getPastSeasons.mockRejectedValue(new PythonApiError(503, { error: "timeout" }));
     const data = await loadPage();
@@ -277,6 +295,23 @@ describe("past Seasons client boundary", () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe(
       "http://python-fixture.test/v1/players/%232PP/past-seasons",
     );
+  });
+
+  it("passes the game credit through to the player page", async () => {
+    const { result } = await fetchWith({
+      tag: TAG,
+      seasons: [
+        {
+          season_id: "1783918800",
+          season_start: "2026-07-13T05:00:00+00:00",
+          season_end: "2026-08-10T05:00:00+00:00",
+          trophies: 5856,
+          global_rank: 1,
+          source: "game",
+        },
+      ],
+    });
+    await expect(result).resolves.toEqual([{ ...FINISHES[0], source: "game" }]);
   });
 
   it("accepts unknown official trophies without per-row source fields", async () => {
