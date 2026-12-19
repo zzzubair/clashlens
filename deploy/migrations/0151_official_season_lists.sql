@@ -1,5 +1,6 @@
--- At 12,450 finishers per Season, about 7 MB of compressed answers and
--- 30 to 50 MB of indexed finishes per year. Keep both as permanent proof.
+-- At 12,450 finishers per Season, about 16 MB of compressed answers and
+-- 30 to 50 MB of indexed finishes per year. Older lists have up to 169,012
+-- finishers in the sample, so allow 300 to 500 MB for the one-time import.
 BEGIN;
 
 CREATE TABLE season_list_pages (
@@ -40,6 +41,7 @@ SELECT page.season_end, page.completed_at AS first_seen_at,
 FROM season_list_pages AS page
 CROSS JOIN LATERAL (
     SELECT count(list.placement) AS list_count, count(sweep.normalized_tag) AS sweep_count,
+           max(list.placement) - count(list.placement) AS skipped_ranks,
            count(*) FILTER (WHERE list.normalized_tag IS NULL) AS sweep_only,
            count(*) FILTER (WHERE sweep.normalized_tag IS NULL) AS list_only,
            count(*) FILTER (WHERE list.normalized_tag IS NOT NULL AND sweep.normalized_tag IS NOT NULL

@@ -1,4 +1,4 @@
-"""Official Legend I finishers, separate from the sweep that decides Day 28."""
+"""Official Legend finishers, separate from the sweep that decides Day 28."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .collector_db import CollectorDatabase
 
 FIRST_END = datetime(2025, 11, 3, 5, tzinfo=UTC)
+FIRST_WEEK_LABEL = datetime(2026, 5, 18, 5, tzinfo=UTC)
 POLL = timedelta(minutes=1)
 
 
@@ -32,7 +33,9 @@ def enabled() -> bool:
 
 
 def game_id(end: datetime) -> str:
-    """The game labels a finished Season by the start of its last week."""
+    """Older lists use the end date. Newer ones name the start of the last week."""
+    if end < FIRST_WEEK_LABEL:
+        return end.date().isoformat()
     return (end - timedelta(days=7)).strftime("v2-%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -57,8 +60,9 @@ class Page:
 
 
 def _page(
-    response: FetchedResponse, after: str | None, first_rank: int, tags: set[str]
+    response: FetchedResponse, after: str | None, previous: int, tags: set[str], end: datetime
 ) -> tuple[Page, str | None]:
+    """The dated lists skip ranks, even inside a single page. Never renumber them."""
     document = json.loads(response.body)
     items = document["items"]
     cursors = document["paging"]["cursors"]
@@ -70,10 +74,13 @@ def _page(
     if "after" in cursors and (not isinstance(next_page, str) or not next_page):
         raise ValueError("invalid next page")
     finishes = []
-    for expected, row in enumerate(items, first_rank):
+    for row in items:
         rank, trophies = row["rank"], row["trophies"]
-        if type(rank) is not int or rank != expected:
-            raise ValueError("non-consecutive Season rank")
+        if type(rank) is not int or not previous < rank < 2**31:
+            raise ValueError("invalid Season rank")
+        if (not previous or end >= FIRST_WEEK_LABEL) and rank != previous + 1:
+            raise ValueError("missing Season rank")
+        previous = rank
         if type(trophies) is not int or not 0 <= trophies < 2**31:
             raise ValueError("invalid final trophies")
         if not isinstance(row["tag"], str):
@@ -127,7 +134,8 @@ async def collect(collector: Collector, end: datetime) -> int:
         )
         if response.http_status != 200:
             raise ProviderFailure(f"http_{response.http_status}", retryable=True)
-        page, after = await drain_to_thread(_page, response, after, len(tags) + 1, tags)
+        previous = pages[-1].finishes[-1][1] if pages else 0
+        page, after = await drain_to_thread(_page, response, after, previous, tags, end)
         del response
         pages.append(page)
         if after is None:
