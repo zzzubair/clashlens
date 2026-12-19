@@ -19,6 +19,7 @@ from . import (
     collector_liveness,
     collector_metrics,
     collector_reset,
+    missing_profiles,
     queue_refresh,
     response_novelty,
 )
@@ -143,6 +144,7 @@ class CollectorDatabase:
             raise ValueError("collector database pool size must be between 1 and 64")
         self.database_url = database_url
         self._cleanup_after = _CLEANUP_START
+        self._next_missing_check = datetime.min.replace(tzinfo=UTC)
         self.pool = ConnectionPool(
             conninfo=database_url,
             min_size=1,
@@ -434,6 +436,7 @@ class CollectorDatabase:
         if limit < 1:
             raise ValueError("player claim limit must be positive")
         claim_time = now or datetime.now(UTC)
+        cutoff = claim_time - missing_profiles.ABSENCE
         filters = [] if first_battle_pending is None else [("first_battle_pending = %s", first_battle_pending)]
         filters += [] if only is None else [("id = ANY(%s)", only)]
         priority_filter = "".join(f"AND {sql} " for sql, _ in filters)
@@ -484,6 +487,7 @@ class CollectorDatabase:
                       ON battle.scope = 'player'
                      AND battle.identity_key = claimed.normalized_tag
                      AND battle.endpoint = 'battle_log'
+                    WHERE NOT (%s AND {missing_profiles.pause_sql('%s', paused='false')})
                     """,
                     (
                         due_by or claim_time,
@@ -493,6 +497,7 @@ class CollectorDatabase:
                         claim_time,
                         claim_time - PROFILE_CACHE_WINDOW,
                         PROFILE_CACHE_WINDOW,
+                        missing_profiles.enabled(), cutoff, cutoff,
                     ),
                     prepare=False,
                 ).fetchall()
@@ -571,7 +576,12 @@ class CollectorDatabase:
         """Clear, wait for or add discovery checks for due players (weekly_eligibility.Eligibility)."""
         with self.connection() as connection:
             with connection.transaction():
-                connection.execute("SELECT clashlens_admit_discovery_profiles(%s)", (now,))
+                missing_profiles.admit_discovery_profiles(connection, now)
+            if now >= self._next_missing_check and missing_profiles.enabled():
+                with connection.transaction():
+                    if self._regular_admission_open(connection, now):
+                        missing_profiles.schedule_rechecks(connection, now)
+                self._next_missing_check = now + timedelta(minutes=10)
 
     def health_metrics(self) -> dict[str, int | float]:
         with self.connection() as connection:

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import psycopg
 from psycopg_pool import PoolTimeout
 
-from . import collector_handover
+from . import collector_handover, missing_profiles
 from .collector_db import CollectorDatabase, CollectorIntent
 
 if TYPE_CHECKING:
@@ -42,7 +42,8 @@ class Eligibility(StrEnum):
     player saves them as due; each collector pass
     (``clashlens_admit_discovery_profiles``) clears, waits for or adds a
     check for each due player, in that order, and the weekly loop below also
-    adds Monday checks for every untracked player. Owner: those database
+    adds Monday checks for untracked players. A paused profile keeps only
+    its daily check (``missing_profiles``). Owner: those database
     functions write it; ``eligibility`` reads it. Everything is saved, so a
     failed check, a crash or a restart leaves the player due and the next
     pass after the next try continues.
@@ -113,9 +114,7 @@ def next_check(
                 connection.execute(
                     "SELECT clashlens_enqueue_weekly_eligibility(%s)", (now,)
                 )
-            connection.execute(
-                "SELECT clashlens_admit_discovery_profiles(%s)", (now,),
-            )
+            missing_profiles.admit_discovery_profiles(connection, now)
             row = connection.execute(
                 """SELECT work.id, work.player_id, work.normalized_tag, work.due_at,
                           work.league_history_status <> 'not_applicable' AND NOT EXISTS (

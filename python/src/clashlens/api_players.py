@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
-from . import api_leaderboard, api_player_lookup, live_board
+from . import api_leaderboard, api_player_lookup, live_board, missing_profiles
 from .api_dashboard_facts import (
     dashboard_goal,
     dashboard_season,
@@ -126,7 +126,7 @@ def read_player_page(
     unplayed_id = None if unplayed is None else int(unplayed[0])
     row = connection.execute(
         f"""
-        SELECT player.normalized_tag, player.active, player.eligibility_state,
+        SELECT player.normalized_tag, {missing_profiles.TRACKED}, player.eligibility_state,
                profile.name, profile.trophies,
                player.current_observed_at,
                {metadata_columns},
@@ -980,7 +980,7 @@ def get_player_season_summary(
 # checked in this order: on 8 November 2026 league history settled 15,475 of
 # 15,553 players no longer tracked from a 12 MB index, where the daily logs
 # read 15,109 scattered pages of 8.6 GB for them.
-_SEARCHABLE = """(player.active
+_SEARCHABLE = f"""({missing_profiles.TRACKED}
                OR (SELECT true FROM player_league_history_entries AS history
                    WHERE history.player_id = player.id LIMIT 1)
                OR (SELECT true FROM player_season_summaries AS history
@@ -1014,7 +1014,7 @@ def _known_players_sql(opening_reset: datetime | None, name_filter: str) -> str:
         WITH matches AS MATERIALIZED (
             SELECT player.id, player.normalized_tag, profile.name,
                    profile.trophies, player.current_observed_at,
-                   player.eligibility_state, player.active,
+                   player.eligibility_state, player.active, player.next_due_at,
                    profile.profile_json -> 'clan' ->> 'name' AS clan,
                    profile.current_league_season_id, {opening}
             FROM players AS player

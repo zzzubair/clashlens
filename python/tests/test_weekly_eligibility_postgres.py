@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,7 +26,7 @@ from weekly_eligibility_postgres_support import (
     MONDAY,
 )
 
-from clashlens import profile
+from clashlens import missing_profiles, profile
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import BOOTSTRAP_CURRENT_SEASON_ID, SEASON_DURATION
 from clashlens.history import prune_completed_history
@@ -84,6 +85,48 @@ def test_week_starts_at_monday_0500_utc(database_url, offset, expected):
         assert connection.execute(
             "SELECT clashlens_eligibility_week(%s)", (MONDAY + timedelta(seconds=offset),)
         ).fetchone()[0] == expected
+
+
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_monday_does_not_repeat_a_missing_players_daily_check(database_url, offset):
+    """A weekly check must not follow a daily 404 that reused an older observation."""
+    daily = MONDAY + timedelta(hours=offset)
+    day = timedelta(days=1)
+    body = b'{"reason":"notFound","message":"Not found"}'
+    with domain_database(database_url) as info, closing(_collector(info)) as database:
+        with psycopg.connect(info) as connection:
+            player = connection.execute(
+                "INSERT INTO players (normalized_tag, active, eligibility_state)"
+                " VALUES ('#2PP', true, 'eligible') RETURNING id"
+            ).fetchone()[0]
+
+        def missing(at, work=None):
+            handoff = _handoff(
+                occurrence_key=at.isoformat(), response_hash=hashlib.sha256(body).hexdigest(),
+                player_id=player, completed_at=at, http_status=404, collector_work_id=work,
+            )
+            return database.record_response(replace(handoff, byte_size=len(body)))
+
+        missing(daily - 32 * day)
+        missing(daily - day)
+        with psycopg.connect(info) as connection:
+            missing_profiles.refresh_missing_profiles(connection, daily - day)
+        if daily > MONDAY:
+            database.begin_reset(MONDAY, local_regular_inflight=0)
+        [probe] = _collector_pass(database, daily)
+        assert probe.profile_required and not probe.league_history_required
+        assert not missing(daily, probe.work_id).changed
+        assert database.complete_intent(probe.work_id)
+        if daily < MONDAY:
+            database.begin_reset(MONDAY, local_regular_inflight=0)
+        after = max(daily, MONDAY) + timedelta(minutes=1)
+        assert next_check(database, after, schedule=True) is None
+        assert _collector_pass(database, after + timedelta(minutes=6)) == []
+        assert next_check(database, after + timedelta(minutes=10), schedule=True) is None
+        if daily > MONDAY:
+            database.begin_reset(MONDAY + day, local_regular_inflight=0)
+        [following] = _collector_pass(database, daily + day)
+        assert following.profile_required and not following.league_history_required
 
 
 def test_sunday_check_does_not_satisfy_monday_but_repeats_reuse_it(database_url, archive_server):

@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import gzip
+import hashlib
 import json
 import threading
 import tracemalloc
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,13 +18,25 @@ from typing import ClassVar
 
 import psycopg
 import pytest
-from domain_test_support import domain_database, seed_battles, store_observation
+from collector_db_postgres_support import _handoff
+from domain_test_support import (
+    _as_role,
+    domain_database,
+    seed_battles,
+    store_observation,
+)
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from reconciliation_postgres_support import _processor, _profile
 from reset_scenarios_postgres_support import SEASON, _ranked, _story, attacks, day
 from reset_settlement_collection_postgres_support import _collector
 
-from clashlens import collector_reset, game_rankings
+from clashlens import (
+    collector_reset,
+    collector_uploads,
+    game_rankings,
+    league_days,
+    missing_profiles,
+)
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
 
@@ -1252,6 +1265,155 @@ def test_a_player_first_listed_during_the_day_is_on_the_next_resets_first_board(
     assert midday == Counter(country_midday=1, added_to_discovery=1)
     assert checked == [NEW]
     assert swept == [TRACKED, NEW]
+
+
+def test_missing_profiles_leave_the_sweep_but_quiet_players_still_rank(
+    database_url: str, archive_server, tmp_path, monkeypatch
+) -> None:
+    """The 30-day not-found rule applies to ordinary and Reset checks even
+    between worker passes. An unchanged successful profile keeps its schedule.
+    A single successful daily check restores tracking."""
+    gone, quiet, other = "#8PP", TRACKED, "#2QQ"
+    totals = {quiet: 5100, other: 5090}
+    now = RESET - timedelta(minutes=30)
+    one_day = timedelta(days=1)
+    monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
+    listed = [(quiet, 5100, 2, 1, LEGEND_I), (other, 5090, 3, 2, LEGEND_I)]
+    answers = {
+        "/v1/locations": (200, LOCATIONS),
+        "/v1/locations/global/rankings/players": (200, _list(listed)),
+        FRANCE_PATH: (200, _list(listed[:1])),
+        UNITED_STATES_PATH: (200, _list([(other, 5090, 3, 1, LEGEND_I)])),
+    }
+    with domain_database(database_url) as info, _game(answers) as origin, closing(_database(info)) as db:
+        story = _story(info, archive_server, monkeypatch, quiet, other, gone)
+        story.reset(RESET - one_day, {tag: (total, SEASON) for tag, total in totals.items()})
+        with psycopg.connect(info) as connection:
+            ids = dict(connection.execute(
+                "INSERT INTO players (normalized_tag, active, eligibility_state, next_due_at)"
+                " SELECT tag, true, 'eligible', %s FROM unnest(%s::text[]) AS tag"
+                " ON CONFLICT (normalized_tag) DO UPDATE SET next_due_at = EXCLUDED.next_due_at"
+                " RETURNING normalized_tag, id", (now, [gone, quiet]),
+            ))
+
+        def reply(tag, at, status, work=None):
+            body = (story.players[tag].profile(5100, SEASON if at >= SEASON else SEASON - 28 * one_day)
+                    if status == 200 else b'{"reason":"notFound","message":"Not found"}')
+            digest = hashlib.sha256(body).hexdigest()
+            handoff = _handoff(
+                occurrence_key=f"{tag}-{at.isoformat()}", response_hash=digest,
+                player_id=ids[tag], tag=tag, completed_at=at, http_status=status,
+                collector_work_id=work,
+            )
+            saved = db.record_response(dataclasses.replace(handoff, byte_size=len(body)))
+            if upload := collector_uploads.claim_upload(db, owner="profile"):
+                archive_server[3].objects[upload.spool_key] = body
+                collector_uploads.complete_upload(
+                    db, upload, archive_reference=f"s3://evidence/{upload.spool_key}",
+                    archive_instance_id="fixture-instance",
+                )
+            if work is not None:
+                assert db.complete_intent(work)
+            return saved.changed
+
+        reply(gone, now - 30 * one_day, 200)
+        reply(gone, now - timedelta(hours=1), 404)
+        reply(quiet, now - 31 * one_day, 404)
+        reply(quiet, now - timedelta(hours=2), 200)
+        assert not reply(quiet, now - timedelta(minutes=1), 200)
+        assert _swept(info, RESET) == sorted(totals)
+        assert [w.normalized_tag for w in db.claim_due_players(10, now, only=list(ids.values()))] == [quiet]
+        with psycopg.connect(_as_role(info, "clashlens_python_worker")) as worker:
+            missing_profiles.refresh_missing_profiles(worker, now)
+            worker.commit()
+            assert _tracked(info) == sorted(totals)
+            assert db.claim_due_players(10, now + timedelta(seconds=89), only=list(ids.values())) == []
+            due = db.claim_due_players(10, now + timedelta(seconds=90), only=list(ids.values()))
+            assert [w.normalized_tag for w in due] == [quiet]
+            story.clock = now
+            story.run_worker()
+            swept = _swept(info, RESET)
+            assert swept == sorted(totals)
+            story.reset(RESET, {tag: (totals[tag], SEASON) for tag in swept})
+            assert _ranked(story.served_board(RESET)) == totals
+            _day(info, origin, tmp_path, [timedelta(seconds=40)])
+            game_rankings.score_day(db, RESET)
+            with db.connection() as connection:
+                score = connection.execute(
+                    "SELECT score FROM game_ranking_scores WHERE boundary_at = %s", (RESET,)
+                ).fetchone()[0]
+            assert (score["countries_expected"], score["countries_pulled"]) == (2, 2)
+            assert score["daily_trophies_compared"] == score["daily_trophies_equal"] == 2
+
+            def checks(at):
+                db.admit_discovery_profiles(at)
+                return [w for w in db.pending_intents(limit=10, now=at)
+                        if w.normalized_tag == gone]
+
+            first = now + timedelta(hours=23)
+            assert checks(first - timedelta(hours=1)) == []
+            [probe] = checks(first)
+            assert probe.kind == "discovery_profile" and probe.profile_required
+            with db.connection() as connection:
+                assert connection.execute(
+                    "SELECT battle_log_status, league_history_status FROM collector_work WHERE id = %s",
+                    (probe.work_id,),
+                ).fetchone() == ("not_applicable", "not_applicable")
+            reply(gone, first, 404, probe.work_id)
+            league_days.track(worker, ids[gone], first)
+            worker.commit()
+            assert gone not in _tracked(info)
+            with closing(_database(info)) as restarted:
+                restarted.admit_discovery_profiles(first + timedelta(hours=12))
+            assert checks(first + timedelta(hours=23)) == []
+            [probe] = checks(first + one_day)
+            reply(gone, first + one_day, 200, probe.work_id)
+            story.clock = first + one_day
+            assert gone in _swept(info, RESET + 2 * one_day)
+            story.run_worker()
+            assert gone in _tracked(info)
+            assert [w.normalized_tag for w in db.claim_due_players(
+                1, story.clock + timedelta(seconds=90), only=[ids[gone]])] == [gone]
+            assert gone in _swept(info, RESET + 2 * one_day)
+
+
+def test_only_proven_long_absences_pause_and_the_switch_restores_them(
+    database_url: str, monkeypatch
+) -> None:
+    """The not-found rule needs 30 days of evidence and a latest 404.
+    Switching it off must not re-enrol a player who left Legend I."""
+    old, recent, first, error, below = "#2PP", "#8PP", "#9PP", "#2LL", "#8LL"
+    now = RESET - timedelta(minutes=30)
+    with domain_database(database_url) as info, closing(_database(info)) as db:
+        with psycopg.connect(info) as connection:
+            ids = dict(connection.execute(
+                "INSERT INTO players (normalized_tag, active, eligibility_state, next_due_at)"
+                " SELECT tag, true, 'eligible', %s FROM unnest(%s::text[]) AS tag"
+                " RETURNING normalized_tag, id", (now, [old, recent, first, error]),
+            ))
+            connection.execute("INSERT INTO players (normalized_tag, active, eligibility_state)"
+                               " VALUES (%s, false, 'ineligible')", (below,))
+        for tag, age, status in [
+            (old, 31, 404), (old, 1, 404), (first, 1, 404),
+            (recent, 29, 200), (recent, 1, 404),
+            (error, 31, 200), (error, 1, 404), (error, 0, 503),
+        ]:
+            body = (_profile(5100, tag) if status == 200 else
+                    b'{"reason":"notFound"}' if status == 404 else b'{"reason":"inMaintenance"}')
+            handoff = _handoff(
+                occurrence_key=f"{tag}-{age}", response_hash=hashlib.sha256(body).hexdigest(),
+                player_id=ids[tag], tag=tag, completed_at=now - timedelta(days=age), http_status=status,
+            )
+            db.record_response(dataclasses.replace(handoff, byte_size=len(body)))
+        assert _swept(info, RESET) == sorted([first, recent, error])
+        with psycopg.connect(_as_role(info, "clashlens_python_worker")) as worker:
+            missing_profiles.refresh_missing_profiles(worker, now)
+            worker.commit()
+            assert _tracked(info) == sorted([first, recent, error])
+            monkeypatch.setenv("CLASHLENS_PAUSE_MISSING_PLAYERS", "false")
+            missing_profiles.refresh_missing_profiles(worker, now)
+        assert _tracked(info) == _swept(info, RESET) == sorted(ids)
+        assert {w.normalized_tag for w in db.claim_due_players(10, now)} == set(ids)
 
 
 def test_a_board_version_already_scored_moves_no_rows_on_the_next_check(

@@ -7,9 +7,10 @@ began, and which league the week after it was in. A public copy of a day
 (``api_player_daily_logs``) names its week's record row, so the database
 refuses a public day in any other week; when a decision takes a week out of
 Legend I, ``save_season`` deletes the week's public days before saving it,
-and queues every day a changed decision affects. Whether a player is
-tracked, so polled and swept at each Reset, follows the current week's
-decision (``track``).
+and queues every day a changed decision affects. The current week's decision
+sets tracking (``track``). A long-missing profile overrides polling and Reset
+membership, not the league record. Reset reads the latest reply directly,
+so a pause or a return can take effect before the worker updates ``active``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from . import domain, league_week
+from . import domain, league_week, missing_profiles
 from .domain import RankedDay
 from .job_contracts import PYTHON_BACKFILL_PRIORITY
 from .league_week import (
@@ -118,8 +119,10 @@ def day_league(connection: Any, player_id: int, day: RankedDay, *, lock: bool = 
 def save_season(
     database: Any, connection: Any, player_id: int, season_start: datetime,
     decisions: Mapping[datetime, Decision], now: datetime, *, queue_days: bool,
-) -> set[datetime]:
-    """``league_week.save_season``, keeping days in step: lock each week
+) -> tuple[set[datetime], bool]:
+    """Return the changed weeks and whether a missing player returned.
+
+    ``league_week.save_season``, keeping days in step: lock each week
     leaving Legend I, so a day being saved in it finishes first and none
     starts, delete its public days (the database refuses the new decision
     while they exist), then save, then, with ``queue_days``, queue the days
@@ -169,15 +172,15 @@ def save_season(
         for week in sorted(moved):
             _queue_week(connection, player_id, week, before.get(week, (None, None)),
                         after[week], int(numbers[week]), now)
-    if season_start <= now < end:
-        track(connection, player_id, now)
-    return changed
+    restored = season_start <= now < end and track(connection, player_id, now)
+    return changed, restored
 
 
 class Tracking(StrEnum):
     """Whether a player is tracked (polled, and swept at each Reset) and
-    why, saved as ``players.active``, ``next_due_at`` (set while tracked)
-    and ``eligibility_state``.
+    why, saved as ``players.active``, ``next_due_at`` and ``eligibility_state``.
+    A missing profile can pause this schedule without changing eligibility
+    (``missing_profiles``).
 
     Tracked: LEGEND_I, the current week's record says Legend I;
     UNSETTLED_AFTER_LEGEND_I, after a Legend I week this week is not known,
@@ -191,7 +194,7 @@ class Tracking(StrEnum):
     (``save_season``) calls ``track``, which derives the state from those
     rows (``tracking``) and writes it. A player's row starts tracked only
     when first saved from a profile showing Legend I (``ingestion``), else
-    UNKNOWN; after that only ``track`` changes it.
+    UNKNOWN; after that only ``track`` changes league eligibility.
     Stopping also cancels their ordinary discovery work. A later promotion
     or accepted answer saves a decision again, so a stopped player is
     tracked again. It is derived afresh each time, so a failed or retried
@@ -234,7 +237,7 @@ def tracking(
     return Tracking.BELOW if newest is not None else Tracking.UNKNOWN
 
 
-def track(connection: Any, player_id: int, now: datetime) -> None:
+def track(connection: Any, player_id: int, now: datetime) -> bool:
     """Track the player while the record says they are in Legend I this
     week, or, after a Legend I week, this week is not known or below only by
     lower-league answers naming Season 0, or their newest saved answer shows
@@ -245,7 +248,8 @@ def track(connection: Any, player_id: int, now: datetime) -> None:
     history settles the week.
     Otherwise stop tracking them and cancel their ordinary discovery work,
     as for any player found below Legend I; one who never gave a recognised
-    league answer stays of unknown eligibility, so is asked again."""
+    league answer stays of unknown eligibility, so is asked again. Return
+    true only for a resumption of tracking from a missing-player pause."""
     week = league_week.week_start(now)
     weeks = {row[0]: (row[1], row[2]) for row in connection.execute(
         """
@@ -275,22 +279,31 @@ def track(connection: Any, player_id: int, now: datetime) -> None:
             (player_id,),
         ).fetchone()
         state = tracking(*record, last_week, None if newest is None else newest[0])
-    connection.execute(
-        """
-        UPDATE players
+    result = connection.execute(
+        f"""
+        UPDATE players AS player
         SET active = %(tracked)s,
-            next_due_at = CASE WHEN %(tracked)s
-                THEN COALESCE(next_due_at, clock_timestamp()) END,
+            next_due_at = CASE WHEN %(tracked)s THEN
+                CASE WHEN NOT active AND next_due_at IS NOT NULL THEN %(now)s
+                     ELSE COALESCE(next_due_at, clock_timestamp()) END END,
             eligibility_state = %(state)s,
             updated_at = clock_timestamp()
         WHERE id = %(player)s
           AND (active, eligibility_state, next_due_at IS NOT NULL)
               IS DISTINCT FROM (%(tracked)s, %(state)s, %(tracked)s)
+          AND NOT (%(tracked)s AND %(enabled)s AND EXISTS (
+              SELECT 1 FROM collector_response_state AS profile
+              WHERE {missing_profiles.PROFILE_KEY} AND {missing_profiles.PAUSED}
+                AND {missing_profiles.pause_sql('%(cutoff)s')}
+          ))
+        RETURNING NOT old.active AND old.next_due_at IS NOT NULL AND new.active
         """,
-        {"tracked": state.tracked, "player": player_id, "state": state.eligibility_state},
-    )
+        {"tracked": state.tracked, "player": player_id, "state": state.eligibility_state,
+         "enabled": missing_profiles.enabled(), "now": now, "cutoff": now - missing_profiles.ABSENCE},
+    ).fetchone()
     if not state.tracked:
         connection.execute("SELECT clashlens_cancel_inactive_discovery_work(%s)", (player_id,))
+    return result is not None and result[0]
 
 
 def _queue_week(
