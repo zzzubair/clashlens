@@ -28,11 +28,11 @@ test("official lists fill recent and older finishes without inventing daily resu
   await expect(august.getByRole("cell")).toHaveText(["#2", "5,830"]);
   const november = table.getByRole("row", { name: /2 Nov – 29 Nov 2026/ });
   await expect(november.getByRole("cell")).toHaveText(["#1", "6,044"]);
-  await expect(november.getByLabel("From ClashKing")).toBeVisible();
+  await expect(november).toHaveAccessibleName(/From ClashKing/);
   await expect(menu.getByRole("option", { name: "2 Nov – 29 Nov 2026" })).toHaveCount(0);
   const saved = table.getByRole("row", { name: /Sep 2025/ });
   await expect(saved.getByRole("cell")).toHaveText(["#399", "6,232"]);
-  await expect(saved.getByLabel("From ClashKing")).toBeVisible();
+  await expect(saved).toHaveAccessibleName(/From ClashKing/);
   await expect(older.getByRole("link", { name: "ClashKing" })).toHaveAttribute(
     "href",
     "https://clashk.ing",

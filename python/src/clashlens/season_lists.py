@@ -9,13 +9,11 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from typing import TYPE_CHECKING
 
-import psycopg
-from psycopg_pool import PoolTimeout
-
 from .async_runtime import drain_to_thread, wait_or_stop
-from .collector_http import SEASON_PAGE_LIMIT, FetchedResponse, ProviderFailure
+from .collector_http import SEASON_PAGE_BYTES, SEASON_PAGE_LIMIT, FetchedResponse, ProviderFailure
 from .domain import SEASON_DURATION, ranked_day_for
 from .profile import normalize_player_tag
 
@@ -34,11 +32,24 @@ def enabled() -> bool:
     return os.environ.get("CLASHLENS_SEASON_LISTS_ENABLED") == "true"
 
 
-def game_id(end: datetime) -> str:
-    """Older lists use the end date. Newer ones name the start of the last week."""
-    if end < FIRST_WEEK_LABEL:
-        return end.date().isoformat()
-    return (end - timedelta(days=7)).strftime("v2-%Y-%m-%dT%H:%M:%SZ")
+def game_id(end: datetime, labels: set[str]) -> str:
+    """Prefer a published label. At Reset the catalogue can lag the list."""
+    dated = end.date().isoformat()
+    week = (end - timedelta(days=7)).strftime("v2-%Y-%m-%dT%H:%M:%SZ")
+    if week in labels:
+        return week
+    if dated in labels or end < FIRST_WEEK_LABEL:
+        return dated
+    return week
+
+
+async def _catalogue(collector: Collector) -> set[str]:
+    response = await collector.client.fetch_season_catalogue(collector.regular_keys)
+    if response.http_status in {401, 403}:
+        raise ProviderFailure("catalogue_denied", retryable=True, http_status=response.http_status)
+    if response.http_status != 200:
+        return set()
+    return {item["id"] for item in json.loads(response.body)["items"]}
 
 
 def missing(database: CollectorDatabase, latest: datetime) -> list[datetime]:
@@ -57,15 +68,27 @@ class Page:
     requested_at: datetime
     completed_at: datetime
     digest: bytes
+    received_gzip: bool
     compressed: bytes
+    size: int
     finishes: list[tuple[str, int, int]]
 
 
 def _page(
-    response: FetchedResponse, after: str | None, previous: int, tags: set[str], end: datetime
+    response: FetchedResponse, after: str | None, previous: int, tags: set[str], remaining: int
 ) -> tuple[Page, str | None]:
-    """The dated lists skip ranks, even inside a single page. Never renumber them."""
-    document = json.loads(response.body)
+    """Keep the game's bytes, including its gzip header. Bound the expanded data too."""
+    limit = min(remaining, SEASON_PAGE_BYTES)
+    body = response.body
+    if len(body) > limit:
+        raise ValueError("Season list too large")
+    received_gzip = response.headers.get("content-encoding") == "gzip"
+    if received_gzip:
+        with gzip.GzipFile(fileobj=BytesIO(body)) as stream:
+            body = stream.read(limit + 1)
+        if len(body) > limit:
+            raise ValueError("expanded Season list too large")
+    document = json.loads(body)
     items = document["items"]
     cursors = document["paging"]["cursors"]
     if not isinstance(items, list) or not 0 < len(items) <= SEASON_PAGE_LIMIT:
@@ -80,8 +103,8 @@ def _page(
         rank, trophies = row["rank"], row["trophies"]
         if type(rank) is not int or not previous < rank < 2**31:
             raise ValueError("invalid Season rank")
-        if (not previous or end >= FIRST_WEEK_LABEL) and rank != previous + 1:
-            raise ValueError("missing Season rank")
+        if not previous and rank != 1:
+            raise ValueError("missing first rank")
         previous = rank
         if type(trophies) is not int or not 0 <= trophies < 2**31:
             raise ValueError("invalid final trophies")
@@ -94,12 +117,13 @@ def _page(
         finishes.append((tag, rank, trophies))
     return Page(
         after, response.request_started_at, response.response_completed_at,
-        hashlib.sha256(response.body).digest(), gzip.compress(response.body, 1, mtime=0),
-        finishes,
+        hashlib.sha256(response.body).digest(), received_gzip,
+        response.body if received_gzip else gzip.compress(body, 1, mtime=0),
+        max(len(response.body), len(body)), finishes,
     ), next_page
 
 
-def _save(database: CollectorDatabase, end: datetime, pages: list[Page]) -> None:
+def _save(database: CollectorDatabase, end: datetime, label: str, pages: list[Page]) -> None:
     """Publish all pages together, without holding a connection while the game answers."""
     with database.connection() as connection, connection.transaction():
         for number, page in enumerate(pages, 1):
@@ -107,12 +131,12 @@ def _save(database: CollectorDatabase, end: datetime, pages: list[Page]) -> None
                 """
                 INSERT INTO season_list_pages (
                     season_end, page_number, game_season_id, requested_after,
-                    requested_at, completed_at, body_sha256, body_gzip
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    requested_at, completed_at, body_sha256, received_gzip, body_gzip
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (season_end, page_number) DO NOTHING RETURNING page_number
                 """,
-                (end, number, game_id(end), page.after, page.requested_at,
-                 page.completed_at, page.digest, page.compressed),
+                (end, number, label, page.after, page.requested_at,
+                 page.completed_at, page.digest, page.received_gzip, page.compressed),
             ).fetchone()
             if inserted is None:
                 if number == 1:
@@ -126,7 +150,9 @@ def _save(database: CollectorDatabase, end: datetime, pages: list[Page]) -> None
                     copy.write_row((end, number, *row))
 
 
-async def collect(collector: Collector, end: datetime) -> int:
+async def collect(collector: Collector, end: datetime, *, label: str | None = None) -> int:
+    if label is None:
+        label = game_id(end, await _catalogue(collector))
     pages: list[Page] = []
     tags: set[str] = set()
     after = None
@@ -135,21 +161,19 @@ async def collect(collector: Collector, end: datetime) -> int:
         if len(pages) >= MAX_PAGES:
             raise ValueError("too many Season pages")
         response = await collector.client.fetch_season_list(
-            collector.regular_keys, game_id(end), after
+            collector.regular_keys, label, after
         )
         if response.http_status != 200:
             raise ProviderFailure(
                 f"http_{response.http_status}", retryable=True, http_status=response.http_status
             )
-        remaining -= len(response.body)
-        if remaining < 0:
-            raise ValueError("Season list too large")
         previous = pages[-1].finishes[-1][1] if pages else 0
-        page, after = await drain_to_thread(_page, response, after, previous, tags, end)
+        page, after = await drain_to_thread(_page, response, after, previous, tags, remaining)
+        remaining -= page.size
         del response
         pages.append(page)
         if after is None:
-            await collector.database_call(_save, collector.database, end, pages)
+            await collector.database_call(_save, collector.database, end, label, pages)
             return len(tags)
         if any(page.after == after for page in pages):
             raise ValueError("repeated Season cursor")
@@ -163,6 +187,7 @@ async def pull_due(
     day = ranked_day_for(now)
     pending = await collector.database_call(missing, collector.database, day.season_start)
     wake = day.season_end
+    labels = None
     for end in pending:
         if collector.stopping.is_set():
             break
@@ -171,8 +196,11 @@ async def pull_due(
             continue
         event = {"event": "season_list", "season_end": end.isoformat()}
         try:
-            count = await collect(collector, end)
-        except (ProviderFailure, KeyError, TypeError, ValueError, psycopg.Error, PoolTimeout) as error:
+            if labels is None:
+                labels = set()
+                labels = await _catalogue(collector)
+            count = await collect(collector, end, label=game_id(end, labels))
+        except Exception as error:  # noqa: BLE001 - a failed Season must not block the rest
             if isinstance(error, ProviderFailure) and error.http_status in {401, 403}:
                 print(json.dumps({**event, "suspended": error.category}), flush=True)
                 return now + timedelta(hours=1)

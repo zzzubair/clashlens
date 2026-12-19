@@ -149,7 +149,9 @@ describe("past Seasons on the player page", () => {
     const html = await renderStreamed(await loadPage());
     expect(html).toContain('href="https://clashk.ing"');
     expect(html).toMatch(/13 Jul – 9 Aug 2026<\/th><td[^>]*>#1<\/td><td>5,856<\/td>/);
-    expect(html).toMatch(/Sep 2025<sup[^>]*>\*<\/sup><\/th><td[^>]*>#399<\/td><td>6,232/);
+    expect(html).toMatch(
+      /Sep 2025<sup aria-hidden="true">\*<\/sup><span class="sr-only"> From ClashKing<\/span><\/th><td[^>]*>#399<\/td><td>6,232/,
+    );
   });
 
   it("keeps the player page working when ClashKing finishes are unavailable", async () => {

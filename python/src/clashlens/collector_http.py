@@ -1053,6 +1053,9 @@ class OfficialApiClient:
     async def fetch_league_tiers(self, pool: KeyPool, start_before: datetime) -> FetchedResponse:
         return await self._fetch(pool, "league_tiers", self.origin + LEAGUE_TIERS_PATH, start_before)
 
+    async def fetch_season_catalogue(self, pool: KeyPool) -> FetchedResponse:
+        return await self._fetch(pool, "season_list", self.origin + SEASON_LIST_PATH.rstrip("/"))
+
     async def fetch_season_list(
         self, pool: KeyPool, season: str, after: str | None
     ) -> FetchedResponse:
@@ -1255,11 +1258,8 @@ class OfficialApiClient:
         _request_context.deadline = deadline
         try:
             current = url
-            limit = (
-                SEASON_PAGE_BYTES
-                if url.startswith(self.origin + SEASON_LIST_PATH)
-                else self.max_body_bytes
-            )
+            season_page = url.startswith(self.origin + SEASON_LIST_PATH)
+            limit = SEASON_PAGE_BYTES if season_page else self.max_body_bytes
             max_redirects = 0 if url == self.origin + LEAGUE_TIERS_PATH else MAX_REDIRECTS
             for redirect_count in range(max_redirects + 1):
                 if redirect_count:
@@ -1284,6 +1284,7 @@ class OfficialApiClient:
                             "Authorization": f"Bearer {key_value}",
                             "Accept": "application/json",
                             "User-Agent": "clashlens-python-collector/1",
+                            **({"Accept-Encoding": "gzip"} if season_page else {}),
                         },
                         preload_content=False,
                         redirect=False,
@@ -1300,6 +1301,8 @@ class OfficialApiClient:
                         for name in SAFE_RESPONSE_HEADERS
                         if (value := response.headers.get(name)) is not None
                     }
+                    if season_page and (encoding := response.headers.get("Content-Encoding")):
+                        headers["content-encoding"] = encoding.lower()
                     if status in {301, 302, 303, 307, 308}:
                         location = response.headers.get("Location")
                         if not location or redirect_count == max_redirects:

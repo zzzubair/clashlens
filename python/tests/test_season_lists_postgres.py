@@ -162,7 +162,7 @@ def test_list_denial_suspends_only_lists_not_the_regular_sweep(
     normal = GAME.do_GET
 
     def deny_list(handler):
-        if handler.path.startswith("/v1/leagues/"):
+        if handler.path.startswith("/v1/leagues/29000022/seasons/"):
             requests.append(handler.path)
             handler.send_json(denial, {"reason": "accessDenied"})
         else:
@@ -202,6 +202,81 @@ def test_excess_pages_or_bytes_leave_no_partial_result_and_do_not_block_august(
             ).fetchall() == [(AUGUST, 2)]
 
 
+def test_large_plain_and_gzip_pages_preserve_exact_bytes_and_report_gaps(
+    database_url, tmp_path, monkeypatch
+):
+    """Use the measured April page size with the anonymous saved October extract."""
+    requests = []
+    send = GAME.send_json
+    raw = []
+
+    def serve(handler, status, payload):
+        requests.append(handler.headers.get("Accept-Encoding"))
+        if not handler.path.startswith("/v1/leagues/29000022/seasons/"):
+            return send(handler, status, payload)
+        body = json.dumps(payload, separators=(",", ":")).encode().ljust(19_648_821)
+        handler.send_response(status)
+        if raw:
+            body = gzip.compress(body, 1, mtime=123)
+            handler.send_header("Content-Encoding", "gzip")
+        raw.append(body)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+        return None
+
+    monkeypatch.setattr(GAME, "send_json", serve)
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, answers):
+        pages = answers.pop(OCTOBER)
+        answers["2026-10-05"] = pages
+        second = pages[pages[""]["paging"]["cursors"]["after"]]
+        second["items"] = second["items"][1:]
+        assert asyncio.run(season_lists.collect(reader, SEASON)) == 3
+        assert requests[0] != "gzip" and requests[1:] == ["gzip", "gzip"]
+        with psycopg.connect(info) as connection:
+            proof = connection.execute(
+                "SELECT game_season_id, received_gzip, body_sha256, body_gzip, completed_at - requested_at "
+                "FROM season_list_pages ORDER BY page_number"
+            ).fetchall()
+            assert [row[1] for row in proof] == [False, True]
+            for (label, compressed, digest, saved, elapsed), received in zip(proof, raw, strict=True):
+                assert label == "2026-10-05"
+                assert (saved if compressed else gzip.decompress(saved)) == received
+                assert digest == hashlib.sha256(received).digest()
+                assert elapsed < timedelta(seconds=20)
+            assert connection.execute(
+                "SELECT list_count, skipped_ranks FROM season_list_comparisons"
+            ).fetchall() == [(3, 1)]
+            assert connection.execute(
+                "SELECT placement FROM season_list_finishes ORDER BY placement"
+            ).fetchall() == [(1,), (2,), (4,)]
+
+
+def test_unexpected_error_retries_only_the_failed_season_on_its_schedule(
+    database_url, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
+        fetch = reader.client.fetch_season_list
+        attempts = []
+
+        async def interrupted(pool, label, after):
+            if label == OCTOBER and after:
+                attempts.append(after)
+                raise EOFError("truncated gzip stream")
+            return await fetch(pool, label, after)
+
+        monkeypatch.setattr(reader.client, "fetch_season_list", interrupted)
+        retries = {}
+        now = SEASON + timedelta(days=2)
+        with asyncio.Runner() as loop:
+            loop.run(season_lists.pull_due(reader, now, retries))
+            loop.run(season_lists.pull_due(reader, now + timedelta(minutes=1), retries))
+        assert retries[SEASON] == now + timedelta(days=1)
+        assert len(attempts) == 1
+        assert season_lists.missing(reader.database, SEASON) == [SEASON, PREVIOUS_SEASON]
+
+
 def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(
     database_url, tmp_path, monkeypatch
 ):
@@ -223,7 +298,7 @@ def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(
         for broken in (
             {"paging": first["paging"]},
             {"items": [dict(second["items"][0], tag=first["items"][0]["tag"])]},
-            {"items": second["items"][1:]},
+            {"items": [dict(second["items"][0], rank=2)]},
             {"items": []},
             {"paging": {}},
         ):

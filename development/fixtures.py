@@ -405,6 +405,9 @@ class ClashHandler(QuietHandler):
             self.send_json(200, ranking_payload(self.population))
             return
         seasons = "/v1/leagues/29000022/seasons/"
+        if path == seasons.rstrip("/"):
+            self.send_json(200, {"items": [{"id": label} for label in self.season_lists]})
+            return
         if path.startswith(seasons):
             query = parse_qs(urlsplit(self.path).query)
             pages = self.season_lists.get(path.removeprefix(seasons), {})

@@ -90,7 +90,10 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
                   <th scope="row">
                     {pastSeasonLabel(finish)}
                     {mixed && finish.source === "clashking" && (
-                      <sup aria-label="From ClashKing">*</sup>
+                      <>
+                        <sup aria-hidden="true">*</sup>
+                        <span className="sr-only"> From ClashKing</span>
+                      </>
                     )}
                   </th>
                   {finish.globalRank === null ? (

@@ -20,6 +20,9 @@ CREATE TABLE season_list_pages (
     requested_at timestamptz NOT NULL CHECK (requested_at >= season_end),
     completed_at timestamptz NOT NULL CHECK (completed_at >= requested_at),
     body_sha256 bytea NOT NULL CHECK (octet_length(body_sha256) = 32),
+    -- The digest is of the bytes received. Only decompress for proof if
+    -- the game sent plain JSON and the collector compressed it for storage.
+    received_gzip boolean NOT NULL,
     body_gzip bytea NOT NULL CHECK (octet_length(body_gzip) > 0),
     PRIMARY KEY (season_end, page_number),
     CHECK ((page_number = 1) = (requested_after IS NULL))
