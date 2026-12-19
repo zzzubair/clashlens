@@ -105,9 +105,8 @@ def _collector_with_groups(origin: str, connection_info: str, tmp_path: Path, gr
     collector.group_keys = KeyPool(
         [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
     ) if groups else None
-    # The collector's default answer limit (CLASHLENS_API_MAX_BODY_BYTES), which
-    # the group client copies: the game's profiles and group answers run to
-    # tens of kilobytes.
+    # Room for the game's own profiles and group answers, which run to tens of
+    # kilobytes.
     collector.group_client = OfficialApiClient(
         origin, allow_insecure_test_origin=True, max_body_bytes=1 << 20
     ) if groups else None
@@ -701,8 +700,9 @@ def test_the_games_own_group_answer_spares_a_finding_read_for_every_member_it_li
     database_url: str, tmp_path: Path
 ) -> None:
     """A Legend II group's first read as the game wrote it lists 100
-    members: once it is saved, the finder reads none of them, only a listed
-    player outside the group (the capture's own non-member)."""
+    members: once it is saved, the finder reads none of them, though all
+    are listed, and reads only a listed player outside the group (the
+    capture's own non-member)."""
     name = "group-legend-ii-asked-by-own-member"
     outside = parse_qs(urlsplit(CAPTURED["group-legend-ii-asked-by-non-member"]["path"]).query)[
         "playerTag"
@@ -712,7 +712,8 @@ def test_the_games_own_group_answer_spares_a_finding_read_for_every_member_it_li
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             members = _save_captured(collector, connection_info, tmp_path, name, False)
             assert outside not in members
-            _list(connection_info, *((tag, LEGEND_II) for tag in [*members[::10], outside]))
+            assert len(members) == 100
+            _list(connection_info, *((tag, LEGEND_II) for tag in [*members, outside]))
             clock, _advance = _clock(_captured_week(name) + timedelta(hours=20))
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == [outside]

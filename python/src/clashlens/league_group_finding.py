@@ -1,8 +1,10 @@
 """Find each week's Legend II and III groups and set Monday's group answers.
 
-The game answers a group only when asked with a member's tag, and a profile
-names its player's group for the week (``currentLeagueGroupTag``, with the
-week's Monday Reset in Unix seconds as ``currentLeagueSeasonId``). Any group
+A group is read by its tag, which only its members' profiles name, each for
+its player's group of the week (``currentLeagueGroupTag``, with the week's
+Monday Reset in Unix seconds as ``currentLeagueSeasonId``). Asked with a
+player outside the group, the game still lists its standings but no
+battles, so the group reader asks with members. Any group
 a downloaded profile names is saved once (``promotion_recheck.save_groups``):
 the promotion scan's own profiles, every profile the collector downloads for
 its own work (``note_profile``, saved by the finder's next step), then the
