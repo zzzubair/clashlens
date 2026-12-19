@@ -106,7 +106,7 @@ _SEASON_END_WORK = f"""
                    WHERE job.observation_id IN (work.profile_observation_id,
                          work.battle_log_observation_id, work.league_history_observation_id)
                      AND {_DAY_WORK})))
-    ) OR clashlens_board_corrections_open(%(reset)s)
+    ) OR clashlens_season_end_corrections_open(%(reset)s)
 """
 _FIRST_MEMBERS = """
     SELECT g.id, s.player_tag
@@ -394,7 +394,8 @@ def promotion_scan_due(database: CollectorDatabase, monday: datetime) -> bool:
 
 def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
     """Whether the Daily board of the Reset at ``reset``, which ends a Season,
-    is published and can no longer change.
+    is published and can no longer change, or Legend I never collected that
+    Reset (it has no Reset sweep), so no board will come from it.
 
     A board publishes leaving out members still unfinished at its deadline
     (``board_deadline``) and is corrected when their day saves, and an
@@ -403,9 +404,13 @@ def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
     and settlement checks, its league history refreshes, the worker's
     processing of their answers, the worker's calculations of the Season's
     last day and builds of this board, and any correction to the board still
-    waiting or underway (``clashlens_board_corrections_open``), since a
+    waiting or underway (``clashlens_season_end_corrections_open``), since a
     correction waits for the next rebuild with no job open meanwhile."""
     with database.connection() as connection:
+        if not connection.execute(
+            "SELECT EXISTS (SELECT FROM collector_reset_sweeps WHERE boundary_at = %s)", (reset,)
+        ).fetchone()[0]:
+            return True
         if not connection.execute(
             "SELECT EXISTS (SELECT FROM clashlens_game_ranking_board(%s))", (reset,)
         ).fetchone()[0]:

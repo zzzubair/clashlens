@@ -11,9 +11,10 @@ next try asks with the next member; a finished week's group whose final
 read fails ``FINAL_TRIES`` times is left until the collector restarts or its
 week is too old to be read (``league_group_store.FINALS_WITHIN``), when the
 reader forgets it. Each failed read counts once, whatever else fails while
-it is handled. An answer that is an error, cannot be read or does not list
-its asker saves no read: only its bytes are kept
-(``league_group_store.keep_answer``). To tell
+it is handled. A request no key started asked the game nothing: it costs no
+try, keeps its member and waits ``QUIET_SECONDS``. An answer that is an
+error, cannot be read or does not list its asker saves no read: only its
+bytes are kept (``league_group_store.keep_answer``). To tell
 which members' numbers changed, it keeps
 ``league_group_store.standings_seen`` of each current group's last saved
 answer: about 1 KB a group, cleared when a new week starts.
@@ -26,9 +27,9 @@ Quiet (``quiet``): no group request from 04:30 to 07:30 UTC every day; on a
 Monday from 04:30 until the promotion list's re-check has asked everyone
 (07:30 if that re-check is off); on the Reset that ends a Season from 04:30
 until that Reset's Daily board is final
-(``league_group_store.season_end_final``), both through midnight but no
-later than the next day's 04:30; and whenever Legend I's provider-outage
-pause is on. The group finder uses the same rule.
+(``league_group_store.season_end_final``), both however many days that
+takes; and whenever Legend I's provider-outage pause is on. The group
+finder uses the same rule.
 
 It prints one line counting what happened at most once a minute while it
 works, and whenever it goes quiet, fails or stops, naming the newest kept
@@ -53,7 +54,7 @@ from typing import TYPE_CHECKING
 from . import league_group_store as store
 from .async_runtime import drain_awaitable, wait_or_stop
 from .collector_http import FetchedResponse, ProviderFailure
-from .domain import is_season_boundary
+from .domain import ranked_day_for
 from .league_group_api import (
     QUIET_FROM,
     GroupAnswerError,
@@ -79,31 +80,33 @@ PROMOTION_RATE_SETTING = "CLASHLENS_PROMOTION_RECHECK_PER_SECOND"
 
 async def quiet(collector: Collector, at: datetime) -> bool:
     """Whether group requests must wait now; True also during Legend I's
-    outage pause. A Reset's waits, its Monday re-check and its Season-end
-    board, start at 04:30 and run through midnight until the next day's
-    quiet hours, so they end there at the latest: a board never published
-    cannot stop the reader for good. A Monday's re-check, once over, and a
-    Season-end board, once final, are remembered so each is read from the
-    database only until then."""
+    outage pause. The latest Monday's re-check and the latest Season end's
+    board, each from 04:30 on its day, hold until done, past midnight and
+    the next days' quiet hours too: the database says whether each is done,
+    so a restart keeps the wait. Each, once done, is remembered so it is
+    read from the database only until then; a later Monday or Season end
+    replaces it."""
     if collector.client.provider_outage.active or quiet_hours(at):
         return True
     at = at.astimezone(UTC)
     reset = at.replace(hour=5, minute=0, second=0, microsecond=0)
     if at.time() < QUIET_FROM:
         reset -= timedelta(days=1)
+    monday = reset - timedelta(days=reset.weekday())
+    season_end = ranked_day_for(reset).season_start
     settled = collector.group_settled
-    if reset.weekday() == 0 and ("scan", reset) not in settled:
+    if ("scan", monday) not in settled:
         if _promotion_recheck_on() and await collector.database_call(
-            store.promotion_scan_due, collector.database, reset
+            store.promotion_scan_due, collector.database, monday
         ):
             return True
-        settled.add(("scan", reset))
-    if is_season_boundary(reset) and ("board", reset) not in settled:
+        settled.add(("scan", monday))
+    if ("board", season_end) not in settled:
         if not await collector.database_call(
-            store.season_end_final, collector.database, reset
+            store.season_end_final, collector.database, season_end
         ):
             return True
-        settled.add(("board", reset))
+        settled.add(("board", season_end))
     return False
 
 
@@ -201,9 +204,10 @@ class _Reader:
     async def read(self, group: store.DueGroup) -> None:
         collector = self.collector
         assert collector.group_keys is not None and collector.group_client is not None
+        last_tried = self.tried.get(group.id)
         try:
             self.group_weeks[group.id] = group.week_start
-            member = group.asking_member(self.tried.get(group.id))
+            member = group.asking_member(last_tried)
             self.tried[group.id] = member
             response = await collector.group_client.fetch_league_group(
                 collector.group_keys, group.tag, group.week_start, member
@@ -225,8 +229,10 @@ class _Reader:
                 return
             await self.save(group, dataclasses.replace(read, answer=answer))
         except ProviderFailure as error:
-            if error.category != "league_groups_paused":
+            if error.sent:
                 self.failed(group, error.category)
+            else:
+                self.unstarted(group, last_tried, error.category)
         except (OSError, SpoolError) as error:
             collector.spool_health.record_failure(error)
             self.failed(group, "spool")
@@ -274,6 +280,19 @@ class _Reader:
         if outcome == "changed":
             self.kept[reason] = read.response_hash
         self.failed(group, reason)
+
+    def unstarted(
+        self, group: store.DueGroup, last_tried: str | None, reason: str
+    ) -> None:
+        """A request no key started (a pause, a key the game refused, no
+        start in time) asked the game nothing: no try is charged and the same
+        member asks next time."""
+        self.counts[f"unstarted_{reason}"] += 1
+        if last_tried is None:
+            self.tried.pop(group.id, None)
+        else:
+            self.tried[group.id] = last_tried
+        self.retry_at[group.id] = time.monotonic() + QUIET_SECONDS
 
     def failed(self, group: store.DueGroup, reason: str) -> None:
         self.counts[f"failed_{reason}"] += 1

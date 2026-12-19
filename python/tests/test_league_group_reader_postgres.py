@@ -77,13 +77,15 @@ class _Game(BaseHTTPRequestHandler):
     """The game: each group's answer at the clock's time, as the fake game
     service gives it; ``failing`` groups answer 503 and ``fixed`` ones the same
     bytes whoever asks. Profiles answer for Legend I. ``keys`` lists the key
-    each request carried, by what it asked for."""
+    each request carried, by what it asked for, and ``paths`` each group
+    request's path and query as sent."""
 
     protocol_version = "HTTP/1.1"
     clock: ClassVar[_Clock]
     failing: ClassVar[set[str]] = set()
     fixed: ClassVar[dict[str, bytes]] = {}
     asked: ClassVar[list[tuple[str, str, float]]] = []
+    paths: ClassVar[list[str]] = []
     sent: ClassVar[dict[tuple[str, str], bytes]] = {}
     open_requests: ClassVar[list[int]] = [0, 0]
     keys: ClassVar[list[tuple[str, str]]] = []
@@ -105,6 +107,7 @@ class _Game(BaseHTTPRequestHandler):
         game = type(self)
         with game.lock:
             game.asked.append((group, member, time.monotonic()))
+            game.paths.append(self.path)
             game.open_requests[0] += 1
             game.open_requests[1] = max(game.open_requests)
         try:
@@ -136,6 +139,7 @@ class _Game(BaseHTTPRequestHandler):
 def _game(clock: _Clock) -> Iterator[str]:
     _Game.clock = clock
     _Game.failing, _Game.fixed, _Game.asked, _Game.sent, _Game.keys = set(), {}, [], {}, []
+    _Game.paths = []
     _Game.open_requests = [0, 0]
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Game)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -558,7 +562,8 @@ def test_the_games_own_answers_save_standings_battles_and_a_final_table(
     """The game's own answers (``testdata/league_group_answers_v1.json``),
     each given when the reader asks the member it was captured for: a Legend
     II group read three times, each time with the next member, its finished
-    week once for its final table, and a Legend III group read twice. Every
+    week once for its final table, and a Legend III group read twice, each
+    request naming the captured request's group, week and member. Every
     read saves the members whose numbers changed since the group's last saved
     read and the asking member's battles at the times the game gave; the
     final table saves every member's place, trophies, name and clan."""
@@ -586,22 +591,28 @@ def test_the_games_own_answers_save_standings_battles_and_a_final_table(
 
         found(legend_ii[0], LEGEND_II)
         found(final, LEGEND_II)
-        passes = [[legend_ii[0], final], [legend_ii[1], legend_iii[0]], [legend_ii[2], legend_iii[1]]]
+        passes = [
+            ["group-legend-ii-asked-by-own-member", "group-legend-ii-last-week"],
+            ["group-legend-ii-asked-by-second-member", "group-legend-iii-asked-by-own-member"],
+            ["group-legend-ii-31-minutes-later-third-member",
+             "group-legend-iii-31-minutes-later-second-member"],
+        ]
 
         async def scenario() -> None:
-            for number, answers in enumerate(passes):
+            for number, names in enumerate(passes):
+                answers = [_real(name) for name in names]
                 if number:
                     clock.now = max(clock.now + timedelta(minutes=30), *(a[4] for a in answers))
                 if number == 1:
                     found(legend_iii[0], LEGEND_III)
                 for group, _, _, body, _ in answers:
                     _Game.fixed[group] = body
-                before = len(_Game.asked)
+                before = len(_Game.paths)
                 async with _reading(collector, clock):
                     await _until(lambda reads=2 * number + 2: _count(
                         connection_info, "league_group_reads") == reads)
-                assert sorted((g, m) for g, m, _ in _Game.asked[before:]) == sorted(
-                    (group, asker) for group, _, asker, _, _ in answers
+                assert sorted(_Game.paths[before:]) == sorted(
+                    REAL_ANSWERS[name]["path"] for name in names
                 )
 
         asyncio.run(scenario())
@@ -653,7 +664,76 @@ def test_the_games_own_answers_save_standings_battles_and_a_final_table(
         assert _count(connection_info, "league_group_finals") == 100
 
 
+def test_a_final_read_no_key_started_costs_no_try(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request no key started asked the game nothing: however many a
+    finished week's group has, it keeps its five tries and its member, and
+    its final table is read once the key works again, asking the member after
+    the one its week's read asked."""
+    monkeypatch.setattr(league_group_reader, "RETRY_SECONDS", 0.05)
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        (tag, _group_id), = _groups(connection_info, WEEK, 305).items()
+        found = FIXTURES["group_member_tags"](tag)[5]
+        members = sorted(FIXTURES["group_member_tags"](tag))
+        working = collector.group_keys
+        refused = KeyPool(
+            [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
+        )
+        refused.quarantine("normal-6")
+        held_back: list[object] = []
+        refused_run = refused.run
+
+        async def counted(request: Any) -> Any:
+            held_back.append(request)
+            return await refused_run(request)
+
+        refused.run = counted
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: _count(connection_info, "league_group_reads") == 1)
+            clock.now = WEEK + timedelta(days=8, hours=5)
+            collector.group_keys = refused
+            async with _reading(collector, clock):
+                await _until(lambda: len(held_back) >= league_group_reader.FINAL_TRIES)
+                collector.group_keys = working
+                await _until(
+                    lambda: _count(connection_info, "league_group_finals") == 100, seconds=10
+                )
+
+        asyncio.run(scenario())
+        assert [(group, member) for group, member, _ in _Game.asked] == [
+            (tag, found), (tag, members[(members.index(found) + 1) % len(members)])
+        ]
+
+
 SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
+
+
+def _published_board(connection: psycopg.Connection[Any], reset: datetime) -> None:
+    """A Daily board published for ``reset``, in its first generation."""
+    connection.execute(
+        """
+        WITH board AS (
+            INSERT INTO leaderboard_snapshots (
+                snapshot_kind, boundary_at, version, ordering_rule_version,
+                freshness_rule_version, state, measured_coverage, stale_entry_count
+            ) VALUES ('frozen', %s, 1, 'ordering-v1', 'freshness-v1', 'published', 1.0, 0)
+            RETURNING id, boundary_at
+        )
+        INSERT INTO boundary_publication_generations (
+            boundary_at, generation, ordering_rule_version, freshness_rule_version,
+            expected_population_count, expected_population_hash, target_at, snapshot_id,
+            snapshot_state
+        )
+        SELECT boundary_at, 1, 'ordering-v1', 'freshness-v1', 1, repeat('c', 64),
+               boundary_at, id, 'published'
+        FROM board
+        """,
+        (reset,),
+    )
 
 
 @pytest.mark.parametrize(
@@ -674,13 +754,11 @@ def test_no_group_request_while_quiet(
     """Quiet: 04:30 to 07:30 UTC daily; on a Monday until the promotion list's
     re-check has asked everyone; on a Season's last Reset until its Daily
     board is final, published with none of its Reset's work left and no
-    correction waiting for the next rebuild; the last two through midnight,
-    as a Monday's 00:30 case and the board's move past midnight show; while
+    correction waiting for the next rebuild; the last two however long that
+    takes, past midnight, the next day's quiet hours and a restart; while
     Legend I's outage pause is on; and while the spool is closed to new
     answers, until the collector's own check finds room again. Once the
-    reason is gone, reading starts. Waiting for a queued board correction
-    and through midnight was the owner's decision when the plan's "until the
-    Day 28 Daily board is final" was reviewed."""
+    reason is gone, reading starts."""
     clock = _Clock(at)
     spool_objects = 1 if name == "spool_full" else 1_000_000
     with _setup(
@@ -698,6 +776,9 @@ def test_no_group_request_while_quiet(
                 (reset - timedelta(days=6) if name == "monday_scan" else reset + timedelta(hours=2),),
             )
             if name == "season_end_board":
+                connection.execute(
+                    "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (reset,)
+                )
                 schedule_refresh(connection, reset, due_at=reset + timedelta(minutes=20))
                 (player_id,) = connection.execute("SELECT id FROM players").fetchone()
                 day_recalculation.request(
@@ -716,38 +797,30 @@ def test_no_group_request_while_quiet(
                 collector.spool.reserve(1)
             collector.spool_health.record_failure(refused.value)
 
+        async def still_quiet(later: datetime) -> None:
+            """Quiet at ``later``, and after a restart there, which forgets
+            what the collector remembered."""
+            clock.now = later
+            await _read_for(collector, clock, 1)
+            collector.group_settled.clear()
+            await _read_for(collector, clock, 1)
+            assert _Game.asked == []
+
+        next_day = reset + timedelta(days=1)
+
         async def scenario() -> None:
             await _read_for(collector, clock, 2)
             assert _Game.asked == []
             if name == "daily":
                 clock.now = WEDNESDAY.replace(hour=7, minute=30)
             elif name == "monday_scan":
+                await still_quiet(next_day.replace(hour=0, minute=30))
+                await still_quiet(next_day.replace(hour=7, minute=30))
                 with psycopg.connect(connection_info) as connection:
                     connection.execute("UPDATE promotion_candidates SET checked_at = %s", (clock.now,))
             elif name == "season_end_board":
                 with psycopg.connect(connection_info) as connection:
-                    connection.execute(
-                        """
-                        WITH board AS (
-                            INSERT INTO leaderboard_snapshots (
-                                snapshot_kind, boundary_at, version, ordering_rule_version,
-                                freshness_rule_version, state, measured_coverage,
-                                stale_entry_count
-                            ) VALUES ('frozen', %s, 1, 'ordering-v1', 'freshness-v1',
-                                      'published', 1.0, 0)
-                            RETURNING id, boundary_at
-                        )
-                        INSERT INTO boundary_publication_generations (
-                            boundary_at, generation, ordering_rule_version,
-                            freshness_rule_version, expected_population_count,
-                            expected_population_hash, target_at, snapshot_id, snapshot_state
-                        )
-                        SELECT boundary_at, 1, 'ordering-v1', 'freshness-v1', 1,
-                               repeat('c', 64), boundary_at, id, 'published'
-                        FROM board
-                        """,
-                        (reset,),
-                    )
+                    _published_board(connection, reset)
                 await _read_for(collector, clock, 1)
                 assert _Game.asked == []
                 with psycopg.connect(connection_info) as connection:
@@ -773,9 +846,8 @@ def test_no_group_request_while_quiet(
                     )
                 await _read_for(collector, clock, 1)
                 assert _Game.asked == []
-                clock.now = (reset + timedelta(days=1)).replace(hour=0, minute=30)
-                await _read_for(collector, clock, 1)
-                assert _Game.asked == []
+                await still_quiet(next_day.replace(hour=0, minute=30))
+                await still_quiet(next_day.replace(hour=7, minute=30))
                 with psycopg.connect(connection_info) as connection:
                     connection.execute(
                         """
@@ -792,6 +864,46 @@ def test_no_group_request_while_quiet(
 
         asyncio.run(scenario())
         assert len(_Game.asked) == 1
+
+
+@pytest.mark.parametrize(
+    ("reset", "artifacts", "state", "holds"),
+    [
+        (SEASON_END, ["snapshot"], "queued", True),
+        (SEASON_END, ["army", "snapshot"], "active", True),
+        (SEASON_END, [], "pending_inputs", True),
+        (SEASON_END, ["snapshot"], "finalized", False),
+        (SEASON_END, ["army"], "queued", False),
+        (SEASON_END + timedelta(days=1), ["snapshot"], "queued", False),
+    ],
+)
+def test_only_an_open_correction_to_a_season_end_board_holds_the_reader(
+    database_url: str, reset: datetime, artifacts: list[str], state: str, holds: bool
+) -> None:
+    """The collector learns only whether a correction to the Daily board of
+    a Reset that ends a Season is still open, as the review of the Season-end
+    wait asked: a finished one, one to the army breakdown alone or one to any
+    other Reset answers no, and the corrections themselves stay out of its
+    reach. An empty list of affected artifacts rebuilds the board too."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info) as connection:
+            _published_board(connection, reset)
+            connection.execute(
+                """
+                INSERT INTO boundary_publication_corrections
+                    (boundary_at, source_generation_id, affected_artifacts, state)
+                SELECT boundary_at, id, %s, %s FROM boundary_publication_generations
+                """,
+                (artifacts, state),
+            )
+        options = conninfo_to_dict(connection_info)["options"]
+        as_collector = make_conninfo(connection_info, options=f"{options} -c role=clashlens_collector")
+        with psycopg.connect(as_collector) as collector:
+            assert collector.execute(
+                "SELECT clashlens_season_end_corrections_open(%s)", (reset,)
+            ).fetchone()[0] is holds
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                collector.execute("SELECT FROM boundary_publication_corrections")
 
 
 @pytest.mark.parametrize(

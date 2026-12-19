@@ -47,6 +47,10 @@ SAFE_RESPONSE_HEADERS = (
 
 
 class ProviderFailure(RuntimeError):
+    """A request that got no usable answer. ``sent`` says whether a key
+    started it; the client sets it, so a failure raised before any start (no
+    key, no start in time) keeps False."""
+
     def __init__(
         self,
         category: str,
@@ -60,6 +64,7 @@ class ProviderFailure(RuntimeError):
         self.retryable = retryable
         self.http_status = http_status
         self.key_label = key_label
+        self.sent = False
 
 
 class CollectionWindowClosed(RuntimeError):
@@ -1112,8 +1117,10 @@ class OfficialApiClient:
         self, pool: KeyPool, group_tag: str, week_start: datetime, player_tag: str
     ) -> FetchedResponse:
         """One Legend II or III group's week, named by its Monday Reset in
-        Unix seconds. The game answers only when asked with one of the
-        group's members, and its battle logs are that member's own."""
+        Unix seconds. The game answers anyone with the group's standings, but
+        lists battles only for an asking member, and they are that member's
+        own; the reader asks only with members and saves no read from an
+        answer that does not list its asker."""
         url = (
             f"{self.origin}/v1/leaguegroup/{quote(group_tag, safe='')}/"
             f"{int(week_start.timestamp())}?playerTag={quote(player_tag, safe='')}"
@@ -1166,6 +1173,8 @@ class OfficialApiClient:
                 )
             except BaseException as error:
                 slot.end(error)
+                if isinstance(error, ProviderFailure):
+                    error.sent = sending
                 if isinstance(error, _DetachedTimeout):
                     self._count_relay("timeout")
                 elif isinstance(error, ProviderFailure) and sending:
