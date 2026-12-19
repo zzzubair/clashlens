@@ -566,6 +566,8 @@ class Collector:
         try:
             await self.commits.recover()
             await drain_to_thread(self.spool.cleanup_stale, 60.0)
+            if league_tiers.enabled():
+                await league_tiers.load(self)
             tasks += [
                 asyncio.create_task(self._regular_loop(stop_requested, idle_seconds)),
                 asyncio.create_task(
@@ -981,6 +983,8 @@ class Collector:
             *getattr(self.client, "metric_lines", list)(),
             *(() if self.uploads is None else self.uploads.metric_lines()),
         ]
+        if league_tiers.enabled() and self.tier_names.last_read_ok is not None:
+            lines.append(f"clashlens_collector_league_tiers_last_read_ok {int(self.tier_names.last_read_ok)}")
         for pool_name, pool in (
             ("regular", self.regular_keys),
             ("interactive", self.interactive_keys),
