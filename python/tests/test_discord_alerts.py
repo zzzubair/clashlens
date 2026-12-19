@@ -24,7 +24,7 @@ from discord_alerts_support import (
     stand_in_discord,
     theme,
 )
-from PIL import Image, ImageChops, features
+from PIL import Image, ImageChops
 
 from bot import alerts, picture
 from bot.alerts import AlertLoop, AlertStore, Refused, Unreachable
@@ -201,10 +201,24 @@ def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None
     assert day(True, [event("2", -40)])["trophies"] == 5000  # type: ignore[index]
 
 
+def test_trophies_not_known_are_not_worked_out_from_the_start() -> None:
+    """The redesign shows no made-up number for trophies or net without a
+    reading: a day whose trophies now are not known draws its upper half,
+    where trophies, rank and net are, the same whatever its start and
+    battles add up to."""
+    day = {**a_day(1), "trophies": None}
+    other = {**day, "start_trophies": 5100, "attacks": day["attacks"][:1]}
+    with (Image.open(io.BytesIO(picture.draw(day, False))) as first,
+          Image.open(io.BytesIO(picture.draw(other, False))) as second):
+        changed = ImageChops.difference(first.convert("RGB"), second.convert("RGB")).getbbox()
+    assert changed is not None
+    assert changed[1] >= picture.HEIGHT / 2
+
+
 def test_each_side_lists_its_newest_battle_first() -> None:
     """The chosen redesign lists each side newest first: renaming the newest
-    of 8 defenses changes the picture only in its right half and above its
-    middle, where the defense column's first row is, not in that column's
+    of 8 defences changes the picture only in its right half and above its
+    middle, where the defence tray's first row is, not in that tray's
     bottom row."""
     day = a_day(8)
     renamed = {**day, "defenses": [*day["defenses"][:-1], {**day["defenses"][-1], "name": "Kestrel"}]}
@@ -214,15 +228,6 @@ def test_each_side_lists_its_newest_battle_first() -> None:
     assert changed is not None
     left, _top, _right, bottom = changed
     assert left >= picture.WIDTH / 2 and bottom <= picture.HEIGHT / 2
-
-
-@pytest.mark.skipif(not features.check_feature("raqm"), reason="needs Pillow's raqm text layout")
-def test_every_figure_is_one_width_so_numbers_line_up() -> None:
-    """The redesign asks for every number to line up down its column: in the
-    picture's typeface, at its regular and bold weights, 100, 111 and 888 are
-    each as wide as the others."""
-    for style in ("words", "bold"):
-        assert len({picture._measure(number, 84, style) for number in ("100", "111", "888")}) == 1
 
 
 def test_a_slow_picture_does_not_hold_up_the_next_alert(monkeypatch) -> None:

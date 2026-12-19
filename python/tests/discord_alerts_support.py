@@ -36,11 +36,12 @@ def a_day(defenses: int = 1) -> dict:
 
 def theme(png: bytes) -> str:
     """Whether a picture is light or dark overall: its average grey, from 0
-    for black to 255 for white, above 160 or below 80; otherwise neither."""
+    for black to 255 for white, above 128 or below 96; otherwise neither.
+    Saved days draw at about 158 to 182 by day and 48 to 61 at night."""
     with Image.open(io.BytesIO(png)) as drawn:
         assert (drawn.format, drawn.size) == ("PNG", (picture.WIDTH, picture.HEIGHT))
         grey = ImageStat.Stat(drawn.convert("L")).mean[0]
-    return LIGHT if grey > 160 else DARK if grey < 80 else "neither"
+    return LIGHT if grey > 128 else DARK if grey < 96 else "neither"
 
 
 def _json(payload: dict, status: int = 200, **headers: str) -> web.Response:
