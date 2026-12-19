@@ -239,7 +239,13 @@ def test_fake_game_serves_league_groups_the_reader_can_save() -> None:
         assert ask(last_week, None)[0] == 400
         assert ask(last_week + 24 * 60 * 60, members[17])[0] == 500
         assert ask(int(monday_reset.timestamp()) + 7 * 24 * 60 * 60, members[17])[0] == 500
-        assert ask(last_week, group_member_tags(group_tag_for(4322))[0])[0] == 404
+        status, body = ask(last_week, group_member_tags(group_tag_for(4322))[0])
+        assert status == 200
+        outside = json.loads(body)
+        assert [member["playerTag"] for member in outside["members"]] == [
+            member["playerTag"] for member in answer["members"]
+        ]
+        assert outside["attackLogs"] == outside["defenseLogs"] == []
     finally:
         server.shutdown()
         thread.join(timeout=2)

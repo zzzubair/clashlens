@@ -27,7 +27,7 @@ import os
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .collector_http import GROUP_CONNECTIONS, KeyPool, ProviderFailure, parse_api_keys
@@ -207,12 +207,16 @@ def _member(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _battle(attack: bool, entry: dict[str, Any]) -> Battle:
+    """One of the asking member's battles. The game writes its time as
+    2026-12-14T19:22:53Z, sometimes with milliseconds, unlike the battle
+    log's 20261214T192253.000Z."""
+    battle_at = datetime.fromisoformat(entry["creationTime"])
+    if battle_at.utcoffset() != timedelta(0):
+        raise GroupAnswerError("battle times must be in UTC")
     return Battle(
         attack=attack,
         opponent_tag=normalize_player_tag(entry["opponentPlayerTag"]),
-        battle_at=datetime.strptime(entry["creationTime"], "%Y%m%dT%H%M%S.%fZ").replace(
-            tzinfo=UTC
-        ),
+        battle_at=battle_at.astimezone(UTC),
         stars=_count(entry["stars"], 0, 3),
         destruction=_count(entry["destructionPercentage"], 0, 100),
         trophies=_count(entry["trophies"], -_SMALLINT - 1, _SMALLINT),

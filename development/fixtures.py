@@ -304,8 +304,11 @@ def group_member_tags(group_tag: str) -> tuple[str, ...]:
 def league_group_payload(
     tags: tuple[str, ...], week_start: datetime, asked: str, now: datetime
 ) -> dict[str, object]:
-    """A League group's standings as one member asks for them. Every half hour
-    of the week some members win and lose; the table stops at the week's end."""
+    """A League group's standings as ``asked`` asks for them. Every half hour
+    of the week some members win and lose; the table stops at the week's end.
+    A member's answer also holds that member's latest attack and defense, as
+    the game writes them; a player outside the group gets the standings
+    alone."""
     week_end = week_start + timedelta(days=7)
     halves = int((min(now, week_end) - week_start).total_seconds() // 1800)
     members = []
@@ -325,9 +328,9 @@ def league_group_payload(
             }
         )
     members.sort(key=lambda member: (-int(member["leagueTrophies"]), member["playerTag"]))
-    asker = tags.index(asked)
-    battle_at = (week_start + timedelta(minutes=30 * halves - 10)).strftime("%Y%m%dT%H%M%S.000Z")
-    logs = [
+    asker = tags.index(asked) if asked in tags else None
+    battle_at = (week_start + timedelta(minutes=30 * halves - 10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    logs = [] if asker is None or not halves else [
         {
             "opponentPlayerTag": tags[(asker + offset) % len(tags)],
             "opponentName": f"Synthetic Group Clasher {(asker + offset) % len(tags) + 1:03d}",
@@ -336,13 +339,9 @@ def league_group_payload(
             "trophies": trophies,
             "creationTime": battle_at,
         }
-        for offset, stars, destruction, trophies in ((1, 3, 100, 30), (-1, 2, 81, -12))
+        for offset, stars, destruction, trophies in ((1, 3, 100, 30), (-1, 2, 81, 12))
     ]
-    return {
-        "members": members,
-        "attackLogs": logs[:1] if halves else [],
-        "defenseLogs": logs[1:] if halves else [],
-    }
+    return {"members": members, "attackLogs": logs[:1], "defenseLogs": logs[1:]}
 
 
 class QuietHandler(BaseHTTPRequestHandler):
@@ -593,13 +592,15 @@ class ClashHandler(QuietHandler):
             self.send_json(200, payload)
 
     def send_league_group(self, path: str) -> None:
-        """Like the game: the asking member's tag is required, the week is named
-        by its Monday Reset in Unix seconds and has begun, and the asking
-        member belongs to the group."""
+        """Like the game: the asking player's tag is required and the week is
+        named by its Monday Reset in Unix seconds and has begun. A player
+        outside the group gets its standings without battles."""
         group_tag, _, week = path.removeprefix("/v1/leaguegroup/").partition("/")
         asked = parse_qs(urlsplit(self.path).query).get("playerTag", [""])[0].upper()
         if not asked:
-            self.send_json(400, {"reason": "badRequest"})
+            self.send_json(
+                400, {"reason": "badRequest", "message": "Required parameter 'playerTag' missing"}
+            )
             return
         now = datetime.now(UTC)
         week_start = datetime.fromtimestamp(int(week), UTC) if week.isdigit() and len(week) <= 10 else None
@@ -607,7 +608,7 @@ class ClashHandler(QuietHandler):
             self.send_json(500, {"reason": "unknownException"})
             return
         tags = group_member_tags(group_tag)
-        if asked not in tags:
+        if not tags:
             self.send_json(404, {"reason": "notFound"})
             return
         self.send_json(200, league_group_payload(tags, week_start, asked, now))

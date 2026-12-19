@@ -6,7 +6,8 @@ III plan asks, while Legend I collection goes on untouched.
 The answers are the development fake game service's (``development/
 fixtures.py``), shaped like the game's: 100 members in standing order and the
 asking member's own attacks and defenses. The week is the one from Monday
-12 October 2026.
+12 October 2026. One test replays the game's own answers, captured once with
+made-up tags and names (``testdata/league_group_answers_v1.json``).
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ PROFILE = (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").
 WEEK = datetime(2026, 10, 12, 5, tzinfo=UTC)
 WEDNESDAY = WEEK + timedelta(days=2, hours=5)
 LEGEND_II = 105000035
+LEGEND_III = 105000034
 MAX_BODY = 1 << 20
 GROUP_TABLES = (
     "league_groups", "league_group_reads", "league_group_standings",
@@ -358,7 +360,7 @@ def test_reader_saves_each_group_every_half_hour_asking_with_the_next_member(
                         connection_info,
                         """
                         SELECT attack, player_tag, opponent_tag, stars, destruction, trophies,
-                               to_char(battle_at AT TIME ZONE 'UTC', 'YYYYMMDD"T"HH24MISS".000Z"')
+                               to_char(battle_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
                         FROM league_group_battles WHERE read_id = %s ORDER BY attack DESC
                         """,
                         read_id,
@@ -519,6 +521,136 @@ def test_a_finished_week_gets_its_final_table_once(
             (*row, member["playerName"], member.get("clanTag"), member.get("clanName"))
             for row, member in zip(_answer(body), listed, strict=True)
         ]
+
+
+REAL_ANSWERS = {
+    answer["name"]: answer
+    for answer in json.loads(
+        (Path(__file__).parents[1] / "testdata" / "league_group_answers_v1.json").read_text()
+    )["answers"]
+}
+
+
+def _real(name: str) -> tuple[str, datetime, str, bytes, datetime]:
+    """One of the game's own answers: its group, week, asking player, bytes
+    and when it was captured."""
+    answer = REAL_ANSWERS[name]
+    parts = urlsplit(answer["path"])
+    group, _, week = unquote(parts.path).removeprefix("/v1/leaguegroup/").partition("/")
+    return (
+        group, datetime.fromtimestamp(int(week), UTC), parse_qs(parts.query)["playerTag"][0],
+        json.dumps(answer["body"]).encode(),
+        datetime.strptime(answer["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
+    )
+
+
+def _battle_time(text: str) -> datetime:
+    """A battle time as the game writes it in a group answer, to the second
+    or to the millisecond."""
+    return datetime.strptime(
+        text, "%Y-%m-%dT%H:%M:%S.%fZ" if "." in text else "%Y-%m-%dT%H:%M:%SZ"
+    ).replace(tzinfo=UTC)
+
+
+def test_the_games_own_answers_save_standings_battles_and_a_final_table(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The game's own answers (``testdata/league_group_answers_v1.json``),
+    each given when the reader asks the member it was captured for: a Legend
+    II group read three times, each time with the next member, its finished
+    week once for its final table, and a Legend III group read twice. Every
+    read saves the members whose numbers changed since the group's last saved
+    read and the asking member's battles at the times the game gave; the
+    final table saves every member's place, trophies, name and clan."""
+    legend_ii = [_real(f"group-legend-ii-{name}") for name in (
+        "asked-by-own-member", "asked-by-second-member", "31-minutes-later-third-member",
+    )]
+    legend_iii = [_real(f"group-legend-iii-{name}") for name in (
+        "asked-by-own-member", "31-minutes-later-second-member",
+    )]
+    final = _real("group-legend-ii-last-week")
+    clock = _Clock(legend_ii[0][4])
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        group_ids: dict[str, int] = {}
+
+        def found(answer: tuple[str, datetime, str, bytes, datetime], tier: int) -> None:
+            group, week, asker, _, _ = answer
+            with psycopg.connect(connection_info) as connection:
+                group_ids[group] = connection.execute(
+                    """
+                    INSERT INTO league_groups (week_start, league_tier_id, group_tag, found_tag, found_at)
+                    VALUES (%s, %s, %s, %s, %s) RETURNING id
+                    """,
+                    (week, tier, group, asker, week + timedelta(hours=12)),
+                ).fetchone()[0]
+
+        found(legend_ii[0], LEGEND_II)
+        found(final, LEGEND_II)
+        passes = [[legend_ii[0], final], [legend_ii[1], legend_iii[0]], [legend_ii[2], legend_iii[1]]]
+
+        async def scenario() -> None:
+            for number, answers in enumerate(passes):
+                if number:
+                    clock.now = max(clock.now + timedelta(minutes=30), *(a[4] for a in answers))
+                if number == 1:
+                    found(legend_iii[0], LEGEND_III)
+                for group, _, _, body, _ in answers:
+                    _Game.fixed[group] = body
+                before = len(_Game.asked)
+                async with _reading(collector, clock):
+                    await _until(lambda reads=2 * number + 2: _count(
+                        connection_info, "league_group_reads") == reads)
+                assert sorted((g, m) for g, m, _ in _Game.asked[before:]) == sorted(
+                    (group, asker) for group, _, asker, _, _ in answers
+                )
+
+        asyncio.run(scenario())
+        read_ids = {
+            (group, asker): read_id for read_id, group, asker in _rows(
+                connection_info,
+                """
+                SELECT r.id, g.group_tag, r.asked_tag
+                FROM league_group_reads AS r JOIN league_groups AS g ON g.id = r.group_id
+                """,
+            )
+        }
+        for answers in (legend_ii, legend_iii, [final]):
+            saved: set[tuple[Any, ...]] = set()
+            for group, _, asker, body, _ in answers:
+                read_id = read_ids[(group, asker)]
+                assert _standings(connection_info, read_id) == [
+                    row for row in _answer(body) if row not in saved
+                ]
+                saved = set(_answer(body))
+                logs = json.loads(body)
+                assert sorted(_rows(
+                    connection_info,
+                    """
+                    SELECT attack, player_tag, opponent_tag, stars, destruction, trophies, battle_at
+                    FROM league_group_battles WHERE read_id = %s
+                    """,
+                    read_id,
+                )) == sorted(
+                    (attack, asker, entry["opponentPlayerTag"], entry["stars"],
+                     entry["destructionPercentage"], entry["trophies"],
+                     _battle_time(entry["creationTime"]))
+                    for attack, key in ((True, "attackLogs"), (False, "defenseLogs"))
+                    for entry in logs[key]
+                )
+        group, _, _, body, _ = final
+        assert _rows(
+            connection_info,
+            """
+            SELECT player_tag, trophies, place, attack_wins, attack_losses, defense_wins,
+                   defense_losses, tied, player_name, clan_tag, clan_name
+            FROM league_group_finals WHERE group_id = %s ORDER BY place
+            """,
+            group_ids[group],
+        ) == [
+            (*row, member["playerName"], member.get("clanTag"), member.get("clanName"))
+            for row, member in zip(_answer(body), json.loads(body)["members"], strict=True)
+        ]
+        assert _count(connection_info, "league_group_finals") == 100
 
 
 SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
@@ -986,7 +1118,8 @@ def test_answers_that_save_no_read_keep_their_bytes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An error, an answer the reader cannot read and an answer that does not
-    list its asker save no read, standings, battles or final; their bytes go
+    list its asker (the game's own answer to a player outside the group) save
+    no read, standings, battles or final; their bytes go
     to the spool and the uploader like any answer, and the reader's report
     names each by its hash."""
     clock = _Clock(WEDNESDAY)
@@ -994,10 +1127,7 @@ def test_answers_that_save_no_read_keep_their_bytes(
         failing, unreadable, other = _groups(connection_info, WEEK, 1101, 1102, 1103)
         _Game.failing.add(failing)
         _Game.fixed[unreadable] = b'{"members": "the game changed this field"}'
-        strangers = FIXTURES["group_member_tags"](FIXTURES["group_tag_for"](1199))
-        _Game.fixed[other] = json.dumps(
-            FIXTURES["league_group_payload"](strangers, WEEK, strangers[0], WEDNESDAY)
-        ).encode()
+        _Game.fixed[other] = _real("group-legend-ii-asked-by-non-member")[3]
         bodies = {
             "http_503": b'{"reason":"inMaintenance"}',
             "unreadable_answer": _Game.fixed[unreadable],
