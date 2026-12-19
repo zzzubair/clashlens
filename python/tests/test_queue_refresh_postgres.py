@@ -72,14 +72,13 @@ def test_unchanged_battle_log_check_after_a_profile_read_queues_the_day(
 def test_a_check_after_the_reset_recalculates_an_unproven_reset_total_at_once(
     database_url: str,
 ) -> None:
-    # A reading after the Reset can prove the ended day's stored Reset total
-    # only once a battle log covers it, and the collector's unchanged check
-    # covers it without saving a log. Within an hour of the Reset, each such
-    # check of a day whose newest result stores the total unproven
-    # recalculates it at the day's own priority, above the day recheck lane,
-    # and one while it waits, even for a newer result, joins it; one while
-    # that result is still Live, an hour after the Reset, or once the total
-    # is proven, queues nothing.
+    # A reading after the Reset proves the ended day's stored Reset total only
+    # once a battle log, or the collector's unchanged check, covers it. Within
+    # an hour of the Reset, each such check of a day whose newest result stores
+    # the total unproven recalculates it at the day's own priority, above the
+    # day recheck lane; one while that waits, even for a newer result, joins it;
+    # one after a worker ran it, while that result is Live, an hour after the
+    # Reset, or once the total is proven, queues nothing more.
     reset = datetime(2026, 11, 15, 5, tzinfo=UTC)
     day_start = reset - timedelta(days=1)
     with domain_database(database_url) as connection_info:
@@ -128,11 +127,9 @@ def test_a_check_after_the_reset_recalculates_an_unproven_reset_total_at_once(
         save(2, False)
         check("log-3", 24)
         seen.append(queued())
-        # A newer unproven result joins the recalculation still waiting.
         save(3, False)
         check("log-4", 26)
         seen.append(queued())
-        # A worker ran it, so a later check that queued would add one.
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE python_processing_jobs SET status = 'complete',"
@@ -506,15 +503,17 @@ def test_a_report_changed_back_queues_its_days_again(
 def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
     database_url: str, archive_server, settled: bool
 ) -> None:
-    # The speed scope for the Reset board plan (December 2026): a battle log
-    # first reporting a battle an hour or more into the new day leaves the
-    # settled day before alone; 706 of 710 sampled such recalculations saved
-    # nothing new, even with a reading after it, taken after the day was
-    # saved. A battle inside that hour, even one first reported after
-    # it, a changed report, or a day
-    # before that is not settled (its Reset total unproven, as its end Reset
-    # reading lacks its attack's gain, the attacker's profile lag) still
-    # recalculates it.
+    """The speed scope for the Reset board plan (December 2026): a battle log
+    first reporting a battle an hour or more into the new day leaves the
+    settled day before alone; 706 of 710 sampled such recalculations saved
+    nothing new, even with a reading after it, taken after the day was
+    saved. A battle inside that hour, even one first reported after it, a
+    changed report, or a day before that is not settled (its Reset total
+    unproven, as its end Reset reading lacks its attack's gain, the
+    attacker's profile lag) still recalculates it. Production saves day B
+    minutes after the Reset, but this test runs long after its dates, so it
+    dates day B's result then: the reading from the late battle on is none
+    the result rests on."""
     day_b = [(DAY_B + timedelta(hours=1), True)] + [
         (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
     ]
@@ -532,9 +531,6 @@ def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
         )
         _process(connection_info, archive_server, jobs)
         before = _day(connection_info, TAG, DAY_B)
-        # Production saves day B minutes after the Reset; this test runs
-        # long after its dates. A reading after that, from the late battle
-        # on, is none the result rests on.
         with psycopg.connect(connection_info) as connection:
             connection.execute("UPDATE ranked_day_versions SET created_at = %s"
                                " WHERE ranked_day_start = %s",

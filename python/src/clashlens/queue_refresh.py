@@ -402,13 +402,6 @@ def queue_for_attack_ends(connection: Any, observation_id: int, at: datetime) ->
             trigger="attack_end", later_days=False)
 
 
-# Rounds of the one Reset-proof recalculation readings of a day share
-# (``queue_for_reset_proof``); after the last, each reading queues its own,
-# as every reading did before. A round moves on only when no round waits
-# unclaimed and unlocked, as when a worker has started each, or another
-# reading's transaction holds one, so within ``RESET_PROOF_WINDOW`` a day
-# reaches 60 only with a reading, log or check a minute. One statement finds
-# the rounds by their unique keys, as no index finds a day's Reset-proof work.
 RESET_PROOF_ROUNDS = 60
 
 
@@ -441,7 +434,15 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
     board's freeze 428 times. The rounds' keys name the day, so a reading of
     a newer result joins one queued for an older; each key is taken under a
     lock tried once, never waited for, so a reading never waits on another's
-    transaction."""
+    transaction.
+
+    After the last of ``RESET_PROOF_ROUNDS`` rounds each reading queues its
+    own, as every reading did before. A round moves on only when no round
+    waits unclaimed and unlocked, as when a worker has started each, or
+    another reading's transaction holds one, so within ``RESET_PROOF_WINDOW``
+    a day reaches 60 only with a reading, log or check a minute. One
+    statement finds the rounds by their unique keys, as no index finds a
+    day's Reset-proof work."""
     reset = domain.ranked_day_for(at).start
     if at >= reset + RESET_PROOF_WINDOW:
         return

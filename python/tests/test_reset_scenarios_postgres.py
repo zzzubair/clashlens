@@ -1241,7 +1241,6 @@ def test_readings_after_the_reset_share_one_proof_of_its_total(
             story.run_jobs(story.read(LATE_CREDIT, wednesday + timedelta(minutes=20), 5212))
             joined = _proofs(info)
         with psycopg.connect(info) as connection:
-            # The wait after a busy lock passes.
             connection.execute("UPDATE python_processing_jobs SET due_at = now()"
                                " WHERE status = 'waiting_dependency'")
             player_id = connection.execute(

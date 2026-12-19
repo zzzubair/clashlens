@@ -81,6 +81,10 @@ def limit_lock_waits(connection: Any) -> None:
 
 
 def complete_reconciliation(database: Database, claim: Claim) -> None:
+    """A Reset-proof recalculation only proves the stored Reset total; once
+    a result stores it proven, no later reading takes that back
+    (``reset_total``), so it skips the day and the Reset lock, which the
+    board's freeze holds (``queue_refresh``)."""
     saved_again: list[str | dict[str, Any]] = []
     with database.pool.connection() as connection:
         with connection.transaction():
@@ -128,10 +132,6 @@ def complete_reconciliation(database: Database, claim: Claim) -> None:
                 {"player": player_id, "day": day_start, "rule": RECONCILIATION_RULE_VERSION},
             ).fetchone()[0]:
                 day_starts = set()
-            # A Reset-proof recalculation only proves the stored Reset total;
-            # once a result stores it proven, no later reading takes that
-            # back (``reset_total``), so it skips the day and the Reset lock,
-            # which the board's freeze holds (``queue_refresh``).
             if claim.input_json.get("trigger") == "reset_proof" and connection.execute(
                 """
                 SELECT formula_components -> 'reset_total' ->> 'proven' = 'true'
