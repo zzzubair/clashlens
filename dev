@@ -299,7 +299,7 @@ bootstrap_population() {
     --volume "$STATE_DIR:/state:Z" --env CLASHLENS_DATABASE_URL_FILE=/state/database-url \
     "$IMAGE_PREFIX-python" bootstrap-population --cohort-file "$manifest" --expected-sha256 "$digest" \
     --expected-count "$PLAYERS" --run-id "dev-$REPO_KEY-$PLAYERS" --result-file "$result_file" >/dev/null
-  if [[ "${season_lists:-false}" == true ]]; then
+  if [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]]; then
     "${sql[@]}" -c "WITH saved AS (INSERT INTO clashking_history_fetches (player_id)
       SELECT id FROM players WHERE normalized_tag = '#Q0002' RETURNING player_id)
       INSERT INTO clashking_season_finishes

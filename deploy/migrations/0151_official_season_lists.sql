@@ -3,6 +3,10 @@
 -- finishers in the sample, so allow 300 to 500 MB for the one-time import.
 BEGIN;
 
+-- Turning lists off restores the original refresh policy for players who
+-- never used it, but cannot discard finishes already retained as fallback.
+ALTER TABLE clashking_history_fetches ADD COLUMN keep_finishes boolean NOT NULL DEFAULT false;
+
 -- Older imports sometimes used the following Season's ID. Keep their rows
 -- intact without preventing a different source label from using that ID.
 ALTER TABLE clashking_season_finishes

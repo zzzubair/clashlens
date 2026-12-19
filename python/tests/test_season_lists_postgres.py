@@ -496,7 +496,9 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
                 assert recent["official_history"]["eod_trophies"] == 5912
                 assert recent["official_history"]["final_placement"] == 1
                 assert recent["daily_entries"] == []
-                assert read("seasons")["seasons"][-1]["official_season_id"] == "1788757200"
+                listed = read("seasons")["seasons"][-1]
+                assert listed["official_season_id"] == "1788757200"
+                assert listed["show_finish"] is True
                 read("seasons/1786338000", 404)
                 finishes = read("past-seasons")["seasons"]
                 by_end = {row["season_end"]: row for row in finishes}
@@ -519,7 +521,7 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
                 retained = {row["season_end"]: row for row in off["seasons"]}
                 assert retained["2026-07-13T05:00:00+00:00"]["global_rank"] == 1852
                 assert retained[AUGUST.isoformat()]["global_rank"] == 1
-                assert retained[AUGUST.isoformat()]["source"] == "clashking"
-                assert retained[None] == by_end[None]
+                assert all("source" not in row for row in off["seasons"])
+                assert retained[None] == {key: value for key, value in by_end[None].items() if key != "source"}
         finally:
             database.close()

@@ -57,7 +57,7 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
               : `Seasons that ended up to ${endFormatter.format(LAST_OLDER_SEASON_END).replace("Sept", "Sep")}`}
           </span>
         </summary>
-        <p className="section-note">
+        <p className="section-note" data-sources={legacy ? undefined : ""}>
           {allOfficial ? (
             "Official results from the game."
           ) : (

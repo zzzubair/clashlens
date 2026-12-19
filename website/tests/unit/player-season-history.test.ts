@@ -692,7 +692,7 @@ describe("past-Season view", () => {
     expect(seasonOptions(html)).toEqual(["This Season"]);
   });
 
-  it("keeps a recent sweep finish reachable without a list or tracked days", async () => {
+  it.each([false, true])("shows sweep-only finishes when enabled: %s", async (on) => {
     const html = await loadAndRender(
       {
         getPlayer: vi.fn().mockResolvedValue(PLAYER),
@@ -706,6 +706,7 @@ describe("past-Season view", () => {
             daysMissing: 28,
             coverageState: "partial",
             source: "official_league_history",
+            ...(on && { showFinish: true }),
             officialHistory: {
               observedAt: "2026-10-05T05:34:00Z",
               eodTrophies: 5418,
@@ -716,7 +717,9 @@ describe("past-Season view", () => {
       },
       null,
     );
-    expect(seasonOptions(html)).toEqual(["This Season", "7 Sep – 4 Oct 2026"]);
+    expect(seasonOptions(html)).toEqual(
+      on ? ["This Season", "7 Sep – 4 Oct 2026"] : ["This Season"],
+    );
   });
 
   it("lists past Seasons newest first, whatever order they arrive in", async () => {

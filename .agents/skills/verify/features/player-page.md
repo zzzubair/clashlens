@@ -37,5 +37,5 @@ Preconditions:
 - The page refreshes itself once on load when its data is old, so a manual Refresh right after load can be refused as too soon. A refusal shows an `alert`; that is correct behavior, not a failure. Say which one you saw.
 - Refresh spends a per-visitor allowance. Do not click it in a loop.
 - Battles and trophies change while collection runs. Do not assert exact numbers.
-- A fresh browser stack shows saved finishes by default. For `#2PP`, open `7 Sep – 4 Oct 2026` in the Season menu and `13 Jul – 9 Aug 2026` in Older history. For `#Q0002`, Older history also credits ClashKing for `5 Oct – 1 Nov 2026` and `Sep 2025`. `CLASHLENS_SEASON_LISTS_ENABLED=false` disables those examples.
+- A fresh browser stack shows saved finishes by default. For `#2PP`, open `7 Sep – 4 Oct 2026` in the Season menu and `13 Jul – 9 Aug 2026` in Older history. For `#Q0002`, Older history also credits ClashKing for `5 Oct – 1 Nov 2026` and `Sep 2025`. With `CLASHLENS_SEASON_LISTS_ENABLED=false`, only the saved `Sep 2025` row from these examples appears, with the original general credit.
 - Those finishes do not supply daily logs. A recipe needing old Legend days (`?day=`) or an unseeded Season reports the missing precondition.

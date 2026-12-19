@@ -478,6 +478,7 @@ export interface OfficialSeasonHistory {
 }
 
 export interface SummarizedSeasonRef {
+  showFinish?: boolean;
   seasonStart: string | null;
   seasonEnd: string | null;
   lastDayStart: string | null;

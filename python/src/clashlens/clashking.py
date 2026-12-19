@@ -25,6 +25,7 @@ from urllib.parse import quote
 
 import certifi
 
+from . import season_lists
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
 from .http_transport import NoRedirectHandler
 from .season_history import page_history_rows
@@ -363,7 +364,22 @@ def _store(
 ) -> None:
     with database.pool.connection() as connection:
         with connection.transaction():
-            saved = {row.season_id for row in _retained(connection, player_id, now)}
+            keep = connection.execute(
+                """
+                UPDATE clashking_history_fetches
+                SET fetched_at = %s, keep_finishes = keep_finishes OR %s
+                WHERE player_id = %s RETURNING keep_finishes
+                """,
+                (now, season_lists.enabled(), player_id),
+            ).fetchone()[0]
+            if keep:
+                saved = {row.season_id for row in _retained(connection, player_id, now)}
+            else:
+                connection.execute(
+                    "DELETE FROM clashking_season_finishes WHERE player_id = %s",
+                    (player_id,),
+                )
+                saved = set()
             with connection.cursor() as cursor:
                 cursor.executemany(
                     """
@@ -386,10 +402,6 @@ def _store(
                         for finish in finishes if finish.season_id not in saved
                     ],
                 )
-            connection.execute(
-                "UPDATE clashking_history_fetches SET fetched_at = %s WHERE player_id = %s",
-                (now, player_id),
-            )
 
 
 def _retained(connection: Any, player_id: int, now: datetime) -> list[SeasonFinish]:
@@ -431,6 +443,7 @@ def _saved(
             )
     finishes = sorted(by_season.values(), key=_sort_key, reverse=True)
     finishes = [finish for finish in finishes if _sort_key(finish) >= _FIRST_SHOWN]
+    show_source = season_lists.enabled()
     return {
         "tag": normalized_tag,
         "fetched_at": None if fetched is None else fetched[0],
@@ -441,7 +454,7 @@ def _saved(
                 "season_end": finish.season_end,
                 "trophies": finish.trophies,
                 "global_rank": finish.global_rank,
-                "source": "clashking" if finish.source_season else "game",
+                **({"source": "clashking" if finish.source_season else "game"} if show_source else {}),
             }
             for finish in finishes
         ],

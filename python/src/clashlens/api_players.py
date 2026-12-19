@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
-from . import api_leaderboard, api_player_lookup, live_board, missing_profiles
+from . import api_leaderboard, api_player_lookup, live_board, missing_profiles, season_lists
 from .api_dashboard_facts import (
     dashboard_goal,
     dashboard_season,
@@ -853,6 +853,7 @@ def list_player_seasons(
                 "end_trophies": history["eod_trophies"],
                 "published_at": None,
                 "source": "official_league_history",
+                **({"show_finish": True} if season_lists.enabled() else {}),
                 "official_history": _official_history_payload(history),
                 "_sort_start": history["season_start"],
                 **summary_bounds_payload(
