@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from enum import Enum
 from functools import partial
@@ -14,6 +14,7 @@ from typing import Any
 
 import psycopg
 
+from . import profile_extras
 from .async_runtime import drain_awaitable, drain_to_thread
 from .collector_db import ResponseHandoff
 from .spool import SpoolError
@@ -94,8 +95,19 @@ class CommitTurns:
             del self._turns[identity]
 
 
+def _with_details(handoff: ResponseHandoff, body: bytes) -> ResponseHandoff:
+    if (handoff.endpoint == "profile" and handoff.http_status == 200
+            and handoff.normalized_tag and profile_extras.enabled()):
+        return replace(handoff, profile_extras=profile_extras.extract(
+            body, handoff.normalized_tag, handoff.response_completed_at
+        ))
+    return handoff
+
+
 def serialize_handoff(handoff: ResponseHandoff) -> tuple[str, bytes]:
+    """Keep the on-disk format readable on rollback. Recovery has the original bytes."""
     payload = asdict(handoff)
+    payload.pop("profile_extras")
     payload["handoff_protocol"] = _HANDOFF_PROTOCOL
     payload["request_started_at"] = handoff.request_started_at.isoformat()
     payload["response_completed_at"] = handoff.response_completed_at.isoformat()
@@ -162,6 +174,7 @@ class SavedResponses:
         allow_compaction: bool,
     ) -> bool:
         name, payload = serialize_handoff(handoff)
+        handoff = _with_details(handoff, body)
         # Only a known-unchanged sighting may skip the spool: an
         # ordinary, work-free response whose used fields match the ones
         # this process last committed for the same endpoint, checked
@@ -309,9 +322,11 @@ class SavedResponses:
                 record[1].response_completed_at,
             )
         )
-        for _name, handoff, _serialized in records:
-            if self.spool.verify(handoff.response_hash, handoff.byte_size) is None:
+        for index, (name, handoff, serialized) in enumerate(records):
+            body = self.spool.verify(handoff.response_hash, handoff.byte_size)
+            if body is None:
                 raise SpoolError("handoff raw response is missing or corrupt")
+            records[index] = (name, _with_details(handoff, body), serialized)
         recovered = 0
         for index, (name, handoff, serialized) in enumerate(records):
             try:
