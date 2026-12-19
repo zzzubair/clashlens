@@ -46,6 +46,8 @@ from reset_scenarios_postgres_support import (
 from clashlens import (
     api_analytics,
     api_leaderboard,
+    boundary,
+    ranked_day_inputs,
     reconcile_pass,
 )
 from clashlens.api import create_app
@@ -57,6 +59,8 @@ from clashlens.api_players import (
 )
 from clashlens.army_analytics import ArmyAnalyticsSelection
 from clashlens.collector_db import CollectorDatabase
+from clashlens.db import Database
+from clashlens.domain import ranked_day_for
 from clashlens.reading_rule import MAX_AMBIGUOUS_BATTLES
 
 # Players 41426 and 39803153 of 12 October 2026, by their real battles.
@@ -1188,3 +1192,194 @@ def test_a_player_found_after_the_sweep_ranks_by_a_proven_reset_total(
     assert _ranked(board) == {STEADY: 5200, FOUND_LATE: 5026}
     entries = {entry["tag"]: entry["confidence"] for entry in board["entries"]}
     assert entries[FOUND_LATE] == "confirmed"
+
+
+LATE_CREDIT = "#2PP"
+
+
+def _proofs(connection_info: str) -> list[int]:
+    """The IDs of the recalculations queued to prove a Reset total."""
+    with psycopg.connect(connection_info) as connection:
+        return [row[0] for row in connection.execute(
+            "SELECT id FROM python_processing_jobs"
+            " WHERE input_json ->> 'trigger' = 'reset_proof' ORDER BY id").fetchall()]
+
+
+def test_readings_after_the_reset_share_one_proof_of_its_total(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The speed scope for the Reset board plan (December 2026): on
+    4 December 2026 189 recalculations queued to prove Reset totals, for 87
+    players, waited out the board's freeze 428 times. LATE_CREDIT's last
+    attack of Tuesday, 12 at 02:00, is missing from its Wednesday Reset
+    reading, which proves nothing. Four readings after the Reset, each of
+    which can prove the total, share one recalculation, which waits out the
+    freeze once; a reading while it waits joins it, and one while it runs
+    queues one more. With the first given back to wait and that one
+    running, a reading joins the first. That one, started while another
+    recalculation of the day holds it but after the first saved the total
+    proven, is done at once, and the board shows the day confirmed."""
+    tuesday, wednesday = day(9), day(10)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, STEADY, LATE_CREDIT)
+        story.players[STEADY].battles = _even(day(8)) + _even(tuesday)
+        story.players[LATE_CREDIT].battles = _even(day(8)) + _even(tuesday) + [
+            Battle(wednesday - timedelta(hours=3), 12, True)]
+        story.reset(day(8), {tag: (5200, SEASON) for tag in story.players})
+        story.reset(tuesday, {tag: (5200, SEASON) for tag in story.players})
+        story.reset(wednesday, {tag: (5200, SEASON) for tag in story.players})
+        first = _marks(story.served_board(wednesday))
+        readings = []
+        for minutes in (10, 15):
+            readings.append(story.read(LATE_CREDIT, wednesday + timedelta(minutes=minutes), 5212))
+            readings.append(story.read(LATE_CREDIT, wednesday + timedelta(minutes=minutes + 1)))
+        story.run_jobs(*readings)
+        shared = _proofs(info)
+        with psycopg.connect(info) as freeze, freeze.transaction():
+            boundary.lock_boundary_publication(freeze, wednesday)
+            frozen = story.run_jobs(*shared)
+            story.run_jobs(story.read(LATE_CREDIT, wednesday + timedelta(minutes=20), 5212))
+            joined = _proofs(info)
+        with psycopg.connect(info) as connection:
+            connection.execute("UPDATE python_processing_jobs SET due_at = now()"
+                               " WHERE status = 'waiting_dependency'")
+            player_id = connection.execute(
+                "SELECT id FROM players WHERE normalized_tag = %s", (LATE_CREDIT,)).fetchone()[0]
+        database = Database(info)
+        try:
+            running = database.claim_job(owner="running", job_id=shared[0])
+            story.run_jobs(story.read(LATE_CREDIT, wednesday + timedelta(minutes=25), 5212))
+            queued = _proofs(info)
+            database.release_claims([running])
+            running = database.claim_job(
+                owner="running", job_id=next(job for job in queued if job not in shared))
+            story.run_jobs(story.read(LATE_CREDIT, wednesday + timedelta(minutes=27), 5212))
+            rejoined = _proofs(info)
+            database.release_claims([running])
+        finally:
+            database.close()
+        story.run_jobs(shared[0])
+        with psycopg.connect(info) as other, other.transaction():
+            ranked_day_inputs.lock_ranked_day(other, player_id, ranked_day_for(tuesday))
+            follow_up = story.run_jobs(*(job for job in queued if job not in shared))
+        story.wait(timedelta(hours=1))
+        unfinished = story.unfinished_jobs()
+        total = _reset_total(info, LATE_CREDIT, tuesday)
+        newest = _marks(story.served_board(wednesday))
+
+    assert unfinished == []
+    assert first == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "uncertain")}
+    assert frozen == [("retrying", "database_lock_busy")]
+    assert joined == shared
+    assert len(queued) == 2
+    assert rejoined == queued
+    assert follow_up == [("processed", None)]
+    assert (total["value"], total["proven"]) == (5212, True)
+    assert newest == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "confirmed")}
+
+
+def test_a_defense_before_the_reading_that_proved_a_settled_day_recalculates_it(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The speed scope for the Reset board plan (December 2026) leaves a
+    settled day alone for a battle first reported an hour or more into the
+    next day, but not for one before the reading that proved the day's Reset
+    total. LATE_CREDIT's Wednesday Reset reading lacks its 02:00 attack of
+    12. Its 06:25 reading shows it, and the 06:26 log covering that reading
+    does not yet show a 06:20 defense of 30: the total is proven, the day
+    settled and confirmed on the board. The 06:40 log first shows that
+    defense, which the 06:25 reading may lag, so the day is calculated
+    again: its total is unproven, and the board marks it uncertain."""
+    tuesday, wednesday = day(9), day(10)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, STEADY, LATE_CREDIT)
+        story.players[STEADY].battles = _even(day(8)) + _even(tuesday)
+        story.players[LATE_CREDIT].battles = _even(day(8)) + _even(tuesday) + [
+            Battle(wednesday - timedelta(hours=3), 12, True)]
+        story.reset(day(8), {tag: (5200, SEASON) for tag in story.players})
+        story.reset(tuesday, {tag: (5200, SEASON) for tag in story.players})
+        story.reset(wednesday, {tag: (5200, SEASON) for tag in story.players})
+        story.read(LATE_CREDIT, wednesday + timedelta(minutes=85), 5212)
+        story.read(LATE_CREDIT, wednesday + timedelta(minutes=86))
+        story.wait(timedelta(hours=1))
+        proven = (_reset_total(info, LATE_CREDIT, tuesday),
+                  _marks(story.served_board(wednesday)))
+        story.players[LATE_CREDIT].battles.append(
+            Battle(wednesday + timedelta(minutes=80), -30, False))
+        story.read(LATE_CREDIT, wednesday + timedelta(minutes=100))
+        story.wait(timedelta(hours=1))
+        unfinished = story.unfinished_jobs()
+        total = _reset_total(info, LATE_CREDIT, tuesday)
+        newest = _marks(story.served_board(wednesday))
+
+    assert unfinished == []
+    assert (proven[0]["value"], proven[0]["proven"]) == (5212, True)
+    assert proven[1] == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "confirmed")}
+    assert (total["value"], total["proven"]) == (5212, False)
+    assert newest == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "uncertain")}
+
+
+DELAYED = "#8PP"
+
+
+@pytest.mark.parametrize("late_reset", [True, False])
+def test_a_defense_before_a_reading_of_the_loss_recalculates_the_settled_day(
+    database_url: str, archive_server, monkeypatch, late_reset: bool
+) -> None:
+    """The speed scope for the Reset board plan (December 2026) leaves a
+    settled day alone for a battle first reported an hour or more into the
+    next day, but not for one before any reading its result rests on.
+    DELAYED's Tuesday leaves one defense slot unused, an automatic loss of
+    30, and its total of 5,230 at the Reset is proven. A 06:25 reading of
+    5,200, taken before a log shows a 06:20 defense of 30, confirms the
+    loss: the Wednesday Reset reading itself, taken late, or a reading
+    after a 05:04 Reset reading of 5,230 that lacks a 06:15 attack of 12,
+    the attacker's profile lag, while the result names the 05:04 one. The
+    06:40 log first shows that defense, which the 06:25 reading may show
+    instead of the loss, so the day is calculated again, and its loss is no
+    longer confirmed."""
+    tuesday, wednesday = day(9), day(10)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, DELAYED)
+        story.players[DELAYED].battles = _even(day(8)) + attacks(tuesday, *[40] * 6) + defenses(
+            tuesday, *[30] * 7)
+        story.reset(day(8), {DELAYED: (5200, SEASON)})
+        story.reset(tuesday, {DELAYED: (5200, SEASON)})
+        if late_reset:
+            story.reads(wednesday - timedelta(minutes=10), {DELAYED: 5230})
+            monkeypatch.setattr("reset_scenarios_postgres_support.READ_AFTER",
+                                timedelta(minutes=85))
+            story.reset(wednesday, {DELAYED: (5200, SEASON)})
+        else:
+            story.reset(wednesday, {DELAYED: (5230, SEASON)})
+            story.players[DELAYED].battles.append(
+                Battle(wednesday + timedelta(minutes=75), 12, True))
+            story.reads(wednesday + timedelta(minutes=85), {DELAYED: 5200})
+        story.wait(timedelta(hours=1))
+        settled = (_reset_total(info, DELAYED, tuesday), story.saved_day(DELAYED, tuesday),
+                   _loss_state(info, DELAYED, tuesday))
+        story.players[DELAYED].battles.append(
+            Battle(wednesday + timedelta(minutes=80), -30, False))
+        story.read(DELAYED, wednesday + timedelta(minutes=100))
+        story.wait(timedelta(hours=1))
+        unfinished = story.unfinished_jobs()
+        after = _loss_state(info, DELAYED, tuesday)
+
+    assert unfinished == []
+    assert (settled[0]["value"], settled[0]["proven"], settled[2]) == (5230, True, "confirmed")
+    assert (settled[1]["state"], settled[1]["automatic_loss"]) == ("Complete", 30)
+    assert after == "calculated"
+
+
+def _loss_state(connection_info: str, tag: str, start: datetime) -> str:
+    """How the player's newest result for the day knows its automatic loss."""
+    with psycopg.connect(connection_info) as connection:
+        return connection.execute(
+            """
+            SELECT day.automatic_defense_evidence_state FROM ranked_day_versions AS day
+            JOIN players AS player ON player.id = day.player_id
+            WHERE player.normalized_tag = %s AND day.ranked_day_start = %s
+            ORDER BY day.version DESC LIMIT 1
+            """,
+            (tag, start),
+        ).fetchone()[0]

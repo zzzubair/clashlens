@@ -282,11 +282,27 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
     """Each battle whose report log ``observation_id`` added, or changed from
     that side's report before it, in time, length, stars, destruction or
     trophies, or whose agreement it corrected: recalculate its ended day and
-    the day before, which reads its battles, for both players."""
+    the day before, which reads its battles, for both players. Not a settled
+    day before (``settled``) for a battle first reported by this log
+    ``SETTLE_WINDOW`` or more into its own day, with none of the player's
+    profile readings from the battle on taken before the newest result was
+    saved: every reading that result rests on, for its Reset total and its
+    automatic loss, was taken before the battle, so none can show or lag
+    it, and the result cannot change. Any reading from the battle on can,
+    as a 06:25 reading lagging a 06:20 defense first reported at 06:40,
+    whether it proved the total, confirmed the loss or only showed it, so
+    the day is still recalculated. From
+    3 to 4 December 2026, 706 of 710 sampled recalculations of a day before
+    for a battle report were of such a day, and none saved a new result."""
     rows = connection.execute(
-        """
+        f"""
         WITH changed AS (
-            SELECT evidence.battle_id FROM battle_evidence AS evidence
+            SELECT evidence.battle_id,
+                   evidence.battle_timestamp AS reported_at,
+                   NOT EXISTS (SELECT FROM battle_evidence AS other
+                       WHERE other.battle_id = evidence.battle_id
+                         AND other.id < evidence.id) AS first_report
+            FROM battle_evidence AS evidence
             LEFT JOIN battle_source_rows AS source ON source.id = evidence.source_row_id
             LEFT JOIN LATERAL (
                 SELECT earlier.battle_timestamp, earlier.stars, earlier.destruction_percentage,
@@ -308,10 +324,14 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
                           evidence.destruction_percentage, evidence.attacker_gain,
                           evidence.defender_loss)
                    OR before.battle_time IS DISTINCT FROM source.source_json ->> 'battleTime')
-            UNION SELECT unnest(%(corrected)s::bigint[])
+            UNION ALL SELECT unnest(%(corrected)s::bigint[]), NULL, false
+        ), battles AS (
+            SELECT battle_id, bool_and(first_report) AS first_report,
+                   min(reported_at) AS reported_at
+            FROM changed GROUP BY battle_id
         )
-        SELECT DISTINCT day.player_id, day.ranked_day_start FROM changed
-        JOIN legend_battles AS battle ON battle.id = changed.battle_id
+        SELECT DISTINCT day.player_id, day.ranked_day_start FROM battles
+        JOIN legend_battles AS battle ON battle.id = battles.battle_id
         JOIN ranked_day_versions AS day
           ON day.player_id IN (battle.attacker_player_id, battle.defender_player_id)
          AND day.ranked_day_start IN (battle.ranked_day_start,
@@ -319,9 +339,24 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
         WHERE day.reconciliation_rule_version = %(rule)s
           AND day.official_season_id IN (%(season)s, %(previous)s)
           AND day.ranked_day_end <= %(at)s
+          AND NOT (day.ranked_day_start < battle.ranked_day_start
+                   AND battles.first_report
+                   AND battles.reported_at >= battle.ranked_day_start + %(window)s
+                   AND NOT EXISTS (
+                       SELECT FROM collector_observations AS reading
+                       WHERE reading.player_id = day.player_id
+                         AND reading.endpoint = 'profile'
+                         AND reading.response_completed_at >= battles.reported_at
+                         AND reading.response_completed_at <= (
+                             SELECT newest.created_at FROM ranked_day_versions AS newest
+                             WHERE newest.player_id = day.player_id
+                               AND newest.ranked_day_start = day.ranked_day_start
+                               AND newest.reconciliation_rule_version = %(rule)s
+                             ORDER BY newest.version DESC LIMIT 1))
+                   AND {settled("day.player_id", "day.ranked_day_start", "%(at)s")})
         """,
         {**_VERSIONS, "observation": observation_id, "corrected": sorted(corrected_ids),
-         "at": at, **_seasons(at)},
+         "at": at, "window": SETTLE_WINDOW, **_seasons(at)},
     ).fetchall()
     for player_id, day_start in rows:
         _queue_day(connection, int(player_id), day_start,
@@ -367,6 +402,9 @@ def queue_for_attack_ends(connection: Any, observation_id: int, at: datetime) ->
             trigger="attack_end", later_days=False)
 
 
+RESET_PROOF_ROUNDS = 60
+
+
 def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetime,
                           observation_id: int | None = None,
                           jobs: tuple[str, str] = _WORKER_JOBS) -> None:
@@ -383,7 +421,28 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
     so the board pins the result holding the proof. On 15 November 2026
     #PL0Q0UVLC's 05:19:33 reading proved its total, which the board's first
     build at 05:34 confirmed from that reading itself, but the result
-    storing it saved only at 06:38:32."""
+    storing it saved only at 06:38:32.
+
+    Readings of one day share one recalculation while it waits, pending
+    or deferred by a busy lock, which rolled back and read nothing: it
+    reads the newest readings when it runs, so a reading adds nothing. It
+    stays locked until the reading's transaction ends, so no worker starts
+    it before the reading is saved, even an older round deferred while a
+    newer one runs. One a worker is starting or has started may have read
+    too early, so with none waiting the reading queues the next round. On
+    4 December 2026 189 such recalculations for 87 players waited out the
+    board's freeze 428 times. The rounds' keys name the day, so a reading of
+    a newer result joins one queued for an older; each key is taken under a
+    lock tried once, never waited for, so a reading never waits on another's
+    transaction.
+
+    After the last of ``RESET_PROOF_ROUNDS`` rounds each reading queues its
+    own, as every reading did before. A round moves on only when no round
+    waits unclaimed and unlocked, as when a worker has started each, or
+    another reading's transaction holds one, so within ``RESET_PROOF_WINDOW``
+    a day reaches 60 only with a reading, log or check a minute. One
+    statement finds the rounds by their unique keys, as no index finds a
+    day's Reset-proof work."""
     reset = domain.ranked_day_for(at).start
     if at >= reset + RESET_PROOF_WINDOW:
         return
@@ -394,26 +453,53 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
               WHERE pair.boundary_at = %(reset)s AND pair.player_id = %(player)s
                 AND %(observation)s IN (pair.profile_observation_id,
                                         pair.battle_log_observation_id))"""
-    connection.execute(
+    params = {**_VERSIONS, "player": player_id, "day": day_start, "reset": reset,
+              "observation": observation_id, "priority": db.ended_day_priority(day_start),
+              "input": Jsonb({"player_id": int(player_id), "ranked_day_start": day,
+                              "trigger": "reset_proof"})}
+    if connection.execute(
         f"""
-        INSERT INTO {relation} (observation_id, work_type,
-            deduplication_key, input_json, {state}, due_at, parser_version,
-            processing_version, domain_rule_version, analytics_rule_version, priority)
-        SELECT NULL, 'reconcile_ranked_day', %(key)s, %(input)s, 'pending',
-               clock_timestamp(), %(parser)s, %(processing)s, %(domain)s, %(analytics)s,
-               %(priority)s
-        WHERE (SELECT state <> 'Live' AND formula_components -> 'reset_total' ->> 'proven' = 'false'
-               FROM ranked_day_versions
-               WHERE player_id = %(player)s AND ranked_day_start = %(day)s
-                 AND reconciliation_rule_version = %(rule)s
-               ORDER BY version DESC LIMIT 1){reset_response}
-        ON CONFLICT (deduplication_key) DO NOTHING
+        SELECT FROM (
+            SELECT state, formula_components FROM ranked_day_versions
+            WHERE player_id = %(player)s AND ranked_day_start = %(day)s
+              AND reconciliation_rule_version = %(rule)s
+            ORDER BY version DESC LIMIT 1) AS newest
+        WHERE newest.state <> 'Live'
+          AND newest.formula_components -> 'reset_total' ->> 'proven' = 'false'{reset_response}
         """,
-        {**_VERSIONS, "player": player_id, "day": day_start, "key": f"{key}:{day}",
-         "reset": reset, "observation": observation_id,
-         "priority": db.ended_day_priority(day_start), "input": Jsonb({
-             "player_id": int(player_id), "ranked_day_start": day, "trigger": "reset_proof"})},
-    )
+        params,
+    ).fetchone() is None:
+        return
+    rounds = [f"reconcile:reset-proof:{player_id}:{day}:{n}" for n in range(RESET_PROOF_ROUNDS)]
+    queued = {round_key: waiting for round_key, waiting in connection.execute(
+        f"SELECT deduplication_key, {state} IN ('pending', 'waiting_dependency')"
+        f" FROM {relation} WHERE deduplication_key = ANY(%s)", (rounds,))}
+    latest = max((n for n, round_key in enumerate(rounds) if round_key in queued), default=-1)
+    for round_key in reversed(rounds[:latest + 1]):
+        if queued.get(round_key) and connection.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", (round_key,)
+        ).fetchone()[0] and connection.execute(
+            f"SELECT {state} IN ('pending', 'waiting_dependency') FROM {relation}"
+            " WHERE deduplication_key = %s FOR UPDATE SKIP LOCKED", (round_key,),
+        ).fetchone() == (True,):
+            return
+    for round_key in (*rounds[latest + 1:], f"{key}:{day}"):
+        if connection.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", (round_key,)
+        ).fetchone()[0] and connection.execute(
+            f"""
+            INSERT INTO {relation} (observation_id, work_type,
+                deduplication_key, input_json, {state}, due_at, parser_version,
+                processing_version, domain_rule_version, analytics_rule_version, priority)
+            VALUES (NULL, 'reconcile_ranked_day', %(key)s, %(input)s, 'pending',
+                    clock_timestamp(), %(parser)s, %(processing)s, %(domain)s,
+                    %(analytics)s, %(priority)s)
+            ON CONFLICT (deduplication_key) DO NOTHING
+            RETURNING 1
+            """,
+            {**params, "key": round_key},
+        ).fetchone() is not None:
+            return
 
 
 def queue_recheck(database: db.Database, slot: str, boundary: datetime,
