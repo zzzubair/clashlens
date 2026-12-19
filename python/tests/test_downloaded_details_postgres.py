@@ -203,17 +203,19 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
             app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
                              clock=lambda: NOW_SECONDS, now=lambda: now)
             target = f"/v1/players/%23{tag[1:]}/days/{start.date()}"
+            with api.pool.connection() as conn:
+                assert conn.execute("SELECT has_table_privilege('battle_source_rows', 'SELECT')").fetchone() == (False,)
             with TestClient(app) as client:
                 response = client.get(target, headers=signed_headers(target))
             assert response.status_code == 200
-            with api.pool.connection() as conn:
-                assert conn.execute("SELECT has_table_privilege('battle_source_rows', 'SELECT')").fetchone() == (False,)
+            print("Battle replies: saved day", response.status_code, "board trophies:", board["entries"][0]["trophies"],
+                  "without battles:", light["offense_events"], light["defense_events"])
         attacks = [(None, None), (150, 18)] * 2 + [(150, 18)] * 4
         for key, expected in (("offense_events", attacks), ("defense_events", [(120, 19)] * 8)):
             assert response.json()[key] == after[key]
             details = [(e["battle_time"], e["opponent_town_hall_level"]) for e in after[key]]
             assert details == expected
-            print("Board: 5074, player and saved day:", key, details)
+            print("Player and saved day:", key, details)
             assert [{k: v for k, v in e.items() if k not in {"battle_time", "opponent_town_hall_level"}}
                     for e in after[key]] == before[key]
 
