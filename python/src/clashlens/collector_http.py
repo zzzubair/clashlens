@@ -17,7 +17,7 @@ from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from time import monotonic
 from typing import Any, TypeVar
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import certifi
 import urllib3
@@ -33,6 +33,9 @@ from urllib3.util import connection as urllib3_connection
 
 MAX_REDIRECTS = 3
 LEAGUE_TIERS_PATH = "/v1/leaguetiers"
+SEASON_LIST_PATH = "/v1/leagues/29000022/seasons/"
+SEASON_PAGE_LIMIT = 25_000
+SEASON_PAGE_BYTES = 32 << 20
 SAFE_RESPONSE_HEADERS = (
     "cache-control",
     "content-type",
@@ -1050,6 +1053,15 @@ class OfficialApiClient:
     async def fetch_league_tiers(self, pool: KeyPool, start_before: datetime) -> FetchedResponse:
         return await self._fetch(pool, "league_tiers", self.origin + LEAGUE_TIERS_PATH, start_before)
 
+    async def fetch_season_list(
+        self, pool: KeyPool, season: str, after: str | None
+    ) -> FetchedResponse:
+        query = {"limit": str(SEASON_PAGE_LIMIT)}
+        if after is not None:
+            query["after"] = after
+        path = SEASON_LIST_PATH + quote(season, safe="")
+        return await self._fetch(pool, "season_list", self.origin + path + "?" + urlencode(query))
+
     async def fetch_locations(self, pool: KeyPool) -> FetchedResponse:
         return await self._fetch(pool, "locations", self.origin + "/v1/locations?limit=1000")
 
@@ -1243,6 +1255,11 @@ class OfficialApiClient:
         _request_context.deadline = deadline
         try:
             current = url
+            limit = (
+                SEASON_PAGE_BYTES
+                if url.startswith(self.origin + SEASON_LIST_PATH)
+                else self.max_body_bytes
+            )
             max_redirects = 0 if url == self.origin + LEAGUE_TIERS_PATH else MAX_REDIRECTS
             for redirect_count in range(max_redirects + 1):
                 if redirect_count:
@@ -1293,13 +1310,11 @@ class OfficialApiClient:
                         current = target
                         continue
                     length = response.headers.get("Content-Length")
-                    if length is not None and int(length) > self.max_body_bytes:
+                    if length is not None and int(length) > limit:
                         raise ProviderFailure("response_too_large", retryable=False)
-                    body = response.read(
-                        self.max_body_bytes + 1, decode_content=False
-                    )
+                    body = response.read(limit + 1, decode_content=False)
                     deadline.remaining()
-                    if len(body) > self.max_body_bytes:
+                    if len(body) > limit:
                         raise ProviderFailure("response_too_large", retryable=False)
                     response_complete = True
                     deadline.complete()

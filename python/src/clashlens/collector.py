@@ -23,6 +23,7 @@ from . import (
     game_rankings,
     league_tiers,
     promotion_recheck,
+    season_lists,
     weekly_eligibility,
 )
 from .archive import S3ArchiveReader
@@ -581,6 +582,7 @@ class Collector:
             tasks.append(asyncio.create_task(game_rankings.run(self, stop_requested)))
             if league_tiers.enabled():
                 tasks.append(asyncio.create_task(league_tiers.run(self, stop_requested)))
+            tasks.append(asyncio.create_task(season_lists.run(self, stop_requested)))
             done, _pending = await asyncio.wait(
                 [*tasks, stop_task], return_when=asyncio.FIRST_COMPLETED
             )
