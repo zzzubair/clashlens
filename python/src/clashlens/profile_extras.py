@@ -48,25 +48,35 @@ _DETAILS = TypeAdapter(_Details)
 
 
 def extract(body: bytes, tag: str, at: datetime) -> str | None:
-    """An unusable optional detail must not prevent saving the original bytes."""
+    """None for an unreadable profile; raise ValueError for damaged optional fields."""
     try:
         profile = parse_profile(
             body, expected_tag=tag, observed_at=at,
             endpoint_version=PROFILE_SOURCE_OBSERVATION_CONTRACT.endpoint_version,
         ).profile_json
-        details: dict[str, Any] = dict(_DETAILS.validate_python(profile, strict=True))
-        for field in ("heroes", "heroEquipment"):
-            if field in details:
-                levels = {item["name"]: item["level"] for item in details[field]}
-                if len(levels) != len(details[field]):
-                    return None
-                details[field] = levels
-        encoded = json.dumps(details, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
-        if "\\u0000" in encoded or len(encoded.encode()) > 4096:
-            return None
-        return encoded
     except (ValueError, RecursionError):
         return None
+    details: dict[str, Any] = dict(_DETAILS.validate_python(profile, strict=True))
+    stats = details.get("legendStatistics", {})
+    for name, value in stats.items():
+        if name == "legendTrophies" and type(value) is not int:
+            raise ValueError("invalid Legend trophies")
+        if name.endswith("Season"):
+            if not isinstance(value, dict) or ("id" in value and not isinstance(value["id"], str)):
+                raise ValueError("invalid Season")
+            if any(key in value and type(value[key]) is not int for key in ("rank", "trophies")):
+                raise ValueError("invalid Season result")
+    stats.pop("currentSeason", None)
+    for field in ("heroes", "heroEquipment"):
+        if field in details:
+            levels = {item["name"]: item["level"] for item in details[field]}
+            if len(levels) != len(details[field]):
+                raise ValueError("ambiguous level")
+            details[field] = levels
+    encoded = json.dumps(details, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+    if "\\u0000" in encoded or len(encoded.encode()) > 4096:
+        raise ValueError("unusable profile details")
+    return encoded
 
 
 def store(connection: Any, handoff: Any) -> None:
