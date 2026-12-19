@@ -105,8 +105,11 @@ def _collector_with_groups(origin: str, connection_info: str, tmp_path: Path, gr
     collector.group_keys = KeyPool(
         [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
     ) if groups else None
+    # The collector's default answer limit (CLASHLENS_API_MAX_BODY_BYTES), which
+    # the group client copies: the game's profiles and group answers run to
+    # tens of kilobytes.
     collector.group_client = OfficialApiClient(
-        origin, allow_insecure_test_origin=True, max_body_bytes=4096
+        origin, allow_insecure_test_origin=True, max_body_bytes=1 << 20
     ) if groups else None
     try:
         yield collector
@@ -176,21 +179,21 @@ def _final_table(connection_info: str, group_tag: str, tier: int, places: dict[s
             )
 
 
-def _found(connection_info: str) -> list[tuple[str, int, str]]:
+def _found(connection_info: str, week: datetime = WEEK) -> list[tuple[str, int, str]]:
     with psycopg.connect(connection_info) as connection:
         return connection.execute(
             "SELECT group_tag, league_tier_id, found_tag FROM league_groups"
             " WHERE week_start = %s ORDER BY group_tag",
-            (WEEK,),
+            (week,),
         ).fetchall()
 
 
-def _checks(connection_info: str) -> list[tuple]:
+def _checks(connection_info: str, week: datetime = WEEK) -> list[tuple]:
     with psycopg.connect(connection_info) as connection:
         return connection.execute(
             "SELECT player_tag, finals_league, proof_league, scan_league"
             " FROM league_group_promotion_checks WHERE monday_at = %s ORDER BY player_tag",
-            (WEEK,),
+            (week,),
         ).fetchall()
 
 
@@ -616,10 +619,19 @@ def test_monday_saves_the_final_tables_and_proof_beside_the_scan_which_stays_in_
             ).fetchall() == [("#Y0UR8PRPQ",)]
 
 
+TESTDATA = Path(__file__).parents[1] / "testdata"
 CAPTURED = {
     answer["name"]: answer for answer in json.loads(
-        (Path(__file__).parents[1] / "testdata" / "league_group_answers_v1.json").read_text()
+        (TESTDATA / "league_group_answers_v1.json").read_text()
     )["answers"]
+}
+# The game's own profiles of four players in those answers, with every number
+# that could identify a player invented (the file's ``source`` says which).
+PROFILES = {
+    profile["body"]["tag"]: (profile["status"], json.dumps(profile["body"]).encode())
+    for profile in json.loads(
+        (TESTDATA / "league_group_profiles_v1.json").read_text()
+    )["profiles"]
 }
 
 
@@ -695,7 +707,7 @@ def test_the_games_own_group_answer_spares_a_finding_read_for_every_member_it_li
     outside = parse_qs(urlsplit(CAPTURED["group-legend-ii-asked-by-non-member"]["path"]).query)[
         "playerTag"
     ][0]
-    answers = {outside: _profile(outside, LEGEND_II)}
+    answers = {outside: PROFILES[outside]}
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             members = _save_captured(collector, connection_info, tmp_path, name, False)
@@ -704,6 +716,36 @@ def test_the_games_own_group_answer_spares_a_finding_read_for_every_member_it_li
             clock, _advance = _clock(_captured_week(name) + timedelta(hours=20))
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == [outside]
+
+
+def test_the_games_own_profiles_name_the_groups_the_finder_saves(
+    database_url: str, tmp_path: Path
+) -> None:
+    """Four listed players' profiles as the game wrote them: each Legend II
+    or III profile names its group of the week, saved with its league; the
+    Legend I profile, of a player promoted since the list was made, names
+    none; and each read saves the league it proves."""
+    week = _captured_week("group-legend-ii-asked-by-own-member")
+    with domain_database(database_url) as connection_info, _provider(PROFILES) as origin:
+        _list(connection_info, ("#Q0000", LEGEND_II), ("#Q02LG", LEGEND_II),
+              ("#Q0208", LEGEND_III), ("#Q02LC", LEGEND_II))
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            clock, _advance = _clock(week + timedelta(hours=20))
+            # One batch of finding reads, then a wait for the reader's first reads.
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, POLL_SECONDS]
+        assert sorted(_Provider.asked) == ["#Q0000", "#Q0208", "#Q02LC", "#Q02LG"]
+        # #G0002 and #G0009 are the groups the saved group answers read.
+        assert _found(connection_info, week) == [
+            ("#G0002", LEGEND_II, "#Q0000"),
+            ("#G0009", LEGEND_III, "#Q0208"),
+            ("#G000C", LEGEND_II, "#Q02LG"),
+        ]
+        assert _checks(connection_info, week) == [
+            ("#Q0000", None, "legend_ii", None),
+            ("#Q0208", None, "legend_iii", None),
+            ("#Q02LC", None, "legend_i", None),
+            ("#Q02LG", None, "legend_ii", None),
+        ]
 
 
 def test_legend_i_tracking_is_unchanged_while_the_switch_is_off(
