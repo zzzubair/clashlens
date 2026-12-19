@@ -459,18 +459,18 @@ show_readiness_diagnostics() {
 }
 
 wait_for_application() {
-  local attempt profiles ranked
+  local attempt profiles ranked wanted=0 history=""
   # Browser tests read the Live board from the start, so their stacks also
   # wait until the API's Live board lists every synthetic player. The API
   # keeps one shared copy of the board for up to 30 seconds and the player
   # page below reads it too: read sooner, it holds only the players on the
   # board so far, those tracked yet and, on a Season's first Legend day, only
   # those whose saved battles explain their trophies.
-  local wanted=0
   [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] && wanted=$PLAYERS
+  [[ "${season_lists:-false}" == true ]] && history="AND EXISTS (SELECT 1 FROM season_list_finishes WHERE normalized_tag='#Q0002')"
   for attempt in $(seq 1 120); do
     profiles=$("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens \
-      -c "SELECT count(*) FROM players WHERE normalized_tag='#2PP' AND current_profile_version_id IS NOT NULL")
+      -c "SELECT count(*) FROM players WHERE normalized_tag='#2PP' AND current_profile_version_id IS NOT NULL $history")
     ranked=0
     if [[ "$profiles" == 1 ]] && ((wanted > 0)); then
       ranked=$("$PODMAN_BIN" exec "$API" python -m clashlens.cli probe \
@@ -569,7 +569,7 @@ e2e_server() {
   PLAYERS=200 TRUSTED_PROXY_IP=127.0.0.1 # Browser tests name each Clasher's address.
   select_project e2e
   trap 'remove_stack true' EXIT INT TERM
-  season_lists=true up_stack true
+  season_lists=${CLASHLENS_SEASON_LISTS_ENABLED:-true} up_stack true
   while "$PODMAN_BIN" pod exists "$POD"; do
     sleep 1
   done

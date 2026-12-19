@@ -5,8 +5,6 @@ import { refuseRefreshes } from "./helpers/worst-case-player";
 test("official lists fill recent and older finishes without inventing daily results", async ({
   page,
 }) => {
-  // The development game replays the 10 August and 5 October 2026 finishes
-  // for a local tag with no tracked days in either Season.
   await page.setViewportSize({ width: 390, height: 844 });
   await refuseRefreshes(page);
   await page.goto("/players/%232PP");

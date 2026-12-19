@@ -35,7 +35,11 @@ export async function getPastSeasons(tag: string): Promise<PastSeasonFinish[]> {
     if (
       !isRecord(item) ||
       !(dated || monthly) ||
-      !(item.source === undefined || item.source === "game" || item.source === "clashking") ||
+      !(
+        item.source === undefined ||
+        item.source === "game" ||
+        item.source === "clashking"
+      ) ||
       !(item.trophies === null || (isInteger(item.trophies) && item.trophies >= 0)) ||
       !(
         item.global_rank === null ||

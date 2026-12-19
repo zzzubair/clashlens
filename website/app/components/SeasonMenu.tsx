@@ -17,7 +17,6 @@ export function SeasonMenu({
   const navigate = useNavigate();
   const location = useLocation();
   const path = canonicalPlayerPath(tag);
-  // List-only results go in exactly one place: this menu or Older history.
   const past = seasons
     .filter(
       (season) =>
