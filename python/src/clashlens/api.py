@@ -12,7 +12,7 @@ from typing import Any, Literal, Protocol
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from psycopg.errors import QueryCanceled, TransactionTimeout
+from psycopg.errors import LockNotAvailable, QueryCanceled, TransactionTimeout
 from psycopg_pool import PoolTimeout
 from pydantic import Field
 
@@ -518,9 +518,12 @@ def create_app(
     @app.get("/v1/players/{tag}/past-seasons")
     def player_past_seasons(tag: str, request: Request) -> JSONResponse:
         authorize(request, "player.read", production_database)
-        result = get_past_seasons(
-            production_database, clashking, safe_tag(tag), now=current_time()
-        )
+        try:
+            result = get_past_seasons(
+                production_database, clashking, safe_tag(tag), now=current_time()
+            )
+        except LockNotAvailable as busy:
+            raise ApiError(503, "service_unavailable") from busy
         if result is None:
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))

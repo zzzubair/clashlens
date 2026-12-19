@@ -366,11 +366,13 @@ def _store(
         with connection.transaction():
             keep = connection.execute(
                 """
-                UPDATE clashking_history_fetches
-                SET fetched_at = %s, keep_finishes = keep_finishes OR %s
+                UPDATE clashking_history_fetches AS history
+                SET fetched_at = %s, keep_finishes = keep_finishes OR (%s AND (%s OR EXISTS (
+                    SELECT FROM clashking_season_finishes WHERE player_id = history.player_id
+                )))
                 WHERE player_id = %s RETURNING keep_finishes
                 """,
-                (now, season_lists.enabled(), player_id),
+                (now, season_lists.enabled(), bool(finishes), player_id),
             ).fetchone()[0]
             if keep:
                 saved = {row.season_id for row in _retained(connection, player_id, now)}
