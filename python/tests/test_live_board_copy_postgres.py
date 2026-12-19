@@ -5,8 +5,9 @@ Daily board; the Live Leaderboard, its search and public profiles' ranks then
 read one shared copy of the board. A copy is never served for a Legend day it
 was not read for, one 20 seconds old is replaced in the background instead of
 making a visitor wait, it is still served while those reads fail or run late,
-and one 10 minutes old is never served. A failed or late read for one Legend
-day never holds back the next day's. Only the background read reads the
+and one 10 minutes old is never served. A read still running at a Reset
+delays the new day's read until it ends, but its failure adds no wait to it,
+and a read that cannot start is retried like a failed one. Only the background read reads the
 board, with 60 seconds instead of the API's 10: on 30 November 2026 every read
 ran past 10 seconds under Season-end load and Live and Home showed no
 standings for four hours. While the one read of a missing copy is slow, a few
@@ -70,8 +71,11 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
         owner = ApiDatabase(connection_info)
         clock = [0.0]
         late, refreshes, limits, fail_before = [False], [], [], [None]
+        unstartable = [False]
 
         def start(work):
+            if unstartable[0]:
+                raise RuntimeError("can't start new thread")
             if late[0]:
                 refreshes.append(work)
             else:
@@ -157,6 +161,14 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
             fail_before[0] = None
             clock[0] = 11 * 60 + 30
             refreshed = live(later)
+            unstartable[0] = True
+            clock[0] = 12 * 60
+            not_started = live(later)
+            unstartable[0] = False
+            reads_before = len(limits)
+            clock[0] = 12 * 60 + 25
+            live(later)
+            restarted = len(limits) - reads_before
         finally:
             api.close()
             owner.close()
@@ -176,14 +188,15 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
     assert stale == running_late == after_reset
     assert queued == 1
     assert refreshed == {FIRST: 5380, THIRD: 5340, SECOND: 5140}
+    assert not_started == refreshed and restarted == 1
     assert set(limits) == {"1min"} and page_limit == "10s"
 
 
 def test_a_slow_live_read_leaves_the_health_checks_answering(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """The first Live read after a restart runs past the website's 5 seconds
-    while 40 visitors ask for the board, as many as the API has request
+    """The first Live read after a restart is held until visitors have given
+    up waiting for it, about 4 seconds, while 40 visitors ask for the board, as many as the API has request
     threads. Only one read runs; the first 8 visitors wait 4 seconds for it
     and are refused as busy, the other 32 are refused at once, and the health
     checks answer within the 3 seconds production allows them. Once the read

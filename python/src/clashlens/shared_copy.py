@@ -13,9 +13,9 @@ from typing import Any
 # After a shared copy's background read fails, the next for the same period
 # (``key``) waits as long as the copy's own refresh interval, then twice as
 # long after each further failure, never longer than this, and no wait once a
-# read succeeds or the period changes. At this cap a read that keeps failing
-# starts once every 300 seconds instead of as soon as the last one fails; each
-# holds a pool connection until its own statement timeout.
+# read succeeds or the period changes. At this cap no read for that period
+# starts for 300 seconds after each failure; each read holds a pool
+# connection until its own statement timeout.
 SHARED_COPY_RETRY_CAP_SECONDS = 300
 # A request that finds no copy to serve waits this long for the read under
 # way, then is refused as busy (a retryable 503). Waiting longer held one of
@@ -152,7 +152,7 @@ class SharedCopy[Copy]:
             )
             self._refreshing = self._refreshing or start
         if start:
-            self._start(lambda: self._refresh(database, now, key))
+            self._begin(database, now, key)
 
     def current(
         self,
@@ -172,7 +172,7 @@ class SharedCopy[Copy]:
             refresh = state is CopyState.STALE and self._may_start(key)
             self._refreshing = self._refreshing or refresh
         if refresh:
-            self._start(lambda: self._refresh(database, now, key))
+            self._begin(database, now, key)
         if state is CopyState.STALE:
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
@@ -248,34 +248,48 @@ class SharedCopy[Copy]:
                 if wanted:
                     self._read_copy(database, now, key)
         except Exception as error:  # noqa: BLE001 - a later request tries again
-            with self._lock:
-                self._retry_delay = (
-                    min(
-                        2 * self._retry_delay or self._seconds,
-                        SHARED_COPY_RETRY_CAP_SECONDS,
-                    )
-                    if self._retry_key == key
-                    else self._seconds
-                )
-                self._retry_key = key
-                self._retry_at = self._clock() + self._retry_delay
-                retry_in = self._retry_delay
-                copy_age = (
-                    None if self._copy is None else round(self._clock() - self._copy[1])
-                )
-            print(
-                json.dumps(
-                    {
-                        "event": self._name,
-                        "status": "refresh_failed",
-                        "error": type(error).__name__,
-                        "copy_age_seconds": copy_age,
-                        "retry_in_seconds": retry_in,
-                    }
-                ),
-                flush=True,
-            )
+            self._failed(key, error)
         finally:
             with self._lock:
                 self._refreshing = False
                 self._read_ended.notify_all()
+
+    def _begin(self, database: Any, now: datetime, key: Hashable) -> None:
+        """Start the background read for ``key``; one that cannot start
+        counts as a failed read, so waiters wake and a later request retries."""
+        try:
+            self._start(lambda: self._refresh(database, now, key))
+        except Exception as error:  # noqa: BLE001 - a later request tries again
+            self._failed(key, error)
+            with self._lock:
+                self._refreshing = False
+                self._read_ended.notify_all()
+
+    def _failed(self, key: Hashable, error: Exception) -> None:
+        with self._lock:
+            self._retry_delay = (
+                min(
+                    2 * self._retry_delay or self._seconds,
+                    SHARED_COPY_RETRY_CAP_SECONDS,
+                )
+                if self._retry_key == key
+                else self._seconds
+            )
+            self._retry_key = key
+            self._retry_at = self._clock() + self._retry_delay
+            retry_in = self._retry_delay
+            copy_age = (
+                None if self._copy is None else round(self._clock() - self._copy[1])
+            )
+        print(
+            json.dumps(
+                {
+                    "event": self._name,
+                    "status": "refresh_failed",
+                    "error": type(error).__name__,
+                    "copy_age_seconds": copy_age,
+                    "retry_in_seconds": retry_in,
+                }
+            ),
+            flush=True,
+        )
