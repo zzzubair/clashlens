@@ -35,7 +35,7 @@ Resolve executable and test paths against the command's actual working directory
 
 `lab` is an Arch VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with PostgreSQL 18, uv 0.13.5 and Python 3.12 as in CI. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait. GitHub's checks stay the final gate before merge.
 
-- While Zubair's hold on full suites on shake stands, lab runs all four groups and every heavy replay; shake runs only targeted tests. Once he lifts it, run groups 1 and 2 on shake and 3 and 4 on lab at the same time.
+- lab runs all four groups and every heavy replay. shake runs only targeted tests, never a whole group.
 - From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on lab. Each run gets its own folder and its own throwaway PostgreSQL server, because the tests create cluster-wide roles, and deletes both after, even when the copy or connection fails. Odd groups share one run slot and even groups the other, so at most two run at once.
 
 ```sh
