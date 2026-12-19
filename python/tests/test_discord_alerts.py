@@ -230,6 +230,25 @@ def test_each_side_lists_its_newest_battle_first() -> None:
     assert left >= picture.WIDTH / 2 and bottom <= picture.HEIGHT / 2
 
 
+def test_the_battle_marked_new_is_the_row_lit_up() -> None:
+    """When two alerts arrive together, one picture marks the older defence
+    New: that row is lit, across the defence tray in the right half from
+    the name to the trophy change, as the newest defence's row is when that
+    one is marked, and below it, not the newest row."""
+    day = a_day(3)
+
+    def drawn(new: int | None) -> Image.Image:
+        marked = [{**battle, "new": index == new} for index, battle in enumerate(day["defenses"])]
+        return Image.open(io.BytesIO(picture.draw({**day, "defenses": marked}, False))).convert("RGB")
+
+    plain = drawn(None)
+    newest, older = (ImageChops.difference(plain, drawn(new)).getbbox() for new in (2, 1))
+    assert newest is not None and older is not None
+    assert newest[0] < picture.WIDTH * 0.55 and newest[2] > picture.WIDTH * 0.95
+    assert (older[0], older[2]) == (newest[0], newest[2])
+    assert older[1] > newest[3]
+
+
 def test_a_slow_picture_does_not_hold_up_the_next_alert(monkeypatch) -> None:
     """Pictures are added only for a short time each round, oldest first, so
     an alert saved while 3 slow pictures wait goes out in the next round,

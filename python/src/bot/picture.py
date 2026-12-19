@@ -311,13 +311,11 @@ class _Canvas:
 
     def text(
         self, x: float, y: float, text: str, size: float, colour: str, style: str = "words",
-        anchor: str = "left", width: float | None = None,
+        anchor: str = "left",
     ) -> float:
         """Draw `text` with its baseline at `y`, starting, centred or ending
-        at `x` by `anchor`, cut short to `width`; returns its width."""
+        at `x` by `anchor`; returns its width."""
         size = self.s(size)
-        if width is not None:
-            text = _fit(text, size, self.s(width), style)
         runs = _runs(text, style)
         total = sum(_run_width(name, part, size) for name, part in runs)
         left = self.s(x) - {"left": 0, "middle": total / 2, "right": total}[anchor]
@@ -479,9 +477,9 @@ def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
         _score(canvas, centre, baseline, value, size, skin)
 
 
-def _tray(canvas: _Canvas, x: float, y: float, rows: int, new: bool) -> None:
+def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) -> None:
     """A die-cast metal tray: its rim, a planed top edge facing the sun and
-    a header band, then `rows` rows, the first lit when `new`."""
+    a header band, then `rows` rows, row `marked` lit up."""
     image, colours = canvas.image, canvas.colours
     width, height, corner = 776, 96 + _ROW * rows + (16 if rows else 0), 24
     _cut(image, x, y + 8, width, height, corner, colours["edge"])
@@ -506,7 +504,7 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, new: bool) -> None:
     for index in range(rows):
         first = 0 if index == 0 else 4 + index * _ROW
         last = 4 + (index + 1) * _ROW + (2 if index == rows - 1 else 0)
-        top, bottom = (colours["focus"] if index == 0 and new
+        top, bottom = (colours["focus"] if index == marked
                        else (colours["ground"], colours["shade"]))
         _cut(block, 0, first, inner, last - first, 0, [(0, top), (1, bottom)])
         if index:
@@ -518,9 +516,10 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, new: bool) -> None:
 def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, Any]],
           attack: bool) -> None:
     """A tray of attacks or defences: its count and total, then each battle,
-    newest first."""
+    newest first, the one marked new lit up."""
     shown = list(reversed(battles[-_BATTLES_PER_SIDE:]))
-    _tray(canvas, x, top, len(shown), bool(shown) and shown[0]["new"])
+    _tray(canvas, x, top, len(shown),
+          next((index for index, battle in enumerate(shown) if battle["new"]), None))
     middle = top + 48
     title = canvas.centred(x + 36, middle, "Attacks" if attack else "Defences", 52,
                            _TRAY["title"], anchor="left", depth=3)
