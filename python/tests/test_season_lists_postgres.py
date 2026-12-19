@@ -31,6 +31,7 @@ from reset_settlement_collection_postgres_support import _collector
 from clashlens import season_lists
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
+from clashlens.api_players import get_player_season_summary
 from clashlens.clashking import ClashKingClient
 from clashlens.collector_db import CollectorDatabase
 
@@ -125,8 +126,9 @@ def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(database_url,
             assert connection.execute("SELECT count(*) FROM season_list_pages").fetchone() == (0,)
 
 
-def test_list_after_settlement_does_not_replace_the_sweep_or_reopen_a_day(
-    database_url, archive_server, tmp_path, monkeypatch
+@pytest.mark.parametrize("early", [True, False], ids=["before-sweep", "after-settlement"])
+def test_list_does_not_replace_the_sweep_or_reopen_a_day(
+    database_url, archive_server, tmp_path, monkeypatch, early
 ):
     monkeypatch.setenv(SWITCH, "true")
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
@@ -135,6 +137,8 @@ def test_list_after_settlement_does_not_replace_the_sweep_or_reopen_a_day(
             story.reset(day(number, PREVIOUS_SEASON), {"#2PP": (5418, PREVIOUS_SEASON)})
         story.reads(SEASON - timedelta(minutes=10), {"#2PP": 5418}, PREVIOUS_SEASON)
         story.reset(SEASON, {"#2PP": (5000, SEASON)}, run=False)
+        if early:
+            assert asyncio.run(season_lists.collect(reader, SEASON)) == 4
         story.history(SEASON + timedelta(minutes=34), SEASON, {"#2PP": 5418}, {"#2PP": 208})
         story.run_worker()
         story.reads(SEASON + timedelta(minutes=20), {"#2PP": 5000})
@@ -144,7 +148,8 @@ def test_list_after_settlement_does_not_replace_the_sweep_or_reopen_a_day(
         assert before["state"] == "Complete" and _ranked(board) == {"#2PP": 5418}
         with psycopg.connect(info) as connection:
             versions = connection.execute("SELECT count(*) FROM ranked_day_versions").fetchone()
-        assert asyncio.run(season_lists.collect(reader, SEASON)) == 4
+        if not early:
+            assert asyncio.run(season_lists.collect(reader, SEASON)) == 4
         story.run_worker()
         assert story.unfinished_jobs() == []
         assert story.saved_day("#2PP", day(28, PREVIOUS_SEASON)) == before
@@ -157,6 +162,13 @@ def test_list_after_settlement_does_not_replace_the_sweep_or_reopen_a_day(
             assert connection.execute(
                 "SELECT list_only, sweep_only, disagreements FROM season_list_comparisons"
             ).fetchall() == [(3, 0, 1)]
+        database = ApiDatabase(as_api_role(info))
+        try:
+            result = get_player_season_summary(database, "#2PP", "1788757200")
+            assert result["official_history"]["final_placement"] == 208
+            assert result["official_history"]["eod_trophies"] == 5418
+        finally:
+            database.close()
 
 
 def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
