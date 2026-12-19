@@ -7,7 +7,7 @@ import os
 import stat
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum
 from pathlib import Path
 from time import time
@@ -894,6 +894,13 @@ class Spool:
             raise SpoolError("body exceeds reservation limit")
         self._publish_reserved(body, digest, reservation)
         reservation.release()
+
+    def publication(self) -> AbstractContextManager[None]:
+        """Hold off spool cleanup while bytes are saved here and the database
+        rows naming them commit, for a writer that keeps no sidecar: cleanup
+        would delete bytes nothing names yet. Cleanup and new publications
+        wait for it, so it must stay short."""
+        return self._barrier.publication()
 
     def publish_handoff(
         self,

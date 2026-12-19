@@ -41,7 +41,8 @@ from .api_db import ApiDatabase
 from .archive import MAX_ARCHIVE_POOL_SIZE, SpoolFirstReader
 from .collector import Collector
 from .collector_db import CollectorDatabase
-from .collector_http import ApiKey, KeyPool, OfficialApiClient, ProviderFailure
+from .collector_http import KeyPool, OfficialApiClient, ProviderFailure
+from .collector_http import parse_api_keys as _parse_api_keys
 from .db import CONTRACT_VERSION, Database
 from .hmac_proof import load_secret_file, request_headers
 from .http_transport import NoRedirectHandler
@@ -76,7 +77,7 @@ from .worker import (
 from .worker_liveness import ProgressMark, progress_file, worker_readiness
 
 MAX_REPORTED_RESULTS = 100
-# Save plus request threads leave 96 of the collector's 544: 32 for uploads, 64 spare.
+# Save plus request threads leave 96 of the collector's 544: 32 for uploads, 4 for League groups, 60 spare.
 _SAVE_THREADS, _THREAD_BUDGET = 384, 448
 UUID_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -711,23 +712,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("service command failed: internal_error", file=sys.stderr)
         return 1
     raise AssertionError("unreachable command")
-
-
-def _parse_api_keys(value: str) -> list[ApiKey]:
-    keys: list[ApiKey] = []
-    for item in value.split(",") if value else ():
-        label, separator, secret = item.partition("=")
-        if (
-            separator != "="
-            or not label
-            or not secret
-            or label != label.strip()
-            or secret != secret.strip()
-            or any(character.isspace() for character in label + secret)
-        ):
-            raise ValueError("API keys must use comma-separated label=secret entries")
-        keys.append(ApiKey(label, secret))
-    return keys
 
 
 def _run_collector(arguments: argparse.Namespace) -> int:

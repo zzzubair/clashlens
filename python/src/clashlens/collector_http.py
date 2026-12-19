@@ -84,6 +84,23 @@ class ApiKey:
     value: str = field(repr=False)
 
 
+def parse_api_keys(value: str) -> list[ApiKey]:
+    keys: list[ApiKey] = []
+    for item in value.split(",") if value else ():
+        label, separator, secret = item.partition("=")
+        if (
+            separator != "="
+            or not label
+            or not secret
+            or label != label.strip()
+            or secret != secret.strip()
+            or any(character.isspace() for character in label + secret)
+        ):
+            raise ValueError("API keys must use comma-separated label=secret entries")
+        keys.append(ApiKey(label, secret))
+    return keys
+
+
 class _StartLimiter:
     def __init__(self, starts_per_second: int) -> None:
         if not 1 <= starts_per_second <= 29:
@@ -868,15 +885,20 @@ _UNCLEAR_TRANSPORT_FAILURES = frozenset(
 
 
 # The Paris relay serves 96 connections at once (deploy/egress-proxy). The
-# collector may hold up to 64: six per key, nine regular keys and the
-# interactive one. The rest is for player verification and operator commands.
+# collector may hold 64: six for each of nine regular keys and the interactive
+# one, 4 for League groups. The rest serves verification and operator commands.
 RELAY_COLLECTOR_CONNECTIONS = 64
+GROUP_CONNECTIONS = 4
 
 
 def collector_connections(arguments: Any, regular_keys: int) -> int:
-    """Connections the collector's keys may open, refused above its relay share."""
+    """Connections the collector's keys may open, refused when they and the
+    League group client together would pass its relay share."""
     connections = (regular_keys + 1) * arguments.concurrency_per_key
-    if arguments.official_proxy_url and connections > RELAY_COLLECTOR_CONNECTIONS:
+    if (
+        arguments.official_proxy_url
+        and connections + GROUP_CONNECTIONS > RELAY_COLLECTOR_CONNECTIONS
+    ):
         raise ValueError("collector keys would open more relay connections than its share")
     return connections
 
@@ -937,6 +959,15 @@ class OfficialApiClient:
             raise ValueError("official API timeouts must be positive")
         self.origin = origin.rstrip("/")
         self.max_body_bytes = max_body_bytes
+        self._options = {
+            "origin": origin,
+            "proxy_url": proxy_url,
+            "allow_insecure_test_origin": allow_insecure_test_origin,
+            "max_body_bytes": max_body_bytes,
+            "connection_timeout_seconds": connection_timeout_seconds,
+            "response_timeout_seconds": response_timeout_seconds,
+            "total_timeout_seconds": total_timeout_seconds,
+        }
         self._connection_timeout_seconds = connection_timeout_seconds
         self._response_timeout_seconds = response_timeout_seconds
         self._total_timeout_seconds = total_timeout_seconds
@@ -967,6 +998,12 @@ class OfficialApiClient:
             if proxy_url
             else _DeadlinePoolManager(**pool_options)
         )
+
+    def sibling(self, max_connections: int) -> OfficialApiClient:
+        """A client to the same API through the same relay, with its own
+        connections, threads and outage state: its failures never pause
+        this client's requests."""
+        return OfficialApiClient(**self._options, max_connections=max_connections)
 
     def metric_lines(self) -> list[str]:
         """Requests in flight, and the most connections this client keeps open.
@@ -1067,6 +1104,18 @@ class OfficialApiClient:
 
     async def fetch_locations(self, pool: KeyPool) -> FetchedResponse:
         return await self._fetch(pool, "locations", self.origin + "/v1/locations?limit=1000")
+
+    async def fetch_league_group(
+        self, pool: KeyPool, group_tag: str, week_start: datetime, player_tag: str
+    ) -> FetchedResponse:
+        """One Legend II or III group's week, named by its Monday Reset in
+        Unix seconds. The game answers only when asked with one of the
+        group's members, and its battle logs are that member's own."""
+        url = (
+            f"{self.origin}/v1/leaguegroup/{quote(group_tag, safe='')}/"
+            f"{int(week_start.timestamp())}?playerTag={quote(player_tag, safe='')}"
+        )
+        return await self._fetch(pool, "league_group", url)
 
     async def _fetch(
         self,

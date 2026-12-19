@@ -1,0 +1,642 @@
+"""The Legend II and III group reader, end to end: a game service answers on
+the group key, and the reader inside the collector saves what it read through
+the collector's own database role and spool, as part 6 of the Legend II and
+III plan asks, while Legend I collection goes on untouched.
+
+The answers are the development fake game service's (``development/
+fixtures.py``), shaped like the game's: 100 members in standing order and the
+asking member's own attacks and defenses. The week is the one from Monday
+12 October 2026.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import runpy
+import threading
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, ClassVar
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import psycopg
+import pytest
+from domain_test_support import domain_database
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from clashlens import league_group_api, league_group_reader, league_group_store
+from clashlens.archive import immutable_reference
+from clashlens.collector import Collector
+from clashlens.collector_db import CollectorDatabase
+from clashlens.collector_http import (
+    GROUP_CONNECTIONS,
+    ApiKey,
+    KeyPool,
+    OfficialApiClient,
+)
+from clashlens.collector_uploads import claim_upload, complete_upload
+from clashlens.spool import Spool
+
+FIXTURES = runpy.run_path(str(Path(__file__).parents[2] / "development" / "fixtures.py"))
+PROFILE = (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").read_bytes()
+WEEK = datetime(2026, 10, 12, 5, tzinfo=UTC)
+WEDNESDAY = WEEK + timedelta(days=2, hours=5)
+LEGEND_II = 105000035
+MAX_BODY = 1 << 20
+GROUP_TABLES = (
+    "league_groups", "league_group_reads", "league_group_standings",
+    "league_group_finals", "league_group_battles",
+)
+ARCHIVE_TABLES = ("collector_response_uploads", "archive_catalogue")
+
+
+class _Clock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+class _Game(BaseHTTPRequestHandler):
+    """The game: each group's answer at the clock's time, as the fake game
+    service gives it; ``failing`` groups answer 503 and ``fixed`` ones the same
+    bytes whoever asks. Profiles answer for Legend I."""
+
+    protocol_version = "HTTP/1.1"
+    clock: ClassVar[_Clock]
+    failing: ClassVar[set[str]] = set()
+    fixed: ClassVar[dict[str, bytes]] = {}
+    asked: ClassVar[list[tuple[str, str, float]]] = []
+    sent: ClassVar[dict[tuple[str, str], bytes]] = {}
+    open_requests: ClassVar[list[int]] = [0, 0]
+    lock: ClassVar[threading.Lock] = threading.Lock()
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+    def do_GET(self) -> None:
+        parts = urlsplit(self.path)
+        path = unquote(parts.path)
+        if path.startswith("/v1/players/"):
+            self._send(200, PROFILE)
+            return
+        group, _, week = path.removeprefix("/v1/leaguegroup/").partition("/")
+        member = parse_qs(parts.query)["playerTag"][0]
+        game = type(self)
+        with game.lock:
+            game.asked.append((group, member, time.monotonic()))
+            game.open_requests[0] += 1
+            game.open_requests[1] = max(game.open_requests)
+        try:
+            time.sleep(0.05)
+            if group in game.failing:
+                self._send(503, b'{"reason":"inMaintenance"}')
+                return
+            body = game.fixed.get(group) or json.dumps(
+                FIXTURES["league_group_payload"](
+                    FIXTURES["group_member_tags"](group),
+                    datetime.fromtimestamp(int(week), UTC), member, game.clock(),
+                )
+            ).encode()
+            game.sent[(group, member)] = body
+            self._send(200, body)
+        finally:
+            with game.lock:
+                game.open_requests[0] -= 1
+
+    def _send(self, status: int, body: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@contextmanager
+def _game(clock: _Clock) -> Iterator[str]:
+    _Game.clock = clock
+    _Game.failing, _Game.fixed, _Game.asked, _Game.sent = set(), {}, [], {}
+    _Game.open_requests = [0, 0]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Game)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+@contextmanager
+def _setup(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: _Clock
+) -> Iterator[tuple[str, Collector]]:
+    """A collector with the group key set as production sets it, connected as
+    the collector's database role."""
+    monkeypatch.setenv(league_group_api.KEY_SETTING, "normal-6=secret")
+    monkeypatch.setattr(league_group_reader, "IDLE_SECONDS", 0.05)
+    monkeypatch.setattr(league_group_reader, "QUIET_SECONDS", 0.05)
+    with domain_database(database_url) as connection_info, _game(clock) as origin:
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                """
+                INSERT INTO archive_instances (
+                    instance_id, endpoint, region, bucket, marker_key, marker_hash,
+                    marker_payload_version
+                ) VALUES ('fixture-instance', 'archive.test:443', 'us-east-1', 'evidence',
+                          'clashlens/archive-instance.json', repeat('f', 64), 'v1')
+                """
+            )
+            connection.execute(
+                "INSERT INTO players (normalized_tag, active, next_due_at) VALUES ('#2PP', true, %s)",
+                (WEDNESDAY,),
+            )
+        options = conninfo_to_dict(connection_info)["options"]
+        database = CollectorDatabase(
+            make_conninfo(connection_info, options=f"{options} -c role=clashlens_collector")
+        )
+
+        def keys(label: str) -> KeyPool:
+            return KeyPool([ApiKey(label, "secret")], starts_per_second=25, concurrency_per_key=6)
+
+        collector = Collector(
+            database=database,
+            spool=Spool(tmp_path / "spool", max_body_bytes=MAX_BODY),
+            archive=None,
+            client=OfficialApiClient(origin, allow_insecure_test_origin=True, max_body_bytes=MAX_BODY),
+            regular_keys=keys("regular-1"),
+            interactive_keys=keys("interactive-1"),
+            archive_instance_id="fixture-instance",
+            collector_version="group-reader-test",
+            max_body_bytes=MAX_BODY,
+        )
+        league_group_api.attach(collector, clock)
+        try:
+            yield connection_info, collector
+        finally:
+            database.close()
+
+
+def _groups(connection_info: str, week: datetime, *numbers: int) -> dict[str, int]:
+    """Groups the finder found, each by its sixth member, oldest first."""
+    found: dict[str, int] = {}
+    with psycopg.connect(connection_info) as connection:
+        for order, number in enumerate(numbers):
+            tag = FIXTURES["group_tag_for"](number)
+            found[tag] = connection.execute(
+                """
+                INSERT INTO league_groups (week_start, league_tier_id, group_tag, found_tag, found_at)
+                VALUES (%s, %s, %s, %s, %s) RETURNING id
+                """,
+                (week, LEGEND_II, tag, FIXTURES["group_member_tags"](tag)[5],
+                 week + timedelta(hours=12, seconds=order)),
+            ).fetchone()[0]
+    return found
+
+
+@asynccontextmanager
+async def _reading(collector: Collector, clock: _Clock) -> AsyncIterator[None]:
+    """The reader running inside the collector until the block ends."""
+    stop = asyncio.Event()
+    task = asyncio.create_task(league_group_reader.run(collector, stop, clock))
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
+async def _until(done: Callable[[], bool], seconds: float = 30) -> None:
+    deadline = time.monotonic() + seconds
+    while not await asyncio.to_thread(done):
+        assert time.monotonic() < deadline, "the reader did not get there in time"
+        await asyncio.sleep(0.05)
+
+
+async def _read_for(collector: Collector, clock: _Clock, seconds: float) -> None:
+    async with _reading(collector, clock):
+        await asyncio.sleep(seconds)
+
+
+def _rows(connection_info: str, query: str, *values: Any) -> list[tuple[Any, ...]]:
+    with psycopg.connect(connection_info) as connection:
+        return connection.execute(query, values).fetchall()
+
+
+def _count(connection_info: str, table: str) -> int:
+    return _rows(connection_info, f"SELECT count(*) FROM {table}")[0][0]
+
+
+def _everything_else(connection_info: str) -> dict[str, str]:
+    """Each table outside the group and archive tables, as one digest."""
+    with psycopg.connect(connection_info) as connection:
+        tables = [
+            row[0] for row in connection.execute(
+                """
+                SELECT c.relname FROM pg_class AS c
+                WHERE c.relkind IN ('r', 'p') AND c.relnamespace = current_schema()::regnamespace
+                  AND NOT c.relname = ANY(%s)
+                ORDER BY c.relname
+                """,
+                ([*GROUP_TABLES, *ARCHIVE_TABLES],),
+            )
+        ]
+        return {
+            table: connection.execute(
+                f'SELECT md5(coalesce(string_agg(t::text, \',\' ORDER BY t::text), \'\')) FROM "{table}" AS t'
+            ).fetchone()[0]
+            for table in tables
+        }
+
+
+def _answer(body: bytes) -> list[tuple[Any, ...]]:
+    """Each member as a Standings change saves them, worked out from the
+    answer: tag, trophies, place in the listed order, wins and losses, tied."""
+    members = json.loads(body)["members"]
+    trophies = [member["leagueTrophies"] for member in members]
+    return [
+        (member["playerTag"], member["leagueTrophies"], place,
+         member["attackWinCount"], member["attackLoseCount"],
+         member["defenseWinCount"], member["defenseLoseCount"],
+         trophies.count(member["leagueTrophies"]) > 1)
+        for place, member in enumerate(members, start=1)
+    ]
+
+
+def _standings(connection_info: str, read_id: int) -> list[tuple[Any, ...]]:
+    return _rows(
+        connection_info,
+        """
+        SELECT player_tag, trophies, place, attack_wins, attack_losses, defense_wins,
+               defense_losses, tied
+        FROM league_group_standings WHERE read_id = %s ORDER BY place
+        """,
+        read_id,
+    )
+
+
+def _reads(connection_info: str, group_id: int) -> list[tuple[Any, ...]]:
+    return _rows(
+        connection_info,
+        """
+        SELECT id, read_at, asked_tag, response_hash, archive_reference
+        FROM league_group_reads WHERE group_id = %s ORDER BY read_at, id
+        """,
+        group_id,
+    )
+
+
+def test_reader_saves_each_group_every_half_hour_asking_with_the_next_member(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every known group is read every 30 minutes with the next member by tag,
+    groups never read go first, each read saves the members whose numbers
+    changed and the asking member's battles, its bytes go to the spool and the
+    uploader, and each read points at its archived copy once that is verified.
+    Nothing outside the group and archive tables changes."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        groups = _groups(connection_info, WEEK, 101, 102, 103)
+        untouched = _everything_else(connection_info)
+        outage = collector.client.provider_outage
+
+        def reads(count: int) -> Callable[[], bool]:
+            return lambda: _count(connection_info, "league_group_reads") == count
+
+        def asked_after(tag: str, member: str) -> str:
+            members = sorted(FIXTURES["group_member_tags"](tag))
+            return members[(members.index(member) + 1) % len(members)]
+
+        def check_changes(tag: str, group_id: int, earlier_member: str) -> str:
+            """The group's newest read asked the member after ``earlier_member``
+            and saved exactly the members whose numbers moved since then."""
+            read_id, read_at, asked, _, _ = _reads(connection_info, group_id)[-1]
+            assert (read_at, asked) == (clock.now, asked_after(tag, earlier_member))
+            earlier = {row[0]: row for row in _answer(_Game.sent[(tag, earlier_member)])}
+            changed = [row for row in _answer(_Game.sent[(tag, asked)]) if earlier[row[0]] != row]
+            assert 0 < len(changed) < 100
+            assert _standings(connection_info, read_id) == changed
+            return asked
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(reads(3))
+                for tag, group_id in groups.items():
+                    members = FIXTURES["group_member_tags"](tag)
+                    ((read_id, read_at, asked, response_hash, archived),) = _reads(connection_info, group_id)
+                    body = _Game.sent[(tag, members[5])]
+                    assert (read_at, asked, archived) == (WEDNESDAY, members[5], None)
+                    assert response_hash == hashlib.sha256(body).hexdigest()
+                    spooled = tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash
+                    assert spooled.read_bytes() == body
+                    assert _standings(connection_info, read_id) == _answer(body)
+                    logs = json.loads(body)
+                    assert _rows(
+                        connection_info,
+                        """
+                        SELECT attack, player_tag, opponent_tag, stars, destruction, trophies,
+                               to_char(battle_at AT TIME ZONE 'UTC', 'YYYYMMDD"T"HH24MISS".000Z"')
+                        FROM league_group_battles WHERE read_id = %s ORDER BY attack DESC
+                        """,
+                        read_id,
+                    ) == [
+                        (attack, members[5], entry["opponentPlayerTag"], entry["stars"],
+                         entry["destructionPercentage"], entry["trophies"], entry["creationTime"])
+                        for attack, key in ((True, "attackLogs"), (False, "defenseLogs"))
+                        for entry in logs[key]
+                    ]
+
+                for _failure in range(outage.threshold):
+                    outage.record(failed=True, probe=False)
+                await asyncio.sleep(0.2)
+                new = _groups(connection_info, WEEK, 104)
+                clock.now = WEDNESDAY + timedelta(minutes=31)
+                asked_before = len(_Game.asked)
+                outage.record(failed=False, probe=False)
+                await _until(reads(7))
+                assert _Game.asked[asked_before][0] == next(iter(new))
+                second = {
+                    tag: check_changes(tag, group_id, FIXTURES["group_member_tags"](tag)[5])
+                    for tag, group_id in groups.items()
+                }
+
+            clock.now = WEDNESDAY + timedelta(minutes=62)
+            async with _reading(collector, clock):
+                await _until(reads(11))
+            for tag, group_id in groups.items():
+                check_changes(tag, group_id, second[tag])
+
+            while (claim := claim_upload(collector.database, owner="uploader")) is not None:
+                complete_upload(
+                    collector.database, claim,
+                    archive_reference=immutable_reference("evidence", claim.response_hash),
+                    archive_instance_id="fixture-instance",
+                )
+            async with _reading(collector, clock):
+                await _until(lambda: not _rows(
+                    connection_info, "SELECT FROM league_group_reads WHERE archive_reference IS NULL"
+                ))
+
+        asyncio.run(scenario())
+        assert _rows(
+            connection_info,
+            """
+            SELECT count(*), count(*) FILTER (WHERE r.archive_reference = u.archive_reference)
+            FROM league_group_reads AS r JOIN collector_response_uploads AS u USING (response_hash)
+            """,
+        ) == [(11, 11)]
+        assert _everything_else(connection_info) == untouched
+
+
+def test_an_answer_seen_before_adds_no_copy_unless_its_copy_is_retiring(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A group whose members never play answers the same bytes, whoever asks,
+    with no battles: a repeat on a later day adds a read and moves the
+    archived copy's deadline, with no new upload, file or standings; once the
+    copy is being retired, a repeat uploads the bytes again, so a read never
+    relies on a copy about to go."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        (tag, group_id), = _groups(connection_info, WEEK, 201).items()
+        members = FIXTURES["group_member_tags"](tag)
+        _Game.fixed[tag] = json.dumps({
+            **FIXTURES["league_group_payload"](members, WEEK, members[5], WEDNESDAY),
+            "attackLogs": [], "defenseLogs": [],
+        }).encode()
+        response_hash = hashlib.sha256(_Game.fixed[tag]).hexdigest()
+
+        def reads(count: int) -> Callable[[], bool]:
+            return lambda: _count(connection_info, "league_group_reads") == count
+
+        def upload() -> tuple[Any, ...]:
+            return _rows(
+                connection_info,
+                """
+                SELECT u.state, u.latest_sighting_at, c.retire_after
+                FROM collector_response_uploads AS u
+                LEFT JOIN archive_catalogue AS c USING (response_hash, archive_reference)
+                """,
+            )[0]
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(reads(1))
+            claim = claim_upload(collector.database, owner="uploader")
+            assert claim is not None
+            complete_upload(
+                collector.database, claim,
+                archive_reference=immutable_reference("evidence", response_hash),
+                archive_instance_id="fixture-instance",
+            )
+            (tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash).unlink()
+
+            clock.now = WEDNESDAY + timedelta(days=1)
+            async with _reading(collector, clock):
+                await _until(reads(2))
+            assert upload() == ("complete", clock.now, datetime(2027, 1, 10, tzinfo=UTC))
+            assert not (tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash).exists()
+
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE archive_catalogue SET availability = 'retiring', retiring_since = %s",
+                    (clock.now,),
+                )
+            clock.now = WEDNESDAY + timedelta(days=1, minutes=31)
+            async with _reading(collector, clock):
+                await _until(reads(3))
+            assert upload()[0] == "pending"
+            assert (tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash).read_bytes() == _Game.fixed[tag]
+
+        asyncio.run(scenario())
+        assert [read[3] for read in _reads(connection_info, group_id)] == [response_hash] * 3
+        assert _count(connection_info, "collector_response_uploads") == 1
+        assert _count(connection_info, "league_group_standings") == 100
+        assert _count(connection_info, "league_group_battles") == 0
+
+
+def test_a_finished_week_gets_its_final_table_once(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a week ends, each of its groups is read once more for its final
+    table; groups more than two weeks old are left alone."""
+    clock = _Clock(WEEK + timedelta(days=8, hours=5))
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        (tag, group_id), = _groups(connection_info, WEEK, 301).items()
+        _groups(connection_info, WEEK - timedelta(days=14), 302)
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: _count(connection_info, "league_group_finals") > 0)
+                await asyncio.sleep(1)
+
+        asyncio.run(scenario())
+        assert [(group, member) for group, member, _ in _Game.asked] == [
+            (tag, FIXTURES["group_member_tags"](tag)[5])
+        ]
+        body = _Game.sent[_Game.asked[0][:2]]
+        listed = json.loads(body)["members"]
+        assert _rows(
+            connection_info,
+            """
+            SELECT player_tag, trophies, place, attack_wins, attack_losses, defense_wins,
+                   defense_losses, tied, player_name, clan_tag, clan_name
+            FROM league_group_finals WHERE group_id = %s ORDER BY place
+            """,
+            group_id,
+        ) == [
+            (*row, member["playerName"], member.get("clanTag"), member.get("clanName"))
+            for row, member in zip(_answer(body), listed, strict=True)
+        ]
+
+
+SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("name", "at"),
+    [
+        ("daily", WEDNESDAY.replace(hour=4, minute=30)),
+        ("daily", WEDNESDAY.replace(hour=7, minute=29)),
+        ("monday_scan", WEEK + timedelta(days=7, hours=3)),
+        ("season_end_board", SEASON_END + timedelta(hours=3)),
+        ("legend_i_outage", WEDNESDAY),
+    ],
+)
+def test_no_group_request_while_quiet(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, at: datetime
+) -> None:
+    """Quiet: 04:30 to 07:30 UTC daily; on a Monday until the promotion list's
+    re-check has asked everyone; on a Season's last Reset until its Daily
+    board is published; and while Legend I's outage pause is on. Once the
+    reason is gone, reading starts."""
+    clock = _Clock(at)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        week = league_group_store.week_start(at)
+        _groups(connection_info, week, 401)
+        reset = at.replace(hour=5, minute=0)
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                """
+                INSERT INTO promotion_candidates (normalized_tag, league_tier_id, trophies, checked_at)
+                VALUES ('#8QQ', 105000035, 5300, %s)
+                """,
+                (reset - timedelta(days=6) if name == "monday_scan" else reset + timedelta(hours=2),),
+            )
+        if name == "legend_i_outage":
+            for _failure in range(collector.client.provider_outage.threshold):
+                collector.client.provider_outage.record(failed=True, probe=False)
+
+        async def scenario() -> None:
+            await _read_for(collector, clock, 2)
+            assert _Game.asked == []
+            if name == "daily":
+                clock.now = WEDNESDAY.replace(hour=7, minute=30)
+            elif name == "monday_scan":
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute("UPDATE promotion_candidates SET checked_at = %s", (clock.now,))
+            elif name == "season_end_board":
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        """
+                        INSERT INTO leaderboard_snapshots (
+                            snapshot_kind, boundary_at, version, ordering_rule_version,
+                            freshness_rule_version, state, measured_coverage, stale_entry_count
+                        ) VALUES ('frozen', %s, 1, 'ordering-v1', 'freshness-v1', 'published', 1.0, 0)
+                        """,
+                        (reset,),
+                    )
+            else:
+                collector.client.provider_outage.record(failed=False, probe=False)
+            async with _reading(collector, clock):
+                await _until(lambda: _count(connection_info, "league_group_reads") == 1)
+
+        asyncio.run(scenario())
+        assert len(_Game.asked) == 1
+
+
+@pytest.mark.parametrize(("per_second", "key"), [("0", "normal-6=secret"), ("10", ""), ("11", "normal-6=secret")])
+def test_reader_stays_off_without_a_key_or_with_its_rate_off_or_too_high(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, per_second: str, key: str
+) -> None:
+    """``CLASHLENS_LEAGUE_GROUPS_PER_SECOND=0`` is the freeze fallback; no key
+    or a rate above 10 a second keeps the reader off too."""
+    monkeypatch.setenv(league_group_api.RATE_SETTING, per_second)
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        monkeypatch.setenv(league_group_api.KEY_SETTING, key)
+        collector.group_keys = collector.group_client = None
+        league_group_api.attach(collector, clock)
+        _groups(connection_info, WEEK, 501)
+        asyncio.run(_read_for(collector, clock, 1))
+        assert (collector.group_keys, collector.group_client, _Game.asked) == (None, None, [])
+
+
+def test_group_errors_pause_only_group_requests(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the game keeps failing group requests, the group client pauses on
+    its own; Legend I's requests still go out at once, and each failed group
+    waits ten minutes before it is asked again."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        groups = _groups(connection_info, WEEK, *range(601, 613))
+        _Game.failing.update(groups)
+        assert collector.group_client is not None
+        outage_threshold = collector.group_client.provider_outage.threshold
+
+        async def scenario() -> None:
+            group_outage = collector.group_client.provider_outage
+            async with _reading(collector, clock):
+                await _until(lambda: group_outage.active)
+            started = time.monotonic()
+            profile = await collector.client.fetch_player(collector.regular_keys, "#2PP", "profile")
+            assert (profile.http_status, group_outage.active) == (200, True)
+            assert time.monotonic() - started < 1
+            assert not collector.client.provider_outage.active
+
+        asyncio.run(scenario())
+        asked = [group for group, _, _ in _Game.asked]
+        assert len(asked) == len(set(asked)) >= outage_threshold
+
+
+def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Group requests start at most 10 a second (measured where the game
+    receives them, give or take a few milliseconds of delivery) and at most 4
+    are open at the game; while saving is held up, the reader stops asking
+    once it holds 50 answers, and goes on when saving does."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        _groups(connection_info, WEEK, *range(701, 761))
+        saving = threading.Event()
+        save_read = league_group_store.save_read
+
+        def held_save(*args: Any) -> str:
+            assert saving.wait(30)
+            return save_read(*args)
+
+        monkeypatch.setattr(league_group_store, "save_read", held_save)
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: len(_Game.asked) >= 50)
+                await asyncio.sleep(2)
+                assert len(_Game.asked) == 50
+                saving.set()
+                await _until(lambda: _count(connection_info, "league_group_reads") == 60)
+
+        asyncio.run(scenario())
+        arrivals = sorted(started for _, _, started in _Game.asked)
+        assert len(arrivals) == 60
+        assert min(later - earlier for earlier, later in zip(arrivals, arrivals[10:])) >= 0.95
+        assert _Game.open_requests[1] <= GROUP_CONNECTIONS

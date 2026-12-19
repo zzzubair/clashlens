@@ -10,11 +10,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -23,6 +24,8 @@ from development.fixtures import (
     ARCHIVE_MARKER_KEY,
     ArchiveHandler,
     ClashHandler,
+    group_member_tags,
+    group_tag_for,
     legend_trophies,
     profile_payload,
     ranking_payload,
@@ -186,6 +189,57 @@ def test_clash_fixture_serves_rankings_profiles_and_verification() -> None:
             assert json.load(response) == {
                 "tag": "#2PP", "token": "VERIFY-2PP", "status": "ok"
             }
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_fake_game_serves_league_groups_the_reader_can_save() -> None:
+    """The fake game service answers /v1/leaguegroup the way the game does, so
+    the Legend II and III group reader runs against it locally (spec part 6)."""
+    handler = type("TestClashHandler", (ClashHandler,), {"population": tags_for(10)})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    group = group_tag_for(4321)
+    members = group_member_tags(group)
+    now = datetime.now(UTC)
+    monday_reset = (now - timedelta(days=now.weekday())).replace(
+        hour=5, minute=0, second=0, microsecond=0
+    )
+    if monday_reset > now:
+        monday_reset -= timedelta(days=7)
+    last_week = int((monday_reset - timedelta(days=7)).timestamp())
+
+    def ask(week: int, player: str | None) -> tuple[int, bytes]:
+        query = "" if player is None else f"?playerTag={quote(player)}"
+        request = urllib.request.Request(
+            f"{handler_origin}/v1/leaguegroup/{quote(group)}/{week}{query}",
+            headers={"Authorization": "Bearer synthetic-key"},
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    handler_origin = f"http://127.0.0.1:{server.server_port}"
+    try:
+        status, body = ask(last_week, members[17])
+        assert status == 200
+        answer = json.loads(body)
+        assert {member["playerTag"] for member in answer["members"]} == set(members)
+        trophies = [member["leagueTrophies"] for member in answer["members"]]
+        assert trophies == sorted(trophies, reverse=True)
+        assert [entry["opponentPlayerTag"] for entry in answer["attackLogs"]] == [members[18]]
+        assert [entry["opponentPlayerTag"] for entry in answer["defenseLogs"]] == [members[16]]
+        assert ask(last_week, members[17]) == (status, body)
+
+        assert ask(last_week, None)[0] == 400
+        assert ask(last_week + 24 * 60 * 60, members[17])[0] == 500
+        assert ask(int(monday_reset.timestamp()) + 7 * 24 * 60 * 60, members[17])[0] == 500
+        assert ask(last_week, group_member_tags(group_tag_for(4322))[0])[0] == 404
     finally:
         server.shutdown()
         thread.join(timeout=2)
