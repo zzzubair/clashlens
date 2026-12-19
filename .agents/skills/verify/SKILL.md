@@ -14,7 +14,7 @@ It does not replace the end-to-end test that `CLAUDE.md` requires for calculatio
 - **`lab`** runs the stack, the tests and the browser. It is an Arch Linux VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with Node 24 and npm as in CI, rootless Podman and Playwright's Chromium. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait.
 - **This machine (shake)** keeps the evidence and runs nothing: it has Node 22, no Podman, and its ports 5173, 8011 and 8012 are taken.
 - Start nothing on lab while Zubair games: Launch and the test command go on only when `ssh dabba "pgrep -f '[F]ortniteClient'"` answers that no game runs (status 1). A game, or no answer, prints `BUSY`. When he asks to pause lab, run `ssh dabba incus pause lab`; `ssh dabba incus resume lab` continues.
-- Never send `app.env`, secrets or production data to lab. Only files git tracks go; to send a new file, run `git add -N <file>` first. **Never** run this on the Fedora server (`rogue`); it is production.
+- Never send `app.env`, secrets or production data to lab. Only files git tracks go, without anything a tracked path that became a folder holds; to send a new file, run `git add -N <file>` first. **Never** run this on the Fedora server (`rogue`); it is production.
 
 **One stack at a time, and no waiting.** The stack and the browser tests both publish ports 5173, 8011 and 8012 on lab, so each holds `lab:~/web.lock` while it runs, and `lab:~/heavy.lock` shared so a Python heavy replay keeps them off. Neither waits for a lock: a busy lab prints `BUSY` and starts nothing. Run the whole command again later; it checks for a game again first. Each run works only in its own folder under `lab:~/runs/` and removes only what it made.
 
@@ -22,7 +22,7 @@ It does not replace the end-to-end test that `CLAUDE.md` requires for calculatio
 
 Run from the repository root (or your worktree). It prints `R=` and lab's run folder: set `R` to it at the top of every later command, as with `OUT`. If it stops after printing `R=`, run Cleanup with that `R`. Measured on lab on 19 December 2026: ready 186 seconds after start, building the images with some layers cached. The running stack uses about 1 GiB on lab.
 
-1. **Check for a game, reserve a run folder, copy the tracked files, install the locked website packages and Chromium, then start a fresh stack.** `e2e-server` always starts from empty data (200 fake Clashers), and removes its pod and data volumes when it gets `SIGTERM`:
+1. **Check for a game, reserve a run folder and copy the tracked files; then, holding lab's locks, install the locked website packages and Chromium and start a fresh stack.** `e2e-server` always starts from empty data (200 fake Clashers), and removes its pod and data volumes when it gets `SIGTERM`:
 
    ```sh
    (
@@ -31,16 +31,19 @@ Run from the repository root (or your worktree). It prints `R=` and lab's run fo
    [ $g = 1 ] || { echo "BUSY: a game is running on dabba, or dabba did not answer ($g)"; exit 75; }
    R=$(ssh zubair@lab 'mkdir -p ~/runs && mktemp -d ~/runs/verify-XXXXXX') || exit 1
    echo "R=$R"
-   git ls-files -z | tar --null --ignore-failed-read -T - -cf - | ssh zubair@lab "mkdir $R/src && tar -x -C $R/src" &&
+   git ls-files -z | while IFS= read -rd '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
+     tar --null --no-recursion -T - -cf - | ssh zubair@lab "mkdir $R/src && tar -x -C $R/src" &&
      { git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16 | ssh zubair@lab "cat > $R/source" || exit 1
    ssh zubair@lab bash -s -- "$R" <<'EOF'
-   R=$1; cd "$R/src/website" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null &&
-     npx playwright install chromium >/dev/null && cd "$R/src" || exit 1
-   setsid nohup flock -n -E 75 --verbose -o ~/web.lock flock -n -s -E 75 --verbose -o ~/heavy.lock \
-     sh -c 'echo $$ > ../dev.pid; exec ./dev e2e-server' > "$R/dev.log" 2>&1 < /dev/null &
-   for i in $(seq 20); do [ -s "$R/dev.pid" ] || grep -q 'failed to get lock' "$R/dev.log" && break; sleep 1; done
-   [ -s "$R/dev.pid" ] && echo started && exit
-   cat "$R/dev.log"; echo "BUSY: another stack, browser test run or Python heavy replay holds lab"; exit 75
+   R=$1; cd "$R/src" || exit 1
+   setsid nohup flock -n -E 75 --verbose -o ~/web.lock flock -n -s -E 75 --verbose -o ~/heavy.lock sh -c \
+     'echo $$ > ../dev.pid; cd website && npm ci --ignore-scripts --no-audit --no-fund >/dev/null &&
+      npx playwright install chromium >/dev/null && cd .. && exec ./dev e2e-server' > "$R/dev.log" 2>&1 < /dev/null &
+   for i in $(seq 600); do grep -q 'failed to get lock\|Building development images' "$R/dev.log" && break
+     [ -s "$R/dev.pid" ] && ! kill -0 "$(cat "$R/dev.pid")" 2>/dev/null && break; sleep 1; done
+   grep -q 'Building development images' "$R/dev.log" && echo started && exit
+   cat "$R/dev.log"; grep -q 'failed to get lock' "$R/dev.log" || exit 1
+   echo "BUSY: another stack, browser test run or Python heavy replay holds lab"; exit 75
    EOF
    )
    ```
@@ -76,14 +79,14 @@ echo "here:   $({ git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16)
 
 ## Drive
 
-There is no driver tool. Write a throwaway CommonJS Playwright script in your scratchpad (never in the repo), run it on lab with the copy's Playwright and Chromium, then copy what it saved into your evidence folder. Use the browser tests' handles: roles and accessible names, as in `website/tests/e2e/`. This keeps the script's result and copies its evidence even when it fails:
+There is no driver tool. Write a throwaway CommonJS Playwright script in your scratchpad (never in the repo), run it on lab with the copy's Playwright and Chromium, then copy what it saved into your evidence folder. Use the browser tests' handles: roles and accessible names, as in `website/tests/e2e/`. Each Drive writes a fresh `out-` folder inside the run and deletes nothing; it keeps the script's result and copies its evidence even when the script fails:
 
 ```sh
 (
 set -o pipefail
-ssh zubair@lab "rm -rf $R/out && mkdir $R/out && cat > $R/drive.cjs" < "$SCRATCH/drive.cjs" || exit 1
-ssh zubair@lab "cd $R && OUT=$R/out NODE_PATH=$R/src/website/node_modules node drive.cjs"; d=$?
-ssh zubair@lab "tar -C $R/out -c ." | tar -x -C "$OUT" || { echo "evidence copy failed"; exit 1; }
+o=$(ssh zubair@lab "mktemp -d $R/out-XXXXXX") && ssh zubair@lab "cat > $o/drive.cjs" < "$SCRATCH/drive.cjs" || exit 1
+ssh zubair@lab "cd $o && OUT=$o NODE_PATH=$R/src/website/node_modules node drive.cjs"; d=$?
+ssh zubair@lab "tar -C $o -c ." | tar -x -C "$OUT" || { echo "evidence copy failed"; exit 1; }
 exit $d
 )
 ```
