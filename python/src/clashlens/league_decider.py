@@ -48,10 +48,15 @@ def decide_until(database: Any, stop: Event) -> None:
             next_check = monotonic() + 300
             try:
                 with database.pool.connection() as connection:
-                    missing_profiles.refresh_missing_profiles(connection, _now())
+                    paused, restored = missing_profiles.refresh_missing_profiles(connection, _now())
             except Exception as error:  # noqa: BLE001 - league decisions must still run
+                missing_profiles.HEALTH.add("refresh_failures")
                 print(json.dumps({"event": "missing_profiles", "status": "failed",
                                   "error": type(error).__name__}), flush=True)
+            else:
+                missing_profiles.HEALTH.add("refreshes")
+                missing_profiles.HEALTH.add("paused", paused)
+                missing_profiles.HEALTH.add("restored", restored)
         if not decide_due(database):
             stop.wait(IDLE_SECONDS)
 
@@ -114,6 +119,7 @@ def _decide_batch(database: Any, deadline: float) -> bool:
     now = _now()
     oldest = ranked_day_for(now).season_start - SEASON_DURATION
     clock = monotonic()
+    restored = 0
     with database.pool.connection() as connection, connection.transaction():
         if not connection.execute(
             "SELECT pg_try_advisory_xact_lock(hashtextextended('league-week-decider', 0))"
@@ -139,7 +145,8 @@ def _decide_batch(database: Any, deadline: float) -> bool:
         ):
             try:
                 with connection.transaction():
-                    _decide_player(database, connection, player_id, season_start, now, oldest)
+                    returned = _decide_player(database, connection, player_id, season_start, now, oldest)
+                restored += returned
                 _busy.pop(player_id, None)
             except (errors.LockNotAvailable, errors.TransactionRollback, errors.QueryCanceled):
                 _busy[player_id] = monotonic() + BUSY_SECONDS
@@ -158,14 +165,18 @@ def _decide_batch(database: Any, deadline: float) -> bool:
                       flush=True)
             if monotonic() >= deadline:
                 break
-        return bool(marked)
+    # A successful profile can restore tracking here before the next refresh.
+    # Only count it once both the player savepoint and the batch have committed.
+    if restored:
+        missing_profiles.HEALTH.add("restored", restored)
+    return bool(marked)
 
 
 def _decide_player(
     database: Any, connection: Any, player_id: int, season_start: datetime, now: datetime,
     oldest: datetime,
-) -> None:
-    """Decide one marked player's Season, deleting its marks."""
+) -> bool:
+    """Decide one marked player's Season; report a return from a missing-player pause."""
     sources = [row[0] for row in connection.execute(
         """
         DELETE FROM league_week_dirty
@@ -177,12 +188,12 @@ def _decide_player(
     _tally["marks"] += len(sources)
     if season_start < oldest:
         _tally["skipped"] += 1
-        return
+        return False
     started = monotonic()
     # Seeded weeks' days are the Season repair's to recalculate, with those
     # of live evidence marked before the seed's first decision: queueing
     # every week of every tracked player at deploy would flood the queue.
-    changed = league_days.save_season(
+    changed, restored = league_days.save_season(
         database, connection, player_id, season_start,
         decide_season(load_season(connection, player_id, season_start, now)),
         now, queue_days="seed" not in sources)
@@ -198,3 +209,4 @@ def _decide_player(
     _tally["decided"] += 1
     _tally["changed"] += len(changed)
     _tally["seconds"] += monotonic() - started
+    return restored
