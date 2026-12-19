@@ -394,9 +394,9 @@ def create_app(
                 now=now,
                 freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
                 battles=battles,
-                battle_details=profile_extras.enabled(),
                 goal_rank=goal_rank,
                 dashboard=dashboard,
+                **({"battle_details": True} if battles and profile_extras.enabled() else {}),
             )
         if result is None:
             raise ApiError(404, "player_not_found")
