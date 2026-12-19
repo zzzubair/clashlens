@@ -10,6 +10,7 @@ looking one up per player; these players keep every rule it applies.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import psycopg
 from domain_test_support import domain_database
@@ -102,11 +103,11 @@ def _saved(connection, player, profile, season, sighted, name) -> None:
     )
 
 
-def _tally(connection, player, attacks, destruction) -> None:
+def _tally(connection, player, attacks, destruction, season=SEASON) -> None:
     connection.execute(
         "INSERT INTO live_attack_tallies (player_id, official_season_id, attacks, destruction)"
         " VALUES (%s, %s, %s, %s)",
-        (player, SEASON, attacks, destruction),
+        (player, season, attacks, destruction),
     )
 
 
@@ -184,3 +185,168 @@ def test_the_live_board_ranks_each_tracked_player_by_its_rules(database_url: str
     assert positions == {row[0]: place for place, row in enumerate(board.rows, start=1)}
     # Every active player is tracked; two wait for their Season.
     assert (board.tracked_population, board.season_reset_pending) == (14, 2)
+
+
+# The Season-opening Reset of 30 November 2026, and a read at 07:31 that
+# day, when the Live board's read was timing out.
+OPENING = datetime(2026, 11, 30, 5, tzinfo=UTC)
+OPENED = OPENING + timedelta(hours=2, minutes=31)
+NEW_SEASON, ENDED_SEASON = (ranked_day_for(at).official_season_id
+                            for at in (OPENING, OPENING - timedelta(days=1)))
+SEEN = OPENING + timedelta(hours=2)
+
+
+def _day(connection, player, net, battles, version=1) -> None:
+    """The player's saved opening day so far, version ``version``: ``net``
+    trophies from ``battles`` attacks."""
+    connection.execute(
+        """
+        INSERT INTO api_player_daily_logs (
+            player_id, ranked_day_start, ranked_day_end, version, state, coverage,
+            net_trophy_change, attack_gain, defense_loss, attack_count, defense_count,
+            week_start, league)
+        VALUES (%s, %s, %s, %s, 'Live', 'partial', %s, %s, 0, %s, 0, %s, 'legend_i')
+        """,
+        (player, OPENING, OPENING + timedelta(days=1), version, net, net, battles, OPENING),
+    )
+
+
+def _read_counted(connection) -> tuple[Any, dict[str, int]]:
+    """The Live board at OPENED, and how many times its read looked in each
+    table the opening day's check uses."""
+    def scans() -> dict[str, int]:
+        # Counts this connection has not reported yet, earlier writes too.
+        return dict(connection.execute(
+            "SELECT relname, seq_scan + COALESCE(idx_scan, 0) FROM pg_stat_xact_user_tables"
+            " WHERE relname IN ('players', 'leaderboard_snapshots', 'api_player_daily_logs')"
+        ).fetchall())
+
+    with connection.transaction():
+        before = scans()
+        board = _read_live_board(connection, OPENED)
+        after = scans()
+    return board, {table: count - before[table] for table, count in after.items()}
+
+
+def test_a_seasons_first_legend_day_checks_each_player_once(database_url: str) -> None:
+    """On a Season's first Legend day, a total other than 5,000 waits off the
+    board while it equals the player's total on the previous Season's
+    published final board, or the day's newest saved battles cannot explain
+    it. On 30 November 2026 the read looked up that board again for each
+    player, and each player's day twice, and timed out from 05:07 to 09:21
+    UTC. The read finds the board once and each player's day at most once,
+    and ranks the same players in the same order."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            connection.execute("SET session_replication_role = replica")
+            final = connection.execute(
+                """
+                INSERT INTO leaderboard_snapshots (
+                    snapshot_kind, boundary_at, version, ordering_rule_version,
+                    freshness_rule_version, state, measured_coverage, stale_entry_count)
+                VALUES ('frozen', %s, 1, 'test', 'test', 'building', 1, 0) RETURNING id
+                """,
+                (OPENING,),
+            ).fetchone()[0]
+
+            def player(tag, trophies, *, season=NEW_SEASON, ended=None, confirmed=None):
+                """A player read at SEEN, on the final board at ``ended``."""
+                player_id, profile = _player(connection, tag, trophies, season=season,
+                                             read=SEEN, confirmed=confirmed)
+                if ended is not None:
+                    connection.execute(
+                        """
+                        INSERT INTO leaderboard_snapshot_entries (
+                            snapshot_id, position, player_id, trophies,
+                            trophy_observation_id, trophy_observed_at,
+                            observation_age_seconds, freshness, confidence, tie_hash)
+                        VALUES (%s, %s, %s, %s, -1, %s, 0, 'fresh', 'confirmed',
+                                repeat('0', 64))
+                        """,
+                        (final, player_id, player_id, ended, OPENING),
+                    )
+                return player_id, profile
+
+            # Reset by the game and not played: 5,000 ranks.
+            player("#FIVE", 5000, ended=5600)
+            # A profile still naming the ended Season waits, unless the
+            # worker saved a 5,000 profile of this Season for it.
+            player("#OLD", 5600, season=ENDED_SEASON, ended=5600)
+            saved, saved_profile = player("#SAVED", 5600, season=ENDED_SEASON, ended=5600)
+            _saved(connection, saved, saved_profile, NEW_SEASON, SEEN - timedelta(minutes=30),
+                   "Saved five")
+            # 5,040 from one attack, but also its final total: it waits once
+            # that board is published.
+            frozen, _ = player("#FROZEN", 5040, ended=5040)
+            _day(connection, frozen, 40, 1)
+            _tally(connection, frozen, 1, 90, NEW_SEASON)
+            # Played since the Reset.
+            moved, _ = player("#MOVED", 5080, ended=5700,
+                              confirmed=SEEN + timedelta(minutes=5))
+            _day(connection, moved, 80, 2)
+            # The day's newest saved battles explain 5,120; its first did not.
+            newer, _ = player("#NEWER", 5120)
+            _day(connection, newer, 40, 1)
+            _day(connection, newer, 120, 3, version=2)
+            # No battles saved today: 5,120 is unexplained.
+            player("#NOLOG", 5120, ended=5900)
+            # Some battles missing from the day, but 3 battles can move 100
+            # trophies; they cannot move 200.
+            gap, _ = player("#GAP", 5100)
+            _day(connection, gap, 40, 3)
+            far, _ = player("#FAR", 5200)
+            _day(connection, far, 40, 3)
+            # Not known to be in Legend I: no battles to check against.
+            unsure, _ = player("#UNSURE", 5200)
+            connection.execute(
+                "UPDATE players SET eligibility_state = 'uncertain' WHERE id = %s", (unsure,))
+            # Out of Legend I this week, a profile the game no longer has, and
+            # no accepted profile.
+            low, _ = player("#LOW", 5080)
+            _day(connection, low, 80, 2)
+            _week(connection, low, OPENING, "below_legend_i")
+            gone, _ = player("#GONE", 5080)
+            _day(connection, gone, 80, 2)
+            _check(connection, gone, "#GONE", success=SEEN, not_found=OPENED)
+            _player(connection, "#NOPROF", 5080, read=SEEN, state="conflict")
+            # Equal trophies order by average attack destruction, then attacks.
+            for tag, tally in (("#TIEA", (1, 100)), ("#TIEB", (1, 80)), ("#TIEC", None)):
+                tied, _ = player(tag, 5040, ended=5800)
+                _day(connection, tied, 40, 1)
+                if tally:
+                    _tally(connection, tied, *tally, NEW_SEASON)
+            connection.execute("ANALYZE")
+            pending, pending_scans = _read_counted(connection)
+            connection.execute(
+                "UPDATE leaderboard_snapshots SET state = 'published', published_at = %s"
+                " WHERE id = %s",
+                (OPENING + timedelta(minutes=10), final),
+            )
+            published, published_scans = _read_counted(connection)
+            positions = live_positions(connection, [row[0] for row in pending.rows],
+                                       now=OPENED)
+
+    def row(tag, trophies, observed=SEEN):
+        return (tag, f"Name {tag}", trophies, observed, "eligible", f"Clan {tag}")
+
+    uncertain = (*row("#UNSURE", 5200)[:4], "uncertain", "Clan #UNSURE")
+    ties = [row("#TIEA", 5040), row("#TIEB", 5040), row("#TIEC", 5040)]
+    above = [uncertain, row("#NEWER", 5120), row("#GAP", 5100),
+             row("#MOVED", 5080, SEEN + timedelta(minutes=5))]
+    # Neither at 5,000 has attacked: they order by their tags' hashes.
+    below = [("#SAVED", "Saved five", 5000, SEEN - timedelta(minutes=30), "eligible",
+              "Saved clan"), row("#FIVE", 5000)]
+    # While the final board is unpublished, #FROZEN's attack explains it.
+    assert pending.rows == [*above, ties[0], row("#FROZEN", 5040), *ties[1:], *below]
+    assert published.rows == [*above, *ties, *below]
+    assert positions == {row[0]: place for place, row in enumerate(published.rows, start=1)}
+    assert (pending.tracked_population, pending.season_reset_pending) == (16, 3)
+    assert (published.tracked_population, published.season_reset_pending) == (16, 4)
+    # The final board found once, the players read once, and each day looked
+    # up at most once: 9 players in Legend I have a total a day may explain.
+    # Before this check the read looked for the board 10 times, read the
+    # players 15 times and the days 12 times.
+    for scans in (pending_scans, published_scans):
+        assert scans["leaderboard_snapshots"] == 1, scans
+        assert scans["players"] == 1, scans
+        assert scans["api_player_daily_logs"] <= 9, scans
