@@ -13,7 +13,8 @@ import subprocess
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import psycopg
 from collector_db_postgres_support import _player
@@ -31,7 +32,6 @@ from clashlens.collector_db import CollectorDatabase, CollectorWork
 from clashlens.collector_http import FetchedResponse
 from clashlens.spool import Spool
 
-
 SWITCH = "CLASHLENS_PROFILE_EXTRAS_ENABLED"
 PROFILES = json.loads((Path(__file__).parents[1] / "testdata/legend_profile_details.json").read_text())
 AT = datetime(2026, 12, 19, 13, 36, 45, tzinfo=UTC)
@@ -39,7 +39,7 @@ AT = datetime(2026, 12, 19, 13, 36, 45, tzinfo=UTC)
 
 @contextmanager
 def collection(info, root):
-    client = Mock(fetch_player=AsyncMock())
+    client = SimpleNamespace(fetch_player=AsyncMock())
     with (
         closing(CollectorDatabase(_as_role(info, "clashlens_collector"))) as db,
         closing(Spool(root, max_body_bytes=4 << 20)) as spool,
@@ -174,8 +174,10 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
         story.reset(start, {tag: (5000, season)})
         story.reset(reset, {tag: (5074, season)})
         story.reads(reset + timedelta(minutes=20), {tag: 5054}, season)
-        story.run_worker()
-        assert [(row["tag"], row["trophies"]) for row in story.served_board(reset)["entries"]] == [(tag, 5074)]
+        story.wait(timedelta(hours=1))
+        board = story.served_board()
+        assert board is not None, (story.saved_day(tag, start), story.unfinished_jobs())
+        assert [(row["tag"], row["trophies"]) for row in board["entries"]] == [(tag, 5074)]
         before = day_at(served_player(story, tag, now), start)
         assert all("battle_time" not in e and "opponent_town_hall_level" not in e for e in before["offense_events"])
         monkeypatch.setenv(SWITCH, "true")
