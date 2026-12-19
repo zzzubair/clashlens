@@ -11,6 +11,9 @@ Image=@@PYTHON_IMAGE@@
 Pull=never
 ContainerName=@@PREFIX@@-python-api
 EnvironmentFile=@@ENV_DIR@@/api.env
+# glibc otherwise keeps up to 8 malloc pools per processor thread, and a
+# pool keeps memory it once used; see clashlens-collector.container.
+Environment=MALLOC_ARENA_MAX=2
 Secret=clashlens-api-database-url,type=mount,target=/run/secrets/database-url,uid=10001,gid=10001,mode=0400
 Secret=clashlens-hmac-current,type=mount,target=/run/secrets/clashlens-hmac-current,uid=10001,gid=10001,mode=0400
 Secret=clashlens-hmac-previous,type=mount,target=/run/secrets/clashlens-hmac-previous,uid=10001,gid=10001,mode=0400
