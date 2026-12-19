@@ -49,11 +49,11 @@ def _read(body: bytes) -> dict[int, str]:
         raise ValueError("oversized league list")
     answer = json.loads(body)
     if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
-        raise ValueError("missing league list")
+        raise TypeError("missing league list")
     names = {}
     for item in answer["items"]:
         if not isinstance(item, dict):
-            raise ValueError("invalid league")
+            raise TypeError("invalid league")
         tier, name = item.get("id"), item.get("name")
         if (type(tier) is not int or tier in names or not isinstance(name, str)
                 or not 0 < len(name) <= 128 or not name.isprintable() or name.strip() != name):
