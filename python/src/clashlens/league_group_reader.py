@@ -103,7 +103,7 @@ async def quiet(collector: Collector, at: datetime) -> bool:
         settled.add(("scan", monday))
     if ("board", season_end) not in settled:
         if not await collector.database_call(
-            store.season_end_final, collector.database, season_end
+            store.season_end_final, collector.database, season_end, at
         ):
             return True
         settled.add(("board", season_end))

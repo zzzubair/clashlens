@@ -392,10 +392,12 @@ def promotion_scan_due(database: CollectorDatabase, monday: datetime) -> bool:
         ).fetchone()[0])
 
 
-def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
+def season_end_final(database: CollectorDatabase, reset: datetime, now: datetime) -> bool:
     """Whether the Daily board of the Reset at ``reset``, which ends a Season,
     is published and can no longer change, or Legend I never collected that
-    Reset (it has no Reset sweep), so no board will come from it.
+    Reset, so no board will come from it: it has no Reset sweep and its UTC
+    day is over, as the collector begins a Reset's sweep only on that day.
+    Until then a missing sweep is one not begun yet, as after a restart.
 
     A board publishes leaving out members still unfinished at its deadline
     (``board_deadline``) and is corrected when their day saves, and an
@@ -410,7 +412,7 @@ def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
         if not connection.execute(
             "SELECT EXISTS (SELECT FROM collector_reset_sweeps WHERE boundary_at = %s)", (reset,)
         ).fetchone()[0]:
-            return True
+            return now >= reset.replace(hour=0) + timedelta(days=1)
         if not connection.execute(
             "SELECT EXISTS (SELECT FROM clashlens_game_ranking_board(%s))", (reset,)
         ).fetchone()[0]:

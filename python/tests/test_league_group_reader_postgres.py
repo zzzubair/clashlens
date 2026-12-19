@@ -757,9 +757,10 @@ def test_no_group_request_while_quiet(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, at: datetime
 ) -> None:
     """Quiet: 04:30 to 07:30 UTC daily; on a Monday until the promotion list's
-    re-check has asked everyone; on a Season's last Reset until its Daily
-    board is final, published with none of its Reset's work left and no
-    correction waiting for the next rebuild; the last two however long that
+    re-check has asked everyone; on a Season's last Reset, from before a
+    restarted collector begins its sweep, until its Daily board is final,
+    published with none of its Reset's work left and no correction waiting
+    for the next rebuild; the last two however long that
     takes, past midnight, the next day's quiet hours and a restart; while
     Legend I's outage pause is on; and while the spool is closed to new
     answers, until the collector's own check finds room again. Once the
@@ -781,9 +782,6 @@ def test_no_group_request_while_quiet(
                 (reset - timedelta(days=6) if name == "monday_scan" else reset + timedelta(hours=2),),
             )
             if name == "season_end_board":
-                connection.execute(
-                    "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (reset,)
-                )
                 schedule_refresh(connection, reset, due_at=reset + timedelta(minutes=20))
                 (player_id,) = connection.execute("SELECT id FROM players").fetchone()
                 day_recalculation.request(
@@ -824,6 +822,13 @@ def test_no_group_request_while_quiet(
                 with psycopg.connect(connection_info) as connection:
                     connection.execute("UPDATE promotion_candidates SET checked_at = %s", (clock.now,))
             elif name == "season_end_board":
+                await still_quiet(clock.now)
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (reset,)
+                    )
+                await _read_for(collector, clock, 1)
+                assert _Game.asked == []
                 with psycopg.connect(connection_info) as connection:
                     _published_board(connection, reset)
                 await _read_for(collector, clock, 1)
@@ -886,8 +891,8 @@ def test_only_an_open_correction_to_a_season_end_board_holds_the_reader(
     database_url: str, reset: datetime, artifacts: list[str], state: str, holds: bool
 ) -> None:
     """The collector learns only whether a correction to the Daily board of
-    a Reset that ends a Season is still open, as the review of the Season-end
-    wait asked: a finished one, one to the army breakdown alone or one to any
+    a Reset that ends a Season is still open, the one thing its Season-end
+    wait needs: a finished one, one to the army breakdown alone or one to any
     other Reset answers no, and the corrections themselves stay out of its
     reach. An empty list of affected artifacts rebuilds the board too."""
     with domain_database(database_url) as connection_info:
