@@ -277,7 +277,7 @@ def finding_due(
                     SELECT player_tag FROM league_group_promotion_checks
                     WHERE monday_at = %(week)s
                       AND (proof_at >= %(from)s OR proof_league = ANY(%(no_group)s::text[])
-                           OR scan_league = ANY(%(no_group)s::text[]))
+                           OR scan_at >= %(from)s OR scan_league = ANY(%(no_group)s::text[]))
                     UNION ALL
                     SELECT player_tag FROM league_group_finding_attempts
                     WHERE week_start = %(week)s AND tries >= %(tries)s

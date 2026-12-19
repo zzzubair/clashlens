@@ -440,14 +440,42 @@ def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_cand
         ]
 
 
-def test_a_player_the_scan_showed_in_legend_i_leaves_the_last_read_to_another_candidate(
-    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("scan_at", "last_read", "checks"),
+    [
+        # Before sign-ups close, no group may only mean not signed up yet.
+        (
+            WEEK + FINDING_FROM - timedelta(minutes=1),
+            "#2YL2R0QLU",
+            [("#2YL2R0QLU", None, "legend_iii", "legend_iii"), ("#Y0UR8PRPQ", None, None, "legend_i")],
+        ),
+        (
+            WEEK + FINDING_FROM,
+            "#QL9RVYJLY",
+            [
+                ("#2YL2R0QLU", None, None, "legend_iii"),
+                ("#QL9RVYJLY", None, "legend_iii", None),
+                ("#Y0UR8PRPQ", None, None, "legend_i"),
+            ],
+        ),
+    ],
+    ids=["scan-before-finding-starts", "scan-once-finding-starts"],
+)
+def test_players_the_scan_showed_with_no_group_leave_the_last_read_to_another_candidate(
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scan_at: datetime,
+    last_read: str,
+    checks: list[tuple],
 ) -> None:
     """With no final table saved, Monday's scan showed a listed Legend II
-    player in Legend I, which has no group all week; the scan stays in charge
-    of handing it on. The week's last finding read goes to a Legend III
-    player no read has shown in a group yet, not to the Legend II one listed
-    ahead of it."""
+    player in Legend I, which has no group all week, and the scan stays in
+    charge of handing it on; it showed a listed Legend III player in no group.
+    The week's last finding read never goes to the Legend I player. It goes to
+    the Legend III one only when the scan read it before finding started;
+    from then on the scan's answer counts as that player's finding read, so
+    the last read goes to the next Legend III player listed."""
     monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
     answers = {
         "#Y0UR8PRPQ": _profile("#Y0UR8PRPQ", LEGEND_I),
@@ -463,20 +491,26 @@ def test_a_player_the_scan_showed_in_legend_i_leaves_the_last_read_to_another_ca
             )
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             _scan(collector)
+            with psycopg.connect(connection_info) as connection:
+                # The scan saves the time the stand-in game answered, which is
+                # now; this sets when its answers came in.
+                connection.execute(
+                    "UPDATE league_group_promotion_checks SET scan_at = %s WHERE monday_at = %s",
+                    (scan_at, WEEK),
+                )
+            _list(connection_info, ("#QL9RVYJLY", LEGEND_III))
             answers["#2YL2R0QLU"] = _profile("#2YL2R0QLU", LEGEND_III, THIS_GROUP)
+            answers["#QL9RVYJLY"] = _profile("#QL9RVYJLY", LEGEND_III, THIS_GROUP)
             clock, _advance = _clock(FINDING)
             # The one read, then the week's reads are spent.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
-        assert _Provider.asked == ["#Y0UR8PRPQ", "#2YL2R0QLU", "#2YL2R0QLU"]
-        assert _found(connection_info) == [(THIS_GROUP, LEGEND_III, "#2YL2R0QLU")]
-        assert _checks(connection_info) == [
-            ("#2YL2R0QLU", None, "legend_iii", "legend_iii"),
-            ("#Y0UR8PRPQ", None, None, "legend_i"),
-        ]
+        assert _Provider.asked == ["#Y0UR8PRPQ", "#2YL2R0QLU", last_read]
+        assert _found(connection_info) == [(THIS_GROUP, LEGEND_III, last_read)]
+        assert _checks(connection_info) == checks
         with psycopg.connect(connection_info) as connection:
             assert connection.execute(
                 "SELECT player_tag, tries FROM league_group_finding_attempts"
-            ).fetchall() == [("#2YL2R0QLU", 1)]
+            ).fetchall() == [(last_read, 1)]
 
 
 def test_a_promotion_another_job_holds_is_handed_on_after_the_next_pause(
