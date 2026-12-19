@@ -25,6 +25,14 @@ only once no Legend II player is due, so a Legend II player left due is asked
 again before any Legend III player. A lower-league answer saved between the
 Reset and 06:00, such as the weekly check's, may predate the game applying a
 promotion, so it does not stand in for that Monday's request.
+
+While Legend II and III groups are read (``collector.group_keys``), each
+usable answer is also saved as that Monday's scan answer beside the group
+final tables' and the group finder's own (``record_scan``), after its list
+step and apart from it, so a failed save never stops the scan. With
+``CLASHLENS_GROUP_PROMOTIONS_ENABLED=true`` and groups read, this scan does
+not run: the group finder hands on the promoted players instead
+(``groups_decide``).
 """
 
 from __future__ import annotations
@@ -42,10 +50,11 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from . import weekly_eligibility
 from .collector_db import CollectorDatabase
-from .collector_http import ProviderFailure
+from .collector_http import FetchedResponse, ProviderFailure
 from .profile import (
     LEGEND_I_TIER_ID,
     PROFILE_PARSER_VERSION,
+    ParsedProfile,
     ProfileParseError,
     parse_profile,
 )
@@ -75,12 +84,26 @@ class Outcome(StrEnum):
     REMOVED = "removed"
 
 
+LEGEND_II_TIER_ID, LEGEND_III_TIER_ID = CANDIDATE_TIERS_IN_ORDER
+
+
 class Answer(NamedTuple):
+    """``league`` names the answer's league as the Monday comparison saves
+    it: legend_i, legend_ii, legend_iii, below_legend_iii or not_found."""
+
     tag: str
     outcome: Outcome
     tier: int | None
     trophies: int | None
     answered_at: datetime
+    league: str
+
+
+class Reading(NamedTuple):
+    """A usable answer and, unless the player was not found, its profile."""
+
+    answer: Answer
+    profile: ParsedProfile | None
 
 
 class Step(StrEnum):
@@ -213,14 +236,13 @@ def record_answers(database: CollectorDatabase, answers: list[Answer]) -> set[st
     return {answer.tag for answer, next_step in steps if next_step is Step.LEAVE_DUE}
 
 
-async def _ask(collector: Collector, tag: str) -> Answer | None:
-    try:
-        response = await collector.client.fetch_player(collector.regular_keys, tag, "profile")
-    except ProviderFailure:
-        return None
+def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Reading | None:
+    """One profile response as an answer, as the scan has always read one:
+    not found, or a recognised league. None when it is no answer: a failed
+    status, an unreadable body or an uncertain tier."""
     at = response.response_completed_at
     if response.http_status == 404:
-        return Answer(tag, Outcome.REMOVED, None, None, at)
+        return Reading(Answer(tag, Outcome.REMOVED, None, None, at, "not_found"), None)
     if response.http_status != 200:
         return None
     try:
@@ -228,7 +250,7 @@ async def _ask(collector: Collector, tag: str) -> Answer | None:
             response.body,
             expected_tag=tag,
             observed_at=at,
-            endpoint_version="promotion-recheck",
+            endpoint_version=endpoint_version,
             parser_version=PROFILE_PARSER_VERSION,
             tier_names=collector.tier_names,
         )
@@ -236,12 +258,57 @@ async def _ask(collector: Collector, tag: str) -> Answer | None:
         return None
     if profile.eligibility_state not in {"eligible", "ineligible"}:
         return None
-    if profile.league_tier_id == LEGEND_I_TIER_ID:
-        return Answer(tag, Outcome.PROMOTED, None, profile.trophies, at)
-    if profile.league_tier_id in CANDIDATE_TIER_IDS:
+    tier = profile.league_tier_id
+    if tier == LEGEND_I_TIER_ID:
+        return Reading(Answer(tag, Outcome.PROMOTED, None, profile.trophies, at, "legend_i"), profile)
+    if tier in CANDIDATE_TIER_IDS:
         trophies = profile.trophies if profile.trophies >= 0 else None
-        return Answer(tag, Outcome.LISTED, profile.league_tier_id, trophies, at)
-    return Answer(tag, Outcome.REMOVED, None, None, at)
+        league = "legend_ii" if tier == LEGEND_II_TIER_ID else "legend_iii"
+        return Reading(Answer(tag, Outcome.LISTED, tier, trophies, at, league), profile)
+    # Legend I is the top tier, so every other recognised tier is below Legend III.
+    return Reading(Answer(tag, Outcome.REMOVED, None, None, at, "below_legend_iii"), profile)
+
+
+async def _ask(collector: Collector, tag: str) -> Answer | None:
+    try:
+        response = await collector.client.fetch_player(collector.regular_keys, tag, "profile")
+    except ProviderFailure:
+        return None
+    reading = interpret(tag, response, "promotion-recheck")
+    return reading and reading.answer
+
+
+def record_scan(database: CollectorDatabase, monday: datetime, answers: list[Answer]) -> None:
+    """Save the answers as Monday ``monday``'s scan answers; a newer one wins."""
+    with database.connection() as connection, connection.transaction():
+        connection.execute(
+            """
+            INSERT INTO league_group_promotion_checks AS checks (
+                monday_at, player_tag, scan_league, scan_at
+            )
+            SELECT %s, tag, league, answered
+            FROM unnest(%s::text[], %s::text[], %s::timestamptz[]) AS answer(tag, league, answered)
+            ON CONFLICT (monday_at, player_tag) DO UPDATE
+            SET scan_league = EXCLUDED.scan_league, scan_at = EXCLUDED.scan_at
+            WHERE checks.scan_at IS NULL OR checks.scan_at < EXCLUDED.scan_at
+            """,
+            (
+                monday,
+                [answer.tag for answer in answers],
+                [answer.league for answer in answers],
+                [answer.answered_at for answer in answers],
+            ),
+        )
+
+
+def groups_decide(collector: Collector) -> bool:
+    """Whether the group finder hands on promoted players instead of this scan.
+
+    The switch counts only while groups are read; otherwise the scan keeps
+    deciding, so turning the group key off never leaves promotions unchecked.
+    """
+    switch = os.environ.get("CLASHLENS_GROUP_PROMOTIONS_ENABLED", "false") == "true"
+    return switch and getattr(collector, "group_keys", None) is not None
 
 
 class Admission:
@@ -329,6 +396,15 @@ async def check_batch(
     if not asked:
         return None
     left_due = await collector.database_call(record_answers, collector.database, found)
+    if found and getattr(collector, "group_keys", None) is not None:
+        try:
+            await collector.database_call(record_scan, collector.database, week_start(now), found)
+        except Exception as error:  # noqa: BLE001 - the comparison never holds up the scan
+            print(
+                json.dumps({"event": "promotion_recheck", "status": "comparison_failed",
+                            "error": type(error).__name__}),
+                flush=True,
+            )
     attempted.update(left_due)
     attempted.update(
         tag
@@ -359,6 +435,10 @@ async def run(collector: Collector, stop_requested: asyncio.Event) -> None:
             flush=True,
         )
     if not 0 < rate < math.inf:
+        await stop_requested.wait()
+        return
+    if groups_decide(collector):
+        print(json.dumps({"event": "promotion_recheck", "status": "retired"}), flush=True)
         await stop_requested.wait()
         return
     admit = Admission(collector, rate)

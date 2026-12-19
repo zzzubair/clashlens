@@ -801,7 +801,7 @@ write_environment() {
   local collector_optional=() worker_optional=() item hmac_caller hmac_key_id dashboard_enabled crews_enabled profile_extras
   profile_extras=CLASHLENS_PROFILE_EXTRAS_ENABLED=$(setting CLASHLENS_PROFILE_EXTRAS_ENABLED false)
   [[ -z "$official_proxy" ]] || collector_optional+=("CLASHLENS_OFFICIAL_API_PROXY_URL=$official_proxy")
-  for item in CLASHLENS_REGULAR_PARALLELISM CLASHLENS_PROMOTION_RECHECK_PER_SECOND CLASHLENS_GAME_RANKINGS_ENABLED CLASHLENS_SEASON_LISTS_ENABLED; do [[ -z "$(setting "$item" '')" ]] || collector_optional+=("$item=$(setting "$item" '')"); done
+  for item in CLASHLENS_REGULAR_PARALLELISM CLASHLENS_PROMOTION_RECHECK_PER_SECOND CLASHLENS_GAME_RANKINGS_ENABLED CLASHLENS_SEASON_LISTS_ENABLED CLASHLENS_GROUP_PROMOTIONS_ENABLED; do [[ -z "$(setting "$item" '')" ]] || collector_optional+=("$item=$(setting "$item" '')"); done
   write_env collector.env "${common[@]}" "$profile_extras" "${collector_optional[@]}" CLASHLENS_DATABASE_URL_FILE=/run/secrets/database-url \
     CLASHLENS_ARCHIVE_ACCESS_KEY_FILE=/run/secrets/archive-access-key CLASHLENS_ARCHIVE_SECRET_KEY_FILE=/run/secrets/archive-secret-key \
     "CLASHLENS_OFFICIAL_API_ORIGIN=$official_origin" "CLASHLENS_ENABLE_GLOBAL_RANKINGS=$(setting CLASHLENS_GLOBAL_RANKINGS_ENABLED false)" \

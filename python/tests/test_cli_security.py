@@ -204,8 +204,10 @@ def test_ops_rejects_a_bad_check_limit_before_stopping_and_forwards_a_good_one(
     tmp_path: Path, setting: str | None, forwarded: str | None
 ) -> None:
     ops = Path(__file__).resolve().parents[2] / "ops"
-    # The optional promotion re-check rate is forwarded only when set.
+    # The optional promotion re-check rate and group promotions switch are
+    # forwarded only when set.
     promotion_rate = "0" if setting == "384" else ""
+    group_promotions = "true" if setting == "300" else ""
     # `./ops up` runs with host checks stubbed; stopping the running services
     # is recorded, then the environment is written in its place.
     result = subprocess.run(
@@ -219,6 +221,7 @@ MODE=fixture
 RELEASE=([POSTGRES_IMAGE]=postgres [COLLECTOR_IMAGE]=collector [PYTHON_IMAGE]=python [WEBSITE_IMAGE]=website)
 [[ -z "$3" ]] || CONFIG[CLASHLENS_REGULAR_PARALLELISM]=$3
 [[ -z "$4" ]] || CONFIG[CLASHLENS_PROMOTION_RECHECK_PER_SECOND]=$4
+[[ -z "$5" ]] || CONFIG[CLASHLENS_GROUP_PROMOTIONS_ENABLED]=$5
 for step in require_host load_release guard_generated_units guard_existing_resources \
     guard_trusted_proxy_ip guard_network_subnet cleanup_stale_admin_state ensure_linger \
     migrate_legacy_units guard_systemd_units write_alert_intent; do
@@ -232,6 +235,7 @@ up_stack
             str(tmp_path),
             setting or "",
             promotion_rate,
+            group_promotions,
         ],
         check=False,
         capture_output=True,
@@ -250,6 +254,7 @@ up_stack
     )
     assert collector.get("CLASHLENS_REGULAR_PARALLELISM") == forwarded
     assert collector.get("CLASHLENS_PROMOTION_RECHECK_PER_SECOND") == (promotion_rate or None)
+    assert collector.get("CLASHLENS_GROUP_PROMOTIONS_ENABLED") == (group_promotions or None)
 
 
 @pytest.mark.parametrize(
