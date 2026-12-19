@@ -95,15 +95,6 @@ class CommitTurns:
             del self._turns[identity]
 
 
-def _with_details(handoff: ResponseHandoff, body: bytes) -> ResponseHandoff:
-    if (handoff.endpoint == "profile" and handoff.http_status == 200
-            and handoff.normalized_tag and profile_extras.enabled()):
-        return replace(handoff, profile_extras=profile_extras.extract(
-            body, handoff.normalized_tag, handoff.response_completed_at
-        ))
-    return handoff
-
-
 def serialize_handoff(handoff: ResponseHandoff) -> tuple[str, bytes]:
     """Keep the on-disk format readable on rollback. Recovery has the original bytes."""
     payload = asdict(handoff)
@@ -153,6 +144,17 @@ class SavedResponses:
         self._committed: dict[Identity, tuple[datetime, str]] = {}
         self._stopping = asyncio.Event()
 
+    def _with_details(self, handoff: ResponseHandoff, body: bytes) -> ResponseHandoff:
+        if (handoff.endpoint != "profile" or handoff.http_status != 200
+                or not handoff.normalized_tag or not profile_extras.enabled()):
+            return handoff
+        try:
+            details = profile_extras.extract(body, handoff.normalized_tag, handoff.response_completed_at)
+        except (ValueError, RecursionError):
+            self._count("profile_extras_rejected")
+            return handoff
+        return replace(handoff, profile_extras=details)
+
     def held_work(self) -> list[int]:
         return [work for work in self._later.values() if work is not None]
 
@@ -174,13 +176,13 @@ class SavedResponses:
         allow_compaction: bool,
     ) -> bool:
         name, payload = serialize_handoff(handoff)
-        handoff = _with_details(handoff, body)
+        handoff = self._with_details(handoff, body)
         # Only a known-unchanged sighting may skip the spool: an
         # ordinary, work-free response whose history fields match the ones
         # this process last committed for the same endpoint, checked
         # while no response for its lock stripe is in flight. A crash
         # before commit can lose that sighting, including a short-lived
-        # rank or equipment change. Later polls refresh current details;
+        # badge or equipment change. Later polls refresh current details;
         # they cannot recover that reading. The check holds no stripe
         # lock, so no other response waits behind it. All other responses
         # reach the spool before database work, including any unchanged
@@ -326,7 +328,7 @@ class SavedResponses:
             body = self.spool.verify(handoff.response_hash, handoff.byte_size)
             if body is None:
                 raise SpoolError("handoff raw response is missing or corrupt")
-            records[index] = (name, _with_details(handoff, body), serialized)
+            records[index] = (name, self._with_details(handoff, body), serialized)
         recovered = 0
         for index, (name, handoff, serialized) in enumerate(records):
             try:

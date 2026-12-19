@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import psycopg
+import pytest
 import reset_scenarios_postgres_support as scenarios
 from collector_db_postgres_support import _player
 from collector_support import _collector
@@ -57,16 +58,15 @@ def collection(info, root):
             assert await collector.collect_player(
                 CollectorWork(player, tag, at), lane="ordinary", endpoints=("profile",)
             ) == ["recorded"]
-            return collector.commits
 
-        yield poll, client.fetch_player
+        yield poll, collector
 
 
 def test_only_tracked_players_keep_one_current_profile(database_url, tmp_path, monkeypatch):
     """Group tags belong to checked players, not the whole promotion list."""
     monkeypatch.setenv(SWITCH, "true")
     first, second = PROFILES["I"], PROFILES["II"]
-    with domain_database(database_url) as info, collection(info, tmp_path / "spool") as (poll, fetch):
+    with domain_database(database_url) as info, collection(info, tmp_path / "spool") as (poll, collector):
         player = _player(info, first["tag"], now=AT)
         with psycopg.connect(info, autocommit=True) as conn:
             other = conn.execute("INSERT INTO players (normalized_tag) VALUES (%s) RETURNING id",
@@ -84,13 +84,19 @@ def test_only_tracked_players_keep_one_current_profile(database_url, tmp_path, m
                 assert size < 4096
                 assert saved["clan"] == {k: first["clan"][k] for k in ("badgeUrls", "clanLevel")}
                 for key in ("currentLeagueGroupTag", "previousLeagueGroupTag", "townHallLevel",
-                            "expLevel", "bestTrophies", "role", "legendStatistics"):
+                            "expLevel", "bestTrophies", "role"):
                     assert saved[key] == first[key]
+                stats = first["legendStatistics"]
+                assert saved["legendStatistics"] == {k: v for k, v in stats.items() if k != "currentSeason"}
                 for key in ("heroes", "heroEquipment"):
                     assert saved[key] == {item["name"]: item["level"] for item in first[key]}
                 print("Tracked profiles:", len(rows), "bytes:", size, "fields:", sorted(saved),
                       "levels:", len(saved["heroes"]), len(saved["heroEquipment"]))
-                await poll(player, first["tag"], {**second, "tag": first["tag"], "clan": None}, 3)
+                changed = {**stats, "currentSeason": {"trophies": first["trophies"] + 40}}
+                await poll(player, first["tag"], {**first, "legendStatistics": changed}, 3)
+                assert conn.execute("SELECT observed_at FROM player_profile_extras").fetchall() == [(AT,)]
+                print("Retained Legend statistics:", sorted(saved["legendStatistics"]), "change time:", AT)
+                await poll(player, first["tag"], {**second, "tag": first["tag"], "clan": None}, 4)
                 [(latest,)] = conn.execute("SELECT details FROM player_profile_extras").fetchall()
                 assert latest["currentLeagueGroupTag"] == second["currentLeagueGroupTag"]
                 assert latest.get("legendStatistics") is None and latest.get("clan") is None
@@ -98,29 +104,67 @@ def test_only_tracked_players_keep_one_current_profile(database_url, tmp_path, m
                 assert conn.execute("SELECT count(*) FROM player_profile_extras").fetchone() == (0,)
 
             asyncio.run(readings())
-            assert fetch.await_count == 5
+            assert collector.client.fetch_player.await_count == 6
 
 
 def test_damaged_details_cannot_replace_the_last_valid_reading(database_url, tmp_path, monkeypatch):
     """A supplied but unreadable detail is not the same as leaving a clan or losing a field."""
     monkeypatch.setenv(SWITCH, "true")
     profile, tag = PROFILES["I"], PROFILES["I"]["tag"]
-    with domain_database(database_url) as info, collection(info, tmp_path / "spool") as (poll, _):
+    stats = profile["legendStatistics"]
+    with domain_database(database_url) as info, collection(info, tmp_path / "spool") as (poll, collector):
         player = _player(info, tag, now=AT)
         with psycopg.connect(info, autocommit=True) as conn:
             async def readings():
                 await poll(player, tag, profile)
                 query = "SELECT observed_at, details FROM player_profile_extras"
                 [(at, original)] = conn.execute(query).fetchall()
-                for seconds, damage in enumerate((
+                damaged = (
+                    {"legendStatistics": {**stats, "bestSeason": {**stats["bestSeason"], "rank": "unavailable"}}},
+                    {"legendStatistics": {**stats, "currentSeason": {"trophies": "unavailable"}}},
+                    {"legendStatistics": {**stats, "previousSeason": 5}},
                     {"currentLeagueGroupTag": {}}, {"previousLeagueGroupTag": "bad"},
                     {"heroEquipment": "unavailable"}, {"heroes": [*profile["heroes"], {"level": 1}]},
                     {"clan": {"badgeUrls": []}}, {"townHallLevel": True}, {"legendStatistics": []},
-                ), 1):
+                )
+                for seconds, damage in enumerate(damaged, 1):
                     await poll(player, tag, {**profile, **damage}, seconds)
                     assert conn.execute(query).fetchall() == [(at, original)], damage
+                status, _, metrics = await collector.health_response("/metrics")
+                assert status == 200
+                metric = f"clashlens_collector_profile_extras_rejected_total {len(damaged)}"
+                assert metric in metrics.decode().splitlines()
+                print(metric, "last valid reading:", at)
 
             asyncio.run(readings())
+
+
+def test_recovery_restores_details_from_disk_without_another_poll(database_url, tmp_path, monkeypatch):
+    """An interruption after durable publication must not lose the current profile."""
+    monkeypatch.setenv(SWITCH, "true")
+    profile, root = PROFILES["II"], tmp_path / "spool"
+
+    def interrupted(handoff):
+        raise RuntimeError("interrupted before database save")
+
+    with domain_database(database_url) as info, psycopg.connect(info, autocommit=True) as conn:
+        player = _player(info, profile["tag"], now=AT)
+        with collection(info, root) as (poll, collector):
+            monkeypatch.setattr(collector.database, "record_response", interrupted)
+            with pytest.raises(RuntimeError, match="interrupted before database save"):
+                asyncio.run(poll(player, profile["tag"], profile))
+            assert len(collector.spool.iter_handoffs()) == 1
+            assert conn.execute("SELECT count(*) FROM player_profile_extras").fetchone() == (0,)
+        with collection(info, root) as (_, restarted):
+            assert asyncio.run(restarted.commits.recover()) == 1
+            assert restarted.spool.iter_handoffs() == []
+            assert restarted.client.fetch_player.await_count == 0
+            assert conn.execute("SELECT count(*) FROM collector_observations").fetchone() == (1,)
+            [(owner, details)] = conn.execute("SELECT player_id, details FROM player_profile_extras").fetchall()
+            assert owner == player and details["currentLeagueGroupTag"] == profile["currentLeagueGroupTag"]
+            assert details["heroEquipment"] == {item["name"]: item["level"] for item in profile["heroEquipment"]}
+            print("Restart: current profile restored, equipment:", len(details["heroEquipment"]),
+                  "extra calls:", restarted.client.fetch_player.await_count)
 
 
 def test_delayed_success_cannot_restore_details_during_a_tracking_stop(database_url, tmp_path, monkeypatch):
@@ -128,15 +172,15 @@ def test_delayed_success_cannot_restore_details_during_a_tracking_stop(database_
     monkeypatch.setenv(SWITCH, "true")
     monkeypatch.setattr(collector_db, "_WORKER_LOCK_WAIT", "SET LOCAL lock_timeout = '100ms'")
     profile, tag = PROFILES["I"], PROFILES["I"]["tag"]
-    with domain_database(database_url) as info, collection(info, tmp_path / "spool") as (poll, _):
+    with domain_database(database_url) as info, collection(info, tmp_path / "spool") as (poll, collector):
         player = _player(info, tag, now=AT)
 
         async def readings():
             await poll(player, tag, {"reason": "notFound"}, 60, status=404)
             with psycopg.connect(info) as stopping:
                 stopping.execute("UPDATE players SET active = false, next_due_at = NULL WHERE id = %s", (player,))
-                commits = await poll(player, tag, profile)
-            await asyncio.gather(*commits._later)
+                await poll(player, tag, profile)
+            await asyncio.gather(*collector.commits._later)
 
         asyncio.run(readings())
         with psycopg.connect(info) as conn:
@@ -154,7 +198,8 @@ def test_equipment_changes_without_moving_the_profile_change_time(
     gear = PROFILES["II"]["heroEquipment"]
     upgrade = {**profile, "heroEquipment": gear}
     root = tmp_path / "spool"
-    with domain_database(database_url) as info, collection(info, root) as (poll, fetch):
+    with domain_database(database_url) as info, collection(info, root) as (poll, collector):
+        fetch = collector.client.fetch_player
         player = _player(info, tag, now=AT)
         worker, processor = _processor(info, archive_server)
         reader = SpoolFirstReader(processor.archive, spool_root=str(root))
