@@ -48,6 +48,7 @@ from clashlens.collector_http import (
 from clashlens.collector_uploads import claim_upload, complete_upload
 from clashlens.league_history_refresh import schedule_refresh
 from clashlens.spool import Spool, SpoolError
+from clashlens.spool_health import SpoolState
 
 FIXTURES = runpy.run_path(str(Path(__file__).parents[2] / "development" / "fixtures.py"))
 PROFILE = (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").read_bytes()
@@ -776,6 +777,93 @@ def test_stopping_saves_the_answers_already_asked_for(
         asyncio.run(scenario())
         assert 20 <= len(_Game.asked) < 60
         assert _count(connection_info, "league_group_reads") == len(_Game.asked)
+
+
+def test_no_waiting_group_request_starts_while_the_spool_is_closed(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Group requests already waiting for their start when the spool fills
+    up do not start until the collector's own check finds room again; then
+    every group is read and saved."""
+    monkeypatch.setattr(league_group_reader, "RETRY_SECONDS", 0.05)
+    clock = _Clock(WEDNESDAY)
+    with _setup(
+        database_url, tmp_path, monkeypatch, clock, spool_objects=60
+    ) as (connection_info, collector):
+        _groups(connection_info, WEEK, *range(901, 961))
+        saving = threading.Event()
+        save_read = league_group_store.save_read
+
+        def held_save(*args: Any) -> str:
+            assert saving.wait(30)
+            return save_read(*args)
+
+        monkeypatch.setattr(league_group_store, "save_read", held_save)
+        fillers = [f"an answer the uploader has not archived yet, {n}".encode() for n in range(60)]
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: len(_Game.asked) >= 20)
+                for filler in fillers:
+                    with collector.spool.reserve(len(filler)) as reservation:
+                        collector.spool.publish(
+                            filler, hashlib.sha256(filler).hexdigest(), reservation
+                        )
+                with pytest.raises(SpoolError) as refused:
+                    collector.spool.reserve(1)
+                collector.spool_health.record_failure(refused.value)
+                asked = len(_Game.asked)
+                await asyncio.sleep(1)
+                assert len(_Game.asked) <= asked + GROUP_CONNECTIONS
+                for filler in fillers:
+                    collector.spool.delete(hashlib.sha256(filler).hexdigest())
+                await _until(lambda: collector.spool_health.state is SpoolState.WRITABLE)
+                saving.set()
+                await _until(lambda: _count(connection_info, "league_group_reads") == 60)
+
+        asyncio.run(scenario())
+        assert len({group for group, _, _ in _Game.asked}) == 60
+
+
+def test_a_failing_final_counts_each_try_once_and_is_forgotten_when_too_old(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A final read that fails is one of its five tries even when keeping
+    its answer's bytes fails too; once its week is too old to be read, the
+    reader forgets the group instead of passing it over at every database
+    check."""
+    monkeypatch.setattr(league_group_reader, "RETRY_SECONDS", 0.05)
+    clock = _Clock(WEEK + timedelta(days=8, hours=5))
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        (failing, group_id), = _groups(connection_info, WEEK - timedelta(days=14), 305).items()
+        _Game.failing.add(failing)
+
+        def database_gone(*_args: Any) -> str:
+            raise psycopg.OperationalError("the database closed the connection")
+
+        monkeypatch.setattr(league_group_store, "keep_answer", database_gone)
+        passed_over: list[tuple[datetime, list[int]]] = []
+        due_groups = league_group_store.due_groups
+
+        def watched(
+            database: CollectorDatabase, at: datetime, limit: int, skip: list[int]
+        ) -> list[league_group_store.DueGroup]:
+            passed_over.append((at, list(skip)))
+            return due_groups(database, at, limit, skip)
+
+        monkeypatch.setattr(league_group_store, "due_groups", watched)
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: len(_Game.asked) >= league_group_reader.FINAL_TRIES)
+                await asyncio.sleep(1)
+                assert group_id in passed_over[-1][1]
+                clock.now += timedelta(days=7)
+                await _until(lambda: passed_over[-1][0] == clock.now)
+                assert group_id not in passed_over[-1][1]
+
+        asyncio.run(scenario())
+        assert [group for group, _, _ in _Game.asked] == [failing] * league_group_reader.FINAL_TRIES
 
 
 def test_a_tie_alone_is_a_standings_change(

@@ -8,10 +8,11 @@ key is never one of Legend I's, whose own limits know nothing of these
 requests. The client is a sibling of Legend I's: same API and relay, but its
 own four connections and its own provider-outage pause, so its failures never
 pause Legend I. Legend I's pause does stop it: ``gate`` refuses every group
-request, before it starts, while that pause lasts, while the collector stops
-or in the daily quiet hours (``quiet_hours``). Without a key, with a rate
-outside 1 to 10, with another key's label or secret, or without room for its
-connections in the collector's relay share, ``collector.group_keys`` and
+request, before it starts, while that pause lasts, while the spool is closed
+to new answers, while the collector stops or in the daily quiet hours
+(``quiet_hours``). Without a key, with a rate outside 1 to 10, with another
+key's label or secret, or without room for its connections in the
+collector's relay share, ``collector.group_keys`` and
 ``collector.group_client`` stay None and nothing here runs; Legend I runs on.
 
 A group answer (``parse_group``) lists up to 100 members in the game's own
@@ -31,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from .collector_http import GROUP_CONNECTIONS, KeyPool, ProviderFailure, parse_api_keys
 from .profile import ProfileParseError, normalize_player_tag
+from .spool_health import SpoolState
 
 if TYPE_CHECKING:
     from .collector import Collector
@@ -62,6 +64,7 @@ def gate(
     async def open_now() -> None:
         if (
             collector.client.provider_outage.active
+            or collector.spool_health.state is not SpoolState.WRITABLE
             or collector.stopping.is_set()
             or quiet_hours(clock())
         ):
@@ -112,7 +115,8 @@ def _print(status: str, **fields: Any) -> None:
 
 
 class GroupAnswerError(ValueError):
-    """A group answer that cannot be read; nothing from it is saved."""
+    """A group answer that cannot be read. It saves no read, standings,
+    battles or final table; the reader keeps only its bytes."""
 
 
 @dataclass(frozen=True, slots=True)

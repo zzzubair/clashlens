@@ -8,9 +8,12 @@ starts one read per group; a group is never read twice at once. At most
 fewer at a low rate so none waits long for its start; answers are saved
 one at a time. A failed read is not retried for ``RETRY_SECONDS``, and the
 next try asks with the next member; a finished week's group whose final
-read fails ``FINAL_TRIES`` times is left until the collector restarts. An
-answer that is an error, cannot be read or does not list its asker saves no
-read: only its bytes are kept (``league_group_store.keep_answer``). To tell
+read fails ``FINAL_TRIES`` times is left until the collector restarts or its
+week is too old to be read (``league_group_store.FINALS_WITHIN``), when the
+reader forgets it. Each failed read counts once, whatever else fails while
+it is handled. An answer that is an error, cannot be read or does not list
+its asker saves no read: only its bytes are kept
+(``league_group_store.keep_answer``). To tell
 which members' numbers changed, it keeps
 ``league_group_store.standings_seen`` of each current group's last saved
 answer: about 1 KB a group, cleared when a new week starts.
@@ -127,6 +130,7 @@ class _Reader:
         self.saving = asyncio.Lock()
         self.reading: dict[int, asyncio.Task[None]] = {}
         self.tried: dict[int, str] = {}
+        self.group_weeks: dict[int, datetime] = {}
         self.retry_at: dict[int, float] = {}
         self.final_failures: Counter[int] = Counter()
         self.counts: Counter[str] = Counter()
@@ -169,6 +173,7 @@ class _Reader:
         if store.week_start(at) != self.week:
             self.week = store.week_start(at)
             self.seen.clear()
+            self.forget(self.week - store.FINALS_WITHIN)
         if time.monotonic() >= self.link_after:
             self.counts["linked"] += await self.collector.database_call(
                 store.link_archives, database
@@ -193,6 +198,7 @@ class _Reader:
         collector = self.collector
         assert collector.group_keys is not None and collector.group_client is not None
         try:
+            self.group_weeks[group.id] = group.week_start
             member = group.asking_member(self.tried.get(group.id))
             self.tried[group.id] = member
             response = await collector.group_client.fetch_league_group(
@@ -244,25 +250,26 @@ class _Reader:
         self.retry_at.pop(group.id, None)
         self.tried.pop(group.id, None)
         self.final_failures.pop(group.id, None)
+        self.group_weeks.pop(group.id, None)
 
     async def keep(
         self, group: store.DueGroup, read: store.GroupRead, response: FetchedResponse,
         reason: str,
     ) -> None:
         """Keep the bytes of an answer that saves no read, then wait as any
-        failed read does."""
-        self.failed(group, reason)
+        failed read does. If keeping them fails, that failure is the read's
+        one failure (``read``)."""
         collector = self.collector
-        if not response.body:
-            return
-        async with self.saving:
-            if not await collector._spool_available():
-                return
-            outcome = await drain_awaitable(collector.database_call(
-                store.keep_answer, collector.database, collector.spool, read
-            ))
+        outcome = None
+        if response.body:
+            async with self.saving:
+                if await collector._spool_available():
+                    outcome = await drain_awaitable(collector.database_call(
+                        store.keep_answer, collector.database, collector.spool, read
+                    ))
         if outcome == "changed":
             self.kept[reason] = read.response_hash
+        self.failed(group, reason)
 
     def failed(self, group: store.DueGroup, reason: str) -> None:
         self.counts[f"failed_{reason}"] += 1
@@ -273,6 +280,14 @@ class _Reader:
                 self.counts["finals_left"] += 1
                 wait = math.inf
         self.retry_at[group.id] = time.monotonic() + wait
+
+    def forget(self, oldest: datetime) -> None:
+        """Drop what the reader keeps about groups from before ``oldest``,
+        which are never due again, so their ids stop going to the database
+        as groups to pass over."""
+        for group_id in [g for g, week in self.group_weeks.items() if week < oldest]:
+            for state in (self.group_weeks, self.tried, self.retry_at, self.final_failures):
+                state.pop(group_id, None)
 
     def report(self, status: str, **fields: object) -> None:
         counts = +self.counts
