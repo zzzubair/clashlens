@@ -971,6 +971,7 @@ class Collector:
             f'clashlens_collector_keys_healthy{{pool="regular"}} {regular["healthy"]}',
             f'clashlens_collector_keys_healthy{{pool="interactive"}} {interactive["healthy"]}',
             f"clashlens_collector_regular_inflight {self.regular_inflight}",
+            f"clashlens_collector_profile_extras_rejected_total {self.outcomes.get('profile_extras_rejected', 0)}",
             *self.spool_health.metric_lines(),
             f'clashlens_collector_archive_health{{state="{self.archive_health}"}} 1',
             *getattr(self.client, "metric_lines", list)(),

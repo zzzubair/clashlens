@@ -246,12 +246,13 @@ def screen_daily_log(day: dict[str, Any], profile_confidence: str) -> dict[str, 
 
 
 def screen_daily_log_with_events(
-    day: dict[str, Any], profile_confidence: str, now: datetime
+    day: dict[str, Any], profile_confidence: str, now: datetime,
+    detail_requests: list[tuple[int | None, dict]] | None = None,
 ) -> dict[str, Any]:
     screen_day = screen_daily_log(day, profile_confidence)
     # The events carry every battle the website shows. Sending the stored
     # battles too would double the player response.
-    offense_events, defense_events = screen_events(screen_day.pop("battles", None))
+    offense_events, defense_events = screen_events(screen_day.pop("battles", None), detail_requests)
     screen_day["offense_events"] = offense_events
     screen_day["defense_events"] = defense_events
     end = day["ranked_day_end"]
@@ -335,6 +336,7 @@ def battles_so_far_complete(
 
 def screen_events(
     battles: Any,
+    detail_requests: list[tuple[int | None, dict]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Project versioned published battle evidence into the private API shape.
 
@@ -362,11 +364,16 @@ def screen_events(
     seen: set[str] = set()
     offense: list[dict[str, Any]] = []
     defense: list[dict[str, Any]] = []
-    for lens, _timestamp, _battle_id, _index, event in candidates:
+    for lens, _timestamp, _battle_id, index, event in candidates:
         identity = event["battle_id"]
         if identity in seen:
             continue
         seen.add(identity)
+        if detail_requests is not None:
+            source = battles[index].get("source_row_id")
+            if type(source) is not int or not 0 < source < 2**63:
+                source = None
+            detail_requests.append((source, event))
         (offense if lens == "offense" else defense).append(event)
     offense.reverse()
     defense.reverse()

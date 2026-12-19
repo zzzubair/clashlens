@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from enum import Enum
 from functools import partial
@@ -14,6 +14,7 @@ from typing import Any
 
 import psycopg
 
+from . import profile_extras
 from .async_runtime import drain_awaitable, drain_to_thread
 from .collector_db import ResponseHandoff
 from .spool import SpoolError
@@ -95,7 +96,9 @@ class CommitTurns:
 
 
 def serialize_handoff(handoff: ResponseHandoff) -> tuple[str, bytes]:
+    """Keep the on-disk format readable on rollback. Recovery has the original bytes."""
     payload = asdict(handoff)
+    payload.pop("profile_extras")
     payload["handoff_protocol"] = _HANDOFF_PROTOCOL
     payload["request_started_at"] = handoff.request_started_at.isoformat()
     payload["response_completed_at"] = handoff.response_completed_at.isoformat()
@@ -141,6 +144,17 @@ class SavedResponses:
         self._committed: dict[Identity, tuple[datetime, str]] = {}
         self._stopping = asyncio.Event()
 
+    def _with_details(self, handoff: ResponseHandoff, body: bytes) -> ResponseHandoff:
+        if (handoff.endpoint != "profile" or handoff.http_status != 200
+                or not handoff.normalized_tag or not profile_extras.enabled()):
+            return handoff
+        try:
+            details = profile_extras.extract(body, handoff.normalized_tag, handoff.response_completed_at)
+        except (ValueError, RecursionError):
+            self._count("profile_extras_rejected")
+            return handoff
+        return replace(handoff, profile_extras=details)
+
     def held_work(self) -> list[int]:
         return [work for work in self._later.values() if work is not None]
 
@@ -162,16 +176,17 @@ class SavedResponses:
         allow_compaction: bool,
     ) -> bool:
         name, payload = serialize_handoff(handoff)
+        handoff = self._with_details(handoff, body)
         # Only a known-unchanged sighting may skip the spool: an
-        # ordinary, work-free response whose used fields match the ones
+        # ordinary, work-free response whose history fields match the ones
         # this process last committed for the same endpoint, checked
         # while no response for its lock stripe is in flight. A crash
-        # before its database commit loses only that sighting; the next
-        # poll records it again. The check holds no lock, so no other
-        # response waits behind it. Every other response (first since
-        # restart, changed, reset or work-bound) is saved to the spool
-        # before its own database work, as is a known-unchanged one
-        # the check does not compact.
+        # before commit can lose that sighting, including a short-lived
+        # badge or equipment change. Later polls refresh current details;
+        # they cannot recover that reading. The check holds no stripe
+        # lock, so no other response waits behind it. All other responses
+        # reach the spool before database work, including any unchanged
+        # reading that this check could not compact.
         identity = (handoff.scope, handoff.identity_key, handoff.endpoint)
         lock = self._handoff_lock(handoff)
         committed = self._committed.get(identity)
@@ -309,9 +324,11 @@ class SavedResponses:
                 record[1].response_completed_at,
             )
         )
-        for _name, handoff, _serialized in records:
-            if self.spool.verify(handoff.response_hash, handoff.byte_size) is None:
+        for index, (name, handoff, serialized) in enumerate(records):
+            body = self.spool.verify(handoff.response_hash, handoff.byte_size)
+            if body is None:
                 raise SpoolError("handoff raw response is missing or corrupt")
+            records[index] = (name, self._with_details(handoff, body), serialized)
         recovered = 0
         for index, (name, handoff, serialized) in enumerate(records):
             try:
