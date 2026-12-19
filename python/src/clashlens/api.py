@@ -30,6 +30,7 @@ from . import (
     api_verification,
     army_types,
     login_sessions,
+    profile_extras,
     provider_membership,
 )
 from .accounts import normalize_display_name, normalize_group_name, normalize_username
@@ -393,6 +394,7 @@ def create_app(
                 now=now,
                 freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
                 battles=battles,
+                battle_details=profile_extras.enabled(),
                 goal_rank=goal_rank,
                 dashboard=dashboard,
             )
@@ -548,7 +550,7 @@ def create_app(
             raise ApiError(422, "invalid_request")
         with production_database.pool.connection() as connection:
             result = api_players.read_saved_day_battles(
-                connection, normalized_tag, legend_day
+                connection, normalized_tag, legend_day, battle_details=profile_extras.enabled()
             )
         if result is None:
             raise ApiError(404, "player_not_found")

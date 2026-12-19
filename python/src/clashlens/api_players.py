@@ -104,6 +104,20 @@ def _season_weeks(
     ]
 
 
+def _add_battle_details(connection: Any, requests: list[tuple[int | None, dict]]) -> None:
+    """One batch per response, using each published event's own frozen report,
+    not the opponent's report or a later version of the same battle."""
+    ids = {source for source, _ in requests if source is not None}
+    details = {}
+    if ids:
+        details = {source: (seconds, town_hall) for source, seconds, town_hall in connection.execute(
+            "SELECT id, battle_time, opponent_town_hall_level FROM api_battle_details "
+            "WHERE id = ANY(%s::bigint[])", (list(ids),)
+        )}
+    for source, event in requests:
+        event["battle_time"], event["opponent_town_hall_level"] = details.get(source, (None, None))
+
+
 def read_player_page(
     connection: Any,
     normalized_tag: str,
@@ -111,6 +125,7 @@ def read_player_page(
     now: datetime,
     freshness_seconds: int,
     battles: bool = True,
+    battle_details: bool = False,
     goal_rank: int | None = None,
     dashboard: bool = False,
 ) -> dict[str, Any] | None:
@@ -217,8 +232,9 @@ def read_player_page(
     public_confidence = player_confidence(bool(row[1]), text_value(row[2]))
     # Events keep only the army_share_code: the page draws each army
     # from it, with army_units naming every unit once per page.
+    detail_requests = [] if battles and battle_details else None
     screen_days = [
-        screen_daily_log_with_events(day, public_confidence, now)
+        screen_daily_log_with_events(day, public_confidence, now, detail_requests)
         for day in map(daily_log, daily_rows)
     ]
     now_utc = now.astimezone(UTC)
@@ -354,9 +370,11 @@ def read_player_page(
         start = season_row[0].astimezone(UTC).isoformat()
         if start not in days:
             days[start] = screen_daily_log_with_events(
-                daily_log(season_row), public_confidence, now
+                daily_log(season_row), public_confidence, now, detail_requests
             )
         season_day_starts.append(start)
+    if detail_requests:
+        _add_battle_details(connection, detail_requests)
     # Each day's Clash Lens rank on the frozen board saved at its closing
     # Reset; unknown until that board exists or when it omits the player.
     ranks = reset_board_ranks(
@@ -535,7 +553,7 @@ def read_player_page(
 
 
 def read_saved_day_battles(
-    connection: Any, normalized_tag: str, day: date
+    connection: Any, normalized_tag: str, day: date, *, battle_details: bool = False
 ) -> dict[str, Any] | None:
     """The attacks and defenses saved for the Legend day starting on ``day``,
     which an ended Season's day list loads when that day opens. They come
@@ -557,7 +575,10 @@ def read_saved_day_battles(
         """,
         (int(player[0]), start),
     ).fetchone()
-    offense, defense = screen_events(None if saved is None else saved[0])
+    detail_requests = [] if battle_details else None
+    offense, defense = screen_events(None if saved is None else saved[0], detail_requests)
+    if detail_requests:
+        _add_battle_details(connection, detail_requests)
     return {
         "tag": normalized_tag,
         "day": day.isoformat(),
