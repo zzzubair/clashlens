@@ -1,4 +1,4 @@
--- Clash Lens deployment migration 0148.
+-- Clash Lens deployment migration 0155.
 -- A Refresh, and the first collection of a looked-up player, reuse the
 -- player's waiting interactive work if any waits. When none waits and the
 -- caller keeps the cooldown (30 seconds by default),
@@ -33,5 +33,5 @@ CREATE INDEX CONCURRENTLY collector_work_interactive_completed
     ON collector_work (player_id, completed_at DESC, id DESC)
     WHERE lane = 'interactive' AND status = 'complete';
 
-INSERT INTO clash_lens_schema_migrations(version) VALUES (148)
+INSERT INTO clash_lens_schema_migrations(version) VALUES (155)
 ON CONFLICT (version) DO NOTHING;
