@@ -17,19 +17,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import psycopg
+import reset_scenarios_postgres_support as scenarios
 from collector_db_postgres_support import _player
 from collector_support import _collector
 from domain_test_support import _as_role, _processor, as_api_role, domain_database
 from fastapi.testclient import TestClient
 from player_facts_postgres_support import day_at, served_player
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
-from reset_scenarios_postgres_support import _story, attacks, defenses
 
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.archive import SpoolFirstReader
 from clashlens.collector_db import CollectorDatabase, CollectorWork
 from clashlens.collector_http import FetchedResponse
+from clashlens.source_observation_contract import get_source_observation_contract
 from clashlens.spool import Spool
 
 SWITCH = "CLASHLENS_PROFILE_EXTRAS_ENABLED"
@@ -152,10 +153,19 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
     start = season + timedelta(days=1)
     reset = start + timedelta(days=1)
     now = reset + timedelta(hours=1)
+    # The historical Reset helper defaults to the old reader that requires two
+    # Season IDs 28 days apart. The game's profile names the previous week.
+    store = scenarios.store_observation
+
+    def record(*args, endpoint, **kwargs):
+        version = get_source_observation_contract(endpoint).default_parser_version
+        return store(*args, endpoint=endpoint, parser_version=version, **kwargs)
+
+    monkeypatch.setattr(scenarios, "store_observation", record)
     with domain_database(database_url) as info:
-        story = _story(info, archive_server, monkeypatch, tag)
+        story = scenarios._story(info, archive_server, monkeypatch, tag)
         player = story.players[tag]
-        player.battles = attacks(start, 26, 40, 29, 40) + defenses(start, 30, 31, 0)
+        player.battles = scenarios.attacks(start, 26, 40, 29, 40) + scenarios.defenses(start, 30, 31, 0)
         monkeypatch.setattr(player, "profile", lambda trophies, _: json.dumps({**profile, "trophies": trophies}).encode())
         log = player.log
 
@@ -175,8 +185,10 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
         story.reset(reset, {tag: (5074, season)})
         story.reads(reset + timedelta(minutes=20), {tag: 5054}, season)
         story.wait(timedelta(hours=1))
+        saved = story.saved_day(tag, start)
+        assert saved is not None and saved["end"] == 5074, (saved, story.unfinished_jobs())
         board = story.served_board()
-        assert board is not None, (story.saved_day(tag, start), story.unfinished_jobs())
+        assert board is not None, story.board_members(reset)
         assert [(row["tag"], row["trophies"]) for row in board["entries"]] == [(tag, 5074)]
         before = day_at(served_player(story, tag, now), start)
         assert all("battle_time" not in e and "opponent_town_hall_level" not in e for e in before["offense_events"])
