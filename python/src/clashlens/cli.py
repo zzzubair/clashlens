@@ -983,6 +983,7 @@ def _run_worker(arguments: argparse.Namespace) -> int:
                         "database_pool": process_snapshot["database_pool"],
                         "stages": process_snapshot["stages"],
                         "day_results_saved_again": reconciliation_db.SAVED_AGAIN.snapshot(),
+                        "missing_profiles": process_snapshot["missing_profiles"],
                         "archive": {
                             "spool": process_snapshot["spool"],
                             **process_snapshot["archive"],

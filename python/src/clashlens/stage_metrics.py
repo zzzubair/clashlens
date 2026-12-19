@@ -131,9 +131,9 @@ class Counts:
         self._lock = Lock()
         self._counts: Counter[str] = Counter()
 
-    def add(self, key: str) -> None:
+    def add(self, key: str, amount: int = 1) -> None:
         with self._lock:
-            self._counts[key] += 1
+            self._counts[key] += amount
 
     def snapshot(self) -> dict[str, int]:
         with self._lock:

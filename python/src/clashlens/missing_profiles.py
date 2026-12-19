@@ -12,6 +12,9 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .stage_metrics import Counts
+
+HEALTH = Counts()
 ABSENCE = timedelta(days=30)
 RECHECK = timedelta(days=1)
 PAUSED = "NOT player.active AND player.next_due_at IS NOT NULL AND profile.last_not_found_at IS NOT NULL"
@@ -49,9 +52,9 @@ def pause_sql(cutoff: str, *, paused: str = PAUSED) -> str:
         ) END"""
 
 
-def refresh_missing_profiles(connection: Any, now: datetime) -> None:
-    """Apply transitions only. A repeated 404 must not push the next check away."""
-    connection.execute(
+def refresh_missing_profiles(connection: Any, now: datetime) -> tuple[int, int]:
+    """Return pauses and restorations. A repeated 404 must not move the next check."""
+    changed = connection.execute(
         f"""
         WITH changed AS (
             SELECT player.id, player.active, profile.last_not_found_at
@@ -67,9 +70,12 @@ def refresh_missing_profiles(connection: Any, now: datetime) -> None:
                                ELSE %(now)s END,
             updated_at = clock_timestamp()
         FROM changed WHERE player.id = changed.id
+        RETURNING player.active
         """,
         {"enabled": enabled(), "cutoff": now - ABSENCE, "day": RECHECK, "now": now},
-    )
+    ).fetchall()
+    restored = sum(active for (active,) in changed)
+    return len(changed) - restored, restored
 
 
 def admit_discovery_profiles(connection: Any, now: datetime) -> None:
