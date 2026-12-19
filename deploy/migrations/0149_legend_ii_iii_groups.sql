@@ -23,10 +23,11 @@
 -- rows outside these tables.
 BEGIN;
 
--- found_tag is the member whose profile named the group: the game answers a
--- group only when asked with one of its members' tags. Profiles name a week
--- by its Monday Reset in Unix seconds (currentLeagueSeasonId 1792386000 was
--- Monday 19 October 2026 05:00 UTC), and a group is asked for with it.
+-- found_tag is the member whose profile named the group. Every ask names a
+-- player: the game gives a group's standings whoever is named, but lists
+-- battles only when that player is a member. Profiles name a week by its
+-- Monday Reset in Unix seconds (currentLeagueSeasonId 1792386000 was Monday
+-- 19 October 2026 05:00 UTC), and a group is asked for with it.
 CREATE TABLE league_groups (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     week_start timestamptz NOT NULL CHECK (week_start = clashlens_week_start(week_start)),
