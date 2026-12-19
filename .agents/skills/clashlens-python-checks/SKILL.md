@@ -36,21 +36,24 @@ Resolve executable and test paths against the command's actual working directory
 `lab` is an Arch VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with PostgreSQL 18, uv 0.13.5 and Python 3.12 as in CI. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait. GitHub's checks stay the final gate before merge.
 
 - While Zubair's hold on full suites on shake stands, lab runs all four groups and every heavy replay; shake runs only targeted tests. Once he lifts it, run groups 1 and 2 on shake and 3 and 4 on lab at the same time.
-- From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on lab. Each run gets its own folder and its own throwaway PostgreSQL server, because the tests create cluster-wide roles, and deletes both after. At most two groups run at once; a third waits.
+- From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on lab. Each run gets its own folder and its own throwaway PostgreSQL server, because the tests create cluster-wide roles, and deletes both after, even when the copy or connection fails. Odd groups share one run slot and even groups the other, so at most two run at once.
 
 ```sh
-N=3; R=g$N-$(date -u +%Y%m%d%H%M%S)-$$
-git archive HEAD | ssh zubair@lab "mkdir -p runs && mkdir runs/$R && tar -x -C runs/$R" &&
-ssh zubair@lab bash -s -- "$R" "$N" <<'SH'
-d=~/runs/$1; trap 'pg_ctl -D "$d/pg" -m immediate stop >/dev/null 2>&1; rm -rf "$d"' EXIT HUP INT TERM
-exec 9>~/slot1; flock -n 9 || { exec 9>~/slot2; flock 9; }
-exec 8>~/heavy.lock; flock -s 8
+N=3; R=g$N-$(date -u +%Y%m%d%H%M%S)-$$; A=$(mktemp)
+S=$(cat <<'SH'
+d=~/runs/$1; mkdir -p ~/runs && mkdir "$d" || exit 1
+trap 'pg_ctl -D "$d/pg" -m immediate stop >/dev/null 2>&1; rm -rf "$d"' EXIT HUP INT TERM
+tar -x -C "$d" || exit 1
+exec 9>~/slot$((2 - $2 % 2)); flock 9 || exit 1
+exec 8>~/heavy.lock; flock -s 8 || exit 1
 initdb -D "$d/pg" -A trust -E UTF8 --locale=C.UTF-8 >/dev/null &&
 pg_ctl -D "$d/pg" -l "$d/pg.log" -w -o "-c listen_addresses= -k $d -c fsync=off" start >/dev/null &&
 createdb -h "$d" clashlens && cd "$d/python" || exit 1
 CLASHLENS_TEST_DATABASE_URL="postgresql:///clashlens?host=$d" CLASHLENS_TEST_GROUP=$2 \
   uv run --locked --python 3.12 pytest -q --durations=30
 SH
+)
+git archive -o "$A" HEAD && ssh zubair@lab "bash -c $(printf %q "$S") - $R $N" <"$A"; s=$?; rm -f "$A"; (exit $s)
 ```
 
 - Only committed files reach lab. Never send `app.env`, secrets or production data there.
