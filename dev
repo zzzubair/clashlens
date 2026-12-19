@@ -385,7 +385,7 @@ start_collector() {
     --env CLASHLENS_ALLOW_REDUCED_KEY_POOLS=true \
     --env CLASHLENS_NORMAL_API_KEYS="$normal_api_keys" \
     --env CLASHLENS_INTERACTIVE_API_KEYS=interactive-1=dev-interactive-key \
-    --env CLASHLENS_ENABLE_GLOBAL_RANKINGS=true \
+    --env CLASHLENS_ENABLE_GLOBAL_RANKINGS=true --env CLASHLENS_SEASON_LISTS_ENABLED="${season_lists:-false}" \
     --env CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=25 \
     --env CLASHLENS_CONCURRENCY_PER_KEY=6 \
     --env CLASHLENS_HEALTH_LISTEN=127.0.0.1:8081 \
@@ -400,7 +400,7 @@ start_application() {
 
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$API" \
     --volume "$STATE_DIR:/run/clashlens-dev:ro,Z" \
-    --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
+    --env CLASHLENS_DATABASE_URL="$DATABASE_URL" --env CLASHLENS_SEASON_LISTS_ENABLED="${season_lists:-false}" \
     "$IMAGE_PREFIX-python" serve --host 0.0.0.0 --port 8000 \
     --secret-file /run/clashlens-dev/hmac-key \
     --official-key-file /run/clashlens-dev/official-key \
@@ -549,7 +549,7 @@ run_checks() {
   select_project check
   trap 'remove_stack true' EXIT
   trap 'status=$?; trap - ERR; show_logs; exit "$status"' ERR
-  up_stack true
+  season_lists=true up_stack true
   trap - ERR
 
   "$PODMAN_BIN" build --target check --file "$ROOT/website/Containerfile" \
@@ -569,7 +569,7 @@ e2e_server() {
   PLAYERS=200 TRUSTED_PROXY_IP=127.0.0.1 # Browser tests name each Clasher's address.
   select_project e2e
   trap 'remove_stack true' EXIT INT TERM
-  up_stack true
+  season_lists=true up_stack true
   while "$PODMAN_BIN" pod exists "$POD"; do
     sleep 1
   done

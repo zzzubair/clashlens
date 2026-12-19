@@ -1,0 +1,37 @@
+{
+  "v2-2026-09-28T05:00:00Z": {
+    "": {
+      "items": [
+        {"tag":"#2PP","rank":1,"trophies":5912},
+        {"tag":"#8PP","rank":2,"trophies":5792}
+      ],
+      "paging": {"cursors":{"after":"YWI+Lw=="}}
+    },
+    "YWI+Lw==": {
+      "items": [
+        {"tag":"#9PP","rank":3,"trophies":5786},
+        {"tag":"#PPP","rank":4,"trophies":5786}
+      ],
+      "paging": {"cursors":{}}
+    }
+  },
+  "v2-2026-08-03T05:00:00Z": {
+    "": {
+      "items": [
+        {"tag":"#2PP","rank":1,"trophies":5856},
+        {"tag":"#8PP","rank":2,"trophies":5830}
+      ],
+      "paging": {"cursors":{}}
+    }
+  },
+  "2026-02-23": {
+    "": {
+      "items": [
+        {"tag":"#8PP","rank":1,"trophies":6378},
+        {"tag":"#9PP","rank":4002,"trophies":5555},
+        {"tag":"#2PP","rank":4004,"trophies":5554}
+      ],
+      "paging": {"cursors":{}}
+    }
+  }
+}
