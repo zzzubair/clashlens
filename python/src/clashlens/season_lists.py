@@ -11,6 +11,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+import psycopg
+from psycopg_pool import PoolTimeout
+
 from .async_runtime import drain_to_thread, wait_or_stop
 from .collector_http import SEASON_PAGE_LIMIT, FetchedResponse, ProviderFailure
 from .domain import SEASON_DURATION, ranked_day_for
@@ -62,7 +65,7 @@ def _page(
     if not isinstance(items, list) or not 0 < len(items) <= SEASON_PAGE_LIMIT:
         raise ValueError("empty or oversized Season list")
     if not isinstance(cursors, dict):
-        raise ValueError("missing page information")
+        raise TypeError("missing page information")
     next_page = cursors.get("after")
     if "after" in cursors and (not isinstance(next_page, str) or not next_page):
         raise ValueError("invalid next page")
@@ -74,7 +77,7 @@ def _page(
         if type(trophies) is not int or not 0 <= trophies < 2**31:
             raise ValueError("invalid final trophies")
         if not isinstance(row["tag"], str):
-            raise ValueError("invalid finisher tag")
+            raise TypeError("invalid finisher tag")
         tag = normalize_player_tag(row["tag"])
         if tag in tags:
             raise ValueError("repeated finisher")
@@ -151,7 +154,7 @@ async def pull_due(
         event = {"event": "season_list", "season_end": end.isoformat()}
         try:
             count = await collect(collector, end)
-        except Exception as error:
+        except (ProviderFailure, KeyError, TypeError, ValueError, psycopg.Error, PoolTimeout) as error:
             age = now - end
             if age < timedelta(hours=1):
                 interval = POLL
@@ -181,7 +184,7 @@ async def run(collector: Collector, stop_requested: asyncio.Event) -> None:
         now = datetime.now(UTC)
         try:
             wake = await pull_due(collector, now, retries)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - exiting this task would stop the Reset collector
             print(json.dumps({"event": "season_list", "retry": type(error).__name__}), flush=True)
             wake = now + POLL
         delay = (wake - datetime.now(UTC)).total_seconds()
