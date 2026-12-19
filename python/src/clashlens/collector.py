@@ -104,6 +104,7 @@ class Collector:
         self.group_keys: KeyPool | None = None
         self.group_client: OfficialApiClient | None = None
         self.group_settled: set[tuple[str, datetime]] = set()
+        self.noted_groups: dict[bytes, tuple[str, FetchedResponse]] = {}
         self.overlay_players = partial(collector_overlays.players_in_use, database)
         self._overlays: list[tuple[int, str]] = []
         self._overlays_after = 0.0
@@ -448,6 +449,8 @@ class Collector:
                 ):
                     return "capacity_paused"
                 self._count("recorded")
+                if endpoint == "profile":
+                    league_group_finding.note_profile(self, work.normalized_tag, response)
                 noted = (
                     200 <= response.http_status < 300
                     and (lane != "ordinary" or work.collector_work_id is None)

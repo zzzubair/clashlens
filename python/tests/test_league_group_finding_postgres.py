@@ -32,7 +32,7 @@ import psycopg
 import pytest
 from domain_test_support import DOMAIN_SCHEMA, domain_database
 from psycopg.conninfo import make_conninfo
-from reset_settlement_collection_postgres_support import _collector
+from reset_settlement_collection_postgres_support import _collector, _players
 from test_promotion_recheck_postgres import PROFILE, _Provider, _provider
 
 from clashlens import (
@@ -41,7 +41,7 @@ from clashlens import (
     league_group_reader,
     promotion_recheck,
 )
-from clashlens.collector_db import CollectorDatabase
+from clashlens.collector_db import CollectorDatabase, CollectorWork
 from clashlens.collector_http import ApiKey, KeyPool, OfficialApiClient
 from clashlens.domain import is_season_boundary
 from clashlens.league_group_finding import (
@@ -280,18 +280,57 @@ def test_finding_waits_for_sign_ups_and_stops_at_the_read_cap_across_a_restart(
         assert _Provider.asked == ["#Y0UR8PRPQ", "#29JCRU8UY", "#2JLLRC9UJ", "#2YL2R0QLU"]
 
 
-def test_a_player_whose_reads_fail_twice_is_skipped_for_the_week(
-    database_url: str, tmp_path: Path
+@pytest.mark.parametrize("fault", ["the game failed", "the answer could not be saved"])
+def test_a_restart_keeps_the_weeks_read_count_and_each_players_two_tries(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
-    answers = {"#2JLLRC9UJ": (503, b'{"reason":"inMaintenance"}')}
+    # Zubair's review choice: the week's read count and each player's tries
+    # are saved before a read is sent, so a restart keeps both.
+    monkeypatch.setattr(league_group_finding, "BATCH_SIZE", 1)
+    monkeypatch.setattr(league_group_finding, "READ_CAP", 3)
+    monkeypatch.setattr("clashlens.async_runtime.retry_delay", lambda _attempt: 0.0)
+    answers = {tag: _profile(tag, LEGEND_II) for tag in ("#29JCRU8UY", "#2JLLRC9UJ", "#QL9RVYJLY")}
+    if fault == "the game failed":
+        answers["#29JCRU8UY"] = (503, b'{"reason":"inMaintenance"}')
+    else:
+        save = league_group_finding.record_readings
+
+        def database_refuses(database, week, readings, at):
+            if any(reading.answer.tag == "#29JCRU8UY" for reading in readings):
+                raise psycopg.OperationalError("the database refused the save")
+            return save(database, week, readings, at)
+
+        monkeypatch.setattr(league_group_finding, "record_readings", database_refuses)
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
-        _list(connection_info, ("#2JLLRC9UJ", LEGEND_II))
+        _list(connection_info, *((tag, LEGEND_II) for tag in answers))
+        with psycopg.connect(connection_info) as connection:
+            # Last week's tries, which this week neither counts nor keeps.
+            connection.execute(
+                "INSERT INTO league_group_finding_attempts VALUES (%s, '#QL9RVYJLY', 2)",
+                (LAST_WEEK,),
+            )
         clock, _advance = _clock(FINDING)
+        # A restart after each of #29JCRU8UY's two tries.
+        for _try in range(2):
+            with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+                finder = Finder(collector, hand_on=False, clock=clock)
+                if fault == "the game failed":
+                    assert _steps(finder, 1) == [0]
+                else:
+                    with pytest.raises(psycopg.OperationalError):
+                        _steps(finder, 1)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            finder = Finder(collector, hand_on=False, clock=clock)
-            assert _steps(finder, 3) == [0, 0, IDLE_SECONDS]
-        assert _Provider.asked == ["#2JLLRC9UJ", "#2JLLRC9UJ"]
-        assert _checks(connection_info) == []
+            # Skipped after two tries; the next candidate takes the third and last read.
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 1) == [IDLE_SECONDS]
+        assert _Provider.asked == ["#29JCRU8UY", "#29JCRU8UY", "#2JLLRC9UJ"]
+        assert _checks(connection_info) == [("#2JLLRC9UJ", None, "legend_ii", None)]
+        with psycopg.connect(connection_info) as connection:
+            assert connection.execute(
+                "SELECT week_start, player_tag, tries FROM league_group_finding_attempts"
+                " ORDER BY player_tag"
+            ).fetchall() == [(WEEK, "#29JCRU8UY", 2), (WEEK, "#2JLLRC9UJ", 1)]
 
 
 def test_a_promotion_whose_proof_read_fails_is_asked_again_after_each_pause(
@@ -389,6 +428,36 @@ def test_a_group_a_scan_answer_names_costs_no_finding_read(
             clock, _advance = _clock(FINDING)
             assert _steps(Finder(collector, hand_on=False, clock=clock), 1) == [IDLE_SECONDS]
         assert len(_Provider.asked) == 2
+
+
+def test_a_group_a_profile_collected_for_tracking_names_costs_no_finding_read(
+    database_url: str, tmp_path: Path
+) -> None:
+    # Zubair's review choice: also use the group tags in the profiles the
+    # collector downloads for its own work, as they arrive.
+    answers = {
+        "#29JCRU8UY": _profile("#29JCRU8UY", LEGEND_II, THIS_GROUP),
+        "#QL9RVYJLY": _profile("#QL9RVYJLY", LEGEND_II, THIS_GROUP),
+    }
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        _list(connection_info, ("#29JCRU8UY", LEGEND_II), ("#QL9RVYJLY", LEGEND_II))
+        (player_id,) = _players(connection_info, "#29JCRU8UY")
+        clock, advance = _clock(FINDING)
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            work = CollectorWork(player_id, "#29JCRU8UY", datetime.now(UTC))
+            outcome = asyncio.run(
+                collector.collect_player(work, lane="ordinary", endpoints=("profile",))
+            )
+            assert outcome == ["recorded"]
+            finder = Finder(collector, hand_on=False, clock=clock)
+            # The finder saves the group, then waits for the reader's first read.
+            assert _steps(finder, 1) == [POLL_SECONDS]
+            assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#29JCRU8UY")]
+            _first_read(connection_info, THIS_GROUP, ["#29JCRU8UY", "#QL9RVYJLY"])
+            advance(timedelta(seconds=5))
+            assert _steps(finder, 1) == [IDLE_SECONDS]
+        # The tracking read alone: no finding read.
+        assert _Provider.asked == ["#29JCRU8UY"]
 
 
 def _monday_world(connection_info: str) -> None:
@@ -646,7 +715,8 @@ def test_a_request_no_key_started_costs_no_read_and_pauses_finding(
             if outage.active:
                 outage.record(failed=False, probe=False)
             collector.group_keys, collector.group_client = working
-            assert _steps(finder, 2) == [0, IDLE_SECONDS]
+            # A restarted finder still has the read and the player's tries.
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#29JCRU8UY"]
 
 
