@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from . import api_db, api_leaderboard, api_requests, live_board
+from . import api_db, api_leaderboard, api_requests, live_board, missing_profiles
 from .api_db import ApiDatabase
 from .api_requests import OperationResult, RequestBinding
 from .db_rows import text_value
@@ -75,8 +75,8 @@ def read_lookup(
     connection: Any, tag: str, now: datetime | None = None
 ) -> dict[str, Any]:
     row = connection.execute(
-        """
-        SELECT player.id, player.active, player.eligibility_state,
+        f"""
+        SELECT player.id, {missing_profiles.TRACKED}, player.eligibility_state,
                EXISTS (SELECT 1 FROM player_profile_versions AS profile
                        WHERE profile.player_id = player.id),
                player.current_profile_version_id IS NULL,

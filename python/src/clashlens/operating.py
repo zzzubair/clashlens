@@ -12,6 +12,7 @@ from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
+from . import missing_profiles
 from .job_contracts import JOB_CONTRACTS
 
 LATENCY_BUCKETS_SECONDS = (
@@ -360,6 +361,10 @@ class WorkerMetrics:
             "process": dict(self._identity),
             "stages": bounded_stages,
             "outcomes": outcomes,
+            "missing_profiles": {
+                "refreshes": 0, "refresh_failures": 0, "paused": 0, "restored": 0,
+                **missing_profiles.HEALTH.snapshot(),
+            },
             "database_pool": _pool_snapshot(database_pool),
             "queue": bounded_queue,
             "spool": bounded_spool,
