@@ -392,12 +392,15 @@ def promotion_scan_due(database: CollectorDatabase, monday: datetime) -> bool:
         ).fetchone()[0])
 
 
-def season_end_final(database: CollectorDatabase, reset: datetime, now: datetime) -> bool:
+def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
     """Whether the Daily board of the Reset at ``reset``, which ends a Season,
     is published and can no longer change, or Legend I never collected that
-    Reset, so no board will come from it: it has no Reset sweep and its UTC
-    day is over, as the collector begins a Reset's sweep only on that day.
-    Until then a missing sweep is one not begun yet, as after a restart.
+    Reset, so no board will come from it: it has no Reset sweep while a later
+    Reset has one. The collector begins only the current day's Reset, one
+    Reset at a time, and saves its sweep with all its work in one
+    transaction, so it can pick that Reset just before midnight and save it
+    well after; until a later Reset's sweep is saved, a missing one may still
+    be coming, as after a restart.
 
     A board publishes leaving out members still unfinished at its deadline
     (``board_deadline``) and is corrected when their day saves, and an
@@ -409,10 +412,15 @@ def season_end_final(database: CollectorDatabase, reset: datetime, now: datetime
     waiting or underway (``clashlens_season_end_corrections_open``), since a
     correction waits for the next rebuild with no job open meanwhile."""
     with database.connection() as connection:
-        if not connection.execute(
-            "SELECT EXISTS (SELECT FROM collector_reset_sweeps WHERE boundary_at = %s)", (reset,)
-        ).fetchone()[0]:
-            return now >= reset.replace(hour=0) + timedelta(days=1)
+        swept, moved_on = connection.execute(
+            """
+            SELECT EXISTS (SELECT FROM collector_reset_sweeps WHERE boundary_at = %(reset)s),
+                   EXISTS (SELECT FROM collector_reset_sweeps WHERE boundary_at > %(reset)s)
+            """,
+            {"reset": reset},
+        ).fetchone()
+        if not swept:
+            return moved_on
         if not connection.execute(
             "SELECT EXISTS (SELECT FROM clashlens_game_ranking_board(%s))", (reset,)
         ).fetchone()[0]:

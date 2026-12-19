@@ -160,10 +160,11 @@ def _game(clock: _Clock) -> Iterator[str]:
 @contextmanager
 def _setup(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: _Clock,
-    spool_objects: int = 1_000_000,
+    spool_objects: int = 1_000_000, swept: bool = True,
 ) -> Iterator[tuple[str, Collector]]:
     """A collector with the group key set as production sets it, connected as
-    the collector's database role."""
+    the collector's database role, that has swept the latest Reset, as a
+    running one has, unless ``swept`` is False."""
     monkeypatch.setenv(league_group_api.KEY_SETTING, "normal-6=group-secret")
     monkeypatch.setattr(league_group_reader, "IDLE_SECONDS", 0.05)
     monkeypatch.setattr(league_group_reader, "QUIET_SECONDS", 0.05)
@@ -182,6 +183,12 @@ def _setup(
                 "INSERT INTO players (normalized_tag, active, next_due_at) VALUES ('#2PP', true, %s)",
                 (WEDNESDAY,),
             )
+            if swept:
+                latest = clock.now.replace(hour=5, minute=0, second=0, microsecond=0)
+                connection.execute(
+                    "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)",
+                    (latest - timedelta(days=1 if clock.now < latest else 0),),
+                )
         options = conninfo_to_dict(connection_info)["options"]
         database = CollectorDatabase(
             make_conninfo(connection_info, options=f"{options} -c role=clashlens_collector")
@@ -749,6 +756,7 @@ def _published_board(connection: psycopg.Connection[Any], reset: datetime) -> No
         ("monday_scan", WEEK + timedelta(days=7, hours=3)),
         ("monday_scan", WEEK + timedelta(days=7, hours=19, minutes=30)),
         ("season_end_board", SEASON_END + timedelta(hours=3)),
+        ("season_end_unswept", SEASON_END + timedelta(hours=3)),
         ("legend_i_outage", WEDNESDAY),
         ("spool_full", WEDNESDAY),
     ],
@@ -757,18 +765,21 @@ def test_no_group_request_while_quiet(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, at: datetime
 ) -> None:
     """Quiet: 04:30 to 07:30 UTC daily; on a Monday until the promotion list's
-    re-check has asked everyone; on a Season's last Reset, from before a
-    restarted collector begins its sweep, until its Daily board is final,
-    published with none of its Reset's work left and no correction waiting
-    for the next rebuild; the last two however long that
-    takes, past midnight, the next day's quiet hours and a restart; while
-    Legend I's outage pause is on; and while the spool is closed to new
-    answers, until the collector's own check finds room again. Once the
-    reason is gone, reading starts."""
+    re-check has asked everyone; on a Season's last Reset until its Daily
+    board is final, published with none of its Reset's work left and no
+    correction waiting for the next rebuild, from before a restarted
+    collector begins its sweep and while that sweep, begun before midnight,
+    is still being saved after it, or, if Legend I never swept that Reset,
+    until it sweeps a later one; the last two however long that takes, past
+    midnight, the next day's quiet hours and a restart; while Legend I's
+    outage pause is on; and while the spool is closed to new answers, until
+    the collector's own check finds room again. Once the reason is gone,
+    reading starts."""
     clock = _Clock(at)
     spool_objects = 1 if name == "spool_full" else 1_000_000
     with _setup(
-        database_url, tmp_path, monkeypatch, clock, spool_objects
+        database_url, tmp_path, monkeypatch, clock, spool_objects,
+        swept=not name.startswith("season_end"),
     ) as (connection_info, collector):
         week = league_group_store.week_start(at)
         _groups(connection_info, week, 401)
@@ -823,10 +834,11 @@ def test_no_group_request_while_quiet(
                     connection.execute("UPDATE promotion_candidates SET checked_at = %s", (clock.now,))
             elif name == "season_end_board":
                 await still_quiet(clock.now)
-                with psycopg.connect(connection_info) as connection:
-                    connection.execute(
+                with psycopg.connect(connection_info) as sweep:
+                    sweep.execute(
                         "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (reset,)
                     )
+                    await still_quiet(next_day.replace(hour=0, minute=30))
                 await _read_for(collector, clock, 1)
                 assert _Game.asked == []
                 with psycopg.connect(connection_info) as connection:
@@ -864,6 +876,12 @@ def test_no_group_request_while_quiet(
                         UPDATE boundary_publication_corrections
                         SET state = 'finalized', finalized_at = clock_timestamp()
                         """
+                    )
+            elif name == "season_end_unswept":
+                await still_quiet(next_day.replace(hour=7, minute=30))
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (next_day,)
                     )
             elif name == "spool_full":
                 collector.spool.delete(filler_hash)
