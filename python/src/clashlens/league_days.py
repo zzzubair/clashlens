@@ -7,9 +7,10 @@ began, and which league the week after it was in. A public copy of a day
 (``api_player_daily_logs``) names its week's record row, so the database
 refuses a public day in any other week; when a decision takes a week out of
 Legend I, ``save_season`` deletes the week's public days before saving it,
-and queues every day a changed decision affects. Whether a player is
-tracked, so polled and swept at each Reset, follows the current week's
-decision (``track``).
+and queues every day a changed decision affects. The current week's decision
+sets tracking (``track``). A long-missing profile overrides polling and Reset
+membership, not the league record. Reset reads the latest reply directly,
+so a pause or a return can take effect before the worker updates ``active``.
 """
 
 from __future__ import annotations
@@ -290,8 +291,7 @@ def track(connection: Any, player_id: int, now: datetime) -> None:
               IS DISTINCT FROM (%(tracked)s, %(state)s, %(tracked)s)
           AND NOT (%(tracked)s AND %(enabled)s AND EXISTS (
               SELECT 1 FROM collector_response_state AS profile
-              WHERE profile.scope = 'player' AND profile.identity_key = player.normalized_tag
-                AND profile.endpoint = 'profile' AND {missing_profiles.PAUSED}
+              WHERE {missing_profiles.PROFILE_KEY} AND {missing_profiles.PAUSED}
                 AND {missing_profiles.pause_sql('%(cutoff)s')}
           ))
         """,

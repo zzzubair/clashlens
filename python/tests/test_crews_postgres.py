@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
 from datetime import timedelta
 from threading import Barrier
 from typing import Any
@@ -11,13 +14,22 @@ from api_db_verification_support import (
     call_support_transfer,
     support_connection,
 )
+from collector_db_postgres_support import _handoff
 from crews_postgres_support import (
     NOW,
     Site,
     _while_held,
 )
+from freshness_metrics_postgres_support import seed_check
 
-from clashlens import api_crews
+from clashlens import (
+    api_accounts,
+    api_crews,
+    api_player_lookup,
+    api_players,
+    missing_profiles,
+)
+from clashlens.collector_db import CollectorDatabase
 
 
 def test_creating_and_listing_crews(site: Site) -> None:
@@ -63,6 +75,39 @@ def test_creating_and_listing_crews(site: Site) -> None:
     )
     assert again.payload == first.payload and again.replayed
     assert api_crews.list_crews(site.api, site.ids["akira"])["crew_count"] == 2
+
+
+def test_pausing_collection_keeps_the_missing_player_page_and_crew_place(site: Site) -> None:
+    """A polling pause is not a demotion and must not hide the last saved day."""
+    tag = "#2PP"
+    account = site.account("akira")
+    site.link(account, tag)
+    crew = site.make(account, [tag])
+    [(player,)] = site.sql("SELECT id FROM players WHERE normalized_tag = %s", (tag,))
+    now = NOW + timedelta(days=31)
+    with site.seed.pool.connection() as connection:
+        seed_check(connection, tag, "profile", NOW)
+    body = b'{"reason":"notFound","message":"Not found"}'
+    with closing(CollectorDatabase(site.info)) as database:
+        handoff = _handoff(
+            occurrence_key="missing", response_hash=hashlib.sha256(body).hexdigest(),
+            player_id=player, tag=tag, completed_at=now, http_status=404,
+        )
+        database.record_response(replace(handoff, byte_size=len(body)))
+    with site.seed.pool.connection() as connection:
+        missing_profiles.refresh_missing_profiles(connection, now)
+    assert site.sql("SELECT active FROM players WHERE id = %s", (player,)) == [(False,)]
+    with site.api.pool.connection() as connection:
+        page = api_players.read_player_page(connection, tag, now=now, freshness_seconds=900)
+        lookup = api_player_lookup.read_lookup(connection, tag, now)
+        default = api_accounts.default_player_tag(connection, site.ids[account])
+    [member] = site.crew(account, crew, now)["members"]
+    [place] = member["players"]
+    assert (page["active"], lookup["state"], place["status"], default) == (
+        True, "tracking", "no_battles_this_season", tag,
+    )
+    assert page["profile_not_found_at"] == now.isoformat()
+    assert page["screen_ready"]["days"][0]["ranked_day_start"] == NOW.replace(hour=5).isoformat()
 
 
 def test_create_refuses_accounts_that_cannot_join(site: Site) -> None:

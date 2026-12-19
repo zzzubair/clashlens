@@ -1,8 +1,10 @@
 """Reset collection work: the 05:00 UTC sweep and its delayed settlement check.
 
-At each Reset the sweep freezes the active members, then schedules two
-pieces of work for each of them in one transaction: the Reset pair and one
-settlement check, due 20 minutes later. A Season-opening Reset
+At each Reset the sweep freezes membership from tracking and the latest
+profile replies. Between worker passes a long absence can exclude a still-active
+player, and a successful reply can include a still-inactive returning player.
+The sweep schedules two pieces of work per member in one transaction: the
+Reset pair and one settlement check, due 20 minutes later. A Season-opening Reset
 also adds one league-history refresh each, due 20 minutes later
 (``league_history_refresh``). The Reset pair holds
 ordinary collection until it finishes; the settlement check never does. It

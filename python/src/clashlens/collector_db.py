@@ -578,7 +578,7 @@ class CollectorDatabase:
         """Clear, wait for or add discovery checks for due players (weekly_eligibility.Eligibility)."""
         with self.connection() as connection:
             with connection.transaction():
-                connection.execute("SELECT clashlens_admit_discovery_profiles(%s)", (now,))
+                missing_profiles.admit_discovery_profiles(connection, now)
             if now >= self._next_missing_check and missing_profiles.enabled():
                 with connection.transaction():
                     if self._regular_admission_open(connection, now):
