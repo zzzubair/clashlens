@@ -10,7 +10,7 @@ from typing import Any
 
 from psycopg import errors
 
-from . import league_days
+from . import league_days, missing_profiles
 from .db import RESET_LOCK_WAIT
 from .domain import SEASON_DURATION, ranked_day_for
 from .league_week import WEEK, decide_season, load_season
@@ -41,7 +41,17 @@ def _now() -> datetime:
 def decide_until(database: Any, stop: Event) -> None:
     """The worker's league week thread: decide marked Seasons until ``stop``
     is set."""
+    next_check = float("-inf")
     while not stop.is_set():
+        # Neither repeated 404s nor the passage of 30 days mark a league week.
+        if monotonic() >= next_check:
+            next_check = monotonic() + 300
+            try:
+                with database.pool.connection() as connection:
+                    missing_profiles.refresh_missing_profiles(connection, _now())
+            except Exception as error:  # noqa: BLE001 - league decisions must still run
+                print(json.dumps({"event": "missing_profiles", "status": "failed",
+                                  "error": type(error).__name__}), flush=True)
         if not decide_due(database):
             stop.wait(IDLE_SECONDS)
 

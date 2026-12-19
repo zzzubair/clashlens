@@ -23,6 +23,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from . import missing_profiles
 from .collector_liveness import BULK_STATEMENT_TIMEOUT
 from .domain import RESET_COLLECTION_WINDOW, is_season_boundary
 from .league_history_refresh import REFRESH_DELAY, schedule_refresh
@@ -87,7 +88,13 @@ def begin_reset(connection: Any, boundary_at: datetime) -> int | None:
         sweep_id = int(sweep_row[0])
         if first_capture:
             member_ids = connection.execute(
-                "SELECT COALESCE(array_agg(id ORDER BY id), '{}'::bigint[]) FROM players WHERE active = true"
+                f"""
+                SELECT COALESCE(array_agg(player.id ORDER BY player.id), '{{}}'::bigint[])
+                FROM players AS player {missing_profiles.PROFILE_JOIN}
+                WHERE (player.active OR ({missing_profiles.PAUSED}))
+                  AND NOT (%(enabled)s AND {missing_profiles.pause_sql('%(cutoff)s')})
+                """,
+                {"enabled": missing_profiles.enabled(), "cutoff": utc_boundary - missing_profiles.ABSENCE},
             ).fetchone()[0]
             connection.execute(
                 """

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from . import domain, league_week
+from . import domain, league_week, missing_profiles
 from .domain import RankedDay
 from .job_contracts import PYTHON_BACKFILL_PRIORITY
 from .league_week import (
@@ -176,8 +176,9 @@ def save_season(
 
 class Tracking(StrEnum):
     """Whether a player is tracked (polled, and swept at each Reset) and
-    why, saved as ``players.active``, ``next_due_at`` (set while tracked)
-    and ``eligibility_state``.
+    why, saved as ``players.active``, ``next_due_at`` and ``eligibility_state``.
+    A missing profile can pause this schedule without changing eligibility
+    (``missing_profiles``).
 
     Tracked: LEGEND_I, the current week's record says Legend I;
     UNSETTLED_AFTER_LEGEND_I, after a Legend I week this week is not known,
@@ -191,7 +192,7 @@ class Tracking(StrEnum):
     (``save_season``) calls ``track``, which derives the state from those
     rows (``tracking``) and writes it. A player's row starts tracked only
     when first saved from a profile showing Legend I (``ingestion``), else
-    UNKNOWN; after that only ``track`` changes it.
+    UNKNOWN; after that only ``track`` changes league eligibility.
     Stopping also cancels their ordinary discovery work. A later promotion
     or accepted answer saves a decision again, so a stopped player is
     tracked again. It is derived afresh each time, so a failed or retried
@@ -276,18 +277,26 @@ def track(connection: Any, player_id: int, now: datetime) -> None:
         ).fetchone()
         state = tracking(*record, last_week, None if newest is None else newest[0])
     connection.execute(
-        """
-        UPDATE players
+        f"""
+        UPDATE players AS player
         SET active = %(tracked)s,
-            next_due_at = CASE WHEN %(tracked)s
-                THEN COALESCE(next_due_at, clock_timestamp()) END,
+            next_due_at = CASE WHEN %(tracked)s THEN
+                CASE WHEN NOT active AND next_due_at IS NOT NULL THEN %(now)s
+                     ELSE COALESCE(next_due_at, clock_timestamp()) END END,
             eligibility_state = %(state)s,
             updated_at = clock_timestamp()
         WHERE id = %(player)s
           AND (active, eligibility_state, next_due_at IS NOT NULL)
               IS DISTINCT FROM (%(tracked)s, %(state)s, %(tracked)s)
+          AND NOT (%(tracked)s AND %(enabled)s AND EXISTS (
+              SELECT 1 FROM collector_response_state AS profile
+              WHERE profile.scope = 'player' AND profile.identity_key = player.normalized_tag
+                AND profile.endpoint = 'profile' AND {missing_profiles.PAUSED}
+                AND {missing_profiles.pause_sql('%(cutoff)s')}
+          ))
         """,
-        {"tracked": state.tracked, "player": player_id, "state": state.eligibility_state},
+        {"tracked": state.tracked, "player": player_id, "state": state.eligibility_state,
+         "enabled": missing_profiles.enabled(), "now": now, "cutoff": now - missing_profiles.ABSENCE},
     )
     if not state.tracked:
         connection.execute("SELECT clashlens_cancel_inactive_discovery_work(%s)", (player_id,))
