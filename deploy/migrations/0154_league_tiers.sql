@@ -35,5 +35,5 @@ GRANT INSERT ON league_tier_lists TO clashlens_collector;
 GRANT SELECT, INSERT ON league_tiers TO clashlens_collector;
 GRANT SELECT (tier_id, name) ON league_tiers TO clashlens_python_worker;
 
-INSERT INTO clash_lens_schema_migrations(version) VALUES (150);
+INSERT INTO clash_lens_schema_migrations(version) VALUES (154);
 COMMIT;
