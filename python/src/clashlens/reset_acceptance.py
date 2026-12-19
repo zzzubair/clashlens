@@ -10,13 +10,14 @@ Reset readings were all collected and all processed; when the first frozen
 board's inputs froze, when it was saved as published and when the website
 first showed it; and that board's input states (Complete, Partial,
 Inconsistent and the rest). Each value is set once, when first seen. A record
-stays open to its later stages until its readings are processed and its board
-shown, for as long as its sweep is kept: a reading can wait days for the
-archive. Rows are never deleted: one a day, under 1 KB each.
+can wait days for the archive, but an unobserved stage can stay unknown
+forever. Recheck unfinished records for the latest 14 Legend days, without
+marking older ones complete. Rows are never deleted: one a day, under 1 KB each.
 """
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -34,7 +35,7 @@ class Milestone(StrEnum):
 
     They are independent facts, not one path: a board can publish while
     readings still wait for the archive. Each is set once and never cleared
-    (``_refresh_one``); a record is checked again until it is ``settled``.
+    (``_refresh_one``); aging out of the recheck window is not a milestone.
     """
 
     MEMBERSHIP_CAPTURED = "membership_captured_at"
@@ -60,23 +61,27 @@ def refresh(
     readable_boundary: datetime | None,
     readable_at: datetime | None,
 ) -> dict[str, Any] | None:
-    """Update the latest Reset's record, and any older one still unfinished,
-    and return the latest; None before any sweep."""
+    """Return the latest Reset, or None before any sweep. Anchor rechecks
+    to the latest sweep, not the clock, so an outage cannot hide it. Setting
+    CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED=false restores all rechecks.
+    """
     with connection.transaction():
         connection.execute("SET LOCAL lock_timeout = '1s'")
         connection.execute("SET LOCAL statement_timeout = '20s'")
         sweeps = connection.execute(
             """
-            SELECT id, boundary_at, cardinality(member_ids), membership_captured_at
-            FROM collector_reset_sweeps
-            WHERE boundary_at >= (SELECT max(boundary_at) - interval '1 day'
-                                  FROM collector_reset_sweeps)
-               OR boundary_at IN (
-                   SELECT boundary_at FROM reset_acceptance_records
-                   WHERE proof_processed_at IS NULL OR readable_at IS NULL)
-               OR boundary_at NOT IN (SELECT boundary_at FROM reset_acceptance_records)
-            ORDER BY boundary_at
-            """
+            SELECT sweep.id, sweep.boundary_at, cardinality(sweep.member_ids),
+                   sweep.membership_captured_at
+            FROM collector_reset_sweeps AS sweep
+            CROSS JOIN (SELECT max(boundary_at) AS newest FROM collector_reset_sweeps) AS latest
+            LEFT JOIN reset_acceptance_records AS record USING (boundary_at)
+            WHERE record.boundary_at IS NULL
+               OR sweep.boundary_at >= latest.newest - interval '24 hours'
+               OR ((record.proof_processed_at IS NULL OR record.readable_at IS NULL)
+                   AND (%s OR sweep.boundary_at > latest.newest - 14 * interval '24 hours'))
+            ORDER BY sweep.boundary_at
+            """,
+            (os.environ.get("CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED") == "false",),
         ).fetchall()
         if not sweeps:
             return None

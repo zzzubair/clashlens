@@ -308,6 +308,32 @@ write_environment
     assert worker.get("CLASHLENS_DAY_RECHECK_JOB_LIMIT") == (limits[1] or None)
 
 
+@pytest.mark.parametrize("value", ["false", "off"])
+def test_ops_can_disable_the_reset_monitor_lookback(tmp_path, value):
+    """The monitoring fallback must reach the worker, not silently ignore a typo."""
+    ops = Path(__file__).resolve().parents[2] / "ops"
+    result = subprocess.run(
+        ["bash", "-c", """
+source "$1" help >/dev/null
+STATE_DIR="$2"
+MODE=fixture
+load_fixture_config
+CONFIG[CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED]=$3
+validate_runtime_values
+write_environment
+""", "test-monitor-setting", str(ops), str(tmp_path), value],
+        capture_output=True, text=True,
+    )
+    name = "CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED"
+    if value == "off":
+        assert result.returncode != 0 and name in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        setting = dict(line.split("=", 1) for line in
+                       (tmp_path / "env/worker.env").read_text().splitlines()).get(name)
+        assert setting == "false"
+
+
 @pytest.mark.parametrize(
     ("rate", "accepted"),
     [("20", True), ("0", True), ("2.5", True), ("20/s", False), ("-1", False), ("inf", False)],

@@ -172,9 +172,9 @@ LEADERBOARD_STALE_SHARE = 0.05
 LEADERBOARD_OLDEST = 1200
 LEADERBOARD_HOLD = 300
 UNTRACKED_BATTLER_LIMIT = 10
-# The untracked battler and battle-day checks each read about a gigabyte of
-# battles (11 Oct 2026) for conditions at least an hour old, so they run once
-# a quarter hour (:00, :15, :30, :45 UTC) and other checks reuse that reading.
+# Even with a date limit, both battle checks cover every recent player.
+# Share each successful reading across a quarter hour (:00, :15, :30, :45 UTC)
+# rather than adding that work to every minute of the Reset.
 SLOW_PROBE_INTERVAL = 900
 # The early warning. Podman kills a container after six failed health checks
 # in a row, about three minutes, so two failures leave time to act. Overdue
@@ -513,6 +513,9 @@ def completeness_probe() -> None:
     hour ago, long enough for discovery to have checked them. Players with a
     saved profile showing a lower tier observed after the time of their
     latest such battle, such as Monday demotions, are left out.
+
+    Keep the inactive sides before looking up reports. OFFSET 0 keeps
+    PostgreSQL from turning keyed lookups into joins over all history.
     """
     import psycopg
 
@@ -521,35 +524,39 @@ def completeness_probe() -> None:
         print(
             connection.execute(
                 """
-                WITH since AS (
-                    SELECT date_bin(interval '1 day', clock_timestamp(),
-                                    timestamptz '2000-01-01 05:00:00+00')
-                           - interval '1 day' AS day_start
-                ), battlers AS (
-                    SELECT side.player_id, battle.created_at, evidence.battle_timestamp
+                WITH untracked AS MATERIALIZED (
+                    SELECT side.player_id, battle.id, battle.created_at
                     FROM legend_battles AS battle
-                    JOIN battle_evidence AS evidence ON evidence.battle_id = battle.id
                     CROSS JOIN LATERAL (VALUES (battle.attacker_player_id),
                                                (battle.defender_player_id))
                         AS side (player_id)
-                    WHERE battle.ranked_day_start >= (SELECT day_start FROM since)
+                    CROSS JOIN LATERAL (
+                        SELECT 1 FROM players WHERE id = side.player_id AND NOT active OFFSET 0
+                    ) AS inactive
+                    WHERE battle.ranked_day_start >= date_bin(
+                          interval '24 hours', statement_timestamp(),
+                          timestamptz '2000-01-01 05:00+00') - interval '24 hours'
                 )
                 SELECT count(*) FROM (
-                    SELECT player_id, max(battle_timestamp) AS last_battle_at
-                    FROM battlers GROUP BY player_id
-                    HAVING min(created_at) < clock_timestamp() - interval '1 hour'
+                    SELECT battle.player_id, max(report.battle_timestamp) AS last_battle_at
+                    FROM untracked AS battle
+                    CROSS JOIN LATERAL (
+                        SELECT battle_timestamp FROM battle_evidence
+                        WHERE battle_id = battle.id OFFSET 0
+                    ) AS report
+                    GROUP BY battle.player_id
+                    HAVING min(battle.created_at) < clock_timestamp() - interval '1 hour'
                 ) AS seen
-                JOIN players ON players.id = seen.player_id
-                WHERE NOT players.active
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM player_profile_versions AS demoted
-                      JOIN player_profile_effects AS demoted_seen
-                        ON demoted_seen.profile_version_id = demoted.id
-                      WHERE demoted.player_id = players.id
-                        AND demoted.eligibility_state = 'ineligible'
-                        AND demoted_seen.observed_at > seen.last_battle_at
-                  )
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM player_profile_versions AS demoted
+                    JOIN player_profile_effects AS demoted_seen
+                      ON demoted_seen.profile_version_id = demoted.id
+                    WHERE demoted.player_id = seen.player_id
+                      AND demoted.eligibility_state = 'ineligible'
+                      AND demoted_seen.observed_at > seen.last_battle_at
+                    OFFSET 0
+                )
                 """
             ).fetchone()[0]
         )
@@ -565,6 +572,9 @@ def battle_day_probe() -> None:
     Resets from 29 September to 9 October 2026. A day with a 9th attack or
     defense, or a report stamped 05:03:40-05:07:00 after either day's Reset,
     means that window moved.
+
+    The inlined statement time lets PostgreSQL estimate how few days match
+    before choosing a scan. OFFSET 0 keeps report lookups per recent battle.
     """
     import psycopg
 
@@ -573,23 +583,25 @@ def battle_day_probe() -> None:
         print(
             connection.execute(
                 """
-                WITH since AS (
-                    SELECT date_bin(interval '1 day', clock_timestamp(),
-                                    timestamptz '2000-01-01 05:00:00+00')
-                           - interval '1 day' AS day_start
+                WITH since AS NOT MATERIALIZED (
+                    SELECT date_bin(interval '24 hours', statement_timestamp(),
+                                    timestamptz '2000-01-01 05:00+00')
+                           - interval '24 hours' AS day_start
                 )
                 SELECT (
                     SELECT count(DISTINCT (player_id, ranked_day_start))
-                    FROM ranked_day_versions
-                    WHERE ranked_day_end > (SELECT day_start FROM since)
+                    FROM ranked_day_versions CROSS JOIN since
+                    WHERE ranked_day_end > since.day_start
                       AND (attack_count > 8 OR defense_count > 8)
                 ) + (
                     SELECT count(*)
-                    FROM legend_battles AS battle
-                    JOIN battle_evidence AS evidence ON evidence.battle_id = battle.id
-                    WHERE battle.ranked_day_start >= (SELECT day_start FROM since)
-                          - interval '1 day'
-                      AND evidence.battle_timestamp >= (SELECT day_start FROM since)
+                    FROM legend_battles AS battle CROSS JOIN since
+                    CROSS JOIN LATERAL (
+                        SELECT battle_timestamp FROM battle_evidence
+                        WHERE battle_id = battle.id OFFSET 0
+                    ) AS evidence
+                    WHERE battle.ranked_day_start >= since.day_start - interval '24 hours'
+                      AND evidence.battle_timestamp >= since.day_start
                       AND evidence.battle_timestamp - date_bin(
                               interval '1 day', evidence.battle_timestamp,
                               timestamptz '2000-01-01 05:00:00+00')
