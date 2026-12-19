@@ -35,7 +35,7 @@ Resolve executable and test paths against the command's actual working directory
 
 `lab` is an Arch VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with PostgreSQL 18, uv 0.13.5 and Python 3.12 as in CI. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait. GitHub's checks stay the final gate before merge.
 
-- Every test runs on lab, targeted ones included: all four groups and every heavy replay. shake only sends the work and reads the results. For a targeted test, put its pytest command in place of the group's pytest line below.
+- Every test runs on lab, targeted ones included: all four groups and every heavy replay. shake only sends the work and reads the results. For a targeted test or a replay, replace the script's last two lines with `CLASHLENS_TEST_DATABASE_URL="postgresql:///clashlens?host=$d" <your command>`, such as `uv run --locked --python 3.12 pytest -q tests/<file>.py`, so no group filter drops your tests.
 - From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on lab. Each run gets its own folder and its own throwaway PostgreSQL server, because the tests create cluster-wide roles, and deletes both after, even when the copy or connection fails. Odd groups share one run slot and even groups the other, so at most two run at once.
 
 ```sh
@@ -57,5 +57,5 @@ git archive -o "$A" HEAD && ssh zubair@lab "bash -c $(printf %q "$S") - $R $N" <
 ```
 
 - Only committed files reach lab. Never send `app.env`, secrets or production data there.
-- A heavy replay runs alone and never while Zubair games: wait until `ssh dabba pgrep -f FortniteClient` finds nothing, then run it the same way with `flock 8` in place of `flock -s 8` and your replay command in place of the group's pytest line.
+- A heavy replay runs alone and never while Zubair games: wait until `ssh dabba pgrep -f FortniteClient` finds nothing, then run it the same way with `flock 8` in place of `flock -s 8` and the last two lines replaced as for a targeted test.
 - When Zubair asks to pause lab, run `ssh dabba incus pause lab`; runs freeze where they are. `ssh dabba incus resume lab` continues them.
