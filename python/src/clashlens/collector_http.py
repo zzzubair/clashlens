@@ -721,6 +721,10 @@ class KeyPool:
         self.starts_per_second = starts_per_second
         self.concurrency_per_key = concurrency_per_key
 
+    @property
+    def keys(self) -> tuple[ApiKey, ...]:
+        return tuple(state.key for state in self._states)
+
     async def run(
         self, request: Callable[[ApiKey, StartRequest], Awaitable[T]]
     ) -> T:
@@ -885,20 +889,16 @@ _UNCLEAR_TRANSPORT_FAILURES = frozenset(
 
 
 # The Paris relay serves 96 connections at once (deploy/egress-proxy). The
-# collector may hold 64: six for each of nine regular keys and the interactive
-# one, 4 for League groups. The rest serves verification and operator commands.
+# collector may hold up to 64: six per key, nine regular keys and the
+# interactive one. The rest is for player verification and operator commands.
 RELAY_COLLECTOR_CONNECTIONS = 64
 GROUP_CONNECTIONS = 4
 
 
 def collector_connections(arguments: Any, regular_keys: int) -> int:
-    """Connections the collector's keys may open, refused when they and the
-    League group client together would pass its relay share."""
+    """Connections the collector's keys may open, refused above its relay share."""
     connections = (regular_keys + 1) * arguments.concurrency_per_key
-    if (
-        arguments.official_proxy_url
-        and connections + GROUP_CONNECTIONS > RELAY_COLLECTOR_CONNECTIONS
-    ):
+    if arguments.official_proxy_url and connections > RELAY_COLLECTOR_CONNECTIONS:
         raise ValueError("collector keys would open more relay connections than its share")
     return connections
 
@@ -1002,7 +1002,10 @@ class OfficialApiClient:
     def sibling(self, max_connections: int) -> OfficialApiClient:
         """A client to the same API through the same relay, with its own
         connections, threads and outage state: its failures never pause
-        this client's requests."""
+        this client's requests. Refused when, through the relay, the two
+        could hold more than the collector's share of its connections."""
+        if self._proxied and self.max_connections + max_connections > RELAY_COLLECTOR_CONNECTIONS:
+            raise ValueError("a second client would pass the collector's relay share")
         return OfficialApiClient(**self._options, max_connections=max_connections)
 
     def metric_lines(self) -> list[str]:

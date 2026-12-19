@@ -6,8 +6,9 @@ players, Legend I profiles, the Reset, boards or the worker's queue.
 
 Which groups are due (``due_groups``), in this order: groups of the current
 week never read, so the finder learns a new group's members within seconds;
-groups of the two weeks before it without a final table, read once after
-their week ended; then current groups not read for 30 minutes, oldest first.
+groups of the three weeks before it without a final table, read once after
+their week ended (the game still answers for a finished group three weeks
+on); then current groups not read for 30 minutes, oldest first.
 A group is asked with the member after the one last asked, by tag, among the
 members its first read listed, so over a week its reads carry every member's
 own battle log; its first read asks with the member the finder found it by.
@@ -19,18 +20,26 @@ a read after the week ended, the final table. New answer bytes are saved to
 the spool and given an upload row in one step, holding off spool cleanup
 until the rows commit, so the uploader archives them like any response.
 Bytes saved before add no file and no upload: they only move the saved
-copy's expiry, as a repeated response does elsewhere. Each read asks with
-another member, whose own battles are in the answer, so repeats come only
-from groups where nobody has played. ``link_archives`` later points each read
-at its copy once the upload is verified.
+copy's expiry, as a repeated response does elsewhere. Bytes repeat when an
+answer lists every member's numbers and its asker's battles as an earlier
+one did, as when its askers have not played since. ``link_archives`` later
+points each read at its copy once the upload is verified. Saving the same
+read again, as a database call retried after a lost reply does, adds nothing.
+
+An answer that saves no read (``keep_answer``): an error, one the reader
+cannot read, or one that does not list its asker, keeps its bytes the same
+way, so a change in the game's answers can be worked out from them.
+
+The Reset that ends a Season (``season_end_final``) keeps the reader quiet
+until its Daily board can no longer change.
 """
 
 from __future__ import annotations
 
 from array import array
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .collector_db import CollectorDatabase
@@ -41,7 +50,7 @@ from .spool import Spool
 
 READ_EVERY = timedelta(minutes=30)
 WEEK = timedelta(days=7)
-FINALS_WITHIN = timedelta(days=14)
+FINALS_WITHIN = timedelta(days=21)
 LINK_BATCH = 1_000
 
 _LAST_READ = """
@@ -74,6 +83,30 @@ _READ_AGAIN = """
     WHERE g.week_start = %(week)s AND last.read_at <= %(now)s - %(every)s
       AND g.id <> ALL(%(skip)s::bigint[])
     ORDER BY last.read_at, g.id LIMIT %(limit)s
+"""
+_DAY_WORK = """
+    (sweep.boundary_at = %(reset)s
+     OR (work.kind = 'league_history_refresh' AND work.coalescing_key LIKE %(refreshes)s))
+"""
+_SEASON_END_WORK = f"""
+    SELECT EXISTS (
+        SELECT FROM collector_work AS work
+        LEFT JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
+        WHERE work.status IN ('pending', 'waiting_retry') AND {_DAY_WORK}
+    ) OR EXISTS (
+        SELECT FROM python_processing_jobs AS job
+        WHERE job.status IN ('pending', 'leased', 'waiting_retry', 'waiting_dependency')
+          AND ((job.work_type = 'reconcile_ranked_day'
+                AND job.input_json ->> 'ranked_day_start' = %(day_text)s)
+               OR (job.work_type IN ('build_snapshot', 'build_analytics', 'build_army_analytics')
+                   AND job.input_json ->> 'boundary_at' = %(reset_text)s)
+               OR (job.work_type = 'process_observation' AND EXISTS (
+                   SELECT FROM collector_work AS work
+                   LEFT JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
+                   WHERE job.observation_id IN (work.profile_observation_id,
+                         work.battle_log_observation_id, work.league_history_observation_id)
+                     AND {_DAY_WORK})))
+    )
 """
 _FIRST_MEMBERS = """
     SELECT g.id, s.player_tag
@@ -136,7 +169,7 @@ class GroupRead:
     response_completed_at: datetime
     body: bytes
     response_hash: str
-    answer: GroupAnswer
+    answer: GroupAnswer | None
     final: bool
 
     @property
@@ -164,28 +197,50 @@ def save_read(
     before, else ``changed``. ``seen`` is ``standings_seen`` of the group's
     last saved answer, or None to read the members' last saved numbers from
     the database instead."""
+    return _save(database, spool, read, lambda connection: _record(connection, read, seen))
+
+
+def keep_answer(database: CollectorDatabase, spool: Spool, read: GroupRead) -> str:
+    """Keep the bytes of an answer that saves no read; ``changed`` when they
+    were not kept before."""
+    return _save(database, spool, read, lambda _connection: None)
+
+
+def _save(
+    database: CollectorDatabase, spool: Spool, read: GroupRead, record: Callable[[Any], None]
+) -> str:
     with database.connection() as connection:
         with connection.transaction():
             connection.execute("SET LOCAL transaction_timeout = '2s'")
             if _keep_saved(connection, read):
-                _record(connection, read, seen)
+                record(connection)
                 return "unchanged"
         with spool.reserve(read.byte_size) as reservation, spool.publication():
             spool.publish(read.body, read.response_hash, reservation)
             with connection.transaction():
                 connection.execute("SET LOCAL transaction_timeout = '2s'")
                 CollectorDatabase.save_upload(connection, read)
-                _record(connection, read, seen)
+                record(connection)
         return "changed"
 
 
 def _record(connection: Any, read: GroupRead, seen: Collection[int] | None) -> None:
+    assert read.answer is not None
+    values = (read.group_id, read.response_completed_at, read.asked_tag, read.response_hash)
+    if connection.execute(
+        """
+        SELECT FROM league_group_reads
+        WHERE group_id = %s AND read_at = %s AND asked_tag = %s AND response_hash = %s
+        """,
+        values,
+    ).fetchone() is not None:
+        return
     read_id = connection.execute(
         """
         INSERT INTO league_group_reads (group_id, read_at, asked_tag, response_hash)
         VALUES (%s, %s, %s, %s) RETURNING id
         """,
-        (read.group_id, read.response_completed_at, read.asked_tag, read.response_hash),
+        values,
     ).fetchone()[0]
     if seen is None:
         seen = standings_seen_saved(connection, read.group_id)
@@ -241,7 +296,7 @@ def standings_seen_saved(connection: Any, group_id: int) -> set[int]:
         for row in connection.execute(
             """
             SELECT DISTINCT ON (s.player_tag) s.player_tag, s.trophies, s.place,
-                   s.attack_wins, s.attack_losses, s.defense_wins, s.defense_losses
+                   s.attack_wins, s.attack_losses, s.defense_wins, s.defense_losses, s.tied
             FROM league_group_reads AS r
             JOIN league_group_standings AS s ON s.read_id = r.id
             WHERE r.group_id = %s
@@ -337,10 +392,29 @@ def promotion_scan_due(database: CollectorDatabase, monday: datetime) -> bool:
         ).fetchone()[0])
 
 
-def board_published(database: CollectorDatabase, reset: datetime) -> bool:
-    """Whether the Daily board of the Reset at ``reset`` is published."""
+def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
+    """Whether the Daily board of the Reset at ``reset``, which ends a Season,
+    is published and can no longer change.
+
+    A board publishes leaving out members still unfinished at its deadline
+    (``board_deadline``) and is corrected when their day saves, and an
+    official Season total from league history corrects a day too. So it is
+    final only once none of that Reset's work is unfinished: its collection
+    and settlement checks, its league history refreshes, the worker's
+    processing of their answers, and the worker's calculations of the
+    Season's last day and builds of this board."""
     with database.connection() as connection:
-        return bool(connection.execute(
+        if not connection.execute(
             "SELECT EXISTS (SELECT FROM clashlens_game_ranking_board(%s))", (reset,)
-        ).fetchone()[0])
+        ).fetchone()[0]:
+            return False
+        return not connection.execute(
+            _SEASON_END_WORK,
+            {
+                "reset": reset,
+                "reset_text": f"{reset.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
+                "day_text": f"{(reset - timedelta(days=1)).astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
+                "refreshes": f"league-history-refresh:{int(reset.timestamp())}:%",
+            },
+        ).fetchone()[0]
 

@@ -1,16 +1,18 @@
 """The Legend II and III group reader's own key, client and answers.
 
-The reader and the group finder share one API key (``normal-6`` in
-production, set as ``label=secret`` in ``CLASHLENS_LEAGUE_GROUP_API_KEY``)
-and one client: at most ``CLASHLENS_LEAGUE_GROUPS_PER_SECOND`` request starts
-a second between them (10 by default and at most; 0 turns both off, the
-freeze fallback). The client is a sibling of Legend I's: same API and relay,
-but its own four connections and its own provider-outage pause, so its
-failures never pause Legend I. Legend I's pause does stop it: ``gate`` refuses
-every group request, before it starts, while that pause lasts or the clock
-is in the daily quiet hours (``quiet_hours``). Without a key, or with a rate
-outside 1 to 10, ``collector.group_keys`` and ``collector.group_client`` stay
-None and nothing here runs.
+The reader and the group finder share one API key (``normal-6``, set as
+``normal-6=secret`` in ``CLASHLENS_LEAGUE_GROUP_API_KEY``) and one client: at
+most ``CLASHLENS_LEAGUE_GROUPS_PER_SECOND`` request starts a second between
+them (10 by default and at most; 0 turns both off, the freeze fallback). The
+key is never one of Legend I's, whose own limits know nothing of these
+requests. The client is a sibling of Legend I's: same API and relay, but its
+own four connections and its own provider-outage pause, so its failures never
+pause Legend I. Legend I's pause does stop it: ``gate`` refuses every group
+request, before it starts, while that pause lasts, while the collector stops
+or in the daily quiet hours (``quiet_hours``). Without a key, with a rate
+outside 1 to 10, with another key's label or secret, or without room for its
+connections in the collector's relay share, ``collector.group_keys`` and
+``collector.group_client`` stay None and nothing here runs; Legend I runs on.
 
 A group answer (``parse_group``) lists up to 100 members in the game's own
 order, which is their place, and the attack and defense logs of the member
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
 
 RATE_SETTING = "CLASHLENS_LEAGUE_GROUPS_PER_SECOND"
 KEY_SETTING = "CLASHLENS_LEAGUE_GROUP_API_KEY"
+KEY_LABEL = "normal-6"
 MAX_PER_SECOND = 10
 QUIET_FROM = time(4, 30)
 QUIET_UNTIL = time(7, 30)
@@ -57,7 +60,11 @@ def gate(
     """The key pool's last check before each group request starts."""
 
     async def open_now() -> None:
-        if collector.client.provider_outage.active or quiet_hours(clock()):
+        if (
+            collector.client.provider_outage.active
+            or collector.stopping.is_set()
+            or quiet_hours(clock())
+        ):
             raise ProviderFailure("league_groups_paused", retryable=False)
 
     return open_now
@@ -79,7 +86,18 @@ def attach(collector: Collector, clock: Callable[[], datetime] = now) -> None:
     if not 0 < rate <= MAX_PER_SECOND or len(keys) != 1:
         _print("refused", error="setting_out_of_range")
         return
-    collector.group_client = collector.client.sibling(GROUP_CONNECTIONS)
+    legend_i = (*collector.regular_keys.keys, *collector.interactive_keys.keys)
+    if keys[0].label != KEY_LABEL or any(
+        key.label == keys[0].label or key.value == keys[0].value for key in legend_i
+    ):
+        _print("refused", error="not_its_own_key")
+        return
+    try:
+        client = collector.client.sibling(GROUP_CONNECTIONS)
+    except ValueError:
+        _print("refused", error="relay_share_full")
+        return
+    collector.group_client = client
     collector.group_keys = KeyPool(
         keys,
         starts_per_second=rate,
@@ -112,11 +130,12 @@ class Member:
     tied: bool
 
     @property
-    def standing(self) -> tuple[int, int, int, int, int, int]:
-        """What a Standings change compares: trophies, place, wins, losses."""
+    def standing(self) -> tuple[int, int, int, int, int, int, bool]:
+        """What a Standings change compares: trophies, place, wins, losses and
+        whether another member has the same trophies."""
         return (
             self.trophies, self.place, self.attack_wins, self.attack_losses,
-            self.defense_wins, self.defense_losses,
+            self.defense_wins, self.defense_losses, self.tied,
         )
 
 

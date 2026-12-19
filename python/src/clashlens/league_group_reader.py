@@ -7,23 +7,34 @@ starts one read per group; a group is never read twice at once. At most
 ``MAX_HELD`` reads are open at a time, each holding at most one answer,
 fewer at a low rate so none waits long for its start; answers are saved
 one at a time. A failed read is not retried for ``RETRY_SECONDS``, and the
-next try asks with the next member. To tell which members' numbers changed,
-it keeps ``league_group_store.standings_seen`` of each current group's last
-saved answer: about 1 KB a group, cleared when a new week starts.
+next try asks with the next member; a finished week's group whose final
+read fails ``FINAL_TRIES`` times is left until the collector restarts. An
+answer that is an error, cannot be read or does not list its asker saves no
+read: only its bytes are kept (``league_group_store.keep_answer``). To tell
+which members' numbers changed, it keeps
+``league_group_store.standings_seen`` of each current group's last saved
+answer: about 1 KB a group, cleared when a new week starts.
+
+Nothing is asked or saved while the spool is closed to new answers, as it is
+for Legend I. When the collector stops, no new request starts, and the
+answers already asked for are saved before the reader ends.
 
 Quiet (``quiet``): no group request from 04:30 to 07:30 UTC every day; on a
 Monday from 04:30 until the promotion list's re-check has asked everyone
 (07:30 if that re-check is off); on the Reset that ends a Season from 04:30
-until that Reset's Daily board is published; and whenever Legend I's
+until that Reset's Daily board is final
+(``league_group_store.season_end_final``); and whenever Legend I's
 provider-outage pause is on. The group finder uses the same rule.
 
 It prints one line counting what happened at most once a minute while it
-works, and whenever it goes quiet, fails or stops.
+works, and whenever it goes quiet, fails or stops, naming the newest kept
+answer of each failure.
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import math
@@ -36,8 +47,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from . import league_group_store as store
-from .async_runtime import wait_or_stop
-from .collector_http import ProviderFailure
+from .async_runtime import drain_awaitable, wait_or_stop
+from .collector_http import FetchedResponse, ProviderFailure
 from .domain import is_season_boundary
 from .league_group_api import (
     QUIET_FROM,
@@ -46,6 +57,7 @@ from .league_group_api import (
     parse_group,
     quiet_hours,
 )
+from .spool import SpoolError
 
 if TYPE_CHECKING:
     from .collector import Collector
@@ -56,6 +68,7 @@ IDLE_SECONDS = 5.0
 QUIET_SECONDS = 30.0
 LINK_SECONDS = 60.0
 RETRY_SECONDS = 600.0
+FINAL_TRIES = 5
 REPORT_SECONDS = 60.0
 PROMOTION_RATE_SETTING = "CLASHLENS_PROMOTION_RECHECK_PER_SECOND"
 
@@ -63,7 +76,7 @@ PROMOTION_RATE_SETTING = "CLASHLENS_PROMOTION_RECHECK_PER_SECOND"
 async def quiet(collector: Collector, at: datetime) -> bool:
     """Whether group requests must wait now; True also during Legend I's
     outage pause. A Monday's re-check, once over, and a Season-end board,
-    once published, are remembered so each is read from the database only
+    once final, are remembered so each is read from the database only
     until then."""
     if collector.client.provider_outage.active or quiet_hours(at):
         return True
@@ -80,7 +93,7 @@ async def quiet(collector: Collector, at: datetime) -> bool:
         settled.add(("scan", reset))
     if is_season_boundary(reset) and ("board", reset) not in settled:
         if not await collector.database_call(
-            store.board_published, collector.database, reset
+            store.season_end_final, collector.database, reset
         ):
             return True
         settled.add(("board", reset))
@@ -115,13 +128,16 @@ class _Reader:
         self.reading: dict[int, asyncio.Task[None]] = {}
         self.tried: dict[int, str] = {}
         self.retry_at: dict[int, float] = {}
+        self.final_failures: Counter[int] = Counter()
         self.counts: Counter[str] = Counter()
+        self.kept: dict[str, str] = {}
         self.report_after = 0.0
         self.link_after = 0.0
         self.week: datetime | None = None
         self.seen: dict[int, array[int]] = {}
 
     async def run(self, stop_requested: asyncio.Event) -> None:
+        graceful = False
         try:
             while not stop_requested.is_set():
                 try:
@@ -131,16 +147,23 @@ class _Reader:
                     pause = QUIET_SECONDS
                 if pause:
                     await wait_or_stop(stop_requested, pause)
+            graceful = True
         finally:
-            for task in self.reading.values():
-                task.cancel()
-            await asyncio.gather(*self.reading.values(), return_exceptions=True)
+            if not graceful:
+                for task in self.reading.values():
+                    task.cancel()
+            await drain_awaitable(
+                asyncio.gather(*self.reading.values(), return_exceptions=True)
+            )
             self.report("stopped")
 
     async def step(self, stop_requested: asyncio.Event) -> float:
         at = self.clock()
         if await quiet(self.collector, at):
             self.report("quiet")
+            return QUIET_SECONDS
+        if not await self.collector._spool_available():
+            self.report("spool_paused")
             return QUIET_SECONDS
         database = self.collector.database
         if store.week_start(at) != self.week:
@@ -175,39 +198,81 @@ class _Reader:
             response = await collector.group_client.fetch_league_group(
                 collector.group_keys, group.tag, group.week_start, member
             )
-            if response.http_status != 200:
-                self.failed(group, f"http_{response.http_status}")
-                return
             read = store.GroupRead(
                 group.id, member, self.clock(), response.body,
-                hashlib.sha256(response.body).hexdigest(), parse_group(response.body),
-                group.final,
+                hashlib.sha256(response.body).hexdigest(), None, group.final,
             )
-            async with self.saving:
-                seen = self.seen.pop(group.id, None)
-                outcome = await collector.database_call(
-                    store.save_read, collector.database, collector.spool, read, seen
-                )
-                if not group.final:
-                    self.seen[group.id] = store.standings_seen(read.answer)
-            self.counts[outcome] += 1
-            self.counts["finals"] += group.final
-            self.retry_at.pop(group.id, None)
-            self.tried.pop(group.id, None)
+            if response.http_status != 200:
+                await self.keep(group, read, response, f"http_{response.http_status}")
+                return
+            try:
+                answer = parse_group(response.body)
+            except GroupAnswerError:
+                await self.keep(group, read, response, "unreadable_answer")
+                return
+            if member not in {listed.tag for listed in answer.members}:
+                await self.keep(group, read, response, "asker_not_listed")
+                return
+            await self.save(group, dataclasses.replace(read, answer=answer))
         except ProviderFailure as error:
             if error.category != "league_groups_paused":
                 self.failed(group, error.category)
-        except GroupAnswerError:
-            self.failed(group, "unreadable_answer")
+        except (OSError, SpoolError) as error:
+            collector.spool_health.record_failure(error)
+            self.failed(group, "spool")
         except Exception as error:  # noqa: BLE001 - this group waits, the rest go on
             self.failed(group, type(error).__name__)
         finally:
             self.reading.pop(group.id, None)
             self.held.release()
 
+    async def save(self, group: store.DueGroup, read: store.GroupRead) -> None:
+        collector = self.collector
+        assert read.answer is not None
+        async with self.saving:
+            if not await collector._spool_available():
+                self.failed(group, "spool_paused")
+                return
+            seen = self.seen.pop(group.id, None)
+            outcome = await drain_awaitable(collector.database_call(
+                store.save_read, collector.database, collector.spool, read, seen
+            ))
+            if not group.final:
+                self.seen[group.id] = store.standings_seen(read.answer)
+        self.counts[outcome] += 1
+        self.counts["finals"] += group.final
+        self.retry_at.pop(group.id, None)
+        self.tried.pop(group.id, None)
+        self.final_failures.pop(group.id, None)
+
+    async def keep(
+        self, group: store.DueGroup, read: store.GroupRead, response: FetchedResponse,
+        reason: str,
+    ) -> None:
+        """Keep the bytes of an answer that saves no read, then wait as any
+        failed read does."""
+        self.failed(group, reason)
+        collector = self.collector
+        if not response.body:
+            return
+        async with self.saving:
+            if not await collector._spool_available():
+                return
+            outcome = await drain_awaitable(collector.database_call(
+                store.keep_answer, collector.database, collector.spool, read
+            ))
+        if outcome == "changed":
+            self.kept[reason] = read.response_hash
+
     def failed(self, group: store.DueGroup, reason: str) -> None:
         self.counts[f"failed_{reason}"] += 1
-        self.retry_at[group.id] = time.monotonic() + RETRY_SECONDS
+        wait = RETRY_SECONDS
+        if group.final:
+            self.final_failures[group.id] += 1
+            if self.final_failures[group.id] >= FINAL_TRIES:
+                self.counts["finals_left"] += 1
+                wait = math.inf
+        self.retry_at[group.id] = time.monotonic() + wait
 
     def report(self, status: str, **fields: object) -> None:
         counts = +self.counts
@@ -215,10 +280,12 @@ class _Reader:
             return
         if status == "idle" and time.monotonic() < self.report_after:
             return
+        kept = {"kept": self.kept} if self.kept else {}
         print(
             json.dumps({"event": "league_group_reader", "status": status,
-                        **fields, **counts}),
+                        **fields, **counts, **kept}),
             flush=True,
         )
         self.counts = Counter()
+        self.kept = {}
         self.report_after = time.monotonic() + REPORT_SECONDS

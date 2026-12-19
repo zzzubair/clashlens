@@ -30,7 +30,12 @@ import pytest
 from domain_test_support import domain_database
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from clashlens import league_group_api, league_group_reader, league_group_store
+from clashlens import (
+    day_recalculation,
+    league_group_api,
+    league_group_reader,
+    league_group_store,
+)
 from clashlens.archive import immutable_reference
 from clashlens.collector import Collector
 from clashlens.collector_db import CollectorDatabase
@@ -41,7 +46,8 @@ from clashlens.collector_http import (
     OfficialApiClient,
 )
 from clashlens.collector_uploads import claim_upload, complete_upload
-from clashlens.spool import Spool
+from clashlens.league_history_refresh import schedule_refresh
+from clashlens.spool import Spool, SpoolError
 
 FIXTURES = runpy.run_path(str(Path(__file__).parents[2] / "development" / "fixtures.py"))
 PROFILE = (Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json").read_bytes()
@@ -67,7 +73,8 @@ class _Clock:
 class _Game(BaseHTTPRequestHandler):
     """The game: each group's answer at the clock's time, as the fake game
     service gives it; ``failing`` groups answer 503 and ``fixed`` ones the same
-    bytes whoever asks. Profiles answer for Legend I."""
+    bytes whoever asks. Profiles answer for Legend I. ``keys`` lists the key
+    each request carried, by what it asked for."""
 
     protocol_version = "HTTP/1.1"
     clock: ClassVar[_Clock]
@@ -76,6 +83,7 @@ class _Game(BaseHTTPRequestHandler):
     asked: ClassVar[list[tuple[str, str, float]]] = []
     sent: ClassVar[dict[tuple[str, str], bytes]] = {}
     open_requests: ClassVar[list[int]] = [0, 0]
+    keys: ClassVar[list[tuple[str, str]]] = []
     lock: ClassVar[threading.Lock] = threading.Lock()
 
     def log_message(self, _format: str, *_args: object) -> None:
@@ -84,6 +92,8 @@ class _Game(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parts = urlsplit(self.path)
         path = unquote(parts.path)
+        with _Game.lock:
+            _Game.keys.append((path.split("/")[2], self.headers["Authorization"]))
         if path.startswith("/v1/players/"):
             self._send(200, PROFILE)
             return
@@ -122,7 +132,7 @@ class _Game(BaseHTTPRequestHandler):
 @contextmanager
 def _game(clock: _Clock) -> Iterator[str]:
     _Game.clock = clock
-    _Game.failing, _Game.fixed, _Game.asked, _Game.sent = set(), {}, [], {}
+    _Game.failing, _Game.fixed, _Game.asked, _Game.sent, _Game.keys = set(), {}, [], {}, []
     _Game.open_requests = [0, 0]
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Game)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -137,11 +147,12 @@ def _game(clock: _Clock) -> Iterator[str]:
 
 @contextmanager
 def _setup(
-    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: _Clock
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: _Clock,
+    spool_objects: int = 1_000_000,
 ) -> Iterator[tuple[str, Collector]]:
     """A collector with the group key set as production sets it, connected as
     the collector's database role."""
-    monkeypatch.setenv(league_group_api.KEY_SETTING, "normal-6=secret")
+    monkeypatch.setenv(league_group_api.KEY_SETTING, "normal-6=group-secret")
     monkeypatch.setattr(league_group_reader, "IDLE_SECONDS", 0.05)
     monkeypatch.setattr(league_group_reader, "QUIET_SECONDS", 0.05)
     with domain_database(database_url) as connection_info, _game(clock) as origin:
@@ -165,11 +176,13 @@ def _setup(
         )
 
         def keys(label: str) -> KeyPool:
-            return KeyPool([ApiKey(label, "secret")], starts_per_second=25, concurrency_per_key=6)
+            return KeyPool(
+                [ApiKey(label, f"{label}-secret")], starts_per_second=25, concurrency_per_key=6
+            )
 
         collector = Collector(
             database=database,
-            spool=Spool(tmp_path / "spool", max_body_bytes=MAX_BODY),
+            spool=Spool(tmp_path / "spool", max_body_bytes=MAX_BODY, max_objects=spool_objects),
             archive=None,
             client=OfficialApiClient(origin, allow_insecure_test_origin=True, max_body_bytes=MAX_BODY),
             regular_keys=keys("regular-1"),
@@ -206,6 +219,7 @@ def _groups(connection_info: str, week: datetime, *numbers: int) -> dict[str, in
 async def _reading(collector: Collector, clock: _Clock) -> AsyncIterator[None]:
     """The reader running inside the collector until the block ends."""
     stop = asyncio.Event()
+    collector.stopping = stop
     task = asyncio.create_task(league_group_reader.run(collector, stop, clock))
     try:
         yield
@@ -467,22 +481,30 @@ def test_a_finished_week_gets_its_final_table_once(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """After a week ends, each of its groups is read once more for its final
-    table; groups more than two weeks old are left alone."""
+    table, up to three weeks on, as long as the game still answers for a
+    finished group; one whose final read keeps failing is asked five times,
+    then left until the collector restarts. Older groups are left alone."""
+    monkeypatch.setattr(league_group_reader, "RETRY_SECONDS", 0.05)
     clock = _Clock(WEEK + timedelta(days=8, hours=5))
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         (tag, group_id), = _groups(connection_info, WEEK, 301).items()
-        _groups(connection_info, WEEK - timedelta(days=14), 302)
+        (oldest, _), = _groups(connection_info, WEEK - timedelta(days=14), 302).items()
+        (failing, _), = _groups(connection_info, WEEK - timedelta(days=7), 303).items()
+        _groups(connection_info, WEEK - timedelta(days=21), 304)
+        _Game.failing.add(failing)
 
         async def scenario() -> None:
             async with _reading(collector, clock):
-                await _until(lambda: _count(connection_info, "league_group_finals") > 0)
+                await _until(lambda: _count(connection_info, "league_group_finals") == 200)
                 await asyncio.sleep(1)
 
         asyncio.run(scenario())
-        assert [(group, member) for group, member, _ in _Game.asked] == [
+        asked = [group for group, _, _ in _Game.asked]
+        assert sorted(asked) == sorted([tag, oldest, *[failing] * 5])
+        assert [(group, member) for group, member, _ in _Game.asked if group == tag] == [
             (tag, FIXTURES["group_member_tags"](tag)[5])
         ]
-        body = _Game.sent[_Game.asked[0][:2]]
+        body = _Game.sent[(tag, FIXTURES["group_member_tags"](tag)[5])]
         listed = json.loads(body)["members"]
         assert _rows(
             connection_info,
@@ -509,6 +531,7 @@ SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
         ("monday_scan", WEEK + timedelta(days=7, hours=3)),
         ("season_end_board", SEASON_END + timedelta(hours=3)),
         ("legend_i_outage", WEDNESDAY),
+        ("spool_full", WEDNESDAY),
     ],
 )
 def test_no_group_request_while_quiet(
@@ -516,10 +539,15 @@ def test_no_group_request_while_quiet(
 ) -> None:
     """Quiet: 04:30 to 07:30 UTC daily; on a Monday until the promotion list's
     re-check has asked everyone; on a Season's last Reset until its Daily
-    board is published; and while Legend I's outage pause is on. Once the
+    board is final, published with none of its Reset's work left; while
+    Legend I's outage pause is on; and while the spool is closed to new
+    answers, until the collector's own check finds room again. Once the
     reason is gone, reading starts."""
     clock = _Clock(at)
-    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+    spool_objects = 1 if name == "spool_full" else 1_000_000
+    with _setup(
+        database_url, tmp_path, monkeypatch, clock, spool_objects
+    ) as (connection_info, collector):
         week = league_group_store.week_start(at)
         _groups(connection_info, week, 401)
         reset = at.replace(hour=5, minute=0)
@@ -531,9 +559,24 @@ def test_no_group_request_while_quiet(
                 """,
                 (reset - timedelta(days=6) if name == "monday_scan" else reset + timedelta(hours=2),),
             )
+            if name == "season_end_board":
+                schedule_refresh(connection, reset, due_at=reset + timedelta(minutes=20))
+                (player_id,) = connection.execute("SELECT id FROM players").fetchone()
+                day_recalculation.request(
+                    connection, player_id, reset - timedelta(days=1), None,
+                    key="reconcile:season-end-test", later_days=False,
+                )
         if name == "legend_i_outage":
             for _failure in range(collector.client.provider_outage.threshold):
                 collector.client.provider_outage.record(failed=True, probe=False)
+        if name == "spool_full":
+            filler = b"an answer the uploader has not archived yet"
+            filler_hash = hashlib.sha256(filler).hexdigest()
+            with collector.spool.reserve(len(filler)) as reservation:
+                collector.spool.publish(filler, filler_hash, reservation)
+            with pytest.raises(SpoolError) as refused:
+                collector.spool.reserve(1)
+            collector.spool_health.record_failure(refused.value)
 
         async def scenario() -> None:
             await _read_for(collector, clock, 2)
@@ -554,6 +597,23 @@ def test_no_group_request_while_quiet(
                         """,
                         (reset,),
                     )
+                await _read_for(collector, clock, 1)
+                assert _Game.asked == []
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        "UPDATE collector_work SET status = 'complete', completed_at = clock_timestamp()"
+                    )
+                await _read_for(collector, clock, 1)
+                assert _Game.asked == []
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        """
+                        UPDATE python_processing_jobs SET status = 'complete',
+                            outcome = 'processed', completed_at = clock_timestamp()
+                        """
+                    )
+            elif name == "spool_full":
+                collector.spool.delete(filler_hash)
             else:
                 collector.client.provider_outage.record(failed=False, probe=False)
             async with _reading(collector, clock):
@@ -563,16 +623,36 @@ def test_no_group_request_while_quiet(
         assert len(_Game.asked) == 1
 
 
-@pytest.mark.parametrize(("per_second", "key"), [("0", "normal-6=secret"), ("10", ""), ("11", "normal-6=secret")])
-def test_reader_stays_off_without_a_key_or_with_its_rate_off_or_too_high(
-    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, per_second: str, key: str
+@pytest.mark.parametrize(
+    ("per_second", "key", "relay_connections"),
+    [
+        ("0", "normal-6=group-secret", None),
+        ("10", "", None),
+        ("11", "normal-6=group-secret", None),
+        ("10", "normal-6=regular-1-secret", None),
+        ("10", "interactive-1=group-secret", None),
+        ("10", "normal-5=group-secret", None),
+        ("10", "normal-6=group-secret", 61),
+    ],
+)
+def test_reader_stays_off_unless_it_has_its_own_key_rate_and_relay_room(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, per_second: str,
+    key: str, relay_connections: int | None,
 ) -> None:
-    """``CLASHLENS_LEAGUE_GROUPS_PER_SECOND=0`` is the freeze fallback; no key
-    or a rate above 10 a second keeps the reader off too."""
+    """``CLASHLENS_LEAGUE_GROUPS_PER_SECOND=0`` is the freeze fallback; no key,
+    a rate above 10 a second, a key Legend I uses or one not labelled
+    normal-6 keeps the reader off too, as does a relay share Legend I's
+    connections leave no room in for its four. The collector goes on
+    without it."""
     monkeypatch.setenv(league_group_api.RATE_SETTING, per_second)
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         monkeypatch.setenv(league_group_api.KEY_SETTING, key)
+        if relay_connections is not None:
+            collector.client = OfficialApiClient(
+                "https://api.clashofclans.com", proxy_url="http://127.0.0.1:9",
+                max_body_bytes=MAX_BODY, max_connections=relay_connections,
+            )
         collector.group_keys = collector.group_client = None
         league_group_api.attach(collector, clock)
         _groups(connection_info, WEEK, 501)
@@ -580,12 +660,30 @@ def test_reader_stays_off_without_a_key_or_with_its_rate_off_or_too_high(
         assert (collector.group_keys, collector.group_client, _Game.asked) == (None, None, [])
 
 
+def test_reader_fits_beside_legend_i_in_the_relay_share(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the relay, the group client's four connections fit beside
+    Legend I's 60, nine regular keys and the interactive one at six each."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (_connection_info, collector):
+        collector.client = OfficialApiClient(
+            "https://api.clashofclans.com", proxy_url="http://127.0.0.1:9",
+            max_body_bytes=MAX_BODY, max_connections=60,
+        )
+        collector.group_keys = collector.group_client = None
+        league_group_api.attach(collector, clock)
+        assert collector.group_client is not None
+        assert collector.group_client.max_connections == GROUP_CONNECTIONS
+
+
 def test_group_errors_pause_only_group_requests(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When the game keeps failing group requests, the group client pauses on
     its own; Legend I's requests still go out at once, and each failed group
-    waits ten minutes before it is asked again."""
+    waits ten minutes before it is asked again. Group requests carry only the
+    group key, and Legend I's only its own."""
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         groups = _groups(connection_info, WEEK, *range(601, 613))
@@ -606,6 +704,9 @@ def test_group_errors_pause_only_group_requests(
         asyncio.run(scenario())
         asked = [group for group, _, _ in _Game.asked]
         assert len(asked) == len(set(asked)) >= outage_threshold
+        assert sorted(set(_Game.keys)) == [
+            ("leaguegroup", "Bearer group-secret"), ("players", "Bearer regular-1-secret"),
+        ]
 
 
 def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
@@ -640,3 +741,159 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
         assert len(arrivals) == 60
         assert min(later - earlier for earlier, later in zip(arrivals, arrivals[10:])) >= 0.95
         assert _Game.open_requests[1] <= GROUP_CONNECTIONS
+
+
+def test_stopping_saves_the_answers_already_asked_for(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the collector stops, no new group request starts, and every
+    answer already asked for is saved before the reader ends, even while
+    saving is held up."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        _groups(connection_info, WEEK, *range(801, 861))
+        saving = threading.Event()
+        save_read = league_group_store.save_read
+
+        def held_save(*args: Any) -> str:
+            assert saving.wait(30)
+            return save_read(*args)
+
+        monkeypatch.setattr(league_group_store, "save_read", held_save)
+
+        async def scenario() -> None:
+            stop = asyncio.Event()
+            collector.stopping = stop
+            reader = asyncio.create_task(league_group_reader.run(collector, stop, clock))
+            await _until(lambda: len(_Game.asked) >= 20)
+            stop.set()
+            asked = len(_Game.asked)
+            await asyncio.sleep(1)
+            assert len(_Game.asked) <= asked + GROUP_CONNECTIONS
+            saving.set()
+            await reader
+
+        asyncio.run(scenario())
+        assert 20 <= len(_Game.asked) < 60
+        assert _count(connection_info, "league_group_reads") == len(_Game.asked)
+
+
+def test_a_tie_alone_is_a_standings_change(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When second place draws level with first on trophies, first place's
+    only change is the tie, and it is saved; so is leaving the tie, after
+    the collector restarts."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        (tag, group_id), = _groups(connection_info, WEEK, 901).items()
+        members = FIXTURES["group_member_tags"](tag)
+
+        def answer(second: int) -> bytes:
+            payload = FIXTURES["league_group_payload"](members, WEEK, members[5], WEDNESDAY)
+            payload["members"][0]["leagueTrophies"] = 2_000
+            payload["members"][1]["leagueTrophies"] = second
+            return json.dumps({**payload, "attackLogs": [], "defenseLogs": []}).encode()
+
+        first, second = (member["playerTag"] for member in json.loads(answer(1_990))["members"][:2])
+
+        def newest() -> list[tuple[Any, ...]]:
+            read_id = _reads(connection_info, group_id)[-1][0]
+            return [row[:3] + row[7:] for row in _standings(connection_info, read_id)]
+
+        async def scenario() -> None:
+            _Game.fixed[tag] = answer(1_990)
+            async with _reading(collector, clock):
+                await _until(lambda: _count(connection_info, "league_group_reads") == 1)
+                _Game.fixed[tag] = answer(2_000)
+                clock.now = WEDNESDAY + timedelta(minutes=31)
+                await _until(lambda: _count(connection_info, "league_group_reads") == 2)
+            assert newest() == [(first, 2_000, 1, True), (second, 2_000, 2, True)]
+            _Game.fixed[tag] = answer(1_990)
+            clock.now = WEDNESDAY + timedelta(minutes=62)
+            async with _reading(collector, clock):
+                await _until(lambda: _count(connection_info, "league_group_reads") == 3)
+            assert newest() == [(first, 2_000, 1, False), (second, 1_990, 2, False)]
+
+        asyncio.run(scenario())
+
+
+def test_saving_the_same_read_again_adds_nothing(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database call is tried again when its reply is lost after the commit,
+    so the same read saved twice leaves one read, and its changed standings
+    and battles once."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        (tag, group_id), = _groups(connection_info, WEEK, 1001).items()
+        members = FIXTURES["group_member_tags"](tag)
+
+        def read(asker: str, at: datetime) -> league_group_store.GroupRead:
+            body = json.dumps(FIXTURES["league_group_payload"](members, WEEK, asker, at)).encode()
+            return league_group_store.GroupRead(
+                group_id, asker, at, body, hashlib.sha256(body).hexdigest(),
+                league_group_api.parse_group(body), False,
+            )
+
+        earlier = read(members[5], WEDNESDAY)
+        league_group_store.save_read(collector.database, collector.spool, earlier, None)
+        assert earlier.answer is not None
+        seen = league_group_store.standings_seen(earlier.answer)
+        later = read(members[6], WEDNESDAY + timedelta(minutes=31))
+        for _attempt in range(2):
+            league_group_store.save_read(collector.database, collector.spool, later, seen)
+
+        reads = _reads(connection_info, group_id)
+        assert [row[2] for row in reads] == [members[5], members[6]]
+        changed = [row for row in _answer(later.body) if row not in _answer(earlier.body)]
+        assert 0 < len(changed) < 100
+        assert _standings(connection_info, reads[1][0]) == changed
+        logs = json.loads(later.body)
+        assert _count(connection_info, "league_group_battles") == 2 + len(
+            logs["attackLogs"] + logs["defenseLogs"]
+        )
+
+
+def test_answers_that_save_no_read_keep_their_bytes(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An error, an answer the reader cannot read and an answer that does not
+    list its asker save no read, standings, battles or final; their bytes go
+    to the spool and the uploader like any answer, and the reader's report
+    names each by its hash."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        failing, unreadable, other = _groups(connection_info, WEEK, 1101, 1102, 1103)
+        _Game.failing.add(failing)
+        _Game.fixed[unreadable] = b'{"members": "the game changed this field"}'
+        strangers = FIXTURES["group_member_tags"](FIXTURES["group_tag_for"](1199))
+        _Game.fixed[other] = json.dumps(
+            FIXTURES["league_group_payload"](strangers, WEEK, strangers[0], WEDNESDAY)
+        ).encode()
+        bodies = {
+            "http_503": b'{"reason":"inMaintenance"}',
+            "unreadable_answer": _Game.fixed[unreadable],
+            "asker_not_listed": _Game.fixed[other],
+        }
+        hashes = {reason: hashlib.sha256(body).hexdigest() for reason, body in bodies.items()}
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: _count(connection_info, "collector_response_uploads") == 3)
+
+        asyncio.run(scenario())
+        assert [_count(connection_info, table) for table in GROUP_TABLES[1:]] == [0, 0, 0, 0]
+        assert sorted(row[0] for row in _rows(
+            connection_info, "SELECT response_hash FROM collector_response_uploads"
+        )) == sorted(hashes.values())
+        for reason, body in bodies.items():
+            digest = hashes[reason]
+            assert (tmp_path / "spool" / "sha256" / digest[:2] / digest).read_bytes() == body
+        kept: dict[str, str] = {}
+        for line in capsys.readouterr().out.splitlines():
+            report = json.loads(line) if line.startswith("{") else {}
+            if report.get("event") == "league_group_reader":
+                kept |= report.get("kept", {})
+        assert kept == hashes

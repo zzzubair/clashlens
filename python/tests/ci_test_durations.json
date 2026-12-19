@@ -64,7 +64,7 @@
   "test_late_battle_postgres.py": 0.27,
   "test_late_battle_sweep_postgres.py": 9.91,
   "test_leaderboard_search.py": 15.11,
-  "test_league_group_reader_postgres.py": 33.4,
+  "test_league_group_reader_postgres.py": 51.1,
   "test_league_history.py": 0.85,
   "test_league_history_refresh_postgres.py": 0.86,
   "test_no_opponent_rows_postgres.py": 2.89,
