@@ -349,8 +349,10 @@ class Finder:
         if await collector.database_call(unread_groups, database, week, now - GROUP_READ_WAIT):
             return POLL_SECONDS
         failed = {tag for tag, tries in self.failures.items() if tries >= TRIES}
+        # A promotion whose proof failed waits for its own retry after the
+        # pause, so it never takes a finding read from another candidate.
         tags = await collector.database_call(
-            finding_due, database, week, sorted(failed | self.held),
+            finding_due, database, week, sorted(failed | self.held | self.proof_failed),
             min(BATCH_SIZE, READ_CAP - self.reads),
         )
         if not tags:

@@ -310,6 +310,34 @@ def test_a_promotion_whose_proof_read_fails_is_asked_again_after_each_pause(
         assert _checks(connection_info) == [("#Y0UR8PRPQ", "legend_i", "legend_i", None)]
 
 
+def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_candidate(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One finding read left for the week, after sign-ups.
+    monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
+    answers = {
+        "#Y0UR8PRPQ": (503, b'{"reason":"inMaintenance"}'),
+        "#2JLLRC9UJ": _profile("#2JLLRC9UJ", LEGEND_II),
+    }
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        _final_table(connection_info, LAST_GROUP, LEGEND_II, {"#Y0UR8PRPQ": 3})
+        _list(connection_info, ("#2JLLRC9UJ", LEGEND_II))
+        clock, _advance = _clock(FINDING)
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            finder = Finder(collector, hand_on=False, clock=clock)
+            # The table, its failed proof, then the other candidate takes the read.
+            assert _steps(finder, 4) == [0, 0, 0, IDLE_SECONDS]
+            assert _Provider.asked == ["#Y0UR8PRPQ", "#2JLLRC9UJ"]
+            # After the pause the proof is asked again, outside the cap.
+            answers["#Y0UR8PRPQ"] = _profile("#Y0UR8PRPQ", LEGEND_I)
+            assert _steps(finder, 2) == [0, IDLE_SECONDS]
+        assert _Provider.asked == ["#Y0UR8PRPQ", "#2JLLRC9UJ", "#Y0UR8PRPQ"]
+        assert _checks(connection_info) == [
+            ("#2JLLRC9UJ", None, "legend_ii", None),
+            ("#Y0UR8PRPQ", "legend_i", "legend_i", None),
+        ]
+
+
 def test_a_promotion_another_job_holds_is_handed_on_after_the_next_pause(
     database_url: str, tmp_path: Path
 ) -> None:
