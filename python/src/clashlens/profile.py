@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Container
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -27,9 +28,9 @@ SUPPORTED_PARSER_VERSIONS = (
 )
 LEGEND_I_TIER_ID = 105000036
 LEGEND_I_TIER_NAME = "Legend I"
-# Every tier below Legend I, as official profiles name it: each ID seen with
-# exactly this one name. Any other ID or name stays uncertain, never
-# ineligible. Unranked (105000000) is left out on purpose.
+# The original spellings still prove archived readings. The daily list can
+# add names, not decide what a new number means. Unranked (105000000)
+# stays uncertain even though the list includes it.
 RECOGNIZED_NON_LEGEND_TIERS_V1 = {
     105000001: "Skeleton League 1", 105000002: "Skeleton League 2", 105000003: "Skeleton League 3",
     105000004: "Barbarian League 4", 105000005: "Barbarian League 5", 105000006: "Barbarian League 6",
@@ -124,6 +125,7 @@ def parse_profile(
     observed_at: datetime,
     endpoint_version: str,
     parser_version: str = PARSER_VERSION,
+    tier_names: Container[tuple[int, str]] = (),
 ) -> ParsedProfile:
     if parser_version not in SUPPORTED_PARSER_VERSIONS:
         raise ProfileParseError(
@@ -142,7 +144,7 @@ def parse_profile(
     try:
         profile = PlayerProfileV1.model_validate(payload)
     except ValidationError as error:
-        if not _negative_lower_league_trophies(payload, error):
+        if not _negative_lower_league_trophies(payload, error, tier_names):
             raise ProfileParseError(
                 "unsupported_profile_schema", "profile does not match profile-schema-v1"
             ) from error
@@ -171,7 +173,7 @@ def parse_profile(
         eligibility,
         eligibility_reason,
         tier_contract_state,
-    ) = _classify_league_tier(profile.league_tier)
+    ) = _classify_league_tier(profile.league_tier, tier_names)
     current_season = _source_season_id(profile.current_league_season_id)
     previous_season = _source_season_id(profile.previous_league_season_id)
     season_anchor_state = "valid"
@@ -225,17 +227,29 @@ def parse_profile(
 
 
 def _negative_lower_league_trophies(
-    payload: dict[str, Any], error: ValidationError
+    payload: dict[str, Any], error: ValidationError, tier_names: Container[tuple[int, str]]
 ) -> bool:
     """Whether a negative trophy count, on a recognized tier below Legend I,
     is the profile's only fault."""
     return all(
         detail["type"] == "greater_than_equal" and detail["loc"] == ("trophies",)
         for detail in error.errors()
-    ) and _classify_league_tier(payload.get("leagueTier"))[3] == "confirmed_non_legend_i"
+    ) and _classify_league_tier(payload.get("leagueTier"), tier_names)[3] == "confirmed_non_legend_i"
 
 
-def _classify_league_tier(value: Any) -> tuple[int, str, str, str, str]:
+def ranked_tier(tier_id: int) -> bool:
+    return tier_id == LEGEND_I_TIER_ID or tier_id in RECOGNIZED_NON_LEGEND_TIERS_V1
+
+
+def built_in_name(tier_id: int, name: str) -> bool:
+    original = (LEGEND_I_TIER_NAME if tier_id == LEGEND_I_TIER_ID
+                else RECOGNIZED_NON_LEGEND_TIERS_V1.get(tier_id))
+    return name in (original, RENAMED_LEGEND_TIERS.get(tier_id))
+
+
+def _classify_league_tier(
+    value: Any, tier_names: Container[tuple[int, str]]
+) -> tuple[int, str, str, str, str]:
     if value is None:
         return 0, "", "uncertain", "missing_league_tier", "conflict"
     if not isinstance(value, dict):
@@ -246,16 +260,12 @@ def _classify_league_tier(value: Any) -> tuple[int, str, str, str, str]:
         return 0, "", "uncertain", "malformed_league_tier", "conflict"
     if not isinstance(tier_name, str) or not tier_name:
         return tier_id, "", "uncertain", "malformed_league_tier", "conflict"
-    renamed = RENAMED_LEGEND_TIERS.get(tier_id)
-    if tier_id == LEGEND_I_TIER_ID:
-        if tier_name in (LEGEND_I_TIER_NAME, renamed):
-            return tier_id, tier_name, "eligible", "confirmed_legend_i", "accepted"
-        return tier_id, tier_name, "uncertain", "known_tier_name_conflict", "conflict"
-    expected_non_legend_name = RECOGNIZED_NON_LEGEND_TIERS_V1.get(tier_id)
-    if expected_non_legend_name is None:
+    if not ranked_tier(tier_id):
         return tier_id, tier_name, "uncertain", "unknown_tier_id", "conflict"
-    if tier_name not in (expected_non_legend_name, renamed):
+    if not built_in_name(tier_id, tier_name) and (tier_id, tier_name) not in tier_names:
         return tier_id, tier_name, "uncertain", "known_tier_name_conflict", "conflict"
+    if tier_id == LEGEND_I_TIER_ID:
+        return tier_id, tier_name, "eligible", "confirmed_legend_i", "accepted"
     return tier_id, tier_name, "ineligible", "confirmed_non_legend_i", "accepted"
 
 

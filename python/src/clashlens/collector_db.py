@@ -93,8 +93,8 @@ class ResponseHandoff:
     response_completed_at: datetime
     http_status: int
     response_hash: str
-    # Digest of only the fields Clash Lens uses (response_fields.py). For
-    # endpoints without a field list this equals response_hash.
+    # Digest of the used fields and any newly proven ranked tier name
+    # (response_fields.py). With no field list this equals response_hash.
     content_fingerprint: str
     byte_size: int
     spool_key: str
