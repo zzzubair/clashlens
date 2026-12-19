@@ -567,7 +567,7 @@ class Collector:
             await self.commits.recover()
             await drain_to_thread(self.spool.cleanup_stale, 60.0)
             if league_tiers.enabled():
-                await league_tiers.load(self)
+                await league_tiers.check(self)
             tasks += [
                 asyncio.create_task(self._regular_loop(stop_requested, idle_seconds)),
                 asyncio.create_task(
