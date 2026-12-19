@@ -472,6 +472,7 @@ export interface HistoricalSeasonSummary {
 }
 
 export interface OfficialSeasonHistory {
+  fromList?: boolean;
   observedAt: string;
   eodTrophies: number | null;
   finalPlacement: number | null;
@@ -491,6 +492,7 @@ export interface SummarizedSeasonRef {
 }
 
 export interface PastSeasonFinish {
+  source?: "game" | "clashking";
   seasonId: string;
   seasonStart: string | null;
   seasonEnd: string | null;

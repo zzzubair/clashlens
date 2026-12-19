@@ -1159,6 +1159,11 @@
   padding: 0 0 0.5rem;
   font-size: 0.8125rem;
 }
+.player-page .past-seasons .section-note a {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+}
 .player-page .past-seasons .table-wrap {
   margin: 0;
   border: 0;

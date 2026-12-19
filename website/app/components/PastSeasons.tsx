@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { Await } from "react-router";
 
 import type { PastSeasonFinish } from "../lib/contracts";
-import { seasonRange } from "../lib/season-end";
+import { LAST_OLDER_SEASON_END, seasonRange } from "../lib/season-end";
 
 const endFormatter = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -15,8 +15,6 @@ const monthFormatter = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   timeZone: "UTC",
 });
-
-const LAST_OLDER_SEASON_END = Date.parse("2026-09-07T05:00:00Z");
 
 export function PastSeasons({
   finishes,
@@ -41,6 +39,9 @@ export function PastSeasons({
 }
 
 export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
+  const allOfficial = finishes.every((finish) => finish.source === "game");
+  const mixed = !allOfficial && finishes.some((finish) => finish.source === "game");
+  const legacy = finishes.some((finish) => finish.source === undefined);
   return (
     <section className="data-section past-seasons" aria-labelledby="past-seasons-title">
       <details>
@@ -52,11 +53,17 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
           </span>
         </summary>
         <p className="section-note">
-          From{" "}
-          <a href="https://clashk.ing" rel="noopener">
-            ClashKing
-          </a>
-          , or the game&apos;s own Season results where it has them.
+          {allOfficial ? (
+            "Official results from the game."
+          ) : (
+            <>
+              {mixed && "Official results from the game. * "}From{" "}
+              <a href="https://clashk.ing" rel="noopener">
+                ClashKing
+              </a>
+              {legacy ? ", or the game's own Season results where it has them." : "."}
+            </>
+          )}
         </p>
         <div
           className="table-wrap top-space"
@@ -75,7 +82,12 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
             <tbody>
               {finishes.map((finish) => (
                 <tr key={finish.seasonId}>
-                  <th scope="row">{pastSeasonLabel(finish)}</th>
+                  <th scope="row">
+                    {pastSeasonLabel(finish)}
+                    {mixed && finish.source === "clashking" && (
+                      <sup aria-label="From ClashKing">*</sup>
+                    )}
+                  </th>
                   {finish.globalRank === null ? (
                     <td>Not recorded</td>
                   ) : (
