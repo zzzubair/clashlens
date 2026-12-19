@@ -10,12 +10,12 @@ from enum import StrEnum
 from threading import Condition, Lock, Thread
 from typing import Any
 
-# After a shared copy's background read fails, the next waits as long as the
-# copy's own refresh interval, then twice as long after each further failure,
-# never longer than this, and no wait once a read succeeds. Each failed read
-# can hold a pool connection for the full statement timeout, so at this cap a
-# read that keeps failing costs at most 10 of every 300 seconds of one
-# connection instead of starting again as soon as the last one fails.
+# After a shared copy's background read fails, the next for the same period
+# (``key``) waits as long as the copy's own refresh interval, then twice as
+# long after each further failure, never longer than this, and no wait once a
+# read succeeds or the period changes. At this cap no read for that period
+# starts for 300 seconds after each failure; each read holds a pool
+# connection until its own statement timeout.
 SHARED_COPY_RETRY_CAP_SECONDS = 300
 # A request that finds no copy to serve waits this long for the read under
 # way, then is refused as busy (a retryable 503). Waiting longer held one of
@@ -42,8 +42,8 @@ class CopyState(StrEnum):
     read started; time moves it to ``STALE`` and then ``EXPIRED``; a new
     period makes it ``MISSING``. A failed background read is logged and
     leaves the old copy, still served until it is ``EXPIRED``; the next
-    ``STALE`` request after its wait (``SHARED_COPY_RETRY_CAP_SECONDS``)
-    starts another. A failed request read reaches that
+    ``STALE`` request for that period after its wait
+    (``SHARED_COPY_RETRY_CAP_SECONDS``) starts another. A failed request read reaches that
     visitor and changes nothing. Reads take turns, so requests that find the
     copy ``MISSING`` or ``EXPIRED`` wait for the one read under way, up to
     ``SHARED_COPY_WAIT_SECONDS``, and use it when it is ``FRESH``; past that
@@ -52,8 +52,12 @@ class CopyState(StrEnum):
 
     A copy made with ``first_wait`` is never read by a request: a request
     that finds it ``MISSING`` or ``EXPIRED`` starts one background read when
-    none is under way and the wait after a failed one is over, and up to ``SHARED_COPY_FIRST_WAITERS`` requests wait
-    up to ``first_wait`` seconds for it; past that they are refused as busy.
+    none is under way and the wait after a failed one is over, and up to
+    ``SHARED_COPY_FIRST_WAITERS`` requests wait for it, up to ``first_wait``
+    seconds; one asking with ``wait`` None is not counted and waits until a
+    read for its period ends. A read still running for an earlier period is
+    waited out, then one for the request's period starts within the same
+    wait. Once the read fails, or the wait is over, they are refused as busy.
 
     Owner: ``SharedCopy._state`` is the only place the state is decided.
     """
@@ -91,8 +95,8 @@ class SharedCopy[Copy]:
     ) -> None:
         if not 0 < seconds <= longest:
             raise ValueError("a shared copy must refresh before it expires")
-        # Only for a copy whose key never changes: its background read
-        # replaces whatever copy is held.
+        # A background read replaces whatever copy is held, so a late one for
+        # an earlier key leaves the current key's copy to be read again.
         self._first_wait = first_wait
         self._first_waiters = 0
         self._read = read
@@ -111,9 +115,10 @@ class SharedCopy[Copy]:
         # True while the one background read started by a STALE copy runs.
         self._refreshing = False
         # No background read starts before this clock reading, which is
-        # ``_retry_delay`` seconds after the last one failed.
+        # ``_retry_delay`` seconds after the last one, for ``_retry_key``, failed.
         self._retry_at = float("-inf")
         self._retry_delay = 0.0
+        self._retry_key: Hashable = None
 
     def _state(self, key: Hashable) -> tuple[CopyState, Copy | None]:
         """The copy's state for ``key`` and the copy when it may be served.
@@ -128,20 +133,26 @@ class SharedCopy[Copy]:
             return CopyState.STALE, copy[2]
         return CopyState.EXPIRED, None
 
+    def _may_start(self, key: Hashable) -> bool:
+        """Whether a background read for ``key`` may start: none is under way
+        and no wait after a failed read for ``key`` remains. Call with
+        ``_lock`` held."""
+        return not self._refreshing and (
+            self._retry_key != key or self._clock() >= self._retry_at
+        )
+
     def _load(self, database: Any, now: datetime) -> None:
         """Start the background read when there is no copy to serve for
         ``now``, none is under way and the wait after a failed one is over."""
         key = self._key(now)
         with self._lock:
             state, _ = self._state(key)
-            start = (
-                state in (CopyState.MISSING, CopyState.EXPIRED)
-                and not self._refreshing
-                and self._clock() >= self._retry_at
+            start = state in (CopyState.MISSING, CopyState.EXPIRED) and self._may_start(
+                key
             )
             self._refreshing = self._refreshing or start
         if start:
-            self._start(lambda: self._refresh(database, now, key))
+            self._begin(database, now, key)
 
     def current(
         self,
@@ -158,19 +169,16 @@ class SharedCopy[Copy]:
             state, served = self._state(key)
             if state is CopyState.FRESH:
                 return served  # type: ignore[return-value]
-            refresh = (
-                state is CopyState.STALE
-                and not self._refreshing
-                and self._clock() >= self._retry_at
-            )
+            refresh = state is CopyState.STALE and self._may_start(key)
             self._refreshing = self._refreshing or refresh
         if refresh:
-            self._start(lambda: self._refresh(database, now, key))
+            self._begin(database, now, key)
         if state is CopyState.STALE:
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
-            self._load(database, now)
-            return self._await_read(key, self._first_wait)
+            return self._await_read(
+                database, now, None if wait is None else self._first_wait
+            )
         if not self._reading.acquire(timeout=-1 if wait is None else wait):
             raise CopyBusy
         try:
@@ -183,28 +191,39 @@ class SharedCopy[Copy]:
         finally:
             self._reading.release()
 
-    def _await_read(self, key: Hashable, wait: float) -> Copy:
-        """The copy the background read under way makes, waiting up to
-        ``wait`` seconds; ``CopyBusy`` once it fails or the wait is over."""
-        until = time.monotonic() + wait
+    def _await_read(self, database: Any, now: datetime, wait: float | None) -> Copy:
+        """The copy a background read for ``now`` makes, starting it when
+        ``_load`` may, waiting up to ``wait`` seconds (None: uncounted, until
+        a read for ``now`` ends); ``CopyBusy`` once it fails or the wait is
+        over."""
+        key = self._key(now)
+        until = None if wait is None else time.monotonic() + wait
         with self._lock:
             state, served = self._state(key)
             if state in (CopyState.FRESH, CopyState.STALE):
                 return served  # type: ignore[return-value]
-            if self._first_waiters >= SHARED_COPY_FIRST_WAITERS:
-                raise CopyBusy
-            self._first_waiters += 1
-            try:
-                while True:
+            if wait is not None:
+                if self._first_waiters >= SHARED_COPY_FIRST_WAITERS:
+                    raise CopyBusy
+                self._first_waiters += 1
+        try:
+            while True:
+                self._load(database, now)
+                with self._lock:
                     state, served = self._state(key)
                     if state in (CopyState.FRESH, CopyState.STALE):
                         return served  # type: ignore[return-value]
-                    left = until - time.monotonic()
-                    if not self._refreshing or left <= 0:
+                    left = None if until is None else until - time.monotonic()
+                    if left is not None and left <= 0:
                         raise CopyBusy
-                    self._read_ended.wait(left)
-            finally:
-                self._first_waiters -= 1
+                    if self._refreshing:
+                        self._read_ended.wait(left)
+                    elif not self._may_start(key):
+                        raise CopyBusy
+        finally:
+            if wait is not None:
+                with self._lock:
+                    self._first_waiters -= 1
 
     def _read_copy(self, database: Any, now: datetime, key: Hashable) -> Copy:
         started = self._clock()
@@ -229,29 +248,48 @@ class SharedCopy[Copy]:
                 if wanted:
                     self._read_copy(database, now, key)
         except Exception as error:  # noqa: BLE001 - a later request tries again
-            with self._lock:
-                self._retry_delay = min(
-                    2 * self._retry_delay or self._seconds,
-                    SHARED_COPY_RETRY_CAP_SECONDS,
-                )
-                self._retry_at = self._clock() + self._retry_delay
-                retry_in = self._retry_delay
-                copy_age = (
-                    None if self._copy is None else round(self._clock() - self._copy[1])
-                )
-            print(
-                json.dumps(
-                    {
-                        "event": self._name,
-                        "status": "refresh_failed",
-                        "error": type(error).__name__,
-                        "copy_age_seconds": copy_age,
-                        "retry_in_seconds": retry_in,
-                    }
-                ),
-                flush=True,
-            )
+            self._failed(key, error)
         finally:
             with self._lock:
                 self._refreshing = False
                 self._read_ended.notify_all()
+
+    def _begin(self, database: Any, now: datetime, key: Hashable) -> None:
+        """Start the background read for ``key``; one that cannot start
+        counts as a failed read, so waiters wake and a later request retries."""
+        try:
+            self._start(lambda: self._refresh(database, now, key))
+        except Exception as error:  # noqa: BLE001 - a later request tries again
+            self._failed(key, error)
+            with self._lock:
+                self._refreshing = False
+                self._read_ended.notify_all()
+
+    def _failed(self, key: Hashable, error: Exception) -> None:
+        with self._lock:
+            self._retry_delay = (
+                min(
+                    2 * self._retry_delay or self._seconds,
+                    SHARED_COPY_RETRY_CAP_SECONDS,
+                )
+                if self._retry_key == key
+                else self._seconds
+            )
+            self._retry_key = key
+            self._retry_at = self._clock() + self._retry_delay
+            retry_in = self._retry_delay
+            copy_age = (
+                None if self._copy is None else round(self._clock() - self._copy[1])
+            )
+        print(
+            json.dumps(
+                {
+                    "event": self._name,
+                    "status": "refresh_failed",
+                    "error": type(error).__name__,
+                    "copy_age_seconds": copy_age,
+                    "retry_in_seconds": retry_in,
+                }
+            ),
+            flush=True,
+        )

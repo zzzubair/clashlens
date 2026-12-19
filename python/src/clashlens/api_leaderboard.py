@@ -286,8 +286,24 @@ def _read_live_board(connection: Any, now: datetime) -> _LiveBoard:
     )
 
 
+LIVE_BOARD_READ_TIMEOUT = "60s"
+LIVE_BOARD_FIRST_WAIT_SECONDS = 4
+LIVE_BOARD_LONGEST_SECONDS = 10 * 60
+
+
 def _read_live_board_from(database: ApiDatabase, now: datetime) -> _LiveBoard:
     with database.pool.connection() as connection:
+        return _read_live_board(connection, now)
+
+
+def _read_shared_live_board(database: ApiDatabase, now: datetime) -> _LiveBoard:
+    """The board for ``LiveBoardCache``, given ``LIVE_BOARD_READ_TIMEOUT``
+    instead of the API's 10 seconds until the read's transaction ends."""
+    with database.pool.connection() as connection:
+        connection.execute(
+            "SELECT set_config('statement_timeout', %s, true)",
+            (LIVE_BOARD_READ_TIMEOUT,),
+        )
         return _read_live_board(connection, now)
 
 
@@ -295,8 +311,16 @@ class LiveBoardCache(SharedCopy[_LiveBoard]):
     """The ranked Live Leaderboard shared by every page of it, the home page's
     top players, public profiles' ranks and the dashboard's board for the
     Next Reset range and base comparisons: read again in the background
-    once 20 seconds old, never served once 30 seconds old, and read anew for
-    each Legend day, so never across a Reset or into a new Season."""
+    once 20 seconds old, still served while those reads fail or run late but
+    never once ``LIVE_BOARD_LONGEST_SECONDS`` old, and read anew for each
+    Legend day, so never across a Reset or into a new Season.
+
+    No page reads it: a page with no copy to serve starts the one background
+    read and waits up to ``LIVE_BOARD_FIRST_WAIT_SECONDS`` for it, inside the
+    website's 5 seconds. That read may run for ``LIVE_BOARD_READ_TIMEOUT``.
+    From 05:07 to 09:21 UTC on 30 November 2026, under Season-end worker
+    load, every read of the board ran past the API's 10 seconds, the copy
+    expired after 30 seconds, and Live and Home showed no standings."""
 
     def __init__(
         self,
@@ -305,13 +329,14 @@ class LiveBoardCache(SharedCopy[_LiveBoard]):
         start: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
         super().__init__(
-            _read_live_board_from,
+            _read_shared_live_board,
             key=lambda now: ranked_day_for(now).start,
             seconds=20,
-            longest=30,
+            longest=LIVE_BOARD_LONGEST_SECONDS,
             name="live_board_copy",
             clock=clock,
             start=start,
+            first_wait=LIVE_BOARD_FIRST_WAIT_SECONDS,
         )
 
 

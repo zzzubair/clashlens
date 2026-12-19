@@ -27,6 +27,7 @@ from crews_postgres_support import Site
 from domain_test_support import as_api_role, domain_database
 from reset_scenarios_postgres_support import (
     PREVIOUS_SEASON,
+    READ_AFTER,
     SEASON,
     Story,
     _ranked,
@@ -37,6 +38,7 @@ from reset_scenarios_postgres_support import (
 )
 
 from clashlens import (
+    analytics,
     api_accounts,
     api_crew_boards,
     api_leaderboard,
@@ -401,3 +403,136 @@ def test_today_starts_from_the_days_settled_start_as_on_the_dashboard(
     # Today is the day's battles so far.
     assert {tag: row[1:4] for tag, row in midday.items()} == {
         STEADY: (5580, 1, 20), LOSER: (5020, 2, -100)}
+
+
+FIVE, MOVED, FROZEN, NO_LOG, OLD, ECHO = "#2PP", "#8PP", "#9PP", "#2PY", "#8PY", "#9PY"
+LOW, GONE, TIE_A, TIE_B, TIE_C = "#2PL", "#8PL", "#2PQ", "#8PQ", "#9PQ"
+
+
+def _counted_live_board(story: Story, now, monkeypatch) -> tuple[
+        object, dict[str, int], dict[str, int]]:
+    """The Live board the API reads at ``now``, after the worker's timed save
+    of 5,000 profiles and count of the Season's attacks, each player's place
+    a player page reads, and how many times the board's read looked in each
+    table a Season's first Legend day checks."""
+    monkeypatch.setattr(analytics, "_next_live_tally_at", float("-inf"))
+    database = ApiDatabase(story.connection_info)
+    try:
+        analytics.refresh_live_attack_tallies(database, now=now)
+    finally:
+        database.close()
+    with psycopg.connect(story.connection_info) as connection:
+        live_board.save_live_unplayed(connection, now)
+
+        def looked() -> dict[str, int]:
+            return dict(connection.execute(
+                "SELECT relname, seq_scan + COALESCE(idx_scan, 0) FROM pg_stat_xact_user_tables"
+                " WHERE relname IN ('players', 'leaderboard_snapshots', 'api_player_daily_logs')"
+            ).fetchall())
+
+        with connection.transaction():
+            before = looked()
+            board = api_leaderboard._read_live_board(connection, now)
+            after = looked()
+        places = api_leaderboard.live_positions(connection, list(story.players), now=now)
+    return board, places, {table: count - before.get(table, 0) for table, count in after.items()}
+
+
+def test_a_seasons_first_legend_day_finds_the_final_board_once(
+    database_url: str, archive_server, monkeypatch, fixed_clock
+) -> None:
+    """The Season ending at the 5 October 2026 Reset. Each player ends Day 28
+    at 5,320. On Day 1 the Live board ranks a total other than 5,000 only
+    when the player's saved battles today explain it and, once the final
+    board is published, it is not their total on that board.
+
+    FIVE has not played. MOVED wins an attack of 40. FROZEN's profile names
+    the new Season but still shows its final 5,320 with no battle today, so
+    it waits before and after the final board publishes. ECHO wins 8 attacks
+    of 40 back to 5,320: its battles explain it, so it ranks while the worker
+    has saved the day's readings but not yet built the final board, and
+    waits once that board is published. NO_LOG reads 5,120 with no
+    battle today. OLD's profile still names the ended Season. LOW drops to
+    Legend II at the Reset and reads 4,920 there all day, and the game no
+    longer has GONE's profile after its 5,080: neither ranks nor waits.
+    MOVED and the TIE players all read 5,040 and order by average attack
+    destruction, then attacks, then their tags' hashes: TIE_C won 40 twice
+    and lost 40, MOVED and TIE_A won 40 once, and TIE_B won 20 twice, at 62%
+    each.
+
+    On 30 November 2026 this read looked up the final board again for every
+    player, and each player's day twice, and ran past the API's 10 seconds
+    from 05:07 to 09:21 UTC. It finds the board once, reads the players once
+    and looks up each day at most once: the 8 players in Legend I reading a
+    new Season's total other than 5,000 before the board is published, and
+    6 after, when it decides FROZEN and ECHO."""
+    day_28, day_1 = day(28, PREVIOUS_SEASON), day(1)
+    old, new = PREVIOUS_SEASON, SEASON
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, FIVE, MOVED, FROZEN,
+                       NO_LOG, OLD, ECHO, LOW, GONE, TIE_A, TIE_B, TIE_C,
+                       wall_clock=fixed_clock)
+        for player in story.players.values():
+            player.battles = attacks(day_28, 40, 40, 40) + defenses(day_28, *[30] * 8)
+        for tag, battles in ((MOVED, attacks(day_1, 40)), (ECHO, attacks(day_1, *[40] * 8)),
+                             (GONE, attacks(day_1, 40, 40)),
+                             (TIE_A, attacks(day_1, 40)), (TIE_B, attacks(day_1, 20, 20)),
+                             (TIE_C, attacks(day_1, 40, 40) + defenses(day_1, 40))):
+            story.players[tag].battles += battles
+        story.reset(day_28, {tag: (5440, old) for tag in story.players})
+        finals = {tag: 5320 for tag in story.players}
+        story.reads(day_1 - timedelta(minutes=10), finals, old)
+        story.players[LOW].dropped = True
+        story.reset(day_1, {
+            FIVE: (5000, new), MOVED: (5000, new), FROZEN: (5320, new), NO_LOG: (5000, new),
+            OLD: (5320, old), ECHO: (5000, new), LOW: (4920, new), GONE: (5000, new),
+            TIE_A: (5000, new), TIE_B: (5000, new), TIE_C: (5000, new)}, run=False)
+        story.run_round(skip=("build_snapshot",))
+        story.reads(day_1 + 20 * MINUTE, {LOW: 4920})
+        seen = day_1 + 9 * HOUR
+        story.reads(seen, {MOVED: 5040, NO_LOG: 5120, ECHO: 5320, LOW: 4920, GONE: 5080,
+                           TIE_A: 5040, TIE_B: 5040, TIE_C: 5040})
+        story.run_round(skip=("build_snapshot",))
+        with psycopg.connect(story.connection_info) as connection:
+            gone = connection.execute(
+                "SELECT id FROM players WHERE normalized_tag = %s", (GONE,)).fetchone()[0]
+            connection.execute(
+                """
+                INSERT INTO collector_response_state (
+                    scope, identity_key, endpoint, player_id, normalized_tag,
+                    last_response_hash, last_content_fingerprint, last_occurrence_key,
+                    last_applied_occurrence_key, last_seen_at, last_success_at,
+                    last_not_found_at)
+                VALUES ('player', %s, 'profile', %s, %s, repeat('a', 64), repeat('a', 64),
+                        %s, %s, %s, %s, %s)
+                """,
+                (GONE, gone, GONE, GONE, GONE, seen + HOUR, seen, seen + HOUR),
+            )
+        waiting_board = story.served_board(day_1)
+        pending, pending_places, pending_looked = _counted_live_board(story, seen + 2 * HOUR, monkeypatch)
+        story.run_worker()
+        final_board = story.served_board(day_1)
+        published, places, looked = _counted_live_board(story, seen + 2 * HOUR, monkeypatch)
+        unfinished = story.unfinished_jobs()
+
+    def rows(board) -> list[tuple]:
+        return [(row.normalized_tag, row.trophies, row.observed_at, row.eligibility_state)
+                for row in board.rows]
+
+    def row(tag: str, trophies: int, at=seen) -> tuple:
+        return (tag, trophies, at, "eligible")
+
+    ties = [row(TIE_C, 5040), row(MOVED, 5040), row(TIE_A, 5040), row(TIE_B, 5040)]
+    five = row(FIVE, 5000, day_1 + READ_AFTER)
+    assert unfinished == []
+    assert waiting_board is None
+    assert _ranked(final_board) == finals
+    assert rows(pending) == [row(ECHO, 5320), *ties, five]
+    assert rows(published) == [*ties, five]
+    assert (pending.season_reset_pending, published.season_reset_pending) == (3, 4)
+    assert pending_places == {row[0]: place for place, row in enumerate(rows(pending), 1)}
+    assert places == {row[0]: place for place, row in enumerate(rows(published), 1)}
+    for counted, days in ((pending_looked, 8), (looked, 6)):
+        assert counted["leaderboard_snapshots"] == 1, counted
+        assert counted["players"] == 1, counted
+        assert counted["api_player_daily_logs"] <= days, counted

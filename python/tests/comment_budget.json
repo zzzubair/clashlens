@@ -246,7 +246,7 @@
   "python/tests/test_league_week.py": 17,
   "python/tests/test_league_week_days_postgres.py": 75,
   "python/tests/test_league_week_postgres.py": 8,
-  "python/tests/test_live_board_copy_postgres.py": 13,
+  "python/tests/test_live_board_copy_postgres.py": 10,
   "python/tests/test_live_board_league_postgres.py": 9,
   "python/tests/test_live_board_reset_postgres.py": 42,
   "python/tests/test_live_board_rows_postgres.py": 12,
