@@ -504,7 +504,8 @@ def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
     # The speed scope for the Reset board plan (December 2026): a battle log
     # first reporting a battle an hour or more into the new day leaves the
     # settled day before alone; 706 of 710 sampled such recalculations saved
-    # nothing new. A battle inside that hour, a changed report, or a day
+    # nothing new. A battle inside that hour, even one first reported after
+    # it, a changed report, or a day
     # before that is not settled (its Reset total unproven, as its end Reset
     # reading lacks its attack's gain, the attacker's profile lag) still
     # recalculates it.
@@ -526,7 +527,7 @@ def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
         _process(connection_info, archive_server, jobs)
         before = _day(connection_info, TAG, DAY_B)
         queued = []
-        for minutes, body in ((50, _log(early)), (180, _log(early, late)),
+        for minutes, body in ((70, _log(early)), (180, _log(early, late)),
                               (240, json.dumps(changed).encode())):
             observation_id, log_job = store_observation(
                 connection_info, archive_server, occurrence_key=f"log-{minutes}",
