@@ -1270,8 +1270,9 @@ def test_a_player_first_listed_during_the_day_is_on_the_next_resets_first_board(
 def test_missing_profiles_leave_the_sweep_but_quiet_players_still_rank(
     database_url: str, archive_server, tmp_path, monkeypatch
 ) -> None:
-    """The 30-day not-found rule: skip the missing player, not an unchanged
-    successful profile. A single successful daily check restores tracking."""
+    """The 30-day not-found rule applies to ordinary and Reset checks even
+    between worker passes. An unchanged successful profile keeps its schedule.
+    A single successful daily check restores tracking."""
     gone, quiet, other = "#8PP", TRACKED, "#2QQ"
     totals = {quiet: 5100, other: 5090}
     now = RESET - timedelta(minutes=30)
@@ -1320,8 +1321,6 @@ def test_missing_profiles_leave_the_sweep_but_quiet_players_still_rank(
         reply(quiet, now - 31 * one_day, 404)
         reply(quiet, now - timedelta(hours=2), 200)
         assert not reply(quiet, now - timedelta(minutes=1), 200)
-        # The cutoff falls between worker passes. Both collection paths must
-        # respect it even before the worker has changed the saved active flag.
         assert _swept(info, RESET) == sorted(totals)
         assert [w.normalized_tag for w in db.claim_due_players(10, now, only=list(ids.values()))] == [quiet]
         with psycopg.connect(_as_role(info, "clashlens_python_worker")) as worker:
