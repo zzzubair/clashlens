@@ -22,11 +22,16 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from domain_test_support import _as_role, domain_database
+from domain_test_support import _as_role, as_api_role, domain_database
+from fastapi.testclient import TestClient
+from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from reset_scenarios_postgres_support import PREVIOUS_SEASON, SEASON, _ranked, _story, day
 from reset_settlement_collection_postgres_support import _collector
 
 from clashlens import season_lists
+from clashlens.api import create_app
+from clashlens.api_db import ApiDatabase
+from clashlens.clashking import ClashKingClient
 from clashlens.collector_db import CollectorDatabase
 
 GAME = runpy.run_path(str(Path(__file__).parents[2] / "development/fixtures.py"))["ClashHandler"]
@@ -152,3 +157,56 @@ def test_list_after_settlement_does_not_replace_the_sweep_or_reopen_a_day(
             assert connection.execute(
                 "SELECT list_only, sweep_only, disagreements FROM season_list_comparisons"
             ).fetchall() == [(3, 0, 1)]
+
+
+def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
+    database_url, tmp_path, monkeypatch
+):
+    now = SEASON + timedelta(days=1)
+    sample = Path(__file__).parents[1] / "testdata/clashking_legend_history.json"
+    responses = [sample.read_bytes(), b'{"items":[]}']
+    client = ClashKingClient(transport=lambda *_: (200, {}, responses.pop(0)), clock=lambda: now.timestamp())
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
+        with psycopg.connect(info) as connection:
+            connection.execute("INSERT INTO players (normalized_tag) VALUES ('#2PP')")
+        for end in (FEBRUARY, AUGUST, SEASON):
+            asyncio.run(season_lists.collect(reader, end))
+        database = ApiDatabase(as_api_role(info))
+        try:
+            app = create_app(
+                database, keys={("typescript-website", "current"): TS_CURRENT},
+                clock=lambda: NOW_SECONDS, now=lambda: now, clashking_client=client,
+            )
+            with TestClient(app) as browser:
+                def read(path, status=200):
+                    target = "/v1/players/%232PP/" + path
+                    response = browser.get(target, headers=signed_headers(target))
+                    assert response.status_code == status
+                    return response.json()
+
+                monkeypatch.delenv(SWITCH, raising=False)
+                assert read("seasons")["seasons"] == []
+                read("seasons/1788757200", 404)
+                monkeypatch.setenv(SWITCH, "true")
+                recent = read("seasons/1788757200")
+                assert recent["official_history"]["eod_trophies"] == 5912
+                assert recent["official_history"]["final_placement"] == 1
+                assert recent["daily_entries"] == []
+                assert read("seasons")["seasons"][-1]["official_season_id"] == "1788757200"
+                read("seasons/1786338000", 404)
+                finishes = read("past-seasons")["seasons"]
+                by_end = {row["season_end"]: row for row in finishes}
+                assert len(by_end) == len(finishes)
+                february = by_end[FEBRUARY.isoformat()]
+                assert (february["global_rank"], february["trophies"]) == (4004, 5554)
+                assert by_end[AUGUST.isoformat()]["source"] == "game"
+                assert by_end[None]["season_id"] == "2025-09"
+                assert by_end[None]["source"] == "clashking"
+                may = by_end["2026-05-18T05:00:00+00:00"]
+                assert (may["source"], may["global_rank"], may["trophies"]) == ("clashking", 78, 5456)
+                now += timedelta(days=1)
+                refreshed = read("past-seasons")
+                assert refreshed["fetched_at"] == now.isoformat()
+                assert refreshed["seasons"] == finishes
+        finally:
+            database.close()
