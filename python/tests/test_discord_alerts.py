@@ -4,6 +4,7 @@ become, and the message itself."""
 from __future__ import annotations
 
 import asyncio
+import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -19,10 +20,11 @@ from discord_alerts_support import (
     SITE,
     _rate_limited,
     a_day,
-    background,
     delivered,
     stand_in_discord,
+    theme,
 )
+from PIL import Image, ImageChops
 
 from bot import alerts, picture
 from bot.alerts import AlertLoop, AlertStore, Refused, Unreachable
@@ -165,12 +167,12 @@ def test_an_alert_leaves_out_what_is_not_known_about_the_attacker() -> None:
 
 
 def test_the_picture_is_light_unless_the_clasher_chose_dark() -> None:
-    """The picture is a PNG on the website's light background, or its dark
-    one; a day of more than 8 defenses still fits, and a rank not known yet
-    is drawn as a dash rather than failing."""
+    """The picture is a light PNG, or a dark one when the Clasher chose dark,
+    and it still draws for a day of more than 8 defenses and a day whose
+    start rank is not known yet."""
     for dark, paper in ((False, LIGHT), (True, DARK)):
         for defenses in (1, 9):
-            assert background(picture.draw(a_day(defenses), dark)) == paper
+            assert theme(picture.draw(a_day(defenses), dark)) == paper
 
 
 def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None:
@@ -195,8 +197,56 @@ def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None
     assert partial is not None
     assert (partial["start_trophies"], partial["trophies"], partial["complete"]) == (
         5000, None, False)
-    assert background(picture.draw(partial, False)) == LIGHT
+    assert theme(picture.draw(partial, False)) == LIGHT
     assert day(True, [event("2", -40)])["trophies"] == 5000  # type: ignore[index]
+
+
+def test_trophies_not_known_are_not_worked_out_from_the_start() -> None:
+    """The redesign shows no made-up number for trophies or net without a
+    reading: a day whose trophies now are not known draws its upper half,
+    where trophies, rank and net are, the same whatever its start and
+    battles add up to."""
+    day = {**a_day(1), "trophies": None}
+    other = {**day, "start_trophies": 5100, "attacks": day["attacks"][:1]}
+    with (Image.open(io.BytesIO(picture.draw(day, False))) as first,
+          Image.open(io.BytesIO(picture.draw(other, False))) as second):
+        changed = ImageChops.difference(first.convert("RGB"), second.convert("RGB")).getbbox()
+    assert changed is not None
+    assert changed[1] >= picture.HEIGHT / 2
+
+
+def test_each_side_lists_its_newest_battle_first() -> None:
+    """The chosen redesign lists each side newest first: renaming the newest
+    of 8 defences changes the picture only in its right half and above its
+    middle, where the defence tray's first row is, not in that tray's
+    bottom row."""
+    day = a_day(8)
+    renamed = {**day, "defenses": [*day["defenses"][:-1], {**day["defenses"][-1], "name": "Kestrel"}]}
+    with (Image.open(io.BytesIO(picture.draw(day, False))) as before,
+          Image.open(io.BytesIO(picture.draw(renamed, False))) as after):
+        changed = ImageChops.difference(before.convert("RGB"), after.convert("RGB")).getbbox()
+    assert changed is not None
+    left, _top, _right, bottom = changed
+    assert left >= picture.WIDTH / 2 and bottom <= picture.HEIGHT / 2
+
+
+def test_the_battle_marked_new_is_the_row_lit_up() -> None:
+    """When two alerts arrive together, one picture marks the older defence
+    New: that row is lit, across the defence tray in the right half from
+    the name to the trophy change, as the newest defence's row is when that
+    one is marked, and below it, not the newest row."""
+    day = a_day(3)
+
+    def drawn(new: int | None) -> Image.Image:
+        marked = [{**battle, "new": index == new} for index, battle in enumerate(day["defenses"])]
+        return Image.open(io.BytesIO(picture.draw({**day, "defenses": marked}, False))).convert("RGB")
+
+    plain = drawn(None)
+    newest, older = (ImageChops.difference(plain, drawn(new)).getbbox() for new in (2, 1))
+    assert newest is not None and older is not None
+    assert newest[0] < picture.WIDTH * 0.55 and newest[2] > picture.WIDTH * 0.95
+    assert (older[0], older[2]) == (newest[0], newest[2])
+    assert older[1] > newest[3]
 
 
 def test_a_slow_picture_does_not_hold_up_the_next_alert(monkeypatch) -> None:

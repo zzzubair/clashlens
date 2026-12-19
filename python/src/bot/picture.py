@@ -1,38 +1,44 @@
 """The picture of a player's Legend day so far, at the bottom of an attack
-alert and in /stats, in the website's colours and fonts, light unless the
-Clasher chose dark on the website's Discord alerts page.
+alert and in /stats: its trophies, rank and net in raised figures over a
+pixel-art lake with a castle, then its attacks and defences, newest first, on
+two metal trays. The lake is in daylight unless the Clasher chose dark on the
+website's Discord alerts page, which shows it at night.
 
 Pillow draws with one font at a time, so text is split into the characters a
-reader sees, each drawn with the first font that has it: the website's Inter
-and Barlow Condensed (copied into `fonts`), then Noto for other scripts and
-symbols, then Noto's colour emoji. The container image carries Noto (see
-python/Containerfile); a Noto file that is missing is skipped.
+reader sees, each drawn with the first font that has it: the style's own font
+(Rubik for names, Lilita One for everything else, both copied into `fonts`),
+then Noto for other scripts and symbols, then Noto's colour emoji. The
+container image carries Noto (see python/Containerfile); a Noto file that is
+missing is skipped.
 """
 
 from __future__ import annotations
 
 import io
-import math
 import threading
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import cache, lru_cache
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import regex
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFont, features
 
 _FONTS = Path(__file__).parent / "fonts"
+# The design's scenes by theme and layout, 400 x 300 art pixels each 4 x 4 here.
+_ART = Path(__file__).parent / "art"
 _NOTO = Path("/usr/share/fonts/truetype/noto")
 _CJK = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
+_RUBIK = _FONTS / "rubik.woff2"
 # Each font: its file, its place in a font collection, and the weight to use
 # from a file that holds every weight.
 _FACES: dict[str, tuple[Path, int, int | None]] = {
-    "name": (_FONTS / "inter-latin.woff2", 0, 600),
-    "label": (_FONTS / "inter-latin.woff2", 0, 700),
-    "score": (_FONTS / "barlow-condensed-700-latin.woff2", 0, None),
+    "words": (_RUBIK, 0, 500),
+    "bold": (_RUBIK, 0, 700),
+    "score": (_FONTS / "LilitaOne-Regular.ttf", 0, None),
     "noto": (_NOTO / "NotoSans-Bold.ttf", 0, None),
     "korean": (_CJK, 1, None),
     "chinese": (_CJK, 2, None),
@@ -45,37 +51,61 @@ _FACES: dict[str, tuple[Path, int, int | None]] = {
     "Symbols2": (_NOTO / "NotoSansSymbols2-Regular.ttf", 0, None),
     "Math": (_NOTO / "NotoSansMath-Regular.ttf", 0, None),
 }
-_WEBSITE = ("name", "label", "score")
-_FALLBACK = tuple(name for name in _FACES if name not in _WEBSITE)
+_RUBIK_STYLES = ("words", "bold")
+_OWN = (*_RUBIK_STYLES, "score")
+_FALLBACK = tuple(name for name in _FACES if name not in _OWN)
 _EMOJI = _NOTO / "NotoColorEmoji.ttf"
 _EMOJI_SIZE = 109  # the only size the colour emoji font draws at
 # A character no font has, so a font draws its box for a missing one.
 _MISSING = "\U0010fffd"
 _INVISIBLE = frozenset("\u200d\ufe0f\ufe0e\u200b\u200c\u2060")
-# The website's Inter features (--cl-font in website/app/theme.css), which
-# need Pillow's text layout library.
-_INTER_FEATURES = ["cv11", "ss03"] if features.check_feature("raqm") else None
+_FIGURES = ["tnum"] if features.check_feature("raqm") else None
 
-# The website's colours (website/app/theme.css and appearance.css).
-_YELLOW, _ORANGE, _BRAND_NIGHT = "#ffd447", "#ff8a1f", "#1a1206"
-_LIGHT = {
-    "paper": "#f4f4f5", "row": "#ffffff", "outline": "#e6e6e9", "ink": "#0b0b0d",
-    "muted": "#5b5b65", "faint": "#66666f", "star": "#e8a200", "no_star": "#d4d4d8",
-    "positive": "#13773a", "negative": "#c81e1e", "positive_soft": "#e7f6ec",
-    "negative_soft": "#fdebeb", "new": "#fff4e8", "empty": "#ececef",
-    "empty_outline": "#e6e6e9", "empty_text": "#a1a1aa", "glow": 34,
+_DAY = {
+    "theme": "light", "dark": False, "title": "#0f2c4a", "label": "#234160", "name": "#132840",
+    "pct": "#455c72", "good": "#05703e", "bad": "#ba2932", "new": "#8a4604",
+    "ink": "#132c47", "secondary": "#2f5168", "rise": "#005432", "fall": "#9c1726",
+    "ground": "#f4f6f2", "shade": "#e2ecee", "rule": "#cddadd", "light": "#ffffff",
+    "focus": ("#fff4c5", "#ffe394"), "socket": ("#d0dae0", "#a1b2bf", "#fefeff"),
+    "head": ("#305778", "#122f4a"), "edge": "#102941", "rail": "#57748d",
+    "ridge": ("#edfaff", "#8eabc0"), "star_drop": "#7f4211", "star_rim": "#7f4211",
+    "bevel": ("#9dc4e0", "#88aabf", "#395d7a", "#244662", "#23405f", "#385a72", "#5d839b",
+              "#85aec8"),
 }
-_DARK = {
-    "paper": "#050506", "row": "#141417", "outline": "#2e2e33", "ink": "#f4f4f5",
-    "muted": "#a1a1aa", "faint": "#8d8d96", "star": "#ffc53d", "no_star": "#3a3a40",
-    "positive": "#4ade80", "negative": "#ff6b5b", "positive_soft": "#4ade8028",
-    "negative_soft": "#ff6b5b28", "new": "#ff8a1f1e", "empty": "#0e0e10",
-    "empty_outline": "#1d1d21", "empty_text": "#46464d", "glow": 26,
+_NIGHT = {
+    "theme": "dark", "dark": True, "title": "#f5fbff", "label": "#c7dafa", "name": "#edf6ff",
+    "pct": "#b5cce4", "good": "#7bebb1", "bad": "#ff958d", "new": "#ffda71",
+    "ink": "#f1f6ff", "secondary": "#bacde6", "rise": "#7bebb1", "fall": "#ff958d",
+    "ground": "#172d4b", "shade": "#142741", "rule": "#0d2036", "light": "#253e5b",
+    "focus": ("#29445f", "#233d5a"), "socket": ("#0d1c32", "#091627", "#4b6380"),
+    "head": ("#294462", "#172d4d"), "edge": "#040f24", "rail": "#365272",
+    "ridge": ("#9ebdd9", "#516d92"), "star_drop": "#111a2e", "star_rim": "#ffe38c",
+    "bevel": ("#6384a9", "#5681a9", "#274465", "#1c3958", "#1d3550", "#233f63", "#3a5c80",
+              "#6383a4"),
 }
-WIDTH, HEIGHT = 1200, 860
+_TRAY = {"title": "#fcfcf7", "count": "#c6dcef", "gain": "#97fa9a", "loss": "#ffac96",
+         "none": "#bed3e4", "shadow": "#061629"}
+_SKINS = {
+    "trophy": ("#fff895", "#ffdc3d", "#ffb619", "#fa930c", "#cd5c08", "#793111", "#ffffdf"),
+    "rank": ("#ffffff", "#f5fcff", "#dcecff", "#c5dcf5", "#8cb2d8", "#446497", "#ffffff"),
+    "gain": ("#d1ff8b", "#a0ef66", "#65e570", "#40cc70", "#15975f", "#165844", "#f3ffcc"),
+    "loss": ("#ffc2a0", "#ff937a", "#ff605a", "#ff5546", "#da3645", "#811831", "#ffe4b5"),
+}
+_SCORE_EDGE = "#0c1932"
+_STAR = ((50, 6), (63, 32), (94, 37), (72, 59), (77, 89), (50, 75), (23, 89), (28, 59), (6, 37),
+         (37, 32))
+_FACETS = ("#ffd433", "#fff578", "#ffb00a", "#e96e09", "#ffcb15", "#ff8814", "#ffc526",
+           "#ffad0b", "#fff373", "#fffabe")
+_GLINTS = ((((49, 10), (52, 37), (50, 49), (43, 34)), "#ffffc6"),
+           (((10, 38), (38, 34), (50, 49), (26, 41)), "#ffffe6"),
+           (((50, 49), (62, 34), (92, 38)), "#ffed6a"),
+           (((50, 49), (72, 59), (76, 85)), "#ff8c05"),
+           (((50, 49), (24, 85), (34, 61)), "#fff99b"))
+WIDTH, HEIGHT = 1600, 1200
 # Drawn at twice the size, then shrunk, for smooth edges.
 _SCALE = 2
 _BATTLES_PER_SIDE = 8
+_ROW = 68
 
 
 @cache
@@ -113,9 +143,11 @@ def _draws(name: str, text: str) -> bool:
 
 def _runs(text: str, style: str) -> list[tuple[str, str]]:
     """`text` as (font, text) runs: each character a reader sees in the first
-    font that draws it, starting with `style`."""
+    font that draws it, starting with `style`. Arabic words, and the spaces
+    between them, go to the first font that draws them all, as one run:
+    Pillow joins letters and sets them right to left only within a run."""
     runs: list[tuple[str, str]] = []
-    for cluster in regex.findall(r"\X", text):
+    for cluster in regex.findall(r"\p{scx=Arabic}+(?:\s+\p{scx=Arabic}+)*|\X", text):
         emoji = any(ord(char) >= 0x1F000 or char in "\u200d\ufe0f" for char in cluster)
         visible = "".join(char for char in cluster if char not in _INVISIBLE)
         if emoji and _draws("emoji", cluster):
@@ -136,7 +168,8 @@ def _runs(text: str, style: str) -> list[tuple[str, str]]:
 
 
 def _features(name: str) -> list[str] | None:
-    return _INTER_FEATURES if name in ("name", "label") else None
+    """Rubik's figures of one width, which Pillow sets only with raqm."""
+    return _FIGURES if name in _RUBIK_STYLES else None
 
 
 def _run_width(name: str, text: str, size: int) -> float:
@@ -159,26 +192,130 @@ def _fit(text: str, size: int, width: float, style: str) -> str:
     return "".join(clusters).rstrip() + "…"
 
 
-class _Canvas:
-    """The picture at twice its size, drawn in picture coordinates."""
+def _mix(a: str | tuple[int, ...], b: str | tuple[int, ...], share: float) -> tuple[int, ...]:
+    """The colour `share` of the way from `a` to `b`."""
+    first, second = (ImageColor.getrgb(c) if isinstance(c, str) else c for c in (a, b))
+    return tuple(round(x * (1 - share) + y * share) for x, y in zip(first, second, strict=True))
 
-    def __init__(self, colours: Mapping[str, Any]) -> None:
+
+def _ramp(width: int, height: int, stops: Sequence[tuple[float, Any]]) -> Image.Image:
+    """`width` x `height` pixels shading from top to bottom through `stops`,
+    each a fraction of the height, from 0 to 1, and its colour."""
+    colours = []
+    for y in range(height):
+        at = y / max(1, height - 1)
+        low, a, high, b = next((low, a, high, b) for (low, a), (high, b) in pairwise(stops)
+                               if low <= at <= high)
+        colours.append((*_mix(a, b, (at - low) / (high - low)), 255))
+    strip = Image.new("RGBA", (1, height))
+    strip.putdata(colours)
+    return strip.resize((width, height), Image.Resampling.NEAREST)
+
+
+def _moved(image: Image.Image, x: int, y: int) -> Image.Image:
+    layer = Image.new(image.mode, image.size)
+    layer.paste(image, (x, y))
+    return layer
+
+
+def _paint(image: Image.Image, mask: Image.Image, paint: Any) -> None:
+    image.paste(paint, (0, 0, *image.size), mask)
+
+
+def _at(points: Sequence[tuple[float, float]]) -> list[tuple[int, int]]:
+    return [(round(x * _SCALE), round(y * _SCALE)) for x, y in points]
+
+
+def _octagon(x: float, y: float, width: float, height: float,
+             corner: float) -> list[tuple[float, float]]:
+    """A box with its corners cut off `corner` along each side."""
+    return [(x + corner, y), (x + width - corner, y), (x + width, y + corner),
+            (x + width, y + height - corner), (x + width - corner, y + height),
+            (x + corner, y + height), (x, y + height - corner), (x, y + corner)]
+
+
+def _cut(image: Image.Image, x: float, y: float, width: float, height: float, corner: float,
+         paint: Any) -> None:
+    """An `_octagon` in one colour, or shading through `paint`'s stops."""
+    if isinstance(paint, list):
+        mask = Image.new("L", (round(width * _SCALE), round(height * _SCALE)))
+        ImageDraw.Draw(mask).polygon(_at(_octagon(0, 0, width, height, corner)), 255)
+        image.paste(_ramp(*mask.size, paint), (round(x * _SCALE), round(y * _SCALE)), mask)
+    else:
+        ImageDraw.Draw(image).polygon(_at(_octagon(x, y, width, height, corner)), paint)
+
+
+def _bevel(image: Image.Image, x: float, y: float, width: float, height: float, corner: float,
+           depth: float, colours: Sequence[str]) -> None:
+    """The flat faces of an `_octagon`'s rim, `depth` wide, one colour each
+    clockwise from the top: lit from above, shaded below."""
+    outside = _at(_octagon(x, y, width, height, corner))
+    inside = _at(_octagon(x + depth, y + depth, width - 2 * depth, height - 2 * depth,
+                          max(1, corner - depth * 0.58)))
+    draw = ImageDraw.Draw(image)
+    for index, colour in enumerate(colours):
+        after = (index + 1) % 8
+        draw.polygon([outside[index], outside[after], inside[after], inside[index]], colour)
+
+
+@cache
+def _star(size: int, lit: bool, dark: bool) -> Image.Image:
+    """A five-point star `size` across: gold with ten flat facets, glints
+    and a rim, or an empty socket in the theme's colours. Drawn 6 times
+    larger, then shrunk."""
+    large = size * 6
+    tile = Image.new("RGBA", (large, large))
+    draw = ImageDraw.Draw(tile)
+
+    def paint(points: Sequence[tuple[float, float]], colour: str, stroke: float = 0,
+              drop: float = 0) -> None:
+        corners = [(round(x * large / 100), round((y + drop) * large / 100)) for x, y in points]
+        draw.polygon(corners, colour)
+        if stroke:
+            reach = round(stroke * large / 100)
+            draw.line([*corners, *corners[:2]], colour, width=reach * 2, joint="curve")
+            for x, y in corners:
+                draw.ellipse((x - reach, y - reach, x + reach, y + reach), colour)
+
+    colours = _NIGHT if dark else _DAY
+    if not lit:
+        face, shade, edge = colours["socket"]
+        paint(_STAR, edge, 3, 4)
+        paint(_STAR, shade, 3)
+        paint(_STAR, face, 1, 2)
+    else:
+        paint(_STAR, colours["star_drop"], 5, 4)
+        paint(_STAR, colours["star_rim"], 5)
+        paint(_STAR, "#fda10c", 2, 2)
+        paint(_STAR, "#fff377", 1)
+        for index, colour in enumerate(_FACETS):
+            paint([_STAR[index], _STAR[(index + 1) % 10], (50, 49)], colour)
+        for points, colour in _GLINTS:
+            paint(points, colour)
+    return tile.resize((size * _SCALE, size * _SCALE), Image.Resampling.LANCZOS)
+
+
+class _Canvas:
+    """A picture at twice its size, drawn in picture coordinates."""
+
+    def __init__(self, image: Image.Image, colours: Mapping[str, Any]) -> None:
+        self.image = image
         self.colours = colours
-        self.image = Image.new("RGBA", (WIDTH * _SCALE, HEIGHT * _SCALE), colours["paper"])
 
     @staticmethod
     def s(value: float) -> int:
         return round(value * _SCALE)
 
+    def width(self, text: str, size: float, style: str = "score") -> float:
+        return _measure(text, self.s(size), style) / _SCALE
+
     def text(
-        self, x: float, y: float, text: str, size: int, colour: str, style: str = "name",
-        anchor: str = "left", width: float | None = None,
+        self, x: float, y: float, text: str, size: float, colour: str, style: str = "words",
+        anchor: str = "left",
     ) -> float:
         """Draw `text` with its baseline at `y`, starting, centred or ending
-        at `x` by `anchor`, cut short to `width`; returns its width."""
+        at `x` by `anchor`; returns its width."""
         size = self.s(size)
-        if width is not None:
-            text = _fit(text, size, self.s(width), style)
         runs = _runs(text, style)
         total = sum(_run_width(name, part, size) for name, part in runs)
         left = self.s(x) - {"left": 0, "middle": total / 2, "right": total}[anchor]
@@ -198,85 +335,242 @@ class _Canvas:
             left += _run_width(name, part, size)
         return total / _SCALE
 
-    def block(self, box: Sequence[float], fill: str | None, outline: str | None = None,
-              width: int = 2, radius: int = 12) -> None:
-        x0, y0, x1, y1 = (self.s(value) for value in box)
-        layer = Image.new("RGBA", (x1 - x0 + 1, y1 - y0 + 1))
-        ImageDraw.Draw(layer).rounded_rectangle(
-            (0, 0, x1 - x0, y1 - y0), self.s(radius), fill=fill, outline=outline,
-            width=self.s(width) if outline else 0,
-        )
-        self.image.alpha_composite(layer, (x0, y0))
+    def centred(self, x: float, middle: float, text: str, size: float, colour: str,
+                style: str = "score", anchor: str = "middle", depth: float = 0) -> float:
+        """`text` in Lilita One with its figures' middle at `middle`, so text
+        of every size shares one centre line. A leading minus sign ending at
+        `x` sits higher, level with that middle; `depth` puts a dark copy
+        that far below as a shadow. Returns the width after any such sign."""
+        baseline = middle + round(size * 0.35)
+        if text.startswith("−") and anchor == "right":
+            left = x - self.width(text[1:], size, style)
+            raised = baseline - round(size * 0.10)
+            if depth:
+                self.text(left, raised + depth, "−", size, _TRAY["shadow"], style, anchor)
+            self.text(left, raised, "−", size, colour, style, anchor)
+            text = text[1:]
+        if depth:
+            self.text(x, baseline + depth, text, size, _TRAY["shadow"], style, anchor)
+        return self.text(x, baseline, text, size, colour, style, anchor)
 
-    def brand(self, box: Sequence[float], radius: int) -> None:
-        """A block in the website's yellow to orange."""
-        x0, y0, x1, y1 = (self.s(value) for value in box)
-        size = (x1 - x0, y1 - y0)
-        shade = Image.linear_gradient("L").resize(size)
-        tile = Image.composite(Image.new("RGBA", size, _ORANGE), Image.new("RGBA", size, _YELLOW), shade)
-        mask = Image.new("L", size)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), self.s(radius), fill=255)
-        self.image.paste(tile, (x0, y0), mask)
+    def name(self, x: float, middle: float, text: str, room: float, title: bool = False) -> float:
+        """A name in Rubik with its middle at `middle`: a row's starting at
+        `x`, the title's centred on it, shrunk to fit `room`, down to 36 or
+        56, then cut short. In dark, the grey and black of symbols a font
+        draws in its own colours, such as an emoji card suit, take the
+        name's colour, so they stay visible. Returns its width."""
+        style, size, least = ("bold", 72.0, 56) if title else ("words", 42.0, 36)
+        while size > least and self.width(text, size, style) > room:
+            size -= 0.5
+        text = _fit(text, self.s(size), self.s(room), style)
+        width, height = self.width(text, size, style), round(size * 1.8)
+        colour = self.colours["title" if title else "name"]
+        tile = _Canvas(Image.new("RGBA", (self.s(width + 24), self.s(height))), self.colours)
+        tile.text(12, height * 0.5 + size * 0.35, text, size, colour, style)
+        if self.colours["dark"]:
+            red, green, blue, alpha = tile.image.split()
+            high = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+            low = ImageChops.darker(red, ImageChops.darker(green, blue))
+            grey = ImageChops.multiply(
+                ImageChops.subtract(high, low).point(lambda value: 255 if value < 24 else 0),
+                high.point(lambda value: 255 if value < 200 else 0))
+            paint = Image.new("RGBA", tile.image.size, colour)
+            paint.putalpha(alpha)
+            tile.image.paste(paint, (0, 0), grey)
+        left = x - width / 2 if title else x
+        self.image.alpha_composite(tile.image, (self.s(left - 12), self.s(middle - height * 0.5)))
+        return width
 
-    def star(self, x: float, y: float, on: bool) -> None:
-        points = [
-            (self.s(x + reach * math.cos(-math.pi / 2 + i * math.pi / 5)),
-             self.s(y + reach * math.sin(-math.pi / 2 + i * math.pi / 5)))
-            for i in range(10)
-            for reach in [11 if i % 2 == 0 else 11 * 0.47]
-        ]
+    def arrow(self, x: float, baseline: float, size: float, up: bool, colour: str) -> float:
+        """A triangle pointing up or down, as tall as a figure of `size`;
+        returns its width."""
+        width, height = size * 0.5, size * 0.46
+        top, bottom = baseline - size * 0.6, baseline - size * 0.6 + height
+        tip, base = (top, bottom) if up else (bottom, top)
         ImageDraw.Draw(self.image).polygon(
-            points, fill=self.colours["star" if on else "no_star"]
-        )
+            [(self.s(x), self.s(base)), (self.s(x + width), self.s(base)),
+             (self.s(x + width / 2), self.s(tip))], fill=colour)
+        return width
+
+    def mark(self, x: float, y: float, size: float) -> None:
+        with Image.open(_FONTS / "mark.png") as mark:
+            self.image.alpha_composite(
+                mark.convert("RGBA").resize((self.s(size), self.s(size)), Image.Resampling.LANCZOS),
+                (self.s(x), self.s(y)))
 
 
-def _number(value: int | None) -> str:
-    return "–" if value is None else f"{value:,}"
+def _number(value: int) -> str:
+    return f"{value:,}"
 
 
 def _signed(value: int) -> str:
     return f"+{value:,}" if value > 0 else f"−{-value:,}" if value < 0 else "0"
 
 
-def _battle(canvas: _Canvas, box: tuple[int, int, int, int], battle: Mapping[str, Any],
-            attack: bool) -> None:
+def _score(canvas: _Canvas, centre: float, baseline: float, text: str, size: float,
+           skin: str) -> None:
+    """`text` in raised letters centred on `centre`: a face shading through
+    `skin`'s top, upper, lower and base colours with thin planed edges of
+    its shine and middle colours, on a block shading from its middle to side
+    colour that leans toward the picture's lower middle, with a dark outline
+    round it all. A leading minus sign sits higher, level with the figures'
+    middle."""
+    font = _face("score", canvas.s(size))
+    edge, depth = max(3, round(size * 0.058)), round(size * 0.092)
+    lean = round((WIDTH / 2 - centre) * 0.011)
+    box = font.getbbox(text, anchor="ls")  # type: ignore[union-attr]
+    margin = canvas.s(28)
+    room = (box[2] - box[0] + margin * 2, box[3] - box[1] + margin * 2)
+    face, outline = Image.new("L", room), Image.new("L", room)
+    origin = (margin - box[0], margin - box[1])
+    for target, stroke in ((face, 0), (outline, canvas.s(edge))):
+        draw = ImageDraw.Draw(target)
+        letters: dict[str, Any] = {"font": font, "anchor": "ls", "fill": 255,
+                                   "stroke_width": stroke, "stroke_fill": 255}
+        if text.startswith("−"):
+            draw.text((origin[0], origin[1] - canvas.s(size * 0.10)), "−", **letters)
+            draw.text((origin[0] + font.getlength("−"), origin[1]), text[1:], **letters)  # type: ignore[union-attr]
+        else:
+            draw.text(origin, text, **letters)
+    top, upper, lower, base, middle, side, shine = _SKINS[skin]
+    block = Image.new("RGBA", room)
+    steps = canvas.s(depth)
+    for step in range(steps + 1, -1, -2):
+        _paint(block, _moved(outline, round(lean * step / depth), step), _SCORE_EDGE)
+    for step in range(steps, 0, -1):
+        _paint(block, _moved(face, round(lean * step / depth), step),
+               _mix(middle, side, step / steps))
+    pigment = Image.new("RGBA", room, base)
+    pigment.paste(_ramp(room[0], room[1] - 2 * margin,
+                        [(0, top), (0.43, upper), (0.52, lower), (1, base)]), (0, margin))
+    _paint(block, face, pigment)
+    _paint(block, ImageChops.subtract(face, _moved(face, canvas.s(-0.5), canvas.s(3))), shine)
+    _paint(block, ImageChops.subtract(face, _moved(face, canvas.s(0.5), canvas.s(-1))), middle)
+    canvas.image.alpha_composite(block, (canvas.s(centre) - room[0] // 2,
+                                         canvas.s(baseline) - origin[1]))
+
+
+def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
+    """The Season day and the player, then trophies, rank and net now in
+    raised figures; the compact sky leaves room for 8 rows a side below."""
     colours = canvas.colours
-    x0, y0, x1, y1 = box
+    canvas.centred(WIDTH / 2, 36 if compact else 48, f"Day {day['day_number']}", 40,
+                   colours["label"])
+    canvas.name(WIDTH / 2, 96 if compact else 132, day["name"], 976, title=True)
+    start, now, rank = day["start_trophies"], day["trophies"], day["rank"]
+    net = now - start if start is not None and now is not None else None
+    values = (
+        ("Trophies", None if now is None else _number(now), "trophy"),
+        ("Rank", None if rank is None else f"#{_number(rank)}", "rank"),
+        ("Net", None if net is None else _signed(net),
+         "gain" if net and net > 0 else "loss" if net else "rank"),
+    )
+    centres = (464, 800, 1136) if compact else (432, 800, 1168)
+    for centre, (label, value, skin) in zip(centres, values, strict=True):
+        canvas.centred(centre, 160 if compact else 224, label, 40, colours["label"])
+        size, baseline = (100, 276) if compact else (108, 352)
+        if value is None:
+            canvas.centred(centre, baseline - round(size * 0.35), "pending", 48, colours["label"])
+            continue
+        while canvas.width(value, size) > (396 if centre == 800 else 308):
+            size -= 1
+        _score(canvas, centre, baseline, value, size, skin)
+
+
+def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) -> None:
+    """A die-cast metal tray: its rim, a planed top edge facing the sun and
+    a header band, then `rows` rows, row `marked` lit up."""
+    image, colours = canvas.image, canvas.colours
+    width, height, corner = 776, 96 + _ROW * rows + (16 if rows else 0), 24
+    _cut(image, x, y + 8, width, height, corner, colours["edge"])
+    _cut(image, x, y, width, height + 4, corner, colours["edge"])
+    _cut(image, x + 5, y + 5, width - 10, height - 8, 21, colours["rail"])
+    _bevel(image, x + 5, y + 5, width - 10, height - 8, 21, 8, colours["bevel"])
+    lit, dim = colours["ridge"]
+    ridge = _ramp(canvas.s(2), canvas.s(width - 52),
+                  [(0, dim), (0.25, lit), (0.45, dim), (0.81, lit), (1, dim)])
+    image.paste(ridge.transpose(Image.Transpose.ROTATE_90), (canvas.s(x + 26), canvas.s(y + 5)))
+    band, (high, low) = height - 20, colours["head"]
+    _cut(image, x + 10, y + 10, width - 20, band, 17,
+         [(0, high), (34 / band, _mix(high, low, 0.30)), (40 / band, _mix(high, low, 0.57)),
+          (76 / band, low), (1, low)])
+    if not rows:
+        return
+    _cut(image, x + 10, y + 88, width - 20, rows * _ROW + 14, 12, colours["edge"])
+    inner = width - 28
+    block = Image.new("RGBA", (canvas.s(inner), canvas.s(rows * _ROW + 6)), colours["ground"])
+    mask = Image.new("L", block.size)
+    ImageDraw.Draw(mask).polygon(_at(_octagon(0, 0, inner, rows * _ROW + 6, 10)), 255)
+    for index in range(rows):
+        first = 0 if index == 0 else 4 + index * _ROW
+        last = 4 + (index + 1) * _ROW + (2 if index == rows - 1 else 0)
+        top, bottom = (colours["focus"] if index == marked
+                       else (colours["ground"], colours["shade"]))
+        _cut(block, 0, first, inner, last - first, 0, [(0, top), (1, bottom)])
+        if index:
+            _cut(block, 0, first - 2, inner, 2, 0, colours["rule"])
+            _cut(block, 0, first, inner, 2, 0, colours["light"])
+    image.paste(block, (canvas.s(x + 14), canvas.s(y + 92)), mask)
+
+
+def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, Any]],
+          attack: bool) -> None:
+    """A tray of attacks or defences: its count and total, then each battle,
+    newest first, the one marked new lit up."""
+    shown = list(reversed(battles[-_BATTLES_PER_SIDE:]))
+    _tray(canvas, x, top, len(shown),
+          next((index for index, battle in enumerate(shown) if battle["new"]), None))
+    middle = top + 48
+    title = canvas.centred(x + 36, middle, "Attacks" if attack else "Defences", 52,
+                           _TRAY["title"], anchor="left", depth=3)
+    canvas.centred(x + 36 + title + 16, middle, f"{len(battles)}/{_BATTLES_PER_SIDE}", 40,
+                   _TRAY["count"], anchor="left", depth=2)
+    if not shown:
+        canvas.centred(x + 744, middle, f"No {'attacks' if attack else 'defences'} yet", 40,
+                       _TRAY["none"], anchor="right", depth=2)
+        return
+    total = sum(battle["trophies"] for battle in battles)
+    canvas.centred(x + 744, middle, _signed(total), 56, _TRAY["gain" if attack else "loss"],
+                   anchor="right", depth=3)
+    for index, battle in enumerate(shown):
+        _row(canvas, x, top + 130 + _ROW * index, battle, attack)
+
+
+def _row(canvas: _Canvas, x: float, middle: float, battle: Mapping[str, Any],
+         attack: bool) -> None:
+    colours = canvas.colours
     new = battle["new"]
-    canvas.block(box, colours["new"] if new else colours["row"], None if new else colours["outline"])
+    room = 356 - (canvas.width("New", 36) + 14 if new else 0)
+    named = canvas.name(x + 32, middle, battle["name"], room)
     if new:
-        canvas.block((x0 - 3, y0 - 3, x1 + 3, y1 + 3), None, _ORANGE, 3, 14)
-    middle = (y0 + y1) / 2
+        canvas.centred(x + 32 + named + 14, middle, "New", 36, colours["new"], anchor="left")
     for index in range(3):
-        canvas.star(x0 + 24 + index * 25, middle - 1, index < battle["stars"])
-    canvas.text(x0 + 150, middle + 8, f"{battle['destruction']}%", 20,
-                colours["ink" if new else "muted"], "label", "right")
-    canvas.text(x0 + 166, middle + 9, battle["name"], 23, colours["ink"],
-                width=(x1 - x0) - 166 - 100)
-    canvas.text(x1 - 18, middle + 12, _signed(battle["trophies"]), 36,
-                colours["positive" if attack else "negative"], "score", "right")
-    if new:
-        canvas.brand((x1 - 64, y0 - 13, x1 - 6, y0 + 9), 8)
-        canvas.text(x1 - 35, y0 + 4, "NEW", 15, _BRAND_NIGHT, "label", "middle")
+        canvas.image.alpha_composite(_star(38, index < battle["stars"], colours["dark"]),
+                                     (canvas.s(x + 400 + 42 * index), canvas.s(middle - 19)))
+    canvas.centred(x + 636, middle, f"{battle['destruction']}%", 38, colours["pct"],
+                   anchor="right")
+    canvas.centred(x + 744, middle, _signed(battle["trophies"]), 44,
+                   colours["good" if attack else "bad"], anchor="right")
 
 
-def _change(canvas: _Canvas, x0: int, label: str, start: str, now: str,
-            change: str | None, good: bool) -> None:
-    """A block from the start of the day to now, with the change."""
+def _foot(canvas: _Canvas, day: Mapping[str, Any]) -> None:
+    """Where the day started, how far the rank has moved since, and the
+    Clash Lens logo with its address."""
     colours = canvas.colours
-    x1 = x0 + 560
-    canvas.block((x0, 104, x1, 214), colours["row"], colours["outline"], 2, 16)
-    canvas.text(x0 + 24, 138, label, 17, colours["faint"], "label")
-    canvas.text(x0 + 24, 196, "START", 15, colours["faint"], "label")
-    start_width = canvas.text(x0 + 92, 198, start, 46, colours["muted"], "score")
-    canvas.text(x0 + 92 + start_width + 14, 194, "→", 30, colours["faint"], "label")
-    canvas.text(x0 + 92 + start_width + 56, 198, now, 58, colours["ink"], "score")
-    if change is not None:
-        chip = _measure(change, canvas.s(30), "score") / _SCALE + 28
-        canvas.block((x1 - 24 - chip, 152, x1 - 24, 194),
-                     colours["positive_soft" if good else "negative_soft"], None, 0, 10)
-        canvas.text(x1 - 24 - chip / 2, 184, change, 30,
-                    colours["positive" if good else "negative"], "score", "middle")
+    middle, size, x = 1156, 52, 44
+    start, rank, now = day["start_trophies"], day["start_rank"], day["rank"]
+    if start is not None:
+        x += canvas.centred(x, middle, "Start", size, colours["secondary"], anchor="left") + 16
+        x += canvas.centred(x, middle, _number(start), size, colours["ink"], anchor="left") + 32
+    if rank is not None:
+        x += canvas.centred(x, middle, f"#{_number(rank)}", size, colours["ink"],
+                            anchor="left") + 12
+        if now is not None and now != rank:
+            colour = colours["rise" if now < rank else "fall"]
+            x += canvas.arrow(x, middle + size * 0.35, size, now < rank, colour) + 8
+            canvas.centred(x, middle, _number(abs(now - rank)), size, colour, anchor="left")
+    site = canvas.centred(1556, middle, "clashlens.net", size, colours["ink"], anchor="right")
+    canvas.mark(1556 - site - 80, middle - 36, 72)
 
 
 def legend_day(
@@ -330,7 +624,7 @@ def legend_day(
 
 
 # Every picture is drawn on one thread kept for drawing, one at a time: each
-# takes about 50 MB while it is drawn, and memory freed on a thread stays
+# takes about 70 MB while it is drawn, and memory freed on a thread stays
 # kept for that thread, so drawing on the bot's other threads in turn took
 # the bot past the 384 MiB it may use. At most `_MOST_DRAWING` pictures are
 # being drawn or waiting at once, and /stats takes at most `_MOST_FOR_STATS`
@@ -373,65 +667,32 @@ def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False) -> Futur
 
 def draw(day: Mapping[str, Any], dark: bool) -> bytes:
     """The PNG picture of `day` (`legend_day`): its Season day, the player,
-    trophies and rank from the Reset to now, then each attack and defense
-    with their totals, the new defense marked. The bot draws only through
-    `drawing`."""
-    canvas = _Canvas(_DARK if dark else _LIGHT)
-    colours = canvas.colours
-    glow = Image.new("RGBA", canvas.image.size)
-    ImageDraw.Draw(glow).ellipse(
-        tuple(canvas.s(value) for value in (-300, -420, 700, 260)),
-        fill=_ORANGE + f"{colours['glow']:02x}",
-    )
-    canvas.image.alpha_composite(glow.filter(ImageFilter.GaussianBlur(canvas.s(120))))
-
-    canvas.brand((32, 30, 182, 82), 14)
-    canvas.text(107, 66, f"DAY {_number(day['day_number'])}", 30, _BRAND_NIGHT, "score", "middle")
-    canvas.text(202, 68, day["name"], 38, colours["ink"], "label", width=600)
-    canvas.text(WIDTH - 32, 66, f"{day['date']:%-d %b}", 22, colours["muted"], "label", "right")
-
-    start, now = day["start_trophies"], day["trophies"]
-    known = start is not None and now is not None
-    _change(canvas, 32, "TROPHIES", _number(start), _number(now),
-            _signed(now - start) if known else None, known and now >= start)
-    start, now = day["start_rank"], day["rank"]
-    known = start is not None and now is not None
-    _change(canvas, 608, "RANK", f"#{_number(start)}", f"#{_number(now)}",
-            f"{'▲' if now <= start else '▼'}{abs(now - start):,}" if known else None,
-            known and now <= start)
-
-    for attack, battles, x0, title in (
-        (True, day["attacks"], 32, "ATTACKS"),
-        (False, day["defenses"], 608, "DEFENSES"),
-    ):
-        x1 = x0 + 560
-        canvas.text(x0 + 4, 268, title, 22, colours["muted"], "label")
-        canvas.text(x0 + 16 + _measure(title, canvas.s(22), "label") / _SCALE, 268,
-                    f"{len(battles)} of {_BATTLES_PER_SIDE}", 18, colours["faint"], "label")
-        canvas.text(x1 - 4, 272, _signed(sum(battle["trophies"] for battle in battles)), 46,
-                    colours["positive" if attack else "negative"], "score", "right")
-        # A day with more than 8 battles shows its last 8, the new defense among them.
-        shown = battles[-_BATTLES_PER_SIDE:]
-        for index in range(_BATTLES_PER_SIDE):
-            box = (x0, 290 + index * 62, x1, 342 + index * 62)
-            if index < len(shown):
-                _battle(canvas, box, shown[index], attack)
-            else:
-                canvas.block(box, colours["empty"], colours["empty_outline"])
-                canvas.text((x0 + x1) / 2, box[1] + 34,
-                            "not played" if day["complete"] else "–", 20,
-                            colours["empty_text"], "label", "middle")
-
-    canvas.text(32, 832, "clashlens.net", 18, colours["faint"], "label")
-    word = _measure("Clash Lens", canvas.s(22), "label") / _SCALE
-    with Image.open(_FONTS / "mark.png") as mark:
-        canvas.image.alpha_composite(
-            mark.convert("RGBA").resize((canvas.s(40), canvas.s(40))),
-            (canvas.s(WIDTH - 32 - word - 50), canvas.s(806)),
-        )
-    canvas.text(WIDTH - 32, 834, "Clash Lens", 22, colours["ink"], "label", "right")
+    trophies, rank and net now, then each attack and defence, newest first
+    with the new defence marked, and where the day started. The bot draws
+    only through `drawing`."""
     out = io.BytesIO()
-    canvas.image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS).convert("RGB").save(
-        out, "PNG", optimize=True
-    )
+    _drawn(day, dark).convert("RGB").save(out, "PNG", optimize=True)
     return out.getvalue()
+
+
+def _drawn(day: Mapping[str, Any], dark: bool) -> Image.Image:
+    """The scene with room for the day's rows: the lake for at most 4 rows a
+    side, its castle above the trays; the harbor for 8 defences and no
+    attacks, its castle lower, beside the empty attack tray; otherwise the
+    vista, its castle high up, under a shorter sky."""
+    attacks, defences = day["attacks"], day["defenses"]
+    rows = min(_BATTLES_PER_SIDE, max(len(attacks), len(defences)))
+    layout = ("lake" if rows <= 4 else "harbor" if not attacks and rows == _BATTLES_PER_SIDE
+              else "vista")
+    colours = _NIGHT if dark else _DAY
+    with Image.open(_ART / f"{colours['theme']}-{layout}.png") as art:
+        image = art.convert("RGBA").resize((WIDTH * _SCALE, HEIGHT * _SCALE),
+                                           Image.Resampling.NEAREST)
+    canvas = _Canvas(image, colours)
+    _sky(canvas, day, compact=layout == "vista")
+    top = 992 - _ROW * rows
+    _side(canvas, 16, top, attacks, True)
+    _side(canvas, WIDTH / 2 + 8, top, defences, False)
+    _foot(canvas, day)
+    # Halving by averaging each 2 x 2 keeps every art pixel exactly its colour.
+    return canvas.image.reduce(_SCALE)
