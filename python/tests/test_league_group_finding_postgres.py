@@ -310,6 +310,34 @@ def test_a_promotion_whose_proof_read_fails_is_asked_again_after_each_pause(
         assert _checks(connection_info) == [("#Y0UR8PRPQ", "legend_i", "legend_i", None)]
 
 
+def test_a_promotion_another_job_holds_is_handed_on_after_the_next_pause(
+    database_url: str, tmp_path: Path
+) -> None:
+    answers = {"#Y0UR8PRPQ": _profile("#Y0UR8PRPQ", LEGEND_I)}
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        _final_table(connection_info, LAST_GROUP, LEGEND_II, {"#Y0UR8PRPQ": 3})
+        clock, _advance = _clock(WEEK + timedelta(hours=3))
+        with psycopg.connect(connection_info) as other_job:
+            other_job.execute(
+                "INSERT INTO players (normalized_tag, active, eligibility_state)"
+                " VALUES ('#Y0UR8PRPQ', false, 'unknown')"
+            )
+            other_job.commit()
+            other_job.execute("SELECT 1 FROM players WHERE normalized_tag = '#Y0UR8PRPQ' FOR UPDATE")
+            with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+                finder = Finder(collector, hand_on=True, clock=clock)
+                assert _steps(finder, 3) == [0, 0, IDLE_SECONDS]
+                assert _checks(connection_info) == [("#Y0UR8PRPQ", "legend_i", None, None)]
+                other_job.commit()
+                assert _steps(finder, 2) == [0, IDLE_SECONDS]
+            handed = other_job.execute(
+                "SELECT normalized_tag FROM players WHERE eligibility_due_at IS NOT NULL"
+            ).fetchall()
+        assert _Provider.asked == ["#Y0UR8PRPQ"] * 2
+        assert _checks(connection_info) == [("#Y0UR8PRPQ", "legend_i", "legend_i", None)]
+        assert handed == [("#Y0UR8PRPQ",)]
+
+
 def test_a_group_a_scan_answer_names_costs_no_finding_read(
     database_url: str, tmp_path: Path
 ) -> None:
