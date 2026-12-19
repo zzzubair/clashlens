@@ -7,6 +7,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import psycopg
+import pytest
 from collector_db_postgres_support import NOW, _handoff, _hash, _player
 from collector_db_postgres_support import NOW as _PLAYER_NOW
 from domain_test_support import domain_database, store_observation
@@ -110,26 +111,35 @@ def test_a_check_after_the_reset_recalculates_an_unproven_reset_total_at_once(
                 occurrence_key=key, response_hash=_hash("a"), player_id=player_id,
                 endpoint="battle_log", completed_at=reset + timedelta(minutes=minutes)))
 
+        def queued() -> list[tuple[str, bool]]:
+            with psycopg.connect(connection_info) as connection:
+                return connection.execute(
+                    "SELECT input_json ->> 'ranked_day_start', priority > %s"
+                    " FROM python_processing_jobs WHERE input_json ->> 'trigger' = 'reset_proof'",
+                    (DAY_RECHECK_PRIORITY,),
+                ).fetchall()
+
+        seen = []
         save(1, False, "Live")
         check("log-1", 4)
         check("log-2", 10)
+        seen.append(queued())
         save(2, False)
         check("log-3", 24)
+        seen.append(queued())
+        # A worker ran it, so a later check that queued would add one.
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                "UPDATE python_processing_jobs SET status = 'complete',"
+                " completed_at = clock_timestamp() WHERE input_json ->> 'trigger' = 'reset_proof'")
         check("log-4", 61)
         save(3, True)
         check("log-5", 30)
+        seen.append(queued())
         collector.close()
-        with psycopg.connect(connection_info) as connection:
-            queued = connection.execute(
-                "SELECT deduplication_key, priority > %s FROM python_processing_jobs"
-                " WHERE deduplication_key LIKE 'reconcile:reset-proof:%%' ORDER BY id",
-                (DAY_RECHECK_PRIORITY,),
-            ).fetchall()
 
     day = "2026-11-14T05:00:00Z"
-    assert queued == [
-        (f"reconcile:reset-proof:check:{player_id}:{reset + timedelta(minutes=minutes)}:{day}",
-         True) for minutes in (24,)]
+    assert seen == [[], [(day, True)], [(day, True)]]
 
 
 def test_only_new_battle_reports_queue_their_day_and_the_day_before(
@@ -485,6 +495,52 @@ def test_a_report_changed_back_queues_its_days_again(
             queued.append(len(_rechecked(connection_info, observation_id)))
 
     assert queued == [2, 2]
+
+
+@pytest.mark.parametrize("settled", [True, False])
+def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
+    database_url: str, archive_server, settled: bool
+) -> None:
+    # The speed scope for the Reset board plan (December 2026): a battle log
+    # first reporting a battle an hour or more into the new day leaves the
+    # settled day before alone; 706 of 710 sampled such recalculations saved
+    # nothing new. A battle inside that hour, a changed report, or a day
+    # before that is not settled (its Reset total unproven, as its end Reset
+    # reading lacks its attack's gain, the attacker's profile lag) still
+    # recalculates it.
+    day_b = [(DAY_B + timedelta(hours=1), True)] + [
+        (DAY_B + timedelta(hours=hour), False) for hour in range(2, 10)
+    ]
+    end_b = 6000 + WIN - 8 * LOSS
+    early, late = (DAY_C + timedelta(minutes=30), False), (DAY_C + timedelta(hours=2), False)
+    changed = json.loads(_log(early, late))
+    changed["items"][1] = {**changed["items"][1], "stars": 1, "destructionPercentage": 45}
+    with domain_database(database_url) as connection_info:
+        jobs = _reset_work(
+            connection_info, archive_server, DAY_B, profile=_profile(6000), log=_log()
+        )
+        jobs += _reset_work(
+            connection_info, archive_server, DAY_C,
+            profile=_profile(end_b if settled else end_b - WIN), log=_log(*day_b),
+        )
+        _process(connection_info, archive_server, jobs)
+        before = _day(connection_info, TAG, DAY_B)
+        queued = []
+        for minutes, body in ((50, _log(early)), (180, _log(early, late)),
+                              (240, json.dumps(changed).encode())):
+            observation_id, log_job = store_observation(
+                connection_info, archive_server, occurrence_key=f"log-{minutes}",
+                endpoint="battle_log", body=body,
+                observed_at=DAY_C + timedelta(minutes=minutes), normalized_tag=TAG,
+            )
+            _process(connection_info, archive_server, [log_job])
+            queued.append([day for _, day in _rechecked(connection_info, observation_id)])
+        after = _day(connection_info, TAG, DAY_B)
+
+    day = f"{DAY_B:%Y-%m-%dT%H:%M:%SZ}"
+    assert before[:2] == (("Complete", "exact") if settled else ("Partial", "partial"))
+    assert after == before
+    assert queued == [[day], [] if settled else [day], [day]]
 
 
 def test_a_late_report_queues_the_previous_seasons_days_for_a_week(

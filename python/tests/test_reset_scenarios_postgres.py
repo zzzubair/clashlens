@@ -46,6 +46,8 @@ from reset_scenarios_postgres_support import (
 from clashlens import (
     api_analytics,
     api_leaderboard,
+    boundary,
+    ranked_day_inputs,
     reconcile_pass,
 )
 from clashlens.api import create_app
@@ -57,6 +59,8 @@ from clashlens.api_players import (
 )
 from clashlens.army_analytics import ArmyAnalyticsSelection
 from clashlens.collector_db import CollectorDatabase
+from clashlens.db import Database
+from clashlens.domain import ranked_day_for
 from clashlens.reading_rule import MAX_AMBIGUOUS_BATTLES
 
 # Players 41426 and 39803153 of 12 October 2026, by their real battles.
@@ -1188,3 +1192,81 @@ def test_a_player_found_after_the_sweep_ranks_by_a_proven_reset_total(
     assert _ranked(board) == {STEADY: 5200, FOUND_LATE: 5026}
     entries = {entry["tag"]: entry["confidence"] for entry in board["entries"]}
     assert entries[FOUND_LATE] == "confirmed"
+
+
+LATE_CREDIT = "#2PP"
+
+
+def _proofs(connection_info: str) -> list[int]:
+    """The IDs of the recalculations queued to prove a Reset total."""
+    with psycopg.connect(connection_info) as connection:
+        return [row[0] for row in connection.execute(
+            "SELECT id FROM python_processing_jobs"
+            " WHERE input_json ->> 'trigger' = 'reset_proof' ORDER BY id").fetchall()]
+
+
+def test_readings_after_the_reset_share_one_proof_of_its_total(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The speed scope for the Reset board plan (December 2026): on
+    4 December 2026 189 recalculations queued to prove Reset totals, for 87
+    players, waited out the board's freeze 428 times. LATE_CREDIT's last
+    attack of Tuesday, 12 at 02:00, is missing from its Wednesday Reset
+    reading, which proves nothing. Four readings after the Reset, each of
+    which can prove the total, share one recalculation, which waits out the
+    freeze once; a reading while it waits joins it, and one while it runs
+    queues one more. That one, started while another recalculation of the
+    day holds it but after the first saved the total proven, is done at
+    once, and the board shows the day confirmed."""
+    tuesday, wednesday = day(9), day(10)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, STEADY, LATE_CREDIT)
+        story.players[STEADY].battles = _even(day(8)) + _even(tuesday)
+        story.players[LATE_CREDIT].battles = _even(day(8)) + _even(tuesday) + [
+            Battle(wednesday - timedelta(hours=3), 12, True)]
+        story.reset(day(8), {tag: (5200, SEASON) for tag in story.players})
+        story.reset(tuesday, {tag: (5200, SEASON) for tag in story.players})
+        story.reset(wednesday, {tag: (5200, SEASON) for tag in story.players})
+        first = _marks(story.served_board(wednesday))
+        readings = []
+        for minutes in (10, 15):
+            readings.append(story.read(LATE_CREDIT, wednesday + timedelta(minutes=minutes), 5212))
+            readings.append(story.read(LATE_CREDIT, wednesday + timedelta(minutes=minutes + 1)))
+        story.run_jobs(*readings)
+        shared = _proofs(info)
+        with psycopg.connect(info) as freeze, freeze.transaction():
+            boundary.lock_boundary_publication(freeze, wednesday)
+            frozen = story.run_jobs(*shared)
+            story.run_jobs(story.read(LATE_CREDIT, wednesday + timedelta(minutes=20), 5212))
+            joined = _proofs(info)
+        with psycopg.connect(info) as connection:
+            # The wait after a busy lock passes.
+            connection.execute("UPDATE python_processing_jobs SET due_at = now()"
+                               " WHERE status = 'waiting_dependency'")
+            player_id = connection.execute(
+                "SELECT id FROM players WHERE normalized_tag = %s", (LATE_CREDIT,)).fetchone()[0]
+        database = Database(info)
+        try:
+            running = database.claim_job(owner="running", job_id=shared[0])
+            story.run_jobs(story.read(LATE_CREDIT, wednesday + timedelta(minutes=25), 5212))
+            queued = _proofs(info)
+            database.release_claims([running])
+        finally:
+            database.close()
+        story.run_jobs(shared[0])
+        with psycopg.connect(info) as other, other.transaction():
+            ranked_day_inputs.lock_ranked_day(other, player_id, ranked_day_for(tuesday))
+            follow_up = story.run_jobs(*(job for job in queued if job not in shared))
+        story.wait(timedelta(hours=1))
+        unfinished = story.unfinished_jobs()
+        total = _reset_total(info, LATE_CREDIT, tuesday)
+        newest = _marks(story.served_board(wednesday))
+
+    assert unfinished == []
+    assert first == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "uncertain")}
+    assert frozen == [("retrying", "database_lock_busy")]
+    assert joined == shared
+    assert len(queued) == 2
+    assert follow_up == [("processed", None)]
+    assert (total["value"], total["proven"]) == (5212, True)
+    assert newest == {STEADY: (5200, "confirmed"), LATE_CREDIT: (5212, "confirmed")}
