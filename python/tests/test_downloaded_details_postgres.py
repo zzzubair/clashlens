@@ -200,20 +200,16 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
     start = season + timedelta(days=1)
     reset = start + timedelta(days=1)
     now = reset + timedelta(hours=1)
-    # The historical Reset helper defaults to the old reader that requires two
-    # Season IDs 28 days apart. The game's profile names the previous week.
     store = scenarios.store_observation
 
-    def record(*args, endpoint, **kwargs):
+    def record_with_current_reader(*args, endpoint, **kwargs):
         version = get_source_observation_contract(endpoint).default_parser_version
         return store(*args, endpoint=endpoint, parser_version=version, **kwargs)
 
-    monkeypatch.setattr(scenarios, "store_observation", record)
+    monkeypatch.setattr(scenarios, "store_observation", record_with_current_reader)
     with domain_database(database_url) as info:
         story = scenarios._story(info, archive_server, monkeypatch, tag)
         player = story.players[tag]
-        # A full day gains 295 and loses 221. No automatic loss separates
-        # the saved end of the day from the board's Reset total.
         player.battles = scenarios.attacks(start, 26, 40, 29, 40, 40, 40, 40, 40)
         player.battles += scenarios.defenses(start, 30, 31, 0, 30, 30, 30, 30, 40)
         monkeypatch.setattr(player, "profile", lambda trophies, _: json.dumps({**profile, "trophies": trophies}).encode())
