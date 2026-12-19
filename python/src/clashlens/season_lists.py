@@ -13,7 +13,13 @@ from io import BytesIO
 from typing import TYPE_CHECKING
 
 from .async_runtime import drain_to_thread, wait_or_stop
-from .collector_http import SEASON_PAGE_BYTES, SEASON_PAGE_LIMIT, FetchedResponse, ProviderFailure
+from .collector_http import (
+    SEASON_PAGE_BYTES,
+    SEASON_PAGE_LIMIT,
+    FetchedResponse,
+    ProviderFailure,
+    retry_after_seconds,
+)
 from .domain import SEASON_DURATION, ranked_day_for
 from .profile import normalize_player_tag
 
@@ -43,13 +49,35 @@ def game_id(end: datetime, labels: set[str]) -> str:
     return week
 
 
-async def _catalogue(collector: Collector) -> set[str]:
-    response = await collector.client.fetch_season_catalogue(collector.regular_keys)
-    if response.http_status in {401, 403}:
-        raise ProviderFailure("catalogue_denied", retryable=True, http_status=response.http_status)
+class _PauseLists(Exception):
+    """Do not try the next shared key when this endpoint refuses a request."""
+
+    def __init__(self, response: FetchedResponse) -> None:
+        super().__init__(f"http_{response.http_status}")
+        seconds = (
+            retry_after_seconds(response.headers.get("retry-after"))
+            if response.http_status == 429 else 3600
+        )
+        self.until = response.response_completed_at + timedelta(seconds=seconds)
+
+
+def _check_status(response: FetchedResponse) -> None:
+    if response.http_status in {401, 403, 429}:
+        raise _PauseLists(response)
     if response.http_status != 200:
+        raise ProviderFailure(f"http_{response.http_status}", retryable=True)
+
+
+async def _catalogue(collector: Collector) -> set[str]:
+    try:
+        response = await collector.client.fetch_season_catalogue(collector.regular_keys)
+        _check_status(response)
+        return {item["id"] for item in json.loads(response.body)["items"]}
+    except _PauseLists:
+        raise
+    except Exception as error:  # noqa: BLE001 - labels are optional, the list poll is not
+        print(json.dumps({"event": "season_catalogue", "fallback": type(error).__name__}), flush=True)
         return set()
-    return {item["id"] for item in json.loads(response.body)["items"]}
 
 
 def missing(database: CollectorDatabase, latest: datetime) -> list[datetime]:
@@ -163,10 +191,7 @@ async def collect(collector: Collector, end: datetime, *, label: str | None = No
         response = await collector.client.fetch_season_list(
             collector.regular_keys, label, after
         )
-        if response.http_status != 200:
-            raise ProviderFailure(
-                f"http_{response.http_status}", retryable=True, http_status=response.http_status
-            )
+        _check_status(response)
         previous = pages[-1].finishes[-1][1] if pages else 0
         page, after = await drain_to_thread(_page, response, after, previous, tags, remaining)
         remaining -= page.size
@@ -197,13 +222,13 @@ async def pull_due(
         event = {"event": "season_list", "season_end": end.isoformat()}
         try:
             if labels is None:
-                labels = set()
                 labels = await _catalogue(collector)
             count = await collect(collector, end, label=game_id(end, labels))
+        except _PauseLists as pause:
+            event.update(suspended=str(pause), until=pause.until.isoformat())
+            print(json.dumps(event), flush=True)
+            return pause.until
         except Exception as error:  # noqa: BLE001 - a failed Season must not block the rest
-            if isinstance(error, ProviderFailure) and error.http_status in {401, 403}:
-                print(json.dumps({**event, "suspended": error.category}), flush=True)
-                return now + timedelta(hours=1)
             age = now - end
             if age < timedelta(hours=1):
                 interval = POLL

@@ -304,8 +304,8 @@ bootstrap_population() {
       SELECT id FROM players WHERE normalized_tag = '#Q0002' RETURNING player_id)
       INSERT INTO clashking_season_finishes
       SELECT player_id, '2025-09', NULL, NULL, '2025-09', 6232, 399 FROM saved UNION ALL
-      SELECT player_id, '1793595600', timestamptz '2026-11-02 05:00+00', timestamptz '2026-11-30 05:00+00',
-             'v2-2026-11-23T05:00:00Z', 6044, 1 FROM saved"
+      SELECT player_id, '1791176400', timestamptz '2026-10-05 05:00+00', timestamptz '2026-11-02 05:00+00',
+             'v2-2026-10-26T05:00:00Z', 5926, 1 FROM saved"
   fi
 }
 

@@ -41,6 +41,7 @@ from clashlens.api_db import ApiDatabase
 from clashlens.api_players import get_player_season_summary
 from clashlens.clashking import ClashKingClient
 from clashlens.collector_db import CollectorDatabase
+from clashlens.collector_http import ApiKey, KeyPool
 
 GAME = runpy.run_path(str(Path(__file__).parents[2] / "development/fixtures.py"))["ClashHandler"]
 OCTOBER = "v2-2026-09-28T05:00:00Z"
@@ -181,6 +182,67 @@ def test_list_denial_suspends_only_lists_not_the_regular_sweep(
             assert "items" in json.loads(response.body)
 
         asyncio.run(sweep())
+
+
+@pytest.mark.parametrize("catalogue", [True, False], ids=["catalogue", "page"])
+def test_one_rate_limit_stops_lists_but_leaves_a_key_for_the_sweep(
+    database_url, tmp_path, monkeypatch, catalogue
+):
+    refused = []
+    normal = GAME.do_GET
+    base = "/v1/leagues/29000022/seasons"
+
+    def limited(handler):
+        if handler.path == base and catalogue or handler.path.startswith(base + "/"):
+            refused.append(handler.path)
+            handler.send_response(429)
+            handler.send_header("Retry-After", "120")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+        else:
+            normal(handler)
+
+    monkeypatch.setattr(GAME, "do_GET", limited)
+    monkeypatch.setattr(GAME, "tag_indexes", {"#2PP": 0})
+    monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
+        reader.regular_keys = KeyPool(
+            [ApiKey("regular-1", "fixture-1"), ApiKey("regular-2", "fixture-2")],
+            starts_per_second=25, concurrency_per_key=1,
+        )
+
+        async def sweep():
+            before = datetime.now(UTC)
+            async with asyncio.timeout(5):
+                wake = await season_lists.pull_due(reader, SEASON, {})
+                assert len(refused) == 1
+                assert wake >= before + timedelta(seconds=120)
+                assert reader.regular_keys.health()["paused"] == 1
+                response = await reader.client.fetch_player(reader.regular_keys, "#2PP", "league_history")
+                assert response.http_status == 200
+
+        asyncio.run(sweep())
+
+
+@pytest.mark.parametrize("failure", ["timeout", "malformed"])
+def test_unreadable_catalogue_still_polls_the_newest_finished_season(
+    database_url, tmp_path, monkeypatch, failure
+):
+    monkeypatch.setattr(season_lists, "FIRST_END", SEASON)
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
+        catalogue = reader.client.fetch_season_catalogue
+
+        async def unreadable(pool):
+            if failure == "timeout":
+                raise TimeoutError
+            return replace(await catalogue(pool), body=b'{"items":[')
+
+        monkeypatch.setattr(reader.client, "fetch_season_catalogue", unreadable)
+        asyncio.run(season_lists.pull_due(reader, SEASON, {}))
+        with psycopg.connect(info) as connection:
+            assert connection.execute(
+                "SELECT season_end, list_count FROM season_list_comparisons"
+            ).fetchall() == [(SEASON, 4)]
 
 
 @pytest.mark.parametrize("limit", ["MAX_PAGES", "MAX_LIST_BYTES"])
