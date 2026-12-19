@@ -13,7 +13,7 @@ import discord
 import psycopg
 import psycopg_pool
 import pytest
-from discord_alerts_support import DARK, LIGHT, background
+from discord_alerts_support import DARK, LIGHT, theme
 from discord_bot_support import (
     ME,
     NOW,
@@ -102,10 +102,10 @@ def test_stats_shows_todays_picture_between_its_trophies_and_the_day_link(store)
         "**Season Stats**\nThis Season's days are not available yet.\n-# Updated 2 min ago",
     ]
     assert message["pictures"] == ["attachment://legend-day.png"]
-    assert {who: background(item["files"]["legend-day.png"]) for who, item in shown.items()} == {
+    assert {who: theme(item["files"]["legend-day.png"]) for who, item in shown.items()} == {
         "stranger": LIGHT, "light": LIGHT, "dark": DARK
     }
-    assert Image.open(io.BytesIO(message["files"]["legend-day.png"])).size == (1200, 860)
+    assert Image.open(io.BytesIO(message["files"]["legend-day.png"])).size == (1600, 1200)
 
 
 def test_a_day_not_saved_yet_has_no_picture(store) -> None:
@@ -333,7 +333,7 @@ def test_a_player_picked_from_the_dropdown_gets_their_picture(store) -> None:
     assert click.last["edited"] is True
     assert click.last["shown"][:2] == ["### Lens #8QQ\nNo battles yet today", "picture"]
     assert click.last["pictures"] == ["attachment://legend-day.png"]
-    assert background(click.last["files"]["legend-day.png"]) == LIGHT
+    assert theme(click.last["files"]["legend-day.png"]) == LIGHT
 
 
 def test_a_public_reply_never_turns_into_a_connect_message(store) -> None:
@@ -492,7 +492,7 @@ def test_the_font_check_remembers_a_bounded_number_of_answers() -> None:
     blanks = "".join(chr(code) for code in range(0x2000, 0x200B))  # each a space
     picture._draws.cache_clear()
     for text in itertools.islice(itertools.product(blanks, repeat=5), 16384 + 10):
-        assert picture._draws("name", "".join(text)) is True
+        assert picture._draws("words", "".join(text)) is True
     assert picture._draws.cache_info().currsize <= 16384
     picture._draws.cache_clear()
 

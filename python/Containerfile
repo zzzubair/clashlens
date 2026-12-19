@@ -21,8 +21,8 @@ RUN apt-get update \
 # python:3.12-slim
 FROM docker.io/library/python@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54
 
-# FriBiDi lets Pillow lay out text with the website font's features and
-# right-to-left names.
+# FriBiDi lets Pillow lay out text with the bot font's features, such as
+# figures of one width, and right-to-left names.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libfribidi0 \
     && rm -rf /var/lib/apt/lists/*
