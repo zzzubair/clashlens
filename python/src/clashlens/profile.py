@@ -237,6 +237,10 @@ def _negative_lower_league_trophies(
     ) and _classify_league_tier(payload.get("leagueTier"), tier_names)[3] == "confirmed_non_legend_i"
 
 
+def ranked_tier(tier_id: int) -> bool:
+    return tier_id == LEGEND_I_TIER_ID or tier_id in RECOGNIZED_NON_LEGEND_TIERS_V1
+
+
 def built_in_name(tier_id: int, name: str) -> bool:
     original = (LEGEND_I_TIER_NAME if tier_id == LEGEND_I_TIER_ID
                 else RECOGNIZED_NON_LEGEND_TIERS_V1.get(tier_id))
@@ -256,7 +260,7 @@ def _classify_league_tier(
         return 0, "", "uncertain", "malformed_league_tier", "conflict"
     if not isinstance(tier_name, str) or not tier_name:
         return tier_id, "", "uncertain", "malformed_league_tier", "conflict"
-    if tier_id != LEGEND_I_TIER_ID and tier_id not in RECOGNIZED_NON_LEGEND_TIERS_V1:
+    if not ranked_tier(tier_id):
         return tier_id, tier_name, "uncertain", "unknown_tier_id", "conflict"
     if not built_in_name(tier_id, tier_name) and (tier_id, tier_name) not in tier_names:
         return tier_id, tier_name, "uncertain", "known_tier_name_conflict", "conflict"

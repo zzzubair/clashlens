@@ -95,7 +95,7 @@ class Collector:
         self.weekly_eligibility_enabled = weekly_eligibility_enabled
         self.regular_parallelism = regular_parallelism
         self.uploads = uploads
-        self.tier_names: set[tuple[int, str]] = set()
+        self.tier_names = league_tiers.CollectorNames()
         self.battle_logs = BattleLogSchedule(self.tier_names)
         self.overlay_players = partial(collector_overlays.players_in_use, database)
         self._overlays: list[tuple[int, str]] = []
