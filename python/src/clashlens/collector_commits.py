@@ -176,15 +176,15 @@ class SavedResponses:
         name, payload = serialize_handoff(handoff)
         handoff = _with_details(handoff, body)
         # Only a known-unchanged sighting may skip the spool: an
-        # ordinary, work-free response whose used fields match the ones
+        # ordinary, work-free response whose history fields match the ones
         # this process last committed for the same endpoint, checked
         # while no response for its lock stripe is in flight. A crash
-        # before its database commit loses only that sighting; the next
-        # poll records it again. The check holds no lock, so no other
-        # response waits behind it. Every other response (first since
-        # restart, changed, reset or work-bound) is saved to the spool
-        # before its own database work, as is a known-unchanged one
-        # the check does not compact.
+        # before commit can lose that sighting, including a short-lived
+        # rank or equipment change. Later polls refresh current details;
+        # they cannot recover that reading. The check holds no stripe
+        # lock, so no other response waits behind it. All other responses
+        # reach the spool before database work, including any unchanged
+        # reading that this check could not compact.
         identity = (handoff.scope, handoff.identity_key, handoff.endpoint)
         lock = self._handoff_lock(handoff)
         committed = self._committed.get(identity)
