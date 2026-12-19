@@ -13,27 +13,27 @@ It does not replace the end-to-end test that `CLAUDE.md` requires for calculatio
 
 - **An InstaBox machine** runs the stack, the tests and the browser. Each Launch or test run makes its own from InstaBox's `ci` template (Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner), 4 vCPU and 8 GiB, and deletes it after, so runs never share ports or files. It installs Node 24 as CI does, rootless Podman with CI's registry mirror, and Playwright's browsers. It costs about $0.034 an hour while it runs.
 - **This machine (shake)** keeps the evidence and runs nothing: it has Node 22, no Podman, and its ports 5173, 8011 and 8012 are taken. It drives the machines with the `instabox` command line tool, installed and signed in, in `~/.bun/bin`. Use only the `ci` template, and ask Zubair before any GPU or macOS machine.
-- Before it makes a machine, each command checks, as the [Python tests](../clashlens-python-checks/SKILL.md#tests-run-on-throwaway-instabox-machines) do, that at least $1 of this month's credit is left and that Clash Lens machines would stay within 8 vCPU and 16 GiB running at once. If not, it prints `BUSY`, exits 75 and makes nothing; run it again later.
-- Never send `app.env`, secrets or production data. Only files git tracks go, without anything a tracked path that became a folder holds; to send a new file, run `git add -N <file>` first. Machines get no InstaBox Secrets or Vault items. **Never** run this on the Fedora server (`rogue`); it is production.
+- Before it makes a machine, each command checks, as the [Python tests](../clashlens-python-checks/SKILL.md#tests-run-on-throwaway-instabox-machines) do, that at least $1 of this month's credit is left and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing; run it again later. Runs started together on shake take turns at this check and the machine's creation.
+- Never send `app.env`, secrets or production data. Only files git tracks go, as they are in your worktree, and nothing reached through a tracked folder that became a link; to send a new file, run `git add -N <file>` first. A command stops before it makes a machine if git would send a file such as `.env`, `app.env`, `.npmrc` or a private key. Machines get no InstaBox Secrets or Vault items. **Never** run this on the Fedora server (`rogue`); it is production.
 
 ## Launch
 
-Run from the repository root (or your worktree). It prints `M=` and the machine's name: set `M` to it at the top of every later command, as with `OUT`. If it stops after printing `M=`, run Cleanup with that `M`. A machine nobody cleans up pauses after 10 idle or 120 running minutes, and InstaBox deletes it 4 hours after it was made.
+Run from the repository root (or your worktree). It prints `M=` with the machine's ID and `R=` with this run's random marker, which is in the machine's name: set both at the top of every later command, as with `OUT`. Drive and Cleanup act only on a machine whose name carries your `R`. If it stops after printing them, run Cleanup with them. A machine nobody cleans up pauses after 10 idle or 120 running minutes, and InstaBox deletes it 4 hours after it was made.
 
 **1. Make the machine, copy the tracked files, then install Node 24, Podman, the locked website packages and Chromium and start a fresh stack.** `e2e-server` always starts from empty data (200 fake Clashers):
 
 ```sh
 (
+set -o pipefail
 export PATH="$HOME/.bun/bin:$PATH"
-M=clashlens-verify-$(date -u +%m%d-%H%M%S)-$$
+R=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 room() {
   u=$(instabox usage --json) && l=$(instabox ls --meta use=clashlens-checks --json) || return 1
   python3 -Ic '
 import json, sys
 cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
-up = [m for m in ours if m.get("state") not in ("paused", "suspended", "stopped")]
-cpu = add + sum(m.get("vcpus", 8) for m in up)
-mem = add * 2048 + sum(m.get("memMiB", 16384) for m in up)
+cpu = add + sum(m.get("vcpus", 8) for m in ours)
+mem = add * 2048 + sum(m.get("memMiB", 16384) for m in ours)
 left = cost["creditRemainingUSD"]
 print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
 if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
@@ -41,27 +41,48 @@ if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
     sys.exit(75)
 ' "$u" "$l" "$1"
 }
+t=$(i=$(mktemp) && cp "$(git rev-parse --git-path index)" "$i" && GIT_INDEX_FILE=$i git add -u && GIT_INDEX_FILE=$i git write-tree
+  s=$?; rm -f "$i"; exit $s) || exit
+p=$(git ls-tree -rz --name-only "$t" | tr '\0' '\n') || exit
+if printf '%s\n' "$p" | grep -E '(^|/)(\.env(\.[^/]*)?|[^/]*\.env|\.npmrc|\.netrc|credentials[^/]*\.json|id_(rsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12))$' | grep -v '\.env\.example$'; then
+  echo "PRIVATE: git would send the files above; take them out of git first"; exit 1
+fi
+exec 9>>"$HOME/.cache/clashlens-instabox.lock"
+flock -w 600 9 || { echo "BUSY: another Clash Lens run is still making its machine"; exit 75; }
 room 4 || exit
-echo "M=$M"
-instabox create --name "$M" --template ci --vcpus 4 --mem-mib 8192 --secrets none --no-vault --fail-fast \
-  --auto-suspend 10m --max-run-minutes 120 --delete-after 4h --ready-timeout 5m --meta use=clashlens-checks >/dev/null || exit
-room 0 || { s=$?; instabox rm "$M" --yes >/dev/null; exit $s; }
-git ls-files -z | while IFS= read -rd '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
-  tar --null --no-recursion -T - -cf - | instabox exec "$M" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
-  { git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16 | instabox exec "$M" --stdin -- 'cat >source' &&
+trap 'instabox rm "clashlens-verify-$R" --yes >/dev/null 2>&1' EXIT; trap 'exit 1' HUP INT TERM
+c=$(instabox create --name "clashlens-verify-$R" --template ci --vcpus 4 --mem-mib 8192 --secrets none --no-vault --fail-fast \
+  --auto-suspend 10m --max-run-minutes 120 --delete-after 4h --ready-timeout 5m --meta use=clashlens-checks --json 9>&-) &&
+  M=$(printf '%s' "$c" | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["id"])') || exit
+trap - EXIT; exec 9>&-
+echo "M=$M R=$R"
+git archive "$t" | instabox exec "$M" --stdin --timeout 600 -- \
+  'mkdir src && tar -x -C src && cd src && git init -q && git add -Af . && git write-tree >~/source && rm -rf .git' &&
   instabox exec "$M" --stdin -- 'cat >launch.sh' <<'SH' &&
-set -e
+set -eo pipefail
+awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo >~/mem.total
+(while :; do awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int((t - a) / 1024)}' /proc/meminfo; sleep 2; done) >~/mem.log 2>&1 </dev/null &
 curl -fsSO https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt
 n=$(grep -o 'node-v24[.0-9]*-linux-x64\.tar\.xz' SHASUMS256.txt)
-curl -fsSO "https://nodejs.org/dist/latest-v24.x/$n" && grep " $n\$" SHASUMS256.txt | sha256sum -c --quiet
-mkdir node && tar -xJf "$n" -C node --strip-components=1 && export PATH=$HOME/node/bin:$PATH
-sudo apt-get update -qq && sudo apt-get install -y -qq podman >/dev/null
+curl -fsSO "https://nodejs.org/dist/latest-v24.x/$n"
+grep " $n\$" SHASUMS256.txt | sha256sum -c --quiet
+mkdir node
+tar -xJf "$n" -C node --strip-components=1
+export PATH=$HOME/node/bin:$PATH
+sudo apt-get update -qq
+sudo apt-get install -y -qq podman >/dev/null
 printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
   sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
 grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
-sudo loginctl enable-linger "$(id -un)" && timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
-cd src/website && node --version && npm ci --ignore-scripts --no-audit --no-fund >/dev/null
-npx playwright install --with-deps chromium >/dev/null && cd .. && echo $$ >~/dev.pid && exec ./dev e2e-server
+sudo loginctl enable-linger "$(id -un)"
+timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
+cd src/website
+node --version
+npm ci --ignore-scripts --no-audit --no-fund >/dev/null
+npx playwright install --with-deps chromium >/dev/null
+cd ..
+echo $$ >~/dev.pid
+exec ./dev e2e-server
 SH
   instabox exec --background "$M" -- 'bash launch.sh >dev.log 2>&1' </dev/null >/dev/null && echo started
 )
@@ -89,11 +110,11 @@ curl -fsS http://127.0.0.1:5173/healthz && echo
 curl -fsS http://127.0.0.1:5173/players/%232PP | grep -c 'Synthetic Clasher 001'
 SH
 )" </dev/null
-echo "here:   $({ git rev-parse HEAD; git diff HEAD; } | sha256sum | cut -c1-16)"
+echo "here:   $(i=$(mktemp) && cp "$(git rev-parse --git-path index)" "$i" && GIT_INDEX_FILE=$i git add -u && GIT_INDEX_FILE=$i git write-tree; rm -f "$i")"
 ```
 
 - The pod line ends in `Running`, and every container line shows `Up`.
-- `source` equals `here`. If not, the stack runs other code than yours: Cleanup, then Launch again.
+- `source` equals `here`. `source` is the git tree the machine built from the files it received, and `here` is your worktree's. If they differ, a file is missing or the stack runs other code than yours: Cleanup, then Launch again.
 - `/healthz` answers, and the player page count is at least 1.
 
 ## Drive
@@ -103,7 +124,8 @@ There is no driver tool. Write a throwaway CommonJS Playwright script in your sc
 ```sh
 (
 export PATH="$HOME/.bun/bin:$PATH"
-case $M in clashlens-verify-*) ;; *) echo "not a verify machine: $M"; exit 1 ;; esac
+n=$(instabox get "$M" --json | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["name"])')
+[ "$n" = "clashlens-verify-$R" ] || { echo "not this run's machine: M=$M R=$R"; exit 1; }
 o=$(instabox exec "$M" -- 'mktemp -d ~/out-XXXXXX' </dev/null) &&
   instabox exec "$M" --stdin -- "cat >$o/drive.cjs" <"$SCRATCH/drive.cjs" || exit 1
 instabox exec "$M" --timeout 600 -- \
@@ -178,10 +200,11 @@ Keep, at minimum:
 - A phone-size screenshot, 390 px wide, in light and in dark, of each screen the change touches.
 - `trace.zip` (open with `npx playwright show-trace`) and `page-errors.txt`. A page with a JavaScript error has not passed, even if it looks right.
 - For anything that saves data: a second, read-only view of it (reload the page, or the `psql` query above), saved as text.
-- `stack.txt`: the source fingerprint and the last 100 lines of the worker and website logs, taken **before** Cleanup:
+- `stack.txt`: the source tree, the machine's peak memory use since Launch (sampled every 2 seconds) and the last 100 lines of the worker and website logs, taken **before** Cleanup:
 
   ```sh
   ~/.bun/bin/instabox exec "$M" -- 'p=$(podman pod ps --format "{{.Name}}"); echo "source $(cat source)"
+  echo "peak memory: $(sort -n mem.log | tail -n 1) of $(cat mem.total) MiB used"
   for s in worker website api; do echo "[$s]"; podman logs --tail 100 "$p-$s" 2>&1; done' </dev/null >"$OUT/stack.txt"
   ```
 
@@ -193,13 +216,15 @@ Proof rules:
 
 ## Cleanup
 
-Always run this with your `M`, including after a failed launch or drive. It deletes this run's machine, with its stack and files, then checks it is gone. It leaves the evidence folder here alone.
+Always run this with your `M` and `R`, including after a failed launch or drive. It deletes this run's machine, with its stack and files, then checks it is gone. It refuses a machine whose name does not carry your `R`. It leaves the evidence folder here alone.
 
 ```sh
 (
 export PATH="$HOME/.bun/bin:$PATH"
-case $M in clashlens-verify-*) ;; *) echo "not a verify machine: $M"; exit 1 ;; esac
-instabox rm "$M" --yes >/dev/null 2>&1; instabox get "$M" >/dev/null 2>&1
+n=$(instabox get "$M" --json 2>/dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["name"])' 2>/dev/null)
+case $n in "" | "clashlens-verify-$R") ;; *) echo "not this run's machine: M=$M R=$R"; exit 1 ;; esac
+[ -z "$n" ] || instabox rm "$M" --yes >/dev/null 2>&1
+instabox get "$M" >/dev/null 2>&1
 case $? in 4) echo "removed: machine $M is gone" ;; 0) echo "LEFTOVER: machine $M"; exit 1 ;; *) echo "CANNOT CHECK: machine $M"; exit 1 ;; esac
 )
 ```
@@ -213,16 +238,16 @@ This runs the website's own checks on a new InstaBox machine; GitHub's checks st
 ```sh
 E=
 (
+set -o pipefail
 export PATH="$HOME/.bun/bin:$PATH"
-M=clashlens-web-$(date -u +%m%d-%H%M%S)-$$ f=
+M=clashlens-web-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') I= f=
 room() {
   u=$(instabox usage --json) && l=$(instabox ls --meta use=clashlens-checks --json) || return 1
   python3 -Ic '
 import json, sys
 cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
-up = [m for m in ours if m.get("state") not in ("paused", "suspended", "stopped")]
-cpu = add + sum(m.get("vcpus", 8) for m in up)
-mem = add * 2048 + sum(m.get("memMiB", 16384) for m in up)
+cpu = add + sum(m.get("vcpus", 8) for m in ours)
+mem = add * 2048 + sum(m.get("memMiB", 16384) for m in ours)
 left = cost["creditRemainingUSD"]
 print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
 if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
@@ -232,43 +257,58 @@ if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
 }
 gone() {
   s=$?; [ -z "$f" ] || kill "$f" 2>/dev/null
-  instabox rm "$M" --yes >/dev/null 2>&1; instabox get "$M" >/dev/null 2>&1
+  instabox rm "${I:-$M}" --yes >/dev/null 2>&1; instabox get "${I:-$M}" >/dev/null 2>&1
   case $? in 4) ;; 0) echo "LEFTOVER: machine $M"; [ $s != 0 ] || s=1 ;; *) echo "CANNOT CHECK: machine $M"; [ $s != 0 ] || s=1 ;; esac
   exit $s
 }
 S=$(cat <<'SH'
-set -e
+set -eo pipefail
 export CI=true
 t=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
 (while :; do awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int((t - a) / 1024)}' /proc/meminfo; sleep 2; done) >~/mem.log 2>&1 </dev/null & w=$!
 trap 'kill $w || :; echo "peak memory: $(sort -n ~/mem.log | tail -n 1) of $t MiB used"' EXIT
 curl -fsSO https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt
 n=$(grep -o 'node-v24[.0-9]*-linux-x64\.tar\.xz' SHASUMS256.txt)
-curl -fsSO "https://nodejs.org/dist/latest-v24.x/$n" && grep " $n\$" SHASUMS256.txt | sha256sum -c --quiet
-mkdir node && tar -xJf "$n" -C node --strip-components=1 && export PATH=$HOME/node/bin:$PATH
-sudo apt-get update -qq && sudo apt-get install -y -qq podman >/dev/null
+curl -fsSO "https://nodejs.org/dist/latest-v24.x/$n"
+grep " $n\$" SHASUMS256.txt | sha256sum -c --quiet
+mkdir node
+tar -xJf "$n" -C node --strip-components=1
+export PATH=$HOME/node/bin:$PATH
+sudo apt-get update -qq
+sudo apt-get install -y -qq podman >/dev/null
 printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
   sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
 grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
-sudo loginctl enable-linger "$(id -un)" && timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
-cd src/website && node --version && npm ci --ignore-scripts --no-audit --no-fund && npm test
+sudo loginctl enable-linger "$(id -un)"
+timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
+cd src/website
+node --version
+npm ci --ignore-scripts --no-audit --no-fund
+npm test
 npx playwright install --with-deps chromium webkit >/dev/null
 npm run test:e2e -- --reporter=dot $E
 SH
 )
+p=$(git ls-tree -rz --name-only HEAD | tr '\0' '\n') || exit
+if printf '%s\n' "$p" | grep -E '(^|/)(\.env(\.[^/]*)?|[^/]*\.env|\.npmrc|\.netrc|credentials[^/]*\.json|id_(rsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12))$' | grep -v '\.env\.example$'; then
+  echo "PRIVATE: git would send the files above; take them out of git first"; exit 1
+fi
+exec 9>>"$HOME/.cache/clashlens-instabox.lock"
+flock -w 600 9 || { echo "BUSY: another Clash Lens run is still making its machine"; exit 75; }
 room 4 || exit
 trap gone EXIT; trap 'exit 1' HUP INT TERM
-instabox create --name "$M" --template ci --vcpus 4 --mem-mib 8192 --secrets none --no-vault --fail-fast \
-  --auto-suspend 10m --max-run-minutes 60 --delete-after 3h --ready-timeout 5m --meta use=clashlens-checks >/dev/null || exit
-room 0 || exit
-git archive HEAD | instabox exec "$M" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
-  { printf 'E=%q\n' "$E"; printf '%s\n' "$S"; } | instabox exec "$M" --stdin -- 'cat >run.sh' &&
-  j=$(instabox exec --background "$M" --json -- bash run.sh </dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["jobId"])') ||
+c=$(instabox create --name "$M" --template ci --vcpus 4 --mem-mib 8192 --secrets none --no-vault --fail-fast \
+  --auto-suspend 10m --max-run-minutes 60 --delete-after 3h --ready-timeout 5m --meta use=clashlens-checks --json 9>&-) || exit
+I=$(printf '%s' "$c" | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["id"])') || exit 1
+exec 9>&-
+git archive HEAD | instabox exec "$I" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
+  { printf 'E=%q\n' "$E"; printf '%s\n' "$S"; } | instabox exec "$I" --stdin -- 'cat >run.sh' &&
+  j=$(instabox exec --background "$I" --json -- bash run.sh </dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["jobId"])') ||
   exit 1
-instabox jobs logs "$M" "$j" -f & f=$!
+instabox jobs logs "$I" "$j" -f & f=$!
 wait $f; s=$?; f=; [ $s = 75 ] && s=1; exit $s
 )
 ```
 
-- Only committed files reach the machine. When the run ends, even after a failure or Ctrl-C, it deletes the machine and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run, and a failing run keeps its own status. The output ends with the machine's peak memory use.
+- Only committed files reach the machine, and the run stops before it makes one if git would send a private file. When the run ends, even after a failure or Ctrl-C, it deletes the machine and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run, and a failing run keeps its own status. The output ends with the machine's peak memory use.
 - If the connection drops, the run fails here and deletes the machine; run it again.
