@@ -28,8 +28,9 @@ promotion, so it does not stand in for that Monday's request.
 
 While Legend II and III groups are read (``collector.group_keys``), each
 usable answer is also saved as that Monday's scan answer beside the group
-final tables' and the group finder's own (``record_scan``), after its list
-step and apart from it, so a failed save never stops the scan. With
+final tables' and the group finder's own, with any group of the week its
+profile names (``record_scan``), after its list step and apart from it, so a
+failed save never stops the scan. With
 ``CLASHLENS_GROUP_PROMOTIONS_ENABLED=true`` and groups read, this scan does
 not run: the group finder hands on the promoted players instead
 (``groups_decide``).
@@ -41,6 +42,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -54,13 +56,14 @@ from .collector_http import FetchedResponse, ProviderFailure
 from .profile import (
     LEGEND_I_TIER_ID,
     PROFILE_PARSER_VERSION,
-    ParsedProfile,
     ProfileParseError,
     parse_profile,
 )
 from .promotion_candidates import CANDIDATE_TIER_IDS, CANDIDATE_TIERS_IN_ORDER
 
 if TYPE_CHECKING:
+    import psycopg
+
     from .collector import Collector
 
 START_DELAY = timedelta(hours=1)
@@ -70,6 +73,9 @@ IDLE_SECONDS = 60.0
 GUARD_SECONDS = 1.0
 _WEEK = timedelta(days=7)
 _WEEK_ANCHOR = datetime(2000, 1, 3, 5, tzinfo=UTC)  # a Monday Reset
+_GROUP_TAG = re.compile(r"^#[0289PYLQGRJCUV]+$")
+# Legend I profiles name the group "#0".
+_NO_GROUP = "#0"
 
 
 class Outcome(StrEnum):
@@ -99,11 +105,20 @@ class Answer(NamedTuple):
     league: str
 
 
+class NamedGroup(NamedTuple):
+    """The Legend II or III group a profile names, and the week it is for."""
+
+    week: datetime
+    tier: int
+    tag: str
+
+
 class Reading(NamedTuple):
-    """A usable answer and, unless the player was not found, its profile."""
+    """A usable answer and the group its profile names, if any; the profile
+    itself is not kept."""
 
     answer: Answer
-    profile: ParsedProfile | None
+    group: NamedGroup | None
 
 
 class Step(StrEnum):
@@ -260,27 +275,75 @@ def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Rea
         return None
     tier = profile.league_tier_id
     if tier == LEGEND_I_TIER_ID:
-        return Reading(Answer(tag, Outcome.PROMOTED, None, profile.trophies, at, "legend_i"), profile)
+        return Reading(Answer(tag, Outcome.PROMOTED, None, profile.trophies, at, "legend_i"), None)
     if tier in CANDIDATE_TIER_IDS:
         trophies = profile.trophies if profile.trophies >= 0 else None
         league = "legend_ii" if tier == LEGEND_II_TIER_ID else "legend_iii"
-        return Reading(Answer(tag, Outcome.LISTED, tier, trophies, at, league), profile)
+        group = _named_group(
+            tier, profile.profile_json.get("currentLeagueGroupTag"),
+            profile.current_league_season_id,
+        )
+        return Reading(Answer(tag, Outcome.LISTED, tier, trophies, at, league), group)
     # Legend I is the top tier, so every other recognised tier is below Legend III.
-    return Reading(Answer(tag, Outcome.REMOVED, None, None, at, "below_legend_iii"), profile)
+    return Reading(Answer(tag, Outcome.REMOVED, None, None, at, "below_legend_iii"), None)
 
 
-async def _ask(collector: Collector, tag: str) -> Answer | None:
+def _named_group(tier: int, group_tag: object, season_id: str | None) -> NamedGroup | None:
+    """A player not yet in a group names week 0 and no group tag."""
+    if not isinstance(group_tag, str) or group_tag == _NO_GROUP or not _GROUP_TAG.match(group_tag):
+        return None
+    if season_id is None or not season_id.isdigit():
+        return None
+    week = datetime.fromtimestamp(int(season_id), UTC)
+    if week != week_start(week):
+        return None
+    return NamedGroup(week, tier, group_tag)
+
+
+async def _ask(collector: Collector, tag: str) -> Reading | None:
     try:
         response = await collector.client.fetch_player(collector.regular_keys, tag, "profile")
     except ProviderFailure:
         return None
-    reading = interpret(tag, response, "promotion-recheck")
-    return reading and reading.answer
+    return interpret(tag, response, "promotion-recheck")
 
 
-def record_scan(database: CollectorDatabase, monday: datetime, answers: list[Answer]) -> None:
-    """Save the answers as Monday ``monday``'s scan answers; a newer one wins."""
+def save_groups(
+    connection: psycopg.Connection, week: datetime, readings: list[Reading], found_at: datetime
+) -> int:
+    """Save each group of ``week`` the readings name, once, with the player
+    who named it; returns the groups new to the week."""
+    named = [
+        (reading.answer.tag, reading.group)
+        for reading in readings
+        if reading.group is not None and reading.group.week == week
+    ]
+    return len(connection.execute(
+        """
+        INSERT INTO league_groups (week_start, league_tier_id, group_tag, found_tag, found_at)
+        SELECT %s, tier, group_tag, found_tag, %s
+        FROM unnest(%s::text[], %s::integer[], %s::text[]) AS named(found_tag, tier, group_tag)
+        ON CONFLICT (week_start, group_tag) DO NOTHING
+        RETURNING id
+        """,
+        (
+            week,
+            found_at,
+            [found for found, _group in named],
+            [group.tier for _found, group in named],
+            [group.tag for _found, group in named],
+        ),
+    ).fetchall())
+
+
+def record_scan(
+    database: CollectorDatabase, monday: datetime, readings: list[Reading], at: datetime
+) -> None:
+    """Save the readings as Monday ``monday``'s scan answers, a newer one
+    winning, and the groups of that week they name."""
+    answers = [reading.answer for reading in readings]
     with database.connection() as connection, connection.transaction():
+        save_groups(connection, monday, readings, at)
         connection.execute(
             """
             INSERT INTO league_group_promotion_checks AS checks (
@@ -376,7 +439,7 @@ async def check_batch(
     gate = asyncio.Semaphore(IN_FLIGHT)
     refused: set[str] = set()
 
-    async def ask(tag: str) -> Answer | None:
+    async def ask(tag: str) -> Reading | None:
         async with gate:
             if not await admit():
                 refused.add(tag)
@@ -391,14 +454,17 @@ async def check_batch(
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
-    found = [answer for answer in answers if answer is not None]
+    readings = [reading for reading in answers if reading is not None]
+    found = [reading.answer for reading in readings]
     asked = len(tags) - len(refused)
     if not asked:
         return None
     left_due = await collector.database_call(record_answers, collector.database, found)
     if found and getattr(collector, "group_keys", None) is not None:
         try:
-            await collector.database_call(record_scan, collector.database, week_start(now), found)
+            await collector.database_call(
+                record_scan, collector.database, week_start(now), readings, now
+            )
         except Exception as error:  # noqa: BLE001 - the comparison never holds up the scan
             print(
                 json.dumps({"event": "promotion_recheck", "status": "comparison_failed",

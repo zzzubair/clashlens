@@ -22,6 +22,7 @@ from . import (
     collector_overlays,
     game_rankings,
     league_group_api,
+    league_group_finding,
     league_group_reader,
     league_tiers,
     promotion_recheck,
@@ -590,6 +591,9 @@ class Collector:
             tasks.append(asyncio.create_task(season_lists.run(self, stop_requested)))
             league_group_api.attach(self)
             tasks.append(asyncio.create_task(league_group_reader.run(self, stop_requested)))
+            tasks.append(asyncio.create_task(
+                league_group_finding.run(self, stop_requested, league_group_reader.quiet)
+            ))
             done, _pending = await asyncio.wait(
                 [*tasks, stop_task], return_when=asyncio.FIRST_COMPLETED
             )

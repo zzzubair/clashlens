@@ -2,25 +2,27 @@
 
 The game answers a group only when asked with a member's tag, and a profile
 names its player's group for the week (``currentLeagueGroupTag``, with the
-week's Monday Reset in Unix seconds as ``currentLeagueSeasonId``). The finder
-reads profiles on the group key (``collector.group_keys``, shared with the
-group reader inside its rate) and saves each group a profile names, once.
-The reader then reads the group, which names all its members, so the finder
-skips every member of a group already found: each group costs about one
-profile read instead of 100.
+week's Monday Reset in Unix seconds as ``currentLeagueSeasonId``). Any group
+a downloaded profile names is saved once (``promotion_recheck.save_groups``):
+the promotion scan's own profiles first, then the finder's, which it reads
+on the group key (``collector.group_keys``, shared with the group reader
+inside its rate). The reader then reads the group, which names all its
+members, so the finder skips every member of a group already found: each
+group costs about one profile read instead of 100.
 
 Order of candidates: last week's group members first (their final tables),
 then the promotion list, Legend II before Legend III. A candidate is skipped
 for the week once any read shows it: in a found group, in Legend I, below
 Legend III, not found, or in no group yet. Two failed reads skip it too. The
-week's finding stops when no candidate is left or after ``READ_CAP`` reads,
-counted from the saved answers so a restart keeps the count.
+week's finding stops when no candidate is left or after ``READ_CAP`` reads:
+counted as they are sent, and from the saved answers after a restart, which
+forgets reads that got no answer.
 
 Players join a week's group only once its battles open at 17:00 UTC on
 Monday; until then a Legend II or III profile names no group of that week
 (week 0, seen on a real Legend II profile). Finding starts at 18:00 UTC.
-Before each batch it waits up to ``GROUP_READ_WAIT`` for the reader's first
-read of every group found, since only that read names the members to skip.
+Each group found waits up to ``GROUP_READ_WAIT`` for the reader's first read
+before the next batch, since only that read names the members to skip.
 
 On Monday, once the reader has saved last week's final tables, each member's
 league from this Reset by their place is saved beside the promotion scan's
@@ -30,7 +32,9 @@ places for a full group of 100, the only size seen; how it moves players of
 a smaller group is not known, and a member at their Town Hall's floor in a
 bottom place stays, which the tables cannot show. Every player the tables
 promote into Legend I gets a profile read (the proof); every finding read is
-a proof too.
+a proof too. A proof whose read failed, or whose hand-over another job's lock
+refused, is asked again after the next pause with nothing else to do, all
+week, as the scan does.
 These answers change nothing for tracking while the scan decides; with
 ``promotion_recheck.groups_decide`` the finder's answers go through the
 scan's own hand-over and list steps instead.
@@ -40,7 +44,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -49,7 +52,6 @@ from typing import TYPE_CHECKING
 from . import promotion_recheck
 from .collector_db import CollectorDatabase
 from .collector_http import ProviderFailure
-from .promotion_candidates import CANDIDATE_TIER_IDS
 from .promotion_recheck import LEGEND_II_TIER_ID, Reading, week_start
 
 if TYPE_CHECKING:
@@ -64,9 +66,6 @@ GROUP_READ_WAIT = timedelta(minutes=2)
 POLL_SECONDS = 5.0
 IDLE_SECONDS = 60.0
 COMPARED_GROUPS_PER_PASS = 200
-_GROUP_TAG = re.compile(r"^#[0289PYLQGRJCUV]+$")
-# Legend I profiles name the group "#0".
-_NO_GROUP = "#0"
 # Leagues with no Legend II or III group all week. A Legend II or III answer
 # read before finding starts, such as a proof, leaves the player findable.
 _NO_GROUP_THIS_WEEK = ("legend_i", "below_legend_iii", "not_found")
@@ -149,25 +148,27 @@ def proof_due(database: CollectorDatabase, monday: datetime, skip: list[str]) ->
         ]
 
 
-def unread_groups(database: CollectorDatabase, week: datetime) -> int:
-    """Groups found for the week that the reader has not read yet."""
+def unread_groups(database: CollectorDatabase, week: datetime, since: datetime) -> int:
+    """Groups of the week found after ``since`` that the reader has not read yet."""
     with database.connection() as connection:
         return int(connection.execute(
             """
             SELECT count(*) FROM league_groups AS found
-            WHERE week_start = %s
+            WHERE week_start = %s AND found_at > %s
               AND NOT EXISTS (SELECT 1 FROM league_group_reads WHERE group_id = found.id)
             """,
-            (week,),
+            (week, since),
         ).fetchone()[0])
 
 
 def finding_reads(database: CollectorDatabase, week: datetime) -> int:
-    """The week's finding reads that got an answer."""
+    """The week's finding reads that got an answer; a late proof of a
+    promotion is not one."""
     with database.connection() as connection:
         return int(connection.execute(
             "SELECT count(*) FROM league_group_promotion_checks"
-            " WHERE monday_at = %s AND proof_at >= %s",
+            " WHERE monday_at = %s AND proof_at >= %s"
+            " AND finals_league IS DISTINCT FROM 'legend_i'",
             (week, week + FINDING_FROM),
         ).fetchone()[0])
 
@@ -231,23 +232,12 @@ def finding_due(
         ]
 
 
-def _named_group(reading: Reading, week: datetime) -> tuple[str, int, str] | None:
-    """(found tag, tier, group tag) when the profile names a group of ``week``."""
-    profile = reading.profile
-    if profile is None or profile.league_tier_id not in CANDIDATE_TIER_IDS:
-        return None
-    group_tag = profile.profile_json.get("currentLeagueGroupTag")
-    if not isinstance(group_tag, str) or group_tag == _NO_GROUP or not _GROUP_TAG.match(group_tag):
-        return None
-    if profile.current_league_season_id != str(int(week.timestamp())):
-        return None
-    return reading.answer.tag, profile.league_tier_id, group_tag
-
-
-def record_readings(database: CollectorDatabase, week: datetime, readings: list[Reading]) -> int:
-    """Save the answers as the week's own profile answers and each group they
-    name; a newer answer wins. Returns the groups new to the week."""
-    named = [group for reading in readings if (group := _named_group(reading, week))]
+def record_readings(
+    database: CollectorDatabase, week: datetime, readings: list[Reading], at: datetime
+) -> int:
+    """Save the answers as the week's own profile answers, a newer one
+    winning, and each group of the week they name. Returns the groups new to
+    the week."""
     with database.connection() as connection, connection.transaction():
         connection.execute(
             """
@@ -267,21 +257,7 @@ def record_readings(database: CollectorDatabase, week: datetime, readings: list[
                 [reading.answer.answered_at for reading in readings],
             ),
         )
-        return len(connection.execute(
-            """
-            INSERT INTO league_groups (week_start, league_tier_id, group_tag, found_tag)
-            SELECT %s, tier, group_tag, found_tag
-            FROM unnest(%s::text[], %s::integer[], %s::text[]) AS named(found_tag, tier, group_tag)
-            ON CONFLICT (week_start, group_tag) DO NOTHING
-            RETURNING id
-            """,
-            (
-                week,
-                [found for found, _tier, _group in named],
-                [tier for _found, tier, _group in named],
-                [group for _found, _tier, group in named],
-            ),
-        ).fetchall())
+        return promotion_recheck.save_groups(connection, week, readings, at)
 
 
 def comparison(database: CollectorDatabase, monday: datetime) -> dict[str, int]:
@@ -329,23 +305,18 @@ class Finder:
         self.compared: list[int] = []
         self.proof_left = True
         self.failures: Counter[str] = Counter()
+        # Asked again after the next pause with nothing else to do.
         self.held: set[str] = set()
+        self.proof_failed: set[str] = set()
         self.reads: int | None = None
-        self.waiting_since: datetime | None = None
-
-    def _skip(self) -> list[str]:
-        failed = {tag for tag, tries in self.failures.items() if tries >= TRIES}
-        return sorted(failed | self.held)
 
     async def step(self) -> float:
-        """Do one piece of the week's work; returns the seconds to wait first.
-
-        Players whose hand-over was held are asked again only after a pause
-        with nothing else to do, as the scan does.
-        """
+        """Do one piece of the week's work; returns the seconds to wait first."""
         pause = await self._step()
         if pause == IDLE_SECONDS:
             self.held.clear()
+            self.proof_failed.clear()
+            self.proof_left = True
         return pause
 
     async def _step(self) -> float:
@@ -362,7 +333,8 @@ class Finder:
             self.stretch.update(final_tables=len(added))
             return 0.0
         if self.proof_left:
-            tags = await collector.database_call(proof_due, database, week, self._skip())
+            skip = sorted(self.held | self.proof_failed)
+            tags = await collector.database_call(proof_due, database, week, skip)
             if tags:
                 await self._read(week, tags, "proof_reads")
                 return 0.0
@@ -373,41 +345,47 @@ class Finder:
             self.reads = await collector.database_call(finding_reads, database, week)
         if self.reads >= READ_CAP:
             return IDLE_SECONDS
-        if await collector.database_call(unread_groups, database, week):
-            self.waiting_since = self.waiting_since or now
-            if now - self.waiting_since < GROUP_READ_WAIT:
-                return POLL_SECONDS
-        self.waiting_since = None
+        if await collector.database_call(unread_groups, database, week, now - GROUP_READ_WAIT):
+            return POLL_SECONDS
+        failed = {tag for tag, tries in self.failures.items() if tries >= TRIES}
         tags = await collector.database_call(
-            finding_due, database, week, self._skip(), min(BATCH_SIZE, READ_CAP - self.reads)
+            finding_due, database, week, sorted(failed | self.held),
+            min(BATCH_SIZE, READ_CAP - self.reads),
         )
         if not tags:
             return IDLE_SECONDS
-        self.reads += await self._read(week, tags, "finding_reads")
+        await self._read(week, tags, "finding_reads")
         return 0.0
 
-    async def _read(self, week: datetime, tags: list[str], kind: str) -> int:
-        """Read the players' profiles and save the answers; returns the reads sent."""
+    async def _read(self, week: datetime, tags: list[str], kind: str) -> None:
+        """Read the players' profiles and save the answers; a finding read
+        counts toward the cap once sent."""
         collector = self.collector
         gate = asyncio.Semaphore(IN_FLIGHT)
-        sent = 0
 
         async def ask(tag: str) -> Reading | None:
-            nonlocal sent
             async with gate:
                 if collector.stopping.is_set():
                     return None
-                sent += 1
-                self.stretch[kind] += 1
                 try:
                     response = await collector.group_client.fetch_player(
                         collector.group_keys, tag, "profile"
                     )
-                except ProviderFailure:
-                    self.failures[tag] += 1
-                    return None
-                reading = promotion_recheck.interpret(tag, response, "league-group-finding")
-                if reading is None:
+                except ProviderFailure as failure:
+                    # The group key's gate holds a request back in quiet hours
+                    # and Legend I's outage pause; it never went out.
+                    if failure.category == "league_groups_paused":
+                        return None
+                    response = None
+                self.stretch[kind] += 1
+                if kind == "finding_reads" and self.reads is not None:
+                    self.reads += 1
+                reading = response and promotion_recheck.interpret(
+                    tag, response, "league-group-finding"
+                )
+                if reading is None and kind == "proof_reads":
+                    self.proof_failed.add(tag)
+                elif reading is None:
                     self.failures[tag] += 1
                 return reading
 
@@ -433,10 +411,9 @@ class Finder:
             self.stretch.update(left_due=len(left_due))
         self.stretch.update(
             groups_found=await collector.database_call(
-                record_readings, collector.database, week, readings
+                record_readings, collector.database, week, readings, self.clock()
             )
         )
-        return sent
 
     async def report(self) -> None:
         """Print one line for the work since the last line, if any."""
