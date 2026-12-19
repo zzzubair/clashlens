@@ -299,9 +299,41 @@ def test_minute_monitor_skips_stuck_autumn_resets_but_follows_recent_ones(
                 (cutoff, recent),
             ).fetchone()
 
+        monkeypatch.delenv("CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL", raising=False)
         assert check() == (30, 0, 1)
-        monkeypatch.setenv("CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED", "false")
+        monkeypatch.setenv("CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL", "false")
+        assert check() == (30, 0, 1)
+        monkeypatch.setenv("CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL", "true")
         assert check() == (30, 28, 1)
+
+
+def test_monitor_records_a_missed_reset_outside_the_window_only_once(database_url, monkeypatch):
+    """The 14-day recheck limit must not lose the first record after a long outage."""
+    monkeypatch.delenv("CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL", raising=False)
+    with domain_database(database_url) as info, psycopg.connect(info, autocommit=True) as owner:
+        owner.execute("SET session_replication_role = replica")
+        _seed_reset(owner, RESET)
+        owner.execute(
+            "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
+            (RESET + timedelta(days=30),),
+        )
+
+        def check():
+            with psycopg.connect(_as_worker(info)) as worker:
+                reset_acceptance.refresh(worker, readable_boundary=None, readable_at=None)
+            return owner.execute(
+                "SELECT collection_finished_at, proof_processed_at FROM reset_acceptance_records"
+                " WHERE boundary_at = %s", (RESET,),
+            ).fetchone()
+
+        first = check()
+        assert first == (RESET + timedelta(minutes=9), None)
+        owner.execute(
+            "UPDATE python_processing_jobs SET status = 'complete', completed_at = %s"
+            " WHERE status = 'pending'",
+            (RESET + timedelta(days=30, minutes=5),),
+        )
+        assert check() == first
 
 
 def test_a_reset_the_check_never_saw_gets_its_record_when_it_returns(

@@ -63,7 +63,7 @@ def refresh(
 ) -> dict[str, Any] | None:
     """Return the latest Reset, or None before any sweep. Anchor rechecks
     to the latest sweep, not the clock, so an outage cannot hide it. Setting
-    CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED=false restores all rechecks.
+    CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL=true restores all rechecks.
     """
     with connection.transaction():
         connection.execute("SET LOCAL lock_timeout = '1s'")
@@ -81,7 +81,7 @@ def refresh(
                    AND (%s OR sweep.boundary_at > latest.newest - 14 * interval '24 hours'))
             ORDER BY sweep.boundary_at
             """,
-            (os.environ.get("CLASHLENS_RESET_ACCEPTANCE_LOOKBACK_ENABLED") == "false",),
+            (os.environ.get("CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL") == "true",),
         ).fetchall()
         if not sweeps:
             return None
