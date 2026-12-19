@@ -19,6 +19,7 @@ from . import (
     collector_liveness,
     collector_metrics,
     collector_reset,
+    profile_extras,
     queue_refresh,
     response_novelty,
 )
@@ -102,6 +103,7 @@ class ResponseHandoff:
     key_label: str
     evidence_headers: Mapping[str, Any] = field(default_factory=dict)
     collector_work_id: int | None = None
+    profile_extras: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -987,6 +989,8 @@ class CollectorDatabase:
                 saved,
             ),
         )
+        if handoff.profile_extras is not None:
+            profile_extras.store(connection, handoff)
         if (
             handoff.endpoint == "battle_log"
             and 200 <= handoff.http_status < 300
