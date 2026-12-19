@@ -845,20 +845,27 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
         )
 
 
-def _restarted_finder_asks(collector, *moments: datetime) -> list[str]:
+def _restarted_finder_asks(
+    collector, start: datetime, *steps: datetime | Callable[[], None]
+) -> list[str]:
     """Starts the finder with the reader's quiet check as a restarted
-    collector does, forgetting the waits it remembered as done, lets its
-    clock show each moment in turn, and returns what the game was asked."""
+    collector does, forgetting the waits it remembered as done, at ``start``;
+    then each step in turn, a moment its clock moves to or a change made while
+    it runs; and returns what the game was asked."""
     collector.group_settled.clear()
-    now = [moments[0]]
+    now = [start]
 
     async def scenario() -> None:
         stop = asyncio.Event()
         finder = asyncio.create_task(league_group_finding.run(
             collector, stop, league_group_reader.quiet, clock=lambda: now[0]
         ))
-        for moment in moments:
-            now[0] = moment
+        await asyncio.sleep(0.5)
+        for step in steps:
+            if isinstance(step, datetime):
+                now[0] = step
+            else:
+                step()
             await asyncio.sleep(0.5)
         stop.set()
         await asyncio.wait_for(finder, timeout=2)
@@ -902,14 +909,19 @@ def test_the_finder_keeps_the_readers_quiet_hours_and_the_scans_wait_unless_grou
             assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == (
                 MONDAY_AND_FINDING_READS if groups_decide else []
             )
-            with psycopg.connect(connection_info) as connection:
-                connection.execute(
-                    "UPDATE promotion_candidates SET checked_at = %s", (tuesday + timedelta(hours=3),)
-                )
-            # The scan has asked everyone: the finder starts in the run it is in.
-            assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == (
-                MONDAY_AND_FINDING_READS
-            )
+
+            def scan_done() -> None:
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        "UPDATE promotion_candidates SET checked_at = %s",
+                        (tuesday + timedelta(hours=3),),
+                    )
+
+            # With the scan in charge, it asks everyone while the finder waits,
+            # which starts in that run.
+            assert _restarted_finder_asks(
+                collector, tuesday + timedelta(hours=3), scan_done
+            ) == MONDAY_AND_FINDING_READS
 
 
 SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
@@ -965,13 +977,19 @@ def test_the_finder_waits_through_the_next_day_until_a_season_end_board_is_final
             assert _restarted_finder_asks(
                 collector, tuesday - timedelta(hours=4, minutes=30), tuesday + timedelta(hours=3)
             ) == []
+
+            def correction_done() -> None:
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        "UPDATE boundary_publication_corrections"
+                        " SET state = 'finalized', finalized_at = clock_timestamp()"
+                    )
+
             assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == []
-            with psycopg.connect(connection_info) as connection:
-                connection.execute(
-                    "UPDATE boundary_publication_corrections"
-                    " SET state = 'finalized', finalized_at = clock_timestamp()"
-                )
-            assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == ["#29JCRU8UY"]
+            # The correction finishes while the finder waits: it reads in that run.
+            assert _restarted_finder_asks(
+                collector, tuesday + timedelta(hours=3), correction_done
+            ) == ["#29JCRU8UY"]
 
 
 @pytest.mark.parametrize(
