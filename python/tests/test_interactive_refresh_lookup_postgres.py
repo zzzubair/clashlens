@@ -1,11 +1,12 @@
 """A Refresh must read only the asking player's own collector work.
 
-Before it asks the game again, clashlens_enqueue_interactive answers a
-Refresh with the player's newest finished interactive work when that work
-finished within the cooldown. No index covered that lookup, so each call read
-every collector_work row: in production, with 2.75 million rows, it averaged
-2.18 seconds, and on 19 December 2026 the API's calls to it ran past the
-10-second statement limit and failed.
+When none of a player's interactive work is waiting,
+clashlens_enqueue_interactive answers a Refresh with the player's newest
+interactive work that finished within the cooldown, before it asks the game
+again. No index covered that lookup, so each call read every collector_work
+row: in production, with 2.75 million rows, it averaged 2.18 seconds, and on
+19 December 2026 the API's calls to it ran past the 10-second statement limit
+and failed.
 """
 
 from __future__ import annotations
@@ -98,7 +99,6 @@ def test_refresh_reads_only_the_asking_players_work(database_url: str) -> None:
                     "SELECT normalized_tag FROM players ORDER BY id LIMIT 2"
                 )
             )
-            # The collector finished the recent player's Refresh 10 seconds ago.
             finished = connection.execute(
                 """
                 UPDATE collector_work

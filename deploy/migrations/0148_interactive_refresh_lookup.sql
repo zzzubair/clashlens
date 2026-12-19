@@ -1,14 +1,15 @@
 -- Clash Lens deployment migration 0148.
--- A Refresh, and the first collection of a looked-up player, first asks
--- whether the player's interactive work last finished within the cooldown
--- (30 seconds by default) and, if so, answers with that work instead of
--- asking the game again. That lookup in clashlens_enqueue_interactive
--- (migration 0026) picks the player's newest finished interactive work, and
--- no index covered it, so PostgreSQL read the whole collector_work table
--- each time. In production, with 2.75 million rows in the table, it averaged
--- 2.18 seconds and read 5.7 TB over 11,473 calls in 9.4 days to 19 December
--- 2026, and on 19 December API calls to it ran past the API's 10-second
--- statement limit and failed.
+-- A Refresh, and the first collection of a looked-up player, reuse the
+-- player's waiting interactive work if any waits. When none waits and the
+-- caller keeps the cooldown (30 seconds by default),
+-- clashlens_enqueue_interactive (migration 0026) looks for the player's
+-- newest interactive work that finished within the cooldown and answers with
+-- it instead of asking the game again. No index covered that lookup, so
+-- PostgreSQL read the whole collector_work table each time. In production,
+-- with 2.75 million rows in the table, it averaged 2.18 seconds and read
+-- 5.7 TB over 11,473 calls in 9.4 days to 19 December 2026, and on
+-- 19 December API calls to it ran past the API's 10-second statement limit
+-- and failed.
 --
 -- This index lists each player's finished interactive work, newest first,
 -- so the lookup reads only the asking player's own rows: one when that work
