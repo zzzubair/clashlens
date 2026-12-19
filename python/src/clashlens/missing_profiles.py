@@ -15,11 +15,16 @@ from typing import Any
 ABSENCE = timedelta(days=30)
 RECHECK = timedelta(days=1)
 PAUSED = "NOT player.active AND player.next_due_at IS NOT NULL AND profile.last_not_found_at IS NOT NULL"
-PROFILE_JOIN = """
-    LEFT JOIN collector_response_state AS profile
-      ON profile.scope = 'player' AND profile.identity_key = player.normalized_tag
-     AND profile.endpoint = 'profile'
-"""
+PROFILE_KEY = """profile.scope = 'player' AND profile.identity_key = player.normalized_tag
+                 AND profile.endpoint = 'profile'"""
+PROFILE_JOIN = f"LEFT JOIN collector_response_state AS profile ON {PROFILE_KEY}"
+
+# On player pages and in accounts, tracking is the weekly decision. A pause
+# must not replace the saved history and not-found warning with a demotion.
+TRACKED = f"""(player.active OR (player.next_due_at IS NOT NULL AND (
+    SELECT profile.last_not_found_at FROM collector_response_state AS profile
+    WHERE {PROFILE_KEY}
+) IS NOT NULL))"""
 
 
 def enabled() -> bool:
@@ -67,8 +72,37 @@ def refresh_missing_profiles(connection: Any, now: datetime) -> None:
     )
 
 
+def admit_discovery_profiles(connection: Any, now: datetime) -> None:
+    """Both admission paths must leave paused players to the daily schedule."""
+    connection.execute("SELECT clashlens_admit_discovery_profiles(%s)", (now,))
+    if not enabled():
+        return
+    # A repeated 404 points to an older observation. Weekly selection can
+    # therefore add another check, and ordinary admission can retry it.
+    # Cancel those before commit, not the daily check or a user's Refresh.
+    # As in 0147, use the two waiting indexes, not the entire Reset queue.
+    connection.execute(
+        f"""
+        WITH waiting AS MATERIALIZED (
+            SELECT id, player_id FROM collector_work
+            WHERE eligibility_recheck AND status IN ('pending', 'waiting_retry')
+            UNION ALL
+            SELECT id, player_id FROM collector_work
+            WHERE kind = 'discovery_profile' AND NOT eligibility_recheck
+              AND status IN ('pending', 'waiting_retry')
+              AND coalescing_key LIKE 'discovery-profile:%'
+        )
+        UPDATE collector_work AS work SET status = 'cancelled', updated_at = clock_timestamp()
+        FROM waiting JOIN players AS player ON player.id = waiting.player_id
+        {PROFILE_JOIN}
+        WHERE work.id = waiting.id AND work.status IN ('pending', 'waiting_retry')
+          AND {PAUSED}
+        """
+    )
+
+
 def schedule_rechecks(connection: Any, now: datetime) -> None:
-    """Use the existing profile-only queue. A weekly or requested check counts too."""
+    """Use the existing profile-only queue. A requested check counts too."""
     # Share the admission lock and 500 waiting checks with ordinary discovery
     # (clashlens_admit_due_eligibility). A full queue leaves the due time intact.
     if not connection.execute(

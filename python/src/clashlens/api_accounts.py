@@ -13,6 +13,7 @@ from . import (
     api_leaderboard,
     api_players,
     api_requests,
+    missing_profiles,
 )
 from .api_db import ApiDatabase
 from .api_player_presentation import calendar_payload
@@ -430,14 +431,14 @@ def default_player_tag(
     neither, so nothing points the bot at a player with no data. ``unlinked``
     gives the default once that player is unlinked."""
     row = connection.execute(
-        """
+        f"""
         SELECT player.normalized_tag
         FROM verified_player_links AS link
         JOIN players AS player ON player.id = link.player_id
         LEFT JOIN account_default_players AS chosen
             ON chosen.account_id = link.account_id AND chosen.player_id = link.player_id
         WHERE link.account_id = %s AND player.normalized_tag IS DISTINCT FROM %s
-          AND (chosen.player_id IS NOT NULL OR player.active)
+          AND (chosen.player_id IS NOT NULL OR {missing_profiles.TRACKED})
         ORDER BY chosen.player_id IS NULL, link.verified_at, link.player_id
         LIMIT 1
         """,
