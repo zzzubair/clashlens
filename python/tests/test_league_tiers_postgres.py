@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import closing, contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
@@ -28,6 +28,7 @@ from test_game_rankings_postgres import (
 
 from clashlens import (
     api_overlays,
+    collector_http,
     game_rankings,
     league_tiers,
     profile,
@@ -47,6 +48,15 @@ PLAYER = "/v1/players/%239PP"
 
 @pytest.fixture
 def catalogue(monkeypatch):
+    class Clock(datetime):
+        offset = datetime.now(UTC) - MORNING
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - cls.offset
+
+    monkeypatch.setattr(collector_http, "datetime", Clock)
+    monkeypatch.setattr(league_tiers, "datetime", Clock)
     monkeypatch.setenv(SWITCH, "true")
     return PROFILE_FIXTURE.with_name("league_tiers.json").read_bytes()
 
@@ -177,46 +187,136 @@ def test_a_waiting_name_recovers_after_half_an_hour_even_across_restart(
             asyncio.run(recover())
 
 
-def test_unconfirmed_names_cannot_exceed_six_requests_between_resets(database_url, tmp_path, catalogue):
-    """An unprovable spelling cannot spend an unlimited number of requests, even across restarts."""
-    answers = {LIST: (200, catalogue), PLAYER: (200, _profile(105000035, "Legend League I"))}
+def test_unconfirmed_names_cannot_exceed_six_requests_between_resets(
+    database_url, tmp_path, catalogue, monkeypatch
+):
+    """One bad pair gets one retry over Reset, not six more each day at later names' expense."""
+    monkeypatch.setattr(profile, "RENAMED_LEGEND_TIERS", {})
+    answers = {LIST: (200, _old_list(catalogue)), PLAYER: (200, _profile(105000035, "Legend League I"))}
     with domain_database(database_url) as info, _game(answers) as origin:
         with _reader(info, origin, tmp_path) as first:
             async def retries():
                 assert await promotion_recheck._ask(first, TAG) is None
                 for n in range(6):
                     await league_tiers.refresh(first, RENAME + timedelta(minutes=30 * n))
+                assert _Game.asked.count(LIST) == 5
 
             asyncio.run(retries())
         with _reader(info, origin, tmp_path) as restarted:
             asyncio.run(league_tiers.refresh(restarted, FALLBACK))
+            asyncio.run(league_tiers.refresh(restarted, FALLBACK + timedelta(minutes=30)))
             assert _Game.asked.count(LIST) == 6
             asyncio.run(league_tiers.refresh(restarted, day(16)))
             assert _Game.asked.count(LIST) == 7
+        with _reader(info, origin, tmp_path) as later:
+            async def midday():
+                await league_tiers.refresh(later, MORNING + timedelta(days=1))
+                assert _Game.asked.count(LIST) == 7
+                answers[LIST] = 200, catalogue
+                answers[PLAYER] = 200, _profile(105000036, "Legend League I")
+                assert await promotion_recheck._ask(later, TAG) is None
+                await league_tiers.refresh(later, RENAME + timedelta(days=1))
+                assert (await promotion_recheck._ask(later, TAG)).outcome == promotion_recheck.Outcome.PROMOTED
+                assert _Game.asked.count(LIST) == 8
+
+            asyncio.run(midday())
 
 
-def test_saved_spellings_are_ready_on_the_first_poll_after_startup(
-    database_url, tmp_path, monkeypatch, catalogue
+@pytest.mark.parametrize("fault", ["unavailable", "outdated", "wrong-number"])
+def test_sixth_read_is_kept_for_the_last_hour_before_the_quiet_period(
+    database_url, tmp_path, catalogue, monkeypatch, fault
 ):
-    """Restarting cannot make an already proven player temporarily uncertain."""
+    """A three-hour outage or a persistent wrong pair must not block proof before Reset."""
+    monkeypatch.setattr(profile, "RENAMED_LEGEND_TIERS", {})
+    tier = 105000035 if fault == "wrong-number" else 105000036
+    answers = {LIST: (200, _old_list(catalogue)), PLAYER: (200, _profile(tier, "Legend League I"))}
+    if fault == "unavailable":
+        answers[LIST] = 503, b"{}"
+    with domain_database(database_url) as info, _game(answers) as origin, _reader(info, origin, tmp_path) as reader:
+        async def recover():
+            for n in range(6):
+                assert await promotion_recheck._ask(reader, TAG) is None
+                await league_tiers.check(reader, RENAME + timedelta(minutes=30 * n))
+            assert _Game.asked.count(LIST) == 5
+            answers[LIST] = 200, catalogue
+            answers[PLAYER] = 200, _profile(105000036, "Legend League I")
+            assert await promotion_recheck._ask(reader, TAG) is None
+            await league_tiers.refresh(reader, FALLBACK)
+            assert _Game.asked.count(LIST) == 6
+            assert (await promotion_recheck._ask(reader, TAG)).outcome == promotion_recheck.Outcome.PROMOTED
+
+        asyncio.run(recover())
+
+
+def test_a_claim_waiting_for_a_key_cannot_send_in_the_next_legend_day(
+    database_url, tmp_path, catalogue, monkeypatch
+):
+    """The daily limit counts actual sends, not just when the collector queued them."""
+    monkeypatch.setattr(profile, "RENAMED_LEGEND_TIERS", {})
+    answers = {LIST: (200, catalogue), PLAYER: (200, _profile(105000036, "Legend League I"))}
+    with domain_database(database_url) as info, _game(answers) as origin, _reader(info, origin, tmp_path) as reader:
+        async def crosses_reset():
+            collector_http.datetime.offset = datetime.now(UTC) - day(16)
+
+        async def delayed():
+            assert await promotion_recheck._ask(reader, TAG) is None
+            reader.regular_keys = collector_http.KeyPool(
+                [collector_http.ApiKey("regular", "fixture")], starts_per_second=25,
+                concurrency_per_key=1, before_start=crosses_reset,
+            )
+            with pytest.raises(collector_http.CollectionWindowClosed):
+                await league_tiers.refresh(reader, day(16) - timedelta(seconds=1))
+            assert _Game.asked == [PLAYER]
+            await league_tiers.refresh(reader, day(16) + timedelta(minutes=30))
+            assert _Game.asked == [PLAYER, LIST]
+
+        asyncio.run(delayed())
+
+
+@pytest.mark.parametrize("initial_failure", [False, True])
+def test_saved_spellings_load_before_polling_or_recover_without_stopping_collection(
+    database_url, tmp_path, monkeypatch, catalogue, initial_failure, capsys
+):
+    """A failed preload must not take the collector down. A healthy one precedes the first poll."""
     monkeypatch.setattr(profile, "RENAMED_LEGEND_TIERS", {})
     with domain_database(database_url) as info, _game({LIST: (200, catalogue)}) as origin:
         with _reader(info, origin, tmp_path) as first:
             asyncio.run(league_tiers.refresh(first, FALLBACK))
+        if initial_failure:
+            with psycopg.connect(info) as connection:
+                connection.execute("REVOKE SELECT ON league_tiers FROM clashlens_collector")
         with _reader(info, origin, tmp_path) as restarted:
             results = []
 
-            async def first_poll(stop, _idle):
+            def poll(name):
                 parsed = profile.parse_profile(
-                    _profile(105000036, "Legend League I"), expected_tag=TAG,
-                    observed_at=MORNING, endpoint_version="profile", tier_names=restarted.tier_names,
+                    _profile(105000036, name), expected_tag=TAG, observed_at=MORNING,
+                    endpoint_version="profile", tier_names=restarted.tier_names,
                 )
                 results.append(parsed.eligibility_state)
+
+            async def first_poll(stop, _idle):
+                if initial_failure:
+                    poll("Legend I")
+                    with psycopg.connect(info) as connection:
+                        connection.execute("GRANT SELECT ON league_tiers TO clashlens_collector")
+                    await stop.wait()
+                else:
+                    poll("Legend League I")
+                    stop.set()
+
+            async def after_reload(stop, _delay):
+                poll("Legend League I")
                 stop.set()
 
             monkeypatch.setattr(restarted, "_regular_loop", first_poll)
+            monkeypatch.setattr(league_tiers, "wait_or_stop", after_reload)
             asyncio.run(restarted.run(asyncio.Event(), health_host="127.0.0.1", health_port=0))
-            assert results == ["eligible"]
+            if initial_failure:
+                assert '"InsufficientPrivilege"' in capsys.readouterr().out
+                assert results == ["eligible", "eligible"]
+            else:
+                assert results == ["eligible"]
             assert _Game.asked == [LIST]
 
 

@@ -25,12 +25,13 @@ def enabled() -> bool:
 
 
 class CollectorNames:
-    """The first unfamiliar ranked spelling seen by any collector reader
-    brings the daily read forward. Keep at most one signal, not every profile."""
+    """A fresh sighting takes priority over the last claim's pending name.
+    Without another sighting, only one retry can cross Reset."""
 
     def __init__(self) -> None:
         self.saved: set[tuple[int, str]] | None = None
         self.missing: tuple[int, str] | None = None
+        self.pending: tuple[int, str] | None = None
         self.attempted_on: date | None = None
         self.attempts = 0
         self.retry_at: datetime | None = None
@@ -39,8 +40,7 @@ class CollectorNames:
     def __contains__(self, pair: tuple[int, str]) -> bool:
         if self.saved is not None and pair in self.saved:
             return True
-        if (self.missing is None and 0 < len(pair[1]) <= 128 and pair[1].isprintable()
-                and pair[1].strip() == pair[1]):
+        if 0 < len(pair[1]) <= 128 and pair[1].isprintable() and pair[1].strip() == pair[1]:
             self.missing = pair
         return False
 
@@ -99,17 +99,18 @@ def _load(database: Any) -> tuple[set[tuple[int, str]], tuple]:
 
 async def load(collector: Collector) -> None:
     state = collector.tier_names
-    state.saved, row = await collector.database_call(_load, collector.database)
+    saved, row = await collector.database_call(_load, collector.database)
     state.attempted_on, state.attempts, state.retry_at, number, name, state.last_read_ok = row
-    if number is not None:
-        state.missing = (number, name)
+    state.saved = saved
+    state.pending = (number, name) if number is not None and (number, name) not in saved else None
     if state.missing in state.saved:
         state.missing = None
 
 
-def _claim(database: Any, now: datetime, missing: tuple[int, str] | None) -> int | None:
+def _claim(database: Any, now: datetime, limit: int, retry_at: datetime | None,
+           pending: tuple[int, str] | None) -> int | None:
     day = ranked_day_for(now)
-    number, name = missing or (None, None)
+    number, name = pending or (None, None)
     with database.connection() as connection:
         row = connection.execute(
             """
@@ -118,12 +119,11 @@ def _claim(database: Any, now: datetime, missing: tuple[int, str] | None) -> int
                 attempted_on = %(day)s, pending_id = %(number)s, pending_name = %(name)s,
                 retry_at = %(retry)s, last_read_ok = false
             WHERE (attempted_on IS NULL OR attempted_on < %(day)s
-                   OR (attempted_on = %(day)s AND %(rename)s AND attempts < 6))
+                   OR (attempted_on = %(day)s AND %(rename)s AND attempts < %(limit)s))
               AND (NOT %(rename)s OR retry_at IS NULL OR retry_at <= %(now)s)
             RETURNING attempts
             """, {"day": day.start.date(), "number": number, "name": name,
-                  "rename": missing is not None, "now": now,
-                  "retry": now + timedelta(minutes=30) if missing else None},
+                  "rename": retry_at is not None, "now": now, "limit": limit, "retry": retry_at},
         ).fetchone()
         return row[0] if row else None
 
@@ -161,26 +161,35 @@ async def refresh(collector: Collector, now: datetime) -> None:
     if state.saved is None:
         await load(collector)
     day = ranked_day_for(now)
-    missing = state.missing
     today = state.attempted_on == day.start.date()
-    if collector.stopping.is_set() or (today and state.attempts >= 6):
+    if state.attempted_on and state.attempted_on < day.start.date() - timedelta(days=1):
+        state.pending = None
+    missing = state.missing or state.pending
+    fallback = day.end - timedelta(minutes=90)
+    limit = 5 if now < fallback else 6
+    if collector.stopping.is_set() or (today and state.attempts >= limit):
         return
     if missing is None:
-        if today or not day.end - timedelta(minutes=90) <= now < day.end - timedelta(minutes=30):
+        if today or not fallback <= now < day.end - timedelta(minutes=30):
             return
     elif state.retry_at is not None and now < state.retry_at:
         return
-    attempt = await collector.database_call(_claim, collector.database, now, missing)
+    pending = missing if today else state.missing
+    retry_at = now + timedelta(minutes=30) if missing else None
+    attempt = await collector.database_call(_claim, collector.database, now, limit, retry_at, pending)
     if attempt is None:
         await load(collector)
         return
     state.attempted_on = day.start.date()
     state.attempts = attempt
-    state.retry_at = now + timedelta(minutes=30) if missing else None
+    state.retry_at = retry_at
+    state.pending = pending
+    if state.missing == missing:
+        state.missing = None
     state.last_read_ok = False
     if collector.stopping.is_set():
         return
-    response = await collector.client.fetch_league_tiers(collector.regular_keys)
+    response = await collector.client.fetch_league_tiers(collector.regular_keys, start_before=day.end)
     if response.http_status != 200:
         raise ProviderFailure("http_status", retryable=False, http_status=response.http_status)
     names = _read(response.body)
@@ -191,6 +200,8 @@ async def refresh(collector: Collector, now: datetime) -> None:
         response.body, added, proven,
     )
     state.saved.update(added.items())
+    if state.pending in state.saved:
+        state.pending = None
     if state.missing in state.saved:
         state.missing = None
     state.last_read_ok = proven
@@ -198,9 +209,12 @@ async def refresh(collector: Collector, now: datetime) -> None:
                       "attempt": attempt, "added": len(added)}), flush=True)
 
 
-async def check(collector: Collector, now: datetime) -> None:
+async def check(collector: Collector, now: datetime | None = None) -> None:
     try:
-        await refresh(collector, now)
+        if now is None:
+            await load(collector)
+        else:
+            await refresh(collector, now)
     except Exception as error:  # noqa: BLE001 - a list failure must not stop player reads
         collector.tier_names.last_read_ok = False
         category = type(error).__name__
