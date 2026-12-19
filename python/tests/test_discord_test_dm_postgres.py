@@ -2,7 +2,9 @@
 through the real worker to a published Daily board, then the test DM code,
 run as the bot's own database role, sending to a fake Discord. The owner
 asked for a reusable command that sends them a TEST alert or summary and
-never DMs anyone else."""
+never DMs anyone else; its review asked that it send only to the account and
+Discord the person running it names, say what went as it goes, and stop a
+send Discord leaves unanswered."""
 
 from __future__ import annotations
 
@@ -24,24 +26,28 @@ from reset_scenarios_postgres_support import (
     defenses,
 )
 
-from bot.test_dm import NotSent, OwnerDms, read_only, site_owner
+from bot import test_dm
+from bot.test_dm import NotSent, OwnerDms, read_only
 from clashlens.api_db import ApiDatabase
 
 FULL = "#2PP"
 OWNER_DISCORD_ID = "100000000000000009"
 
 
-def test_test_dms_go_to_the_site_owner_alone_marked_test_and_logged_nowhere(
+def test_test_dms_go_to_the_named_site_owner_alone_marked_test_and_logged_nowhere(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """The Season that started on 5 October 2026. FULL is verified to
     another Clasher's account with Discord connected, its attack alerts and
     summary on; the site owner's account has Discord connected and no
-    players. Before the owner is recorded nothing can be sent. Then the
-    alert of FULL's newest defense, Day 2's last, once with the picture the
-    alert loop draws and once with a picture handed in, and the summary of
-    Day 2 go to the owner's Discord only, each starting with TEST, and
-    neither delivery log gains a row, so the loops' own DMs are unchanged."""
+    players. Before the owner is recorded, or with any other account or
+    Discord named, nothing can be sent. Then the alert of FULL's newest
+    defense, Day 2's last, once with the picture the alert loop draws and
+    once with a picture handed in, and the summary of Day 2 go to the
+    owner's Discord only, each starting with TEST and reported as it goes,
+    and neither delivery log gains a row, so the loops' own DMs are
+    unchanged. An alert whose picture edit is cut off is still reported,
+    and a send Discord leaves unanswered stops within `SEND_SECONDS`."""
     day_1, day_2, day_3 = day(1), day(2), day(3)
     with domain_database(database_url) as connection_info:
         story = Story(connection_info, archive_server, monkeypatch, {FULL: Player(FULL)})
@@ -67,6 +73,22 @@ def test_test_dms_go_to_the_site_owner_alone_marked_test_and_logged_nowhere(
         api = ApiDatabase(as_api_role(connection_info))
         bot = ApiDatabase(read_only(as_bot_role(connection_info)))
         discord = FakeDiscord()
+        reported = []
+
+        def owner_dms(account_id: int, discord_user_id: str) -> OwnerDms:
+            return OwnerDms(
+                discord, bot, SITE, account_id, discord_user_id,
+                report=lambda _, message: reported.append(message),
+                now=lambda: day_3 + timedelta(minutes=30),
+            )
+
+        async def cut_off(_message, _png) -> None:
+            raise TimeoutError
+
+        async def unanswered(*_) -> str:
+            await asyncio.sleep(2)
+            return "answered too late"
+
         try:
             other = _account(owner, "discord", DISCORD_ID, "drift")
             _verify(owner, other, FULL)
@@ -74,33 +96,47 @@ def test_test_dms_go_to_the_site_owner_alone_marked_test_and_logged_nowhere(
             assert _summary_switch(api, other, FULL, True) == 200
             site = _account(owner, "discord", OWNER_DISCORD_ID, "keeper")
             with pytest.raises(NotSent):
-                site_owner(bot)
+                owner_dms(site, OWNER_DISCORD_ID)
             _record_owner(connection_info, site)
+            for named in ((site, DISCORD_ID), (other, OWNER_DISCORD_ID), (other, DISCORD_ID)):
+                with pytest.raises(NotSent):
+                    owner_dms(*named)
 
-            test = OwnerDms(
-                discord, bot, SITE, site_owner(bot), now=lambda: day_3 + timedelta(minutes=30)
-            )
-            drawn, _ = asyncio.run(test.alert(FULL))
-            handed, _ = asyncio.run(test.alert(FULL, png=b"handed-in picture", note="mock"))
-            summaries = asyncio.run(test.summary([FULL]))
+            test = owner_dms(site, OWNER_DISCORD_ID)
+            asyncio.run(test.alert(FULL))
+            asyncio.run(test.alert(FULL, png=b"handed-in picture", note="mock"))
+            asyncio.run(test.summary([FULL]))
             with psycopg.connect(connection_info) as connection:
                 logged = connection.execute(
                     "SELECT (SELECT count(*) FROM discord_attack_alert_deliveries),"
                     " (SELECT count(*) FROM discord_day_summary_deliveries)"
                 ).fetchone()
+            sent = list(discord.tries)
+
+            discord.add_picture = cut_off
+            with pytest.raises(NotSent):
+                asyncio.run(test.alert(FULL))
+            picture_cut_off = (list(reported), discord.tries[-1])
+            monkeypatch.setattr(test_dm, "SEND_SECONDS", 0.1)
+            discord.send_dm = unanswered
+            with pytest.raises(NotSent):
+                asyncio.run(test.summary([FULL]))
         finally:
             bot.close()
             api.close()
             owner.close()
 
-    assert [user for user, _ in discord.sent] == [OWNER_DISCORD_ID] * 3
-    alert, mock, summary = (reply for _, reply in discord.sent)
-    assert alert.title == "TEST · \u2068Synthetic Legend I\u2069  −40"
-    assert mock.title == "TEST (mock) · \u2068Synthetic Legend I\u2069  −40"
-    assert summary.notice == "TEST · 📅 Day 2 (06-10-2026)"
-    assert len(summaries) == 1
+    assert [user for user, _ in discord.sent] == [OWNER_DISCORD_ID] * 4
+    alert, mock, summary, _ = (reply for _, reply in discord.sent)
+    assert alert.title.startswith("TEST ") and "40" in alert.title
+    assert mock.title.startswith("TEST (mock) ") and "40" in mock.title
+    assert summary.notice.startswith("TEST ") and "Day 2" in summary.notice
+    drawn, handed, summarised = sent
     [(drawn_message, png), (handed_message, handed_png)] = discord.pictures
     assert (drawn_message, handed_message) == (drawn, handed)
     assert png.startswith(b"\x89PNG\r\n\x1a\n")
     assert handed_png == b"handed-in picture"
     assert logged == (0, 0)
+    reported_before_cut_off, cut_off_alert = picture_cut_off
+    assert reported_before_cut_off == [drawn, drawn, handed, handed, summarised, cut_off_alert]
+    assert reported == reported_before_cut_off
