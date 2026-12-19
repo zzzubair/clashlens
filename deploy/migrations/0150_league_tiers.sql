@@ -1,11 +1,18 @@
 BEGIN;
 
--- Claim before asking the game: even a failed read or a restarted collector
--- must not spend another request for the same Legend day.
+-- Claim before the request. Restarts keep the daily count, the one spelling
+-- awaiting proof and its next retry, even if the game or the save fails.
 CREATE TABLE league_tier_refresh (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    attempted_on date NOT NULL
+    attempted_on date,
+    attempts smallint NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 6),
+    retry_at timestamptz,
+    pending_id integer CHECK (pending_id BETWEEN 105000001 AND 105000036),
+    pending_name varchar(128),
+    last_read_ok boolean,
+    CHECK ((pending_id IS NULL) = (pending_name IS NULL))
 );
+INSERT INTO league_tier_refresh DEFAULT VALUES;
 
 -- Keep one original answer for each set of newly proven names. Old spellings
 -- remain evidence when the worker replays a saved profile.
@@ -22,7 +29,8 @@ CREATE TABLE league_tiers (
 
 REVOKE ALL ON league_tier_refresh, league_tier_lists, league_tiers
     FROM PUBLIC, clashlens_collector, clashlens_python_worker, clashlens_python_api;
-GRANT SELECT, INSERT, UPDATE (attempted_on) ON league_tier_refresh TO clashlens_collector;
+GRANT SELECT, UPDATE (attempted_on, attempts, retry_at, pending_id, pending_name, last_read_ok)
+    ON league_tier_refresh TO clashlens_collector;
 GRANT INSERT ON league_tier_lists TO clashlens_collector;
 GRANT SELECT, INSERT ON league_tiers TO clashlens_collector;
 GRANT SELECT (tier_id, name) ON league_tiers TO clashlens_python_worker;

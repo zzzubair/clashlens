@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .async_runtime import wait_or_stop
+from .collector_http import ProviderFailure
 from .domain import ranked_day_for
 from .profile import LEGEND_I_TIER_ID, RECOGNIZED_NON_LEGEND_TIERS_V1
 
@@ -31,11 +32,15 @@ class CollectorNames:
         self.saved: set[tuple[int, str]] | None = None
         self.missing: tuple[int, str] | None = None
         self.attempted_on: date | None = None
+        self.attempts = 0
+        self.retry_at: datetime | None = None
+        self.last_read_ok: bool | None = None
 
     def __contains__(self, pair: tuple[int, str]) -> bool:
         if self.saved is not None and pair in self.saved:
             return True
-        if self.missing is None and pair[1].isprintable() and pair[1].strip() == pair[1]:
+        if (self.missing is None and 0 < len(pair[1]) <= 128 and pair[1].isprintable()
+                and pair[1].strip() == pair[1]):
             self.missing = pair
         return False
 
@@ -72,34 +77,67 @@ def _read(body: bytes) -> dict[int, str]:
         if not isinstance(item, dict):
             raise TypeError("invalid league")
         tier, name = item.get("id"), item.get("name")
+        if type(tier) is int and tier not in _EXPECTED:
+            continue
         if (type(tier) is not int or tier in names or not isinstance(name, str)
                 or not 0 < len(name) <= 128 or not name.isprintable() or name.strip() != name):
             raise ValueError("invalid league number or name")
         names[tier] = name
     if not _EXPECTED.issubset(names) or len(set(names.values())) != len(names):
         raise ValueError("incomplete or ambiguous league list")
-    return {tier: names[tier] for tier in _EXPECTED}
+    return names
 
 
-def _claim(database: Any, day: date) -> bool:
+def _load(database: Any) -> tuple[set[tuple[int, str]], tuple]:
     with database.connection() as connection:
-        return bool(connection.execute(
+        row = connection.execute(
+            "SELECT attempted_on, attempts, retry_at, pending_id, pending_name, last_read_ok "
+            "FROM league_tier_refresh"
+        ).fetchone()
+        return set(connection.execute("SELECT tier_id, name FROM league_tiers")), row
+
+
+async def load(collector: Collector) -> None:
+    state = collector.tier_names
+    state.saved, row = await collector.database_call(_load, collector.database)
+    state.attempted_on, state.attempts, state.retry_at, number, name, state.last_read_ok = row
+    if number is not None:
+        state.missing = (number, name)
+    if state.missing in state.saved:
+        state.missing = None
+
+
+def _claim(database: Any, now: datetime, missing: tuple[int, str] | None) -> int | None:
+    day = ranked_day_for(now)
+    number, name = missing or (None, None)
+    with database.connection() as connection:
+        row = connection.execute(
             """
-            INSERT INTO league_tier_refresh (attempted_on) VALUES (%s)
-            ON CONFLICT (singleton) DO UPDATE SET attempted_on = EXCLUDED.attempted_on
-            WHERE league_tier_refresh.attempted_on < EXCLUDED.attempted_on
-            RETURNING attempted_on
-            """, (day,),
-        ).fetchone())
+            UPDATE league_tier_refresh SET
+                attempts = CASE WHEN attempted_on = %(day)s THEN attempts + 1 ELSE 1 END,
+                attempted_on = %(day)s, pending_id = %(number)s, pending_name = %(name)s,
+                retry_at = %(retry)s, last_read_ok = false
+            WHERE (attempted_on IS NULL OR attempted_on < %(day)s
+                   OR (attempted_on = %(day)s AND %(rename)s AND attempts < 6))
+              AND (NOT %(rename)s OR retry_at IS NULL OR retry_at <= %(now)s)
+            RETURNING attempts
+            """, {"day": day.start.date(), "number": number, "name": name,
+                  "rename": missing is not None, "now": now,
+                  "retry": now + timedelta(minutes=30) if missing else None},
+        ).fetchone()
+        return row[0] if row else None
 
 
-def _load(database: Any) -> set[tuple[int, str]]:
-    with database.connection() as connection:
-        return set(connection.execute("SELECT tier_id, name FROM league_tiers").fetchall())
-
-
-def _save(database: Any, received_at: datetime, body: bytes, names: dict[int, str]) -> None:
+def _save(database: Any, day: date, attempt: int, received_at: datetime, body: bytes,
+          added: dict[int, str], proven: bool) -> None:
     with database.connection() as connection, connection.transaction():
+        if proven:
+            connection.execute(
+                "UPDATE league_tier_refresh SET last_read_ok = true, pending_id = NULL, "
+                "pending_name = NULL WHERE attempted_on = %s AND attempts = %s", (day, attempt),
+            )
+        if not added:
+            return
         connection.execute(
             "INSERT INTO league_tier_lists (received_at, body) VALUES (%s, %s)",
             (received_at, body),
@@ -109,53 +147,72 @@ def _save(database: Any, received_at: datetime, body: bytes, names: dict[int, st
             INSERT INTO league_tiers (tier_id, name, first_list_at)
             SELECT tier, name, %s FROM unnest(%s::integer[], %s::text[]) AS item(tier, name)
             ON CONFLICT (tier_id, name) DO NOTHING
-            """, (received_at, list(names), list(names.values())),
+            """, (received_at, list(added), list(added.values())),
         )
 
 
 async def refresh(collector: Collector, now: datetime) -> None:
-    """Reserve the request for a rename until 90 minutes before Reset. Even
-    when the game is quiet this leaves an hour to collect fresh profiles
-    before the quiet window, which runs from 04:30 to 07:30 UTC."""
+    """Read once on ordinary days. Only a spelling awaiting proof may use
+    the Reset window or retry, at most six total claims per Legend day."""
     state = collector.tier_names
     if not enabled():
         state.saved = None
         return
     if state.saved is None:
-        state.saved = await collector.database_call(_load, collector.database)
-        if state.missing in state.saved:
-            state.missing = None
+        await load(collector)
     day = ranked_day_for(now)
-    if (state.attempted_on == day.start.date() or collector.stopping.is_set()
-            or now < day.start + timedelta(hours=2, minutes=30)
-            or now >= day.end - timedelta(minutes=30)
-            or (state.missing is None and now < day.end - timedelta(minutes=90))):
+    missing = state.missing
+    today = state.attempted_on == day.start.date()
+    if collector.stopping.is_set() or (today and state.attempts >= 6):
         return
-    claimed = await collector.database_call(_claim, collector.database, day.start.date())
+    if missing is None:
+        if today or not day.end - timedelta(minutes=90) <= now < day.end - timedelta(minutes=30):
+            return
+    elif state.retry_at is not None and now < state.retry_at:
+        return
+    attempt = await collector.database_call(_claim, collector.database, now, missing)
+    if attempt is None:
+        await load(collector)
+        return
     state.attempted_on = day.start.date()
-    state.missing = None
-    if not claimed or collector.stopping.is_set():
+    state.attempts = attempt
+    state.retry_at = now + timedelta(minutes=30) if missing else None
+    state.last_read_ok = False
+    if collector.stopping.is_set():
         return
     response = await collector.client.fetch_league_tiers(collector.regular_keys)
     if response.http_status != 200:
-        raise ValueError(f"league list returned {response.http_status}")
+        raise ProviderFailure("http_status", retryable=False, http_status=response.http_status)
     names = _read(response.body)
-    added = names.items() - state.saved
-    if added:
-        await collector.database_call(
-            _save, collector.database, response.response_completed_at, response.body, names
-        )
-        state.saved.update(added)
-        if state.missing in state.saved:
-            state.missing = None
-    print(json.dumps({"event": "league_tiers", "status": "read", "added": len(added)}), flush=True)
+    added = dict(names.items() - state.saved)
+    proven = missing is None or missing in names.items()
+    await collector.database_call(
+        _save, collector.database, day.start.date(), attempt, response.response_completed_at,
+        response.body, added, proven,
+    )
+    state.saved.update(added.items())
+    if state.missing in state.saved:
+        state.missing = None
+    state.last_read_ok = proven
+    print(json.dumps({"event": "league_tiers", "status": "read" if proven else "unconfirmed",
+                      "attempt": attempt, "added": len(added)}), flush=True)
+
+
+async def check(collector: Collector, now: datetime) -> None:
+    try:
+        await refresh(collector, now)
+    except Exception as error:  # noqa: BLE001 - a list failure must not stop player reads
+        collector.tier_names.last_read_ok = False
+        category = type(error).__name__
+        if isinstance(error, ProviderFailure):
+            category = error.category
+        elif isinstance(error, (TypeError, ValueError)):
+            category = "invalid_list"
+        print(json.dumps({"event": "league_tiers", "status": "failed", "error": category,
+                          "http_status": getattr(error, "http_status", None)}), flush=True)
 
 
 async def run(collector: Collector, stop_requested: asyncio.Event) -> None:
     while not stop_requested.is_set():
-        try:
-            await refresh(collector, datetime.now(UTC))
-        except Exception as error:  # noqa: BLE001 - a list failure must not stop player reads
-            print(json.dumps({"event": "league_tiers", "status": "failed",
-                              "error": type(error).__name__}), flush=True)
+        await check(collector, datetime.now(UTC))
         await wait_or_stop(stop_requested, 60)
