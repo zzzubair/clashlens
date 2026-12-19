@@ -1,0 +1,106 @@
+"""The owner's test DMs end to end (`python -m bot test-dm`): saved game data
+through the real worker to a published Daily board, then the test DM code,
+run as the bot's own database role, sending to a fake Discord. The owner
+asked for a reusable command that sends them a TEST alert or summary and
+never DMs anyone else."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+
+import psycopg
+import pytest
+from discord_alerts_postgres_support import SITE, FakeDiscord, _summary_switch, _switch
+from discord_bot_postgres_support import DISCORD_ID, _account, _verify
+from domain_test_support import as_api_role, as_bot_role, domain_database
+from owner_test_support import _record_owner
+from reset_scenarios_postgres_support import (
+    SEASON,
+    Player,
+    Story,
+    attacks,
+    day,
+    defenses,
+)
+
+from bot.test_dm import NotSent, OwnerDms, read_only, site_owner
+from clashlens.api_db import ApiDatabase
+
+FULL = "#2PP"
+OWNER_DISCORD_ID = "100000000000000009"
+
+
+def test_test_dms_go_to_the_site_owner_alone_marked_test_and_logged_nowhere(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The Season that started on 5 October 2026. FULL is verified to
+    another Clasher's account with Discord connected, its attack alerts and
+    summary on; the site owner's account has Discord connected and no
+    players. Before the owner is recorded nothing can be sent. Then the
+    alert of FULL's newest defense, Day 2's last, once with the picture the
+    alert loop draws and once with a picture handed in, and the summary of
+    Day 2 go to the owner's Discord only, each starting with TEST, and
+    neither delivery log gains a row, so the loops' own DMs are unchanged."""
+    day_1, day_2, day_3 = day(1), day(2), day(3)
+    with domain_database(database_url) as connection_info:
+        story = Story(connection_info, archive_server, monkeypatch, {FULL: Player(FULL)})
+        story.players[FULL].battles = (
+            attacks(day_1, 40, 40, 40, 30) + defenses(day_1, *[10] * 8)
+            + attacks(day_2, 40, 40, 20) + defenses(day_2, *[10] * 7, 40)
+        )
+        story.reset(day_1, {FULL: (5000, SEASON)})
+        story.reads(day_1 + timedelta(minutes=20), {FULL: 5000})
+        story.run_worker()
+        story.reads(day_2 - timedelta(minutes=10), {FULL: 5070})
+        story.reset(day_2, {FULL: (5070, SEASON)})
+        story.reads(day_2 + timedelta(minutes=20), {FULL: 5070})
+        story.wait(timedelta(hours=1))
+        story.reads(day_3 - timedelta(minutes=10), {FULL: 5060})
+        story.reset(day_3, {FULL: (5060, SEASON)})
+        story.reads(day_3 + timedelta(minutes=20), {FULL: 5060})
+        story.run_worker()
+        story.wait(timedelta(hours=1))
+        assert story.served_board(day_3) is not None
+
+        owner = ApiDatabase(connection_info)
+        api = ApiDatabase(as_api_role(connection_info))
+        bot = ApiDatabase(read_only(as_bot_role(connection_info)))
+        discord = FakeDiscord()
+        try:
+            other = _account(owner, "discord", DISCORD_ID, "drift")
+            _verify(owner, other, FULL)
+            assert _switch(api, other, FULL, True) == 200
+            assert _summary_switch(api, other, FULL, True) == 200
+            site = _account(owner, "discord", OWNER_DISCORD_ID, "keeper")
+            with pytest.raises(NotSent):
+                site_owner(bot)
+            _record_owner(connection_info, site)
+
+            test = OwnerDms(
+                discord, bot, SITE, site_owner(bot), now=lambda: day_3 + timedelta(minutes=30)
+            )
+            drawn, _ = asyncio.run(test.alert(FULL))
+            handed, _ = asyncio.run(test.alert(FULL, png=b"handed-in picture", note="mock"))
+            summaries = asyncio.run(test.summary([FULL]))
+            with psycopg.connect(connection_info) as connection:
+                logged = connection.execute(
+                    "SELECT (SELECT count(*) FROM discord_attack_alert_deliveries),"
+                    " (SELECT count(*) FROM discord_day_summary_deliveries)"
+                ).fetchone()
+        finally:
+            bot.close()
+            api.close()
+            owner.close()
+
+    assert [user for user, _ in discord.sent] == [OWNER_DISCORD_ID] * 3
+    alert, mock, summary = (reply for _, reply in discord.sent)
+    assert alert.title == "TEST · \u2068Synthetic Legend I\u2069  −40"
+    assert mock.title == "TEST (mock) · \u2068Synthetic Legend I\u2069  −40"
+    assert summary.notice == "TEST · 📅 Day 2 (06-10-2026)"
+    assert len(summaries) == 1
+    [(drawn_message, png), (handed_message, handed_png)] = discord.pictures
+    assert (drawn_message, handed_message) == (drawn, handed)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert handed_png == b"handed-in picture"
+    assert logged == (0, 0)

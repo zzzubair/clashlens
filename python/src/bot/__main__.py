@@ -2,6 +2,7 @@
 
     python -m bot run         answer slash commands until stopped
     python -m bot register    send the commands to Discord
+    python -m bot test-dm     send the site owner a TEST alert or summary (see test_dm)
 
 The bot opens one connection out to Discord and serves nothing itself.
 Settings come from the environment:
@@ -29,6 +30,7 @@ from clashlens.api_db import ApiDatabase
 from clashlens.bootstrap import BootstrapError, read_secret_file
 from clashlens.filesystem import SECRET_FILE_MAX_BYTES, read_small_file
 
+from . import test_dm
 from .alerts import AlertLoop, AlertStore
 from .commands import Commands
 from .discord_app import READ_SLOTS, DiscordMessenger, build_client
@@ -85,12 +87,15 @@ def read_token(path: str) -> str:
     return token
 
 
-def _commands(config: Config) -> Commands:
+def _database_url(config: Config) -> str:
     try:
-        database_url = read_secret_file(config.database_url_file)
+        return read_secret_file(config.database_url_file)
     except BootstrapError as error:
         raise ConfigError("the database address file cannot be read") from error
-    database = ApiDatabase(database_url, min_size=1, max_size=READ_SLOTS + 2)
+
+
+def _commands(config: Config) -> Commands:
+    database = ApiDatabase(_database_url(config), min_size=1, max_size=READ_SLOTS + 2)
     return Commands(Store(database), Site(config.origin))
 
 
@@ -144,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("run")
     actions.add_parser("register")
+    test_dm.add_arguments(actions.add_parser("test-dm"))
     arguments = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -152,6 +158,11 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(os.environ)
         if arguments.action == "register":
             return asyncio.run(register(config))
+        if arguments.action == "test-dm":
+            token = read_token(config.token_file)
+            return asyncio.run(
+                test_dm.run(token, _database_url(config), config.origin, arguments)
+            )
         run(config)
     except ConfigError as error:
         print(f"bot: {error}", file=sys.stderr)
