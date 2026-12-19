@@ -12,11 +12,15 @@
 -- nothing else is changed or deleted.
 --
 -- Size at 2,800 groups (700 Legend II, 2,100 Legend III) read every 30
--- minutes, measured on PostgreSQL 18 with indexes: about 0.53 GB a day,
--- 190 GB a year. Battles 0.30 (both sides of every battle, the most it can
--- be), standings changes 0.18, reads 0.04, finals and Monday comparison
--- 0.01 each. Archiving each changed answer the way other responses are
--- archived adds rows outside these tables.
+-- minutes, measured on PostgreSQL 18 with indexes at the planned load of
+-- 12.3 million standings changes (at most two per battle) and 6.4 million
+-- battles a week, each battle kept from both sides: about 0.55 GB a day,
+-- 200 GB a year (battles 0.30, standings changes 0.19, reads 0.04, finals
+-- and Monday comparison 0.01 each). If every group were as busy as a
+-- Legend II group it would be 0.71 GB a day; saving a row for every place
+-- that moves only because others moved would make it 1.63. Archiving each
+-- changed answer the way other responses are archived adds rows outside
+-- these tables.
 BEGIN;
 
 -- found_tag is the member whose profile named the group: the game answers a
@@ -37,7 +41,8 @@ CREATE TABLE league_groups (
 -- rows a saved profile gets. The raw bytes go to the archive under their
 -- hash like every other response; archive_reference stays NULL until that
 -- upload is verified, and can then name only an archived copy of these
--- exact bytes.
+-- exact bytes. The (id, group_id) key lets finals and battles name a read of
+-- their own group only.
 CREATE TABLE league_group_reads (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     group_id bigint NOT NULL REFERENCES league_groups (id),
@@ -45,6 +50,7 @@ CREATE TABLE league_group_reads (
     asked_tag text NOT NULL,
     response_hash text NOT NULL CHECK (response_hash ~ '^[0-9a-f]{64}$'),
     archive_reference text,
+    UNIQUE (id, group_id),
     FOREIGN KEY (response_hash, archive_reference)
         REFERENCES archive_catalogue (response_hash, archive_reference)
 );
@@ -52,8 +58,33 @@ CREATE INDEX league_group_reads_group ON league_group_reads (group_id, read_at);
 CREATE INDEX league_group_reads_unarchived ON league_group_reads (response_hash)
     WHERE archive_reference IS NULL;
 
--- A member's numbers in a read where they differ from that member's last
--- saved ones; a group's first read saves all of them. place is the member's
+-- The catalogue keeps a copy's row after retention marks it retiring and
+-- deletes its bytes, so the foreign key alone would accept a copy that is
+-- gone. A pointer is checked when it is set, as saved observations are;
+-- retention later retires a linked copy without touching the read.
+CREATE FUNCTION clashlens_league_group_read_archived()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.archive_reference IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM archive_catalogue
+        WHERE response_hash = NEW.response_hash
+          AND archive_reference = NEW.archive_reference
+          AND availability = 'verified'
+    ) THEN
+        RAISE EXCEPTION 'a group read can link only a currently verified archive copy'
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION clashlens_league_group_read_archived() FROM PUBLIC;
+CREATE TRIGGER league_group_reads_archived
+BEFORE INSERT OR UPDATE OF archive_reference ON league_group_reads
+FOR EACH ROW EXECUTE FUNCTION clashlens_league_group_read_archived();
+
+-- A member's numbers in a read where their trophies, wins or losses differ
+-- from that member's last saved ones, so at most the two players of each
+-- battle; a group's first read saves every member. A place that moves only
+-- because other members moved saves no row. place is the member's
 -- position in the answer's member list, the game's own order: for 10 tied
 -- players of a finished Legend II week it matched their official place 10
 -- times out of 10. tied: another member had the same trophies in that read.
@@ -74,8 +105,8 @@ CREATE TABLE league_group_standings (
 -- the week ended that gave it (read_id). Names are kept here because the raw
 -- answer they come from expires.
 CREATE TABLE league_group_finals (
-    group_id bigint NOT NULL REFERENCES league_groups (id),
-    read_id bigint NOT NULL REFERENCES league_group_reads (id),
+    group_id bigint NOT NULL,
+    read_id bigint NOT NULL,
     trophies integer NOT NULL CHECK (trophies >= 0),
     place smallint NOT NULL CHECK (place > 0),
     attack_wins smallint NOT NULL CHECK (attack_wins >= 0),
@@ -89,6 +120,7 @@ CREATE TABLE league_group_finals (
     clan_name text,
     PRIMARY KEY (group_id, player_tag),
     UNIQUE (group_id, place),
+    FOREIGN KEY (read_id, group_id) REFERENCES league_group_reads (id, group_id),
     CHECK ((clan_tag IS NULL) = (clan_name IS NULL))
 );
 
@@ -100,8 +132,8 @@ CREATE TABLE league_group_finals (
 -- are kept, since the game does not say that the two sides' times match.
 -- trophies is the log row's own number for that battle.
 CREATE TABLE league_group_battles (
-    group_id bigint NOT NULL REFERENCES league_groups (id),
-    read_id bigint NOT NULL REFERENCES league_group_reads (id),
+    group_id bigint NOT NULL,
+    read_id bigint NOT NULL,
     battle_at timestamptz NOT NULL,
     stars smallint NOT NULL CHECK (stars BETWEEN 0 AND 3),
     destruction smallint NOT NULL CHECK (destruction BETWEEN 0 AND 100),
@@ -109,7 +141,8 @@ CREATE TABLE league_group_battles (
     attack boolean NOT NULL,
     player_tag text NOT NULL,
     opponent_tag text NOT NULL,
-    PRIMARY KEY (group_id, player_tag, attack, opponent_tag, battle_at)
+    PRIMARY KEY (group_id, player_tag, attack, opponent_tag, battle_at),
+    FOREIGN KEY (read_id, group_id) REFERENCES league_group_reads (id, group_id)
 );
 
 -- Each Monday, a player's league from that Reset by three answers side by
@@ -117,10 +150,11 @@ CREATE TABLE league_group_battles (
 -- decides promotions; these rows show whether last week's group final tables
 -- (finals_*: top 3 of a Legend II group into Legend I) and the finder's own
 -- profile read after the Reset (proof_*) would have decided the same. Each
--- is NULL until it is known; not_found: the game had no such player.
+-- is NULL until it is known; not_found: the game had no such player. A
+-- finals answer names the group whose saved final table holds the player.
 CREATE TABLE league_group_promotion_checks (
     monday_at timestamptz NOT NULL CHECK (monday_at = clashlens_week_start(monday_at)),
-    finals_group_id bigint REFERENCES league_groups (id),
+    finals_group_id bigint,
     finals_at timestamptz,
     proof_at timestamptz,
     scan_at timestamptz,
@@ -135,6 +169,8 @@ CREATE TABLE league_group_promotion_checks (
         'legend_i', 'legend_ii', 'legend_iii', 'below_legend_iii', 'not_found'
     )),
     PRIMARY KEY (monday_at, player_tag),
+    FOREIGN KEY (finals_group_id, player_tag)
+        REFERENCES league_group_finals (group_id, player_tag),
     CHECK ((finals_league IS NULL) = (finals_group_id IS NULL)
            AND (finals_league IS NULL) = (finals_at IS NULL)),
     CHECK ((proof_league IS NULL) = (proof_at IS NULL)),

@@ -112,7 +112,10 @@ def test_the_collector_saves_a_groups_week_and_keeps_each_battle_once(
     """The group reader and finder run inside the collector and save through
     its database role: groups, a light record per read, standings changes,
     the battles each read returns, final tables and the Monday comparison.
-    A battle every later read lists again is kept once."""
+    A battle every later read lists again is kept once. Each Monday answer is
+    filled by whichever of the scan, the group finals or the profile read comes
+    later; #QL9RVYJLY's three answers disagree, the case the comparison is
+    kept for, so each one shows in its own columns."""
     with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
             _as_collector(connection)
@@ -148,13 +151,17 @@ def test_the_collector_saves_a_groups_week_and_keeps_each_battle_once(
             _final(connection, group_id, final, "#2JLLRC9UJ", 35, 1232)
             _final(connection, group_id, final, "#QL9RVYJLY", 41, 1222)
 
+            scan_at, finals_at, proof_at = (
+                NEXT_MONDAY + timedelta(hours=hours, minutes=minutes)
+                for hours, minutes in ((1, 12), (5, 0), (5, 20))
+            )
             connection.execute(
                 """
                 INSERT INTO league_group_promotion_checks (
                     monday_at, scan_at, scan_league, player_tag
-                ) VALUES (%s, %s, 'legend_ii', '#QL9RVYJLY')
+                ) VALUES (%s, %s, 'not_found', '#QL9RVYJLY')
                 """,
-                (NEXT_MONDAY, NEXT_MONDAY + timedelta(hours=1, minutes=12)),
+                (NEXT_MONDAY, scan_at),
             )
             connection.execute(
                 """
@@ -166,7 +173,31 @@ def test_the_collector_saves_a_groups_week_and_keeps_each_battle_once(
                     finals_at = EXCLUDED.finals_at,
                     finals_league = EXCLUDED.finals_league
                 """,
-                (NEXT_MONDAY, group_id, NEXT_MONDAY + timedelta(hours=5)),
+                (NEXT_MONDAY, group_id, finals_at),
+            )
+            connection.execute(
+                """
+                UPDATE league_group_promotion_checks
+                SET proof_at = %s, proof_league = 'legend_iii'
+                WHERE monday_at = %s AND player_tag = '#QL9RVYJLY'
+                """,
+                (proof_at, NEXT_MONDAY),
+            )
+            connection.execute(
+                """
+                INSERT INTO league_group_promotion_checks (
+                    monday_at, finals_group_id, finals_at, finals_league, player_tag
+                ) VALUES (%s, %s, %s, 'legend_ii', '#29JCRU8UY')
+                """,
+                (NEXT_MONDAY, group_id, finals_at),
+            )
+            connection.execute(
+                """
+                UPDATE league_group_promotion_checks
+                SET scan_at = %s, scan_league = 'legend_ii'
+                WHERE monday_at = %s AND player_tag = '#29JCRU8UY'
+                """,
+                (scan_at, NEXT_MONDAY),
             )
 
             assert connection.execute(
@@ -182,8 +213,17 @@ def test_the_collector_saves_a_groups_week_and_keeps_each_battle_once(
                 "SELECT count(*) FROM league_group_standings"
             ).fetchone()[0] == 3
             assert connection.execute(
-                "SELECT scan_league, finals_league FROM league_group_promotion_checks"
-            ).fetchall() == [("legend_ii", "legend_ii")]
+                """
+                SELECT player_tag, finals_group_id, finals_at, finals_league,
+                       proof_at, proof_league, scan_at, scan_league
+                FROM league_group_promotion_checks ORDER BY player_tag
+                """
+            ).fetchall() == [
+                ("#29JCRU8UY", group_id, finals_at, "legend_ii", None, None,
+                 scan_at, "legend_ii"),
+                ("#QL9RVYJLY", group_id, finals_at, "legend_ii", proof_at, "legend_iii",
+                 scan_at, "not_found"),
+            ]
 
 
 REWRITES = (
@@ -217,8 +257,34 @@ BROKEN_RECORDS = (
          defense_losses, tied, player_tag, player_name
      )
      SELECT group_id, id, 1232, 34, 30, 0, 20, 9, true, '#2JLLRC9UJ', 'Clasher'
-     FROM league_group_reads
+     FROM league_group_reads WHERE asked_tag = '#QL9RVYJLY'
      """, psycopg.errors.UniqueViolation),
+    ("""
+     INSERT INTO league_group_finals (
+         group_id, read_id, trophies, place, attack_wins, attack_losses, defense_wins,
+         defense_losses, tied, player_tag, player_name
+     )
+     SELECT groups.id, reads.id, 1232, 35, 30, 0, 20, 9, true, '#2JLLRC9UJ', 'Clasher'
+     FROM league_groups AS groups, league_group_reads AS reads
+     WHERE groups.group_tag = '#8V92PYG' AND reads.asked_tag = '#2VQ02CCV9'
+     """, psycopg.errors.ForeignKeyViolation),
+    ("""
+     INSERT INTO league_group_battles (
+         group_id, read_id, battle_at, stars, destruction, trophies, attack,
+         player_tag, opponent_tag
+     )
+     SELECT groups.id, reads.id, '2026-10-12 17:39+00', 2, 81, 32, true,
+            '#QL9RVYJLY', '#29JCRU8UY'
+     FROM league_groups AS groups, league_group_reads AS reads
+     WHERE groups.group_tag = '#8V92PYG' AND reads.asked_tag = '#2VQ02CCV9'
+     """, psycopg.errors.ForeignKeyViolation),
+    ("""
+     INSERT INTO league_group_promotion_checks (
+         monday_at, finals_group_id, finals_at, finals_league, player_tag
+     )
+     SELECT '2026-10-19 05:00+00', id, '2026-10-19 10:00+00', 'legend_ii', '#QL9RVYJLY'
+     FROM league_groups WHERE group_tag = '#8V92PYG'
+     """, psycopg.errors.ForeignKeyViolation),
 )
 
 
@@ -245,8 +311,10 @@ def test_only_the_collector_uses_the_groups_record_and_it_only_adds_to_it(
 def test_the_database_refuses_rows_that_break_a_groups_record(database_url: str) -> None:
     """A group belongs to one week from a Monday Reset and to Legend II or III,
     once per week; a read's archive pointer names only an archived copy of its
-    own bytes (VISION.md: the exact responses are kept as proof); and a final
-    table's places are the game's list positions, one member each."""
+    own bytes (VISION.md: the exact responses are kept as proof); a final
+    table's places are the game's list positions, one member each; finals and
+    battles cite a read of their own group, and a Monday finals answer cites
+    a saved final of that player."""
     with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
             _as_collector(connection)
@@ -254,6 +322,78 @@ def test_the_database_refuses_rows_that_break_a_groups_record(database_url: str)
             group_id = _group(connection)
             final = _read(connection, group_id, NEXT_MONDAY + timedelta(minutes=40), "final")
             _final(connection, group_id, final, "#29JCRU8UY", 34, 1232)
+            connection.execute(
+                """
+                WITH other AS (
+                    INSERT INTO league_groups (week_start, league_tier_id, group_tag, found_tag)
+                    VALUES (%s, %s, '#8VRCL8P', '#2VQ02CCV9') RETURNING id
+                )
+                INSERT INTO league_group_reads (group_id, read_at, asked_tag, response_hash)
+                SELECT id, %s, '#2VQ02CCV9', %s FROM other
+                """,
+                (WEEK, LEGEND_II, NEXT_MONDAY + timedelta(minutes=41), _answer("other")),
+            )
             for statement, error in BROKEN_RECORDS:
                 with pytest.raises(error):
                     connection.execute(statement)
+
+
+def test_a_read_links_only_a_verified_archive_copy_and_the_copy_still_retires(
+    database_url: str,
+) -> None:
+    """Retention marks a copy retiring, then expired once its bytes are deleted,
+    and keeps its catalogue row, so a read may link a copy only while it is
+    still verified, whether the link comes with the read or is added later
+    (VISION.md: the exact responses are kept as proof). A copy a read already
+    links still retires on its schedule."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            _as_collector(connection)
+            group_id = _group(connection)
+            linked = _read(connection, group_id, WEEK + timedelta(hours=13), "first")
+            reference = _archive(connection, _answer("first"))
+            connection.execute(
+                "UPDATE league_group_reads SET archive_reference = %s WHERE id = %s",
+                (reference, linked),
+            )
+            connection.execute("SET ROLE clashlens_archive_retention")
+            connection.execute(
+                """
+                UPDATE archive_catalogue
+                SET availability = 'retiring', retiring_since = clock_timestamp()
+                WHERE archive_reference = %s
+                """,
+                (reference,),
+            )
+            connection.execute("SET ROLE clashlens_collector")
+            again = _read(connection, group_id, WEEK + timedelta(hours=13, minutes=30), "first")
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                connection.execute(
+                    "UPDATE league_group_reads SET archive_reference = %s WHERE id = %s",
+                    (reference, again),
+                )
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                connection.execute(
+                    """
+                    INSERT INTO league_group_reads (
+                        group_id, read_at, asked_tag, response_hash, archive_reference
+                    ) VALUES (%s, %s, '#QL9RVYJLY', %s, %s)
+                    """,
+                    (group_id, WEEK + timedelta(hours=14), _answer("first"), reference),
+                )
+            connection.execute("SET ROLE clashlens_archive_retention")
+            connection.execute(
+                """
+                UPDATE archive_catalogue SET availability = 'expired'
+                WHERE archive_reference = %s AND availability = 'retiring'
+                """,
+                (reference,),
+            )
+            connection.execute("SET ROLE clashlens_collector")
+            assert connection.execute(
+                "SELECT id, archive_reference FROM league_group_reads ORDER BY id"
+            ).fetchall() == [(linked, reference), (again, None)]
+            assert connection.execute(
+                "SELECT availability FROM archive_catalogue WHERE archive_reference = %s",
+                (reference,),
+            ).fetchone() == ("expired",)
