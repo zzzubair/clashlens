@@ -115,12 +115,13 @@ describe("past Seasons on the player page", () => {
     mocks.getPastSeasons.mockReset();
   });
 
-  it("lists each finish with ClashKing credited and linked", async () => {
+  it("keeps the original ClashKing link with Season lists off", async () => {
     mocks.getPastSeasons.mockResolvedValue(FINISHES);
     const html = await renderStreamed(await loadPage());
 
     expect(mocks.getPastSeasons).toHaveBeenCalledWith(TAG);
     expect(html).toContain("Older history");
+    expect(html).not.toContain("data-sources");
     expect(html.replaceAll("<!-- -->", "")).toContain(
       "Seasons that ended up to 7 Sep 2026",
     );

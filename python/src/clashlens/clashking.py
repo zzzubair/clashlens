@@ -308,7 +308,7 @@ def get_past_seasons(
     due = (fetched_at is None or fetched_at <= now - REFRESH_AFTER) and (
         attempted_at is None or attempted_at <= now - RETRY_AFTER
     )
-    # The slot comes before the claim, so a refused view writes nothing.
+    # A refused view must not postpone the next refresh attempt.
     if due and client.try_acquire():
         try:
             if _claim(database, player_id, now):
@@ -424,11 +424,22 @@ def _retained(connection: Any, player_id: int, now: datetime) -> list[SeasonFini
 def _saved(
     database: Any, player_id: int, normalized_tag: str, *, now: datetime
 ) -> dict[str, Any]:
+    show_source = season_lists.enabled()
     with database.pool.connection() as connection:
         fetched = connection.execute(
-            "SELECT fetched_at FROM clashking_history_fetches WHERE player_id = %s",
+            "SELECT fetched_at, keep_finishes FROM clashking_history_fetches WHERE player_id = %s",
             (player_id,),
         ).fetchone()
+        if show_source and fetched is not None and not fetched[1]:
+            connection.execute(
+                """
+                UPDATE clashking_history_fetches AS history SET keep_finishes = true
+                WHERE player_id = %s AND NOT keep_finishes AND EXISTS (
+                    SELECT FROM clashking_season_finishes WHERE player_id = history.player_id
+                )
+                """,
+                (player_id,),
+            )
         finishes = _retained(connection, player_id, now)
         official = page_history_rows(connection, normalized_tag)
     by_season = {finish.season_id: finish for finish in finishes}
@@ -443,7 +454,6 @@ def _saved(
             )
     finishes = sorted(by_season.values(), key=_sort_key, reverse=True)
     finishes = [finish for finish in finishes if _sort_key(finish) >= _FIRST_SHOWN]
-    show_source = season_lists.enabled()
     return {
         "tag": normalized_tag,
         "fetched_at": None if fetched is None else fetched[0],

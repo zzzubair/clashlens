@@ -39,7 +39,7 @@ from clashlens import api_leaderboard, season_lists
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.api_players import get_player_season_summary
-from clashlens.clashking import ClashKingClient
+from clashlens.clashking import ClashKingClient, get_past_seasons
 from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_http import ApiKey, KeyPool
 
@@ -451,6 +451,35 @@ def test_page_fills_only_missing_sweep_fields_when_the_other_number_agrees(
                 "SELECT count(*) FROM player_league_history_entries "
                 "WHERE league_trophies IS NULL OR placement IS NULL"
             ).fetchone() == (4,)
+
+
+def test_cached_finish_used_without_a_refresh_survives_switch_off(database_url, monkeypatch):
+    now = SEASON + timedelta(days=1)
+    sample = Path(__file__).parents[1] / "testdata/clashking_legend_history.json"
+    responses = iter([sample.read_bytes(), b'{"items":[]}'])
+    client = ClashKingClient(
+        transport=lambda *_: (200, {}, next(responses)), clock=lambda: now.timestamp()
+    )
+    with domain_database(database_url) as info:
+        with psycopg.connect(info) as connection:
+            connection.execute("INSERT INTO players (normalized_tag) VALUES ('#2PP')")
+        database = ApiDatabase(as_api_role(info))
+        try:
+            monkeypatch.delenv(SWITCH, raising=False)
+            original = get_past_seasons(database, client, "#2PP", now=now)
+            monkeypatch.setenv(SWITCH, "true")
+            now += timedelta(hours=23)
+            cached = get_past_seasons(database, client, "#2PP", now=now)
+            assert cached["fetched_at"] == original["fetched_at"]
+            assert cached["seasons"][-1]["source"] == "clashking"
+            assert cached["seasons"][-1]["trophies"] == 6232
+            monkeypatch.delenv(SWITCH)
+            now += timedelta(hours=1)
+            refreshed = get_past_seasons(database, client, "#2PP", now=now)
+            assert refreshed["fetched_at"] == now
+            assert refreshed["seasons"] == original["seasons"]
+        finally:
+            database.close()
 
 
 def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
