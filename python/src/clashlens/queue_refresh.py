@@ -284,13 +284,14 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
     trophies, or whose agreement it corrected: recalculate its ended day and
     the day before, which reads its battles, for both players. Not a settled
     day before (``settled``) for a battle first reported by this log
-    ``SETTLE_WINDOW`` or more into its own day and after the two readings
-    its newest result names: the one proving its Reset total
-    (``reset_total``) and its end reading, however late, the only one that
-    confirms its automatic loss (``loss_rule``). Neither can show or lag
-    such a battle, so neither result can change. A battle before one can
-    make it stale, as a 06:25 reading lagging a 06:20 defense first
-    reported at 06:26, so it still recalculates the day. From
+    ``SETTLE_WINDOW`` or more into its own day, with none of the player's
+    profile readings from the battle on taken before the newest result was
+    saved: every reading that result rests on, for its Reset total and its
+    automatic loss, was taken before the battle, so none can show or lag
+    it, and the result cannot change. Any reading from the battle on can,
+    as a 06:25 reading lagging a 06:20 defense first reported at 06:40,
+    whether it proved the total, confirmed the loss or only showed it, so
+    the day is still recalculated. From
     3 to 4 December 2026, 706 of 710 sampled recalculations of a day before
     for a battle report were of such a day, and none saved a new result."""
     rows = connection.execute(
@@ -341,17 +342,17 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
           AND NOT (day.ranked_day_start < battle.ranked_day_start
                    AND battles.first_report
                    AND battles.reported_at >= battle.ranked_day_start + %(window)s
-                   AND battles.reported_at > (
-                       SELECT COALESCE(GREATEST(
-                           (newest.formula_components -> 'reset_total'
-                               ->> 'proven_at')::timestamptz,
-                           (newest.input_evidence -> 'end_reading' ->> 'read_at')::timestamptz),
-                           'infinity')
-                       FROM ranked_day_versions AS newest
-                       WHERE newest.player_id = day.player_id
-                         AND newest.ranked_day_start = day.ranked_day_start
-                         AND newest.reconciliation_rule_version = %(rule)s
-                       ORDER BY newest.version DESC LIMIT 1)
+                   AND NOT EXISTS (
+                       SELECT FROM collector_observations AS reading
+                       WHERE reading.player_id = day.player_id
+                         AND reading.endpoint = 'profile'
+                         AND reading.response_completed_at >= battles.reported_at
+                         AND reading.response_completed_at <= (
+                             SELECT newest.created_at FROM ranked_day_versions AS newest
+                             WHERE newest.player_id = day.player_id
+                               AND newest.ranked_day_start = day.ranked_day_start
+                               AND newest.reconciliation_rule_version = %(rule)s
+                             ORDER BY newest.version DESC LIMIT 1))
                    AND {settled("day.player_id", "day.ranked_day_start", "%(at)s")})
         """,
         {**_VERSIONS, "observation": observation_id, "corrected": sorted(corrected_ids),

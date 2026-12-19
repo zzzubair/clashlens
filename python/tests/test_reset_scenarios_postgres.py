@@ -1323,18 +1323,22 @@ def test_a_defense_before_the_reading_that_proved_a_settled_day_recalculates_it(
 DELAYED = "#8PP"
 
 
-def test_a_defense_before_a_late_reset_reading_recalculates_the_settled_day(
-    database_url: str, archive_server, monkeypatch
+@pytest.mark.parametrize("late_reset", [True, False])
+def test_a_defense_before_a_reading_of_the_loss_recalculates_the_settled_day(
+    database_url: str, archive_server, monkeypatch, late_reset: bool
 ) -> None:
     """The speed scope for the Reset board plan (December 2026) leaves a
     settled day alone for a battle first reported an hour or more into the
-    next day, but not for one before its Reset reading, however late.
+    next day, but not for one before any reading its result rests on.
     DELAYED's Tuesday leaves one defense slot unused, an automatic loss of
-    30. Its 04:50 reading proves the Reset total, and its Wednesday Reset
-    reading, taken late at 06:25 with a log that does not yet show a 06:20
-    defense of 30, confirms the loss. The 06:40 log first shows that
-    defense, which the 06:25 reading may show instead of the loss, so the
-    day is calculated again, and its loss is no longer confirmed."""
+    30, and its total of 5,230 at the Reset is proven. A 06:25 reading of
+    5,200, taken before a log shows a 06:20 defense of 30, confirms the
+    loss: the Wednesday Reset reading itself, taken late, or a reading
+    after a 05:04 Reset reading of 5,230 that lacks a 06:15 attack of 12,
+    the attacker's profile lag, while the result names the 05:04 one. The
+    06:40 log first shows that defense, which the 06:25 reading may show
+    instead of the loss, so the day is calculated again, and its loss is no
+    longer confirmed."""
     tuesday, wednesday = day(9), day(10)
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, DELAYED)
@@ -1342,10 +1346,16 @@ def test_a_defense_before_a_late_reset_reading_recalculates_the_settled_day(
             tuesday, *[30] * 7)
         story.reset(day(8), {DELAYED: (5200, SEASON)})
         story.reset(tuesday, {DELAYED: (5200, SEASON)})
-        story.reads(wednesday - timedelta(minutes=10), {DELAYED: 5230})
-        monkeypatch.setattr("reset_scenarios_postgres_support.READ_AFTER",
-                            timedelta(minutes=85))
-        story.reset(wednesday, {DELAYED: (5200, SEASON)})
+        if late_reset:
+            story.reads(wednesday - timedelta(minutes=10), {DELAYED: 5230})
+            monkeypatch.setattr("reset_scenarios_postgres_support.READ_AFTER",
+                                timedelta(minutes=85))
+            story.reset(wednesday, {DELAYED: (5200, SEASON)})
+        else:
+            story.reset(wednesday, {DELAYED: (5230, SEASON)})
+            story.players[DELAYED].battles.append(
+                Battle(wednesday + timedelta(minutes=75), 12, True))
+            story.reads(wednesday + timedelta(minutes=85), {DELAYED: 5200})
         story.wait(timedelta(hours=1))
         settled = (_reset_total(info, DELAYED, tuesday), story.saved_day(DELAYED, tuesday),
                    _loss_state(info, DELAYED, tuesday))
@@ -1354,13 +1364,12 @@ def test_a_defense_before_a_late_reset_reading_recalculates_the_settled_day(
         story.read(DELAYED, wednesday + timedelta(minutes=100))
         story.wait(timedelta(hours=1))
         unfinished = story.unfinished_jobs()
-        after = (_reset_total(info, DELAYED, tuesday), story.saved_day(DELAYED, tuesday),
-                 _loss_state(info, DELAYED, tuesday))
+        after = _loss_state(info, DELAYED, tuesday)
 
     assert unfinished == []
     assert (settled[0]["value"], settled[0]["proven"], settled[2]) == (5230, True, "confirmed")
     assert (settled[1]["state"], settled[1]["automatic_loss"]) == ("Complete", 30)
-    assert after[2] == "calculated"
+    assert after == "calculated"
 
 
 def _loss_state(connection_info: str, tag: str, start: datetime) -> str:

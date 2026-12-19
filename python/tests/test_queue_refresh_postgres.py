@@ -509,7 +509,8 @@ def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
     # The speed scope for the Reset board plan (December 2026): a battle log
     # first reporting a battle an hour or more into the new day leaves the
     # settled day before alone; 706 of 710 sampled such recalculations saved
-    # nothing new. A battle inside that hour, even one first reported after
+    # nothing new, even with a reading after it, taken after the day was
+    # saved. A battle inside that hour, even one first reported after
     # it, a changed report, or a day
     # before that is not settled (its Reset total unproven, as its end Reset
     # reading lacks its attack's gain, the attacker's profile lag) still
@@ -531,6 +532,18 @@ def test_a_new_battle_after_the_first_hour_leaves_a_settled_day_before_alone(
         )
         _process(connection_info, archive_server, jobs)
         before = _day(connection_info, TAG, DAY_B)
+        # Production saves day B minutes after the Reset; this test runs
+        # long after its dates. A reading after that, from the late battle
+        # on, is none the result rests on.
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("UPDATE ranked_day_versions SET created_at = %s"
+                               " WHERE ranked_day_start = %s",
+                               (DAY_C + timedelta(minutes=10), DAY_B))
+        store_observation(
+            connection_info, archive_server, occurrence_key="late-profile",
+            endpoint="profile", body=_profile(end_b), normalized_tag=TAG,
+            observed_at=DAY_C + timedelta(minutes=150),
+        )
         queued = []
         for minutes, body in ((70, _log(early)), (180, _log(early, late)),
                               (240, json.dumps(changed).encode())):
