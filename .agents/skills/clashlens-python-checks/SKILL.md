@@ -33,22 +33,26 @@ Resolve executable and test paths against the command's actual working directory
 
 ## Full suite groups and heavy replays run on lab
 
-Don't run a whole suite group or a heavy replay on shake. Run them on `lab`, an Arch VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait, not fall back to shake. GitHub's checks stay the final gate before merge.
+`lab` is an Arch VM on Zubair's gaming PC dabba, capped at 6 CPUs and 12 GiB of memory, with PostgreSQL 18, uv 0.13.5 and Python 3.12 as in CI. It is up only while dabba is on and may be paused, so an SSH that hangs or refuses means wait. GitHub's checks stay the final gate before merge.
 
-lab has PostgreSQL 18, uv 0.13.5 and Python 3.12, matching CI. From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on a fresh database named after your worktree and deletes it after:
+- While Zubair's hold on full suites on shake stands, lab runs all four groups and every heavy replay; shake runs only targeted tests. Once he lifts it, run groups 1 and 2 on shake and 3 and 4 on lab at the same time.
+- From your worktree's root on shake, with your work committed, this runs group `N` (1 to 4) on lab. Each run gets its own folder and its own throwaway PostgreSQL server, because the tests create cluster-wide roles, and deletes both after. At most two groups run at once; a third waits.
 
 ```sh
-N=3; R=$(basename "$PWD")-g$N
-git archive HEAD | ssh zubair@lab "rm -rf runs/$R && mkdir -p runs/$R && tar -x -C runs/$R"
+N=3; R=g$N-$(date -u +%Y%m%d%H%M%S)-$$
+git archive HEAD | ssh zubair@lab "mkdir -p runs && mkdir runs/$R && tar -x -C runs/$R" &&
 ssh zubair@lab bash -s -- "$R" "$N" <<'SH'
-cd ~/runs/$1/python || exit 1
-dropdb --if-exists -f "$1"; createdb "$1" || exit 1
-CLASHLENS_TEST_DATABASE_URL="postgresql://zubair@127.0.0.1:5432/$1" CLASHLENS_TEST_GROUP=$2 \
-  flock -s ~/heavy.lock uv run --locked --python 3.12 pytest -q --durations=30
-s=$?; dropdb -f "$1"; rm -rf ~/runs/$1; exit $s
+d=~/runs/$1; trap 'pg_ctl -D "$d/pg" -m immediate stop >/dev/null 2>&1; rm -rf "$d"' EXIT HUP INT TERM
+exec 9>~/slot1; flock -n 9 || { exec 9>~/slot2; flock 9; }
+exec 8>~/heavy.lock; flock -s 8
+initdb -D "$d/pg" -A trust -E UTF8 --locale=C.UTF-8 >/dev/null &&
+pg_ctl -D "$d/pg" -l "$d/pg.log" -w -o "-c listen_addresses= -k $d -c fsync=off" start >/dev/null &&
+createdb -h "$d" clashlens && cd "$d/python" || exit 1
+CLASHLENS_TEST_DATABASE_URL="postgresql:///clashlens?host=$d" CLASHLENS_TEST_GROUP=$2 \
+  uv run --locked --python 3.12 pytest -q --durations=30
 SH
 ```
 
 - Only committed files reach lab. Never send `app.env`, secrets or production data there.
-- Two groups may run at once. A heavy replay runs alone: run it the same way with `flock ~/heavy.lock` instead of `flock -s ~/heavy.lock`, so it waits for running groups and they wait for it.
-- Zubair pauses lab with `ssh dabba incus pause lab` and resumes it with `ssh dabba incus resume lab`. A paused run continues where it stopped.
+- A heavy replay runs alone and never while Zubair games: wait until `ssh dabba pgrep -f FortniteClient` finds nothing, then run it the same way with `flock 8` in place of `flock -s 8` and your replay command in place of the group's pytest line.
+- When Zubair asks to pause lab, run `ssh dabba incus pause lab`; runs freeze where they are. `ssh dabba incus resume lab` continues them.
