@@ -155,7 +155,7 @@ describe("past Seasons on the player page", () => {
     );
   });
 
-  it("keeps the player page working when ClashKing finishes are unavailable", async () => {
+  it("keeps the player page working when saved finishes are unavailable", async () => {
     mocks.getPastSeasons.mockRejectedValue(new PythonApiError(503, { error: "timeout" }));
     const data = await loadPage();
     expect(data.player?.tag).toBe(TAG);
@@ -213,7 +213,7 @@ describe("past Seasons on the player page", () => {
     );
   });
 
-  it("does not wait for ClashKing before the rest of the page loads", async () => {
+  it("does not wait for saved finishes before the rest of the page loads", async () => {
     mocks.getPastSeasons.mockReturnValue(new Promise(() => {}));
     const data = await loadPage();
     expect(data.player?.tag).toBe(TAG);

@@ -3,15 +3,10 @@
 -- finishers in the sample, so allow 300 to 500 MB for the one-time import.
 BEGIN;
 
--- Turning lists off restores the original refresh policy for players who
--- never used it, but cannot discard finishes already retained as fallback.
-ALTER TABLE clashking_history_fetches ADD COLUMN keep_finishes boolean NOT NULL DEFAULT false;
-
--- Older imports sometimes used the following Season's ID. Keep their rows
--- intact without preventing a different source label from using that ID.
-ALTER TABLE clashking_season_finishes
-    DROP CONSTRAINT clashking_season_finishes_pkey,
-    ADD PRIMARY KEY (player_id, season_id, source_season);
+-- The last downloaded history is the only copy for missing Seasons.
+-- Switching off lists must not let a refresh replace that history.
+REVOKE INSERT, UPDATE ON clashking_history_fetches FROM clashlens_python_api;
+REVOKE INSERT, DELETE ON clashking_season_finishes FROM clashlens_python_api;
 
 CREATE TABLE season_list_pages (
     season_end timestamptz NOT NULL CHECK (

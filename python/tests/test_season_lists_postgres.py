@@ -39,7 +39,6 @@ from clashlens import api_db, api_leaderboard, season_lists
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.api_players import get_player_season_summary
-from clashlens.clashking import ClashKingClient, get_past_seasons
 from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_http import ApiKey, KeyPool
 
@@ -453,74 +452,56 @@ def test_page_fills_only_missing_sweep_fields_when_the_other_number_agrees(
             ).fetchone() == (4,)
 
 
-def test_enabled_view_without_saved_finishes_keeps_normal_refreshes(database_url, monkeypatch):
-    now = SEASON + timedelta(days=1)
-    client = ClashKingClient(transport=lambda *_: (404, {}, b""), clock=lambda: now.timestamp())
-    with domain_database(database_url) as info:
-        with psycopg.connect(info) as connection:
-            connection.execute("INSERT INTO players (normalized_tag) VALUES ('#2PP')")
-        database = ApiDatabase(as_api_role(info))
-        try:
-            monkeypatch.delenv(SWITCH, raising=False)
-            get_past_seasons(database, client, "#2PP", now=now)
-            monkeypatch.setenv(SWITCH, "true")
-            for hours in (23, 1):
-                now += timedelta(hours=hours)
-                view = get_past_seasons(database, client, "#2PP", now=now)
-                assert view["seasons"] == []
-                with psycopg.connect(info) as connection:
-                    assert connection.execute(
-                        "SELECT keep_finishes FROM clashking_history_fetches"
-                    ).fetchall() == [(False,)]
-            assert view["fetched_at"] == now
-        finally:
-            database.close()
+def test_player_service_can_only_read_saved_clashking_history(database_url):
+    with domain_database(database_url) as info, psycopg.connect(as_api_role(info)) as connection:
+        for table in ("clashking_history_fetches", "clashking_season_finishes"):
+            assert connection.execute(
+                "SELECT has_table_privilege(current_user, %s, 'SELECT'),"
+                " has_table_privilege(current_user, %s, 'INSERT, UPDATE, DELETE')",
+                (table, table),
+            ).fetchone() == (True, False)
 
 
-def test_cached_finish_used_without_a_refresh_survives_switch_off(database_url, monkeypatch):
+def test_saved_history_is_readable_while_locked_and_after_switch_off(database_url, monkeypatch):
     now = SEASON + timedelta(days=1)
-    sample = Path(__file__).parents[1] / "testdata/clashking_legend_history.json"
-    responses = iter([sample.read_bytes(), b'{"items":[]}'])
-    client = ClashKingClient(
-        transport=lambda *_: (200, {}, next(responses)), clock=lambda: now.timestamp()
-    )
     with domain_database(database_url) as info:
         with psycopg.connect(info) as connection:
-            connection.execute("INSERT INTO players (normalized_tag) VALUES ('#2PP')")
+            connection.execute(
+                """
+                WITH player AS (INSERT INTO players (normalized_tag) VALUES ('#2PP') RETURNING id),
+                saved AS (INSERT INTO clashking_history_fetches (player_id, fetched_at)
+                          SELECT id, %s FROM player RETURNING player_id)
+                INSERT INTO clashking_season_finishes
+                SELECT player_id, '2025-09', NULL, NULL, '2025-09', 6232, 399 FROM saved
+                """,
+                (SEASON,),
+            )
         monkeypatch.setattr(api_db, "API_LOCK_TIMEOUT", "50ms")
         database = ApiDatabase(as_api_role(info))
         app = create_app(
             database, keys={("typescript-website", "current"): TS_CURRENT},
-            clock=lambda: NOW_SECONDS, now=lambda: now, clashking_client=client,
+            clock=lambda: NOW_SECONDS, now=lambda: now,
         )
-        with TestClient(app) as browser:
-            monkeypatch.delenv(SWITCH, raising=False)
-            original = get_past_seasons(database, client, "#2PP", now=now)
+        path = "/v1/players/%232PP/past-seasons"
+        with TestClient(app) as browser, psycopg.connect(info) as writer:
+            writer.execute("SELECT player_id FROM clashking_history_fetches FOR UPDATE")
+            writer.execute("SELECT player_id FROM clashking_season_finishes FOR UPDATE")
             monkeypatch.setenv(SWITCH, "true")
-            now += timedelta(hours=23)
-            with psycopg.connect(info) as writer:
-                writer.execute("SELECT player_id FROM clashking_history_fetches FOR UPDATE")
-                path = "/v1/players/%232PP/past-seasons"
-                busy = browser.get(path, headers=signed_headers(path))
-                assert busy.status_code == 503 and busy.json()["error"] == "service_unavailable"
-            cached = get_past_seasons(database, client, "#2PP", now=now)
-            assert cached["fetched_at"] == original["fetched_at"]
-            assert cached["seasons"][-1]["source"] == "clashking"
-            assert cached["seasons"][-1]["trophies"] == 6232
-            monkeypatch.delenv(SWITCH)
-            now += timedelta(hours=1)
-            refreshed = get_past_seasons(database, client, "#2PP", now=now)
-            assert refreshed["fetched_at"] == now
-            assert refreshed["seasons"] == original["seasons"]
+            enabled = browser.get(path, headers=signed_headers(path))
+            assert enabled.status_code == 200
+            assert enabled.json()["seasons"][0]["source"] == "clashking"
+            monkeypatch.setenv(SWITCH, "false")
+            now += timedelta(days=1)
+            off = browser.get(path, headers=signed_headers(path))
+            assert off.status_code == 200
+            assert off.json()["fetched_at"] == SEASON.isoformat()
+            assert off.json()["seasons"][0]["trophies"] == 6232
 
 
 def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
     database_url, tmp_path, monkeypatch
 ):
     now = SEASON + timedelta(days=1)
-    sample = Path(__file__).parents[1] / "testdata/clashking_legend_history.json"
-    responses = [(200, {}, sample.read_bytes()), (200, {}, b'{"items":[]}'), (404, {}, b'')]
-    client = ClashKingClient(transport=lambda *_: responses.pop(0), clock=lambda: now.timestamp())
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
         with psycopg.connect(info) as connection:
             connection.execute(
@@ -531,6 +512,14 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
                 INSERT INTO clashking_season_finishes
                 SELECT player_id, '1783918800', timestamptz '2026-07-13 05:00+00',
                        timestamptz '2026-08-10 05:00+00', '2026-07-13', 5205, 1852 FROM saved
+                UNION ALL
+                SELECT player_id, '1786338000', timestamptz '2026-08-10 05:00+00',
+                       timestamptz '2026-09-07 05:00+00', 'v2-2026-08-03T05:00:00Z', 5856, 1 FROM saved
+                UNION ALL
+                SELECT player_id, '1776661200', timestamptz '2026-04-20 05:00+00',
+                       timestamptz '2026-05-18 05:00+00', 'v2-2026-05-11T05:00:00Z', 5456, 78 FROM saved
+                UNION ALL
+                SELECT player_id, '2025-09', NULL, NULL, '2025-09', 6232, 399 FROM saved
                 """
             )
         with asyncio.Runner() as loop:
@@ -540,7 +529,7 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
         try:
             app = create_app(
                 database, keys={("typescript-website", "current"): TS_CURRENT},
-                clock=lambda: NOW_SECONDS, now=lambda: now, clashking_client=client,
+                clock=lambda: NOW_SECONDS, now=lambda: now,
             )
             with TestClient(app) as browser:
                 def read(path, status=200):
@@ -572,13 +561,11 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
                 may = by_end["2026-05-18T05:00:00+00:00"]
                 assert (may["source"], may["global_rank"], may["trophies"]) == ("clashking", 78, 5456)
                 now += timedelta(days=1)
-                refreshed = read("past-seasons")
-                assert refreshed["fetched_at"] == now.isoformat()
-                assert refreshed["seasons"] == finishes
+                assert read("past-seasons")["seasons"] == finishes
                 monkeypatch.delenv(SWITCH)
                 now += timedelta(days=1)
                 off = read("past-seasons")
-                assert off["fetched_at"] == now.isoformat()
+                assert off["fetched_at"] is None
                 retained = {row["season_end"]: row for row in off["seasons"]}
                 assert retained["2026-07-13T05:00:00+00:00"]["global_rank"] == 1852
                 assert retained[AUGUST.isoformat()]["global_rank"] == 1
