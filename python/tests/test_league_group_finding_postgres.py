@@ -27,7 +27,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 import pytest
@@ -40,6 +40,7 @@ from clashlens import (
     league_group_api,
     league_group_finding,
     league_group_reader,
+    league_group_store,
     promotion_recheck,
 )
 from clashlens.collector_db import CollectorDatabase, CollectorWork
@@ -51,6 +52,8 @@ from clashlens.league_group_finding import (
     POLL_SECONDS,
     Finder,
 )
+from clashlens.league_group_store import GroupRead
+from clashlens.spool import Spool
 
 # The newest week whose finding has started, so answers read now come after
 # its sign-ups, unless a Season ends on its Monday, when the reader stays quiet
@@ -611,6 +614,96 @@ def test_monday_saves_the_final_tables_and_proof_beside_the_scan_which_stays_in_
             assert connection.execute(
                 "SELECT normalized_tag FROM players WHERE eligibility_due_at IS NOT NULL"
             ).fetchall() == [("#Y0UR8PRPQ",)]
+
+
+CAPTURED = {
+    answer["name"]: answer for answer in json.loads(
+        (Path(__file__).parents[1] / "testdata" / "league_group_answers_v1.json").read_text()
+    )["answers"]
+}
+
+
+def _save_captured(collector, connection_info: str, tmp_path: Path, name: str,
+                   final: bool) -> list[str]:
+    """One of the game's own group answers (``testdata/league_group_answers_v1.json``,
+    the group reader's capture), saved for its group and week through the
+    reader's own parsing and storage; returns the members it lists, in place
+    order."""
+    captured = CAPTURED[name]
+    body = json.dumps(captured["body"]).encode()
+    path = urlsplit(captured["path"])
+    group, _, week = unquote(path.path).removeprefix("/v1/leaguegroup/").partition("/")
+    asked = parse_qs(path.query)["playerTag"][0]
+    with psycopg.connect(connection_info) as connection:
+        group_id = connection.execute(
+            "INSERT INTO league_groups (week_start, league_tier_id, group_tag, found_tag)"
+            " VALUES (%s, %s, %s, %s) RETURNING id",
+            (datetime.fromtimestamp(int(week), UTC), LEGEND_II, group, asked),
+        ).fetchone()[0]
+    # A spool that holds a whole group answer, as the reader's does.
+    spool = Spool(tmp_path / "group-spool", max_body_bytes=1 << 20)
+    league_group_store.save_read(collector.database, spool, GroupRead(
+        group_id, asked,
+        datetime.strptime(captured["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
+        body, hashlib.sha256(body).hexdigest(), league_group_api.parse_group(body), final,
+    ), None)
+    return [member["playerTag"] for member in captured["body"]["members"]]
+
+
+def _captured_week(name: str) -> datetime:
+    week = unquote(urlsplit(CAPTURED[name]["path"]).path).rsplit("/", 1)[-1]
+    return datetime.fromtimestamp(int(week), UTC)
+
+
+def test_the_games_own_final_table_gives_each_member_the_league_their_place_gives(
+    database_url: str, tmp_path: Path
+) -> None:
+    """A finished Legend II week's final table as the game wrote it: on
+    Monday each of its 100 members gets the league their place gives, and
+    its top 3 get a profile read."""
+    monday = _captured_week("group-legend-ii-last-week") + timedelta(days=7)
+    members = [
+        member["playerTag"] for member in CAPTURED["group-legend-ii-last-week"]["body"]["members"]
+    ]
+    answers = {tag: _profile(tag, LEGEND_I) for tag in members[:3]}
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            _save_captured(collector, connection_info, tmp_path, "group-legend-ii-last-week", True)
+            clock, _advance = _clock(monday + timedelta(hours=3))
+            # The comparison, the proof of its promotions, then nothing before 18:00.
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 3) == [0, 0, IDLE_SECONDS]
+        assert sorted(_Provider.asked) == sorted(members[:3])
+        with psycopg.connect(connection_info) as connection:
+            assert connection.execute(
+                "SELECT player_tag, finals_league, proof_league FROM league_group_promotion_checks"
+                " WHERE monday_at = %s ORDER BY player_tag",
+                (monday,),
+            ).fetchall() == sorted(
+                (tag, "legend_i" if place <= 3 else "legend_ii" if place <= 85 else "legend_iii",
+                 "legend_i" if place <= 3 else None)
+                for place, tag in enumerate(members, 1)
+            )
+
+
+def test_the_games_own_group_answer_spares_a_finding_read_for_every_member_it_lists(
+    database_url: str, tmp_path: Path
+) -> None:
+    """A Legend II group's first read as the game wrote it lists 100
+    members: once it is saved, the finder reads none of them, only a listed
+    player outside the group (the capture's own non-member)."""
+    name = "group-legend-ii-asked-by-own-member"
+    outside = parse_qs(urlsplit(CAPTURED["group-legend-ii-asked-by-non-member"]["path"]).query)[
+        "playerTag"
+    ][0]
+    answers = {outside: _profile(outside, LEGEND_II)}
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            members = _save_captured(collector, connection_info, tmp_path, name, False)
+            assert outside not in members
+            _list(connection_info, *((tag, LEGEND_II) for tag in [*members[::10], outside]))
+            clock, _advance = _clock(_captured_week(name) + timedelta(hours=20))
+            assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
+        assert _Provider.asked == [outside]
 
 
 def test_legend_i_tracking_is_unchanged_while_the_switch_is_off(
