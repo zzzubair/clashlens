@@ -154,7 +154,57 @@ def test_late_list_waits_for_every_page_then_keeps_the_exact_answers(
             assert connection.execute("SELECT count(*) FROM players").fetchone() == (0,)
 
 
-def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(database_url, tmp_path):
+@pytest.mark.parametrize("denial", [401, 403])
+def test_list_denial_suspends_only_lists_not_the_regular_sweep(
+    database_url, tmp_path, monkeypatch, denial
+):
+    requests = []
+    normal = GAME.do_GET
+
+    def deny_list(handler):
+        if handler.path.startswith("/v1/leagues/"):
+            requests.append(handler.path)
+            handler.send_json(denial, {"reason": "accessDenied"})
+        else:
+            normal(handler)
+
+    monkeypatch.setattr(GAME, "do_GET", deny_list)
+    monkeypatch.setattr(GAME, "tag_indexes", {"#2PP": 0})
+    monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
+        async def sweep():
+            wake = await season_lists.pull_due(reader, SEASON, {})
+            assert len(requests) == 1
+            assert wake > SEASON + timedelta(minutes=1)
+            response = await reader.client.fetch_player(reader.regular_keys, "#2PP", "league_history")
+            assert response.http_status == 200
+            assert "items" in json.loads(response.body)
+
+        asyncio.run(sweep())
+
+
+@pytest.mark.parametrize("limit", ["MAX_PAGES", "MAX_LIST_BYTES"])
+def test_excess_pages_or_bytes_leave_no_partial_result_and_do_not_block_august(
+    database_url, tmp_path, monkeypatch, limit
+):
+    monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, answers):
+        first = answers[OCTOBER][""]
+        size = len(json.dumps(first, separators=(",", ":")).encode())
+        monkeypatch.setattr(season_lists, limit, 1 if limit == "MAX_PAGES" else size)
+        asyncio.run(season_lists.pull_due(reader, SEASON, {}))
+        with psycopg.connect(info) as connection:
+            assert connection.execute(
+                "SELECT season_end FROM season_list_pages"
+            ).fetchall() == [(AUGUST,)]
+            assert connection.execute(
+                "SELECT season_end, count(*) FROM season_list_finishes GROUP BY season_end"
+            ).fetchall() == [(AUGUST, 2)]
+
+
+def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(
+    database_url, tmp_path, monkeypatch
+):
     with (
         domain_database(database_url) as info,
         _reader(info, tmp_path) as (reader, answers),
@@ -162,6 +212,14 @@ def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(database_url,
     ):
         first = answers[OCTOBER][""]
         second = answers[OCTOBER][first["paging"]["cursors"]["after"]]
+        fetch = reader.client.fetch_season_list
+        requested = []
+
+        async def record(pool, label, after):
+            requested.append(after)
+            return await fetch(pool, label, after)
+
+        monkeypatch.setattr(reader.client, "fetch_season_list", record)
         for broken in (
             {"paging": first["paging"]},
             {"items": [dict(second["items"][0], tag=first["items"][0]["tag"])]},
@@ -169,9 +227,12 @@ def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(database_url,
             {"items": []},
             {"paging": {}},
         ):
-            answers[OCTOBER][first["paging"]["cursors"]["after"]] = {**second, **broken}
+            requested.clear()
+            cursor = first["paging"]["cursors"]["after"]
+            answers[OCTOBER][cursor] = {**second, **broken}
             with pytest.raises((ValueError, KeyError)):
                 loop.run(season_lists.collect(reader, SEASON))
+            assert requested == [None, cursor]
         with psycopg.connect(info) as connection:
             assert connection.execute("SELECT count(*) FROM season_list_pages").fetchone() == (0,)
 
@@ -219,11 +280,40 @@ def test_list_does_not_replace_the_sweep_or_reopen_a_day(
         database = ApiDatabase(as_api_role(info))
         try:
             result = get_player_season_summary(database, "#2PP", "1788757200")
-            assert result["official_history"]["on_season_list"] is True
             assert result["official_history"]["final_placement"] == 208
             assert result["official_history"]["eod_trophies"] == 5418
         finally:
             database.close()
+
+
+def test_page_fills_only_missing_sweep_fields_when_the_other_number_agrees(
+    database_url, archive_server, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(SWITCH, "true")
+    with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
+        story = _story(info, archive_server, monkeypatch, "#2PP", "#8PP", "#9PP", "#PPP")
+        story.history(
+            SEASON + timedelta(minutes=34), SEASON,
+            {"#2PP": 5912, "#8PP": None, "#9PP": 5418, "#PPP": None},
+            {"#2PP": None, "#8PP": 2, "#9PP": None, "#PPP": 208},
+        )
+        story.run_worker()
+        asyncio.run(season_lists.collect(reader, SEASON))
+        database = ApiDatabase(as_api_role(info))
+        try:
+            for tag, expected in (
+                ("#2PP", (5912, 1)), ("#8PP", (5792, 2)),
+                ("#9PP", (5418, None)), ("#PPP", (None, 208)),
+            ):
+                result = get_player_season_summary(database, tag, "1788757200")["official_history"]
+                assert (result["eod_trophies"], result["final_placement"]) == expected
+        finally:
+            database.close()
+        with psycopg.connect(info) as connection:
+            assert connection.execute(
+                "SELECT count(*) FROM player_league_history_entries "
+                "WHERE league_trophies IS NULL OR placement IS NULL"
+            ).fetchone() == (4,)
 
 
 def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
@@ -231,11 +321,20 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
 ):
     now = SEASON + timedelta(days=1)
     sample = Path(__file__).parents[1] / "testdata/clashking_legend_history.json"
-    responses = [sample.read_bytes(), b'{"items":[]}']
-    client = ClashKingClient(transport=lambda *_: (200, {}, responses.pop(0)), clock=lambda: now.timestamp())
+    responses = [(200, {}, sample.read_bytes()), (200, {}, b'{"items":[]}'), (404, {}, b'')]
+    client = ClashKingClient(transport=lambda *_: responses.pop(0), clock=lambda: now.timestamp())
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
         with psycopg.connect(info) as connection:
-            connection.execute("INSERT INTO players (normalized_tag) VALUES ('#2PP')")
+            connection.execute(
+                """
+                WITH player AS (INSERT INTO players (normalized_tag) VALUES ('#2PP') RETURNING id),
+                saved AS (INSERT INTO clashking_history_fetches (player_id) SELECT id FROM player
+                          RETURNING player_id)
+                INSERT INTO clashking_season_finishes
+                SELECT player_id, '1783918800', timestamptz '2026-07-13 05:00+00',
+                       timestamptz '2026-08-10 05:00+00', '2026-07-13', 5205, 1852 FROM saved
+                """
+            )
         with asyncio.Runner() as loop:
             for end in (FEBRUARY, AUGUST, SEASON):
                 loop.run(season_lists.collect(reader, end))
@@ -276,5 +375,14 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
                 refreshed = read("past-seasons")
                 assert refreshed["fetched_at"] == now.isoformat()
                 assert refreshed["seasons"] == finishes
+                monkeypatch.delenv(SWITCH)
+                now += timedelta(days=1)
+                off = read("past-seasons")
+                assert off["fetched_at"] == now.isoformat()
+                retained = {row["season_end"]: row for row in off["seasons"]}
+                assert retained["2026-07-13T05:00:00+00:00"]["global_rank"] == 1852
+                assert retained[AUGUST.isoformat()]["global_rank"] == 1
+                assert retained[AUGUST.isoformat()]["source"] == "clashking"
+                assert retained[None] == by_end[None]
         finally:
             database.close()

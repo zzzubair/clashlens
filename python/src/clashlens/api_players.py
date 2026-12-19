@@ -55,7 +55,6 @@ def _official_history_payload(history: dict[str, Any]) -> dict[str, Any]:
         "observed_at": history["observed_at"].isoformat(),
         "eod_trophies": history["eod_trophies"],
         "final_placement": history["final_placement"],
-        **({"on_season_list": True} if history.get("on_season_list") else {}),
     }
 
 

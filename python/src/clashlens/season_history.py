@@ -99,7 +99,10 @@ def page_history_rows(
         if season_id is not None and identifier != season_id:
             continue
         if identifier in swept:
-            swept[identifier]["on_season_list"] = True
+            row = swept[identifier]
+            if row["eod_trophies"] in (None, trophies) and row["final_placement"] in (None, placement):
+                row["eod_trophies"] = trophies
+                row["final_placement"] = placement
             continue
         rows.append({
             "official_season_id": identifier,
@@ -108,6 +111,5 @@ def page_history_rows(
             "season_end": end,
             "eod_trophies": trophies,
             "final_placement": placement,
-            "on_season_list": True,
         })
     return rows

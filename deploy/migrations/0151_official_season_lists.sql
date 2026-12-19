@@ -3,6 +3,12 @@
 -- finishers in the sample, so allow 300 to 500 MB for the one-time import.
 BEGIN;
 
+-- Older imports sometimes used the following Season's ID. Keep their rows
+-- intact without preventing a different source label from using that ID.
+ALTER TABLE clashking_season_finishes
+    DROP CONSTRAINT clashking_season_finishes_pkey,
+    ADD PRIMARY KEY (player_id, season_id, source_season);
+
 CREATE TABLE season_list_pages (
     season_end timestamptz NOT NULL CHECK (
         season_end >= '2025-11-03 05:00:00+00'

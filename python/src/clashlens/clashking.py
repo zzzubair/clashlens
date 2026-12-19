@@ -25,7 +25,6 @@ from urllib.parse import quote
 
 import certifi
 
-from . import season_lists
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
 from .http_transport import NoRedirectHandler
 from .season_history import page_history_rows
@@ -364,11 +363,7 @@ def _store(
 ) -> None:
     with database.pool.connection() as connection:
         with connection.transaction():
-            if not season_lists.enabled():
-                connection.execute(
-                    "DELETE FROM clashking_season_finishes WHERE player_id = %s",
-                    (player_id,),
-                )
+            saved = {row.season_id for row in _retained(connection, player_id, now)}
             with connection.cursor() as cursor:
                 cursor.executemany(
                     """
@@ -376,7 +371,7 @@ def _store(
                         player_id, season_id, season_start, season_end,
                         source_season, trophies, global_rank
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (player_id, season_id) DO NOTHING
+                    ON CONFLICT DO NOTHING
                     """,
                     [
                         (
@@ -388,13 +383,30 @@ def _store(
                             finish.trophies,
                             finish.global_rank,
                         )
-                        for finish in finishes
+                        for finish in finishes if finish.season_id not in saved
                     ],
                 )
             connection.execute(
                 "UPDATE clashking_history_fetches SET fetched_at = %s WHERE player_id = %s",
                 (now, player_id),
             )
+
+
+def _retained(connection: Any, player_id: int, now: datetime) -> list[SeasonFinish]:
+    # The old stored ID can belong to the next Season. Match by the original
+    # label on both read and refresh without rewriting or losing the old row.
+    rows = connection.execute(
+        """
+        SELECT source_season, trophies, global_rank
+        FROM clashking_season_finishes
+        WHERE player_id = %s
+        """,
+        (player_id,),
+    )
+    return _season_finishes(
+        [{"season": row[0], "trophies": row[1], "rank": row[2]} for row in rows],
+        now=now,
+    )
 
 
 def _saved(
@@ -405,21 +417,8 @@ def _saved(
             "SELECT fetched_at FROM clashking_history_fetches WHERE player_id = %s",
             (player_id,),
         ).fetchone()
-        rows = connection.execute(
-            """
-            SELECT source_season, trophies, global_rank
-            FROM clashking_season_finishes
-            WHERE player_id = %s
-            """,
-            (player_id,),
-        ).fetchall()
+        finishes = _retained(connection, player_id, now)
         official = page_history_rows(connection, normalized_tag)
-    # Re-map source labels on every read. With lists enabled, daily refreshes
-    # only fill gaps so an empty answer cannot erase a saved fallback.
-    finishes = _season_finishes(
-        [{"season": row[0], "trophies": row[1], "rank": row[2]} for row in rows],
-        now=now,
-    )
     by_season = {finish.season_id: finish for finish in finishes}
     for row in official:
         if row["season_end"] <= now:
@@ -432,7 +431,6 @@ def _saved(
             )
     finishes = sorted(by_season.values(), key=_sort_key, reverse=True)
     finishes = [finish for finish in finishes if _sort_key(finish) >= _FIRST_SHOWN]
-    show_source = season_lists.enabled()
     return {
         "tag": normalized_tag,
         "fetched_at": None if fetched is None else fetched[0],
@@ -443,7 +441,7 @@ def _saved(
                 "season_end": finish.season_end,
                 "trophies": finish.trophies,
                 "global_rank": finish.global_rank,
-                **({"source": "clashking" if finish.source_season else "game"} if show_source else {}),
+                "source": "clashking" if finish.source_season else "game",
             }
             for finish in finishes
         ],

@@ -324,6 +324,7 @@ def test_viewed_players_refresh_once_a_day_and_keep_rows_through_failures(
                     "season_end": "2026-09-07T05:00:00+00:00",
                     "trophies": 5600,
                     "global_rank": 4,
+                    "source": "clashking",
                 }
                 assert body["seasons"][-1]["season_id"] == "2025-09"
 
@@ -351,7 +352,7 @@ def test_viewed_players_refresh_once_a_day_and_keep_rows_through_failures(
                 current += timedelta(hours=1)
                 refreshed = view().json()
                 assert fake.calls == 4
-                assert refreshed["seasons"] == []
+                assert refreshed["seasons"] == body["seasons"]
                 assert refreshed["fetched_at"] == current.isoformat()
 
                 # Unknown players are never looked up at ClashKing.
@@ -641,7 +642,7 @@ def test_past_seasons_use_official_results_and_remap_old_cached_finishes(
                 current += timedelta(hours=1)
                 clock.now += 3600
                 fake.answer = (200, {}, b'{"items":[]}')
-                assert view()["seasons"] == merged["seasons"][:3]
+                assert view()["seasons"] == merged["seasons"]
                 # Missing official fields stay unknown, never borrowed from CK.
                 with database.pool.connection() as connection:
                     connection.execute(
@@ -662,6 +663,6 @@ def test_past_seasons_use_official_results_and_remap_old_cached_finishes(
                         " WHERE player_id=%s AND source_season='v2-2026-08-03T05:00:00Z'",
                         (player_id,),
                     ).fetchone()
-                assert stored == ("1783918800", _start("2026-08-10"))
+                assert stored == ("1786338000", _start("2026-09-07"))
         finally:
             database.close()

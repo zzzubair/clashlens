@@ -291,21 +291,21 @@ bootstrap_population() {
     return
   fi
   manifest="/state/cohort-$PLAYERS.txt"
-  "$PODMAN_BIN" run --rm --pod "$POD" --user 0 \
-    --volume "$STATE_DIR:/state:Z" "$IMAGE_PREFIX-fixtures" \
-    manifest --players "$PLAYERS" --output "$manifest"
+  "$PODMAN_BIN" run --rm --pod "$POD" --user 0 --volume "$STATE_DIR:/state:Z" \
+    "$IMAGE_PREFIX-fixtures" manifest --players "$PLAYERS" --output "$manifest"
   digest=$(sha256sum "$STATE_DIR/cohort-$PLAYERS.txt" | cut -d' ' -f1)
   result_file="/state/bootstrap-result-$PLAYERS-$(date +%s).json"
   "$PODMAN_BIN" run --rm --pod "$POD" --user 0 \
     --volume "$STATE_DIR:/state:Z" --env CLASHLENS_DATABASE_URL_FILE=/state/database-url \
-    "$IMAGE_PREFIX-python" bootstrap-population \
-    --cohort-file "$manifest" --expected-sha256 "$digest" \
+    "$IMAGE_PREFIX-python" bootstrap-population --cohort-file "$manifest" --expected-sha256 "$digest" \
     --expected-count "$PLAYERS" --run-id "dev-$REPO_KEY-$PLAYERS" --result-file "$result_file" >/dev/null
   if [[ "${season_lists:-false}" == true ]]; then
     "${sql[@]}" -c "WITH saved AS (INSERT INTO clashking_history_fetches (player_id)
       SELECT id FROM players WHERE normalized_tag = '#Q0002' RETURNING player_id)
-      INSERT INTO clashking_season_finishes (player_id, season_id, source_season, trophies, global_rank)
-      SELECT player_id, '2025-09', '2025-09', 6232, 399 FROM saved"
+      INSERT INTO clashking_season_finishes
+      SELECT player_id, '2025-09', NULL, NULL, '2025-09', 6232, 399 FROM saved UNION ALL
+      SELECT player_id, '1793595600', timestamptz '2026-11-02 05:00+00', timestamptz '2026-11-30 05:00+00',
+             'v2-2026-11-23T05:00:00Z', 6044, 1 FROM saved"
   fi
 }
 

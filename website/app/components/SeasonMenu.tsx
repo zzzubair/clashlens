@@ -21,8 +21,7 @@ export function SeasonMenu({
     .filter(
       (season) =>
         season.source === "tracked_summary" ||
-        (season.officialHistory?.onSeasonList &&
-          season.seasonEnd !== null &&
+        (season.seasonEnd !== null &&
           Date.parse(season.seasonEnd) > LAST_OLDER_SEASON_END),
     )
     .map(({ seasonId, seasonStart, seasonEnd }) => ({

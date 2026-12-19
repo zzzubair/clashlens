@@ -472,7 +472,6 @@ export interface HistoricalSeasonSummary {
 }
 
 export interface OfficialSeasonHistory {
-  onSeasonList?: boolean;
   observedAt: string;
   eodTrophies: number | null;
   finalPlacement: number | null;

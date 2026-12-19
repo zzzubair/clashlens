@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 FIRST_END = datetime(2025, 11, 3, 5, tzinfo=UTC)
 FIRST_WEEK_LABEL = datetime(2026, 5, 18, 5, tzinfo=UTC)
 POLL = timedelta(minutes=1)
+MAX_PAGES = 16
+MAX_LIST_BYTES = 256 << 20
 
 
 def enabled() -> bool:
@@ -128,12 +130,20 @@ async def collect(collector: Collector, end: datetime) -> int:
     pages: list[Page] = []
     tags: set[str] = set()
     after = None
+    remaining = MAX_LIST_BYTES
     while not collector.stopping.is_set():
+        if len(pages) >= MAX_PAGES:
+            raise ValueError("too many Season pages")
         response = await collector.client.fetch_season_list(
             collector.regular_keys, game_id(end), after
         )
         if response.http_status != 200:
-            raise ProviderFailure(f"http_{response.http_status}", retryable=True)
+            raise ProviderFailure(
+                f"http_{response.http_status}", retryable=True, http_status=response.http_status
+            )
+        remaining -= len(response.body)
+        if remaining < 0:
+            raise ValueError("Season list too large")
         previous = pages[-1].finishes[-1][1] if pages else 0
         page, after = await drain_to_thread(_page, response, after, previous, tags, end)
         del response
@@ -163,6 +173,9 @@ async def pull_due(
         try:
             count = await collect(collector, end)
         except (ProviderFailure, KeyError, TypeError, ValueError, psycopg.Error, PoolTimeout) as error:
+            if isinstance(error, ProviderFailure) and error.http_status in {401, 403}:
+                print(json.dumps({**event, "suspended": error.category}), flush=True)
+                return now + timedelta(hours=1)
             age = now - end
             if age < timedelta(hours=1):
                 interval = POLL

@@ -1228,7 +1228,7 @@ class OfficialApiClient:
                 deadline.finish()
                 timeout_reached.cancel()
         completed_at = datetime.now(UTC)
-        if status in {401, 403}:
+        if status in {401, 403} and endpoint != "season_list":
             pool.quarantine(key.label)
         elif status == 429:
             pool.pause(key.label, retry_after_seconds(headers.get("retry-after")))

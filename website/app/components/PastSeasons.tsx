@@ -28,6 +28,7 @@ export function PastSeasons({
         {(resolved) => {
           const older = (resolved ?? []).filter(
             (finish) =>
+              finish.source === "clashking" ||
               finish.seasonEnd === null ||
               Date.parse(finish.seasonEnd) <= LAST_OLDER_SEASON_END,
           );
@@ -42,14 +43,18 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
   const allOfficial = finishes.every((finish) => finish.source === "game");
   const mixed = !allOfficial && finishes.some((finish) => finish.source === "game");
   const legacy = finishes.some((finish) => finish.source === undefined);
+  const recent = finishes.some(
+    (finish) => finish.seasonEnd && Date.parse(finish.seasonEnd) > LAST_OLDER_SEASON_END,
+  );
   return (
     <section className="data-section past-seasons" aria-labelledby="past-seasons-title">
       <details>
         <summary>
           <h2 id="past-seasons-title">Older history</h2>
           <span>
-            Seasons that ended up to{" "}
-            {endFormatter.format(LAST_OLDER_SEASON_END).replace("Sept", "Sep")}
+            {recent
+              ? "Includes recent finishes missing from the game"
+              : `Seasons that ended up to ${endFormatter.format(LAST_OLDER_SEASON_END).replace("Sept", "Sep")}`}
           </span>
         </summary>
         <p className="section-note">

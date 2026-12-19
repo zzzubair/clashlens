@@ -26,6 +26,10 @@ test("official lists fill recent and older finishes without inventing daily resu
   await page.goto("/players/%23Q0002");
   await older.getByText("Older history", { exact: true }).click();
   await expect(august.getByRole("cell")).toHaveText(["#2", "5,830"]);
+  const november = table.getByRole("row", { name: /2 Nov – 29 Nov 2026/ });
+  await expect(november.getByRole("cell")).toHaveText(["#1", "6,044"]);
+  await expect(november.getByLabel("From ClashKing")).toBeVisible();
+  await expect(menu.getByRole("option", { name: "2 Nov – 29 Nov 2026" })).toHaveCount(0);
   const saved = table.getByRole("row", { name: /Sep 2025/ });
   await expect(saved.getByRole("cell")).toHaveText(["#399", "6,232"]);
   await expect(saved.getByLabel("From ClashKing")).toBeVisible();
