@@ -26,8 +26,9 @@ Quiet (``quiet``): no group request from 04:30 to 07:30 UTC every day; on a
 Monday from 04:30 until the promotion list's re-check has asked everyone
 (07:30 if that re-check is off); on the Reset that ends a Season from 04:30
 until that Reset's Daily board is final
-(``league_group_store.season_end_final``); and whenever Legend I's
-provider-outage pause is on. The group finder uses the same rule.
+(``league_group_store.season_end_final``), both through midnight but no
+later than the next day's 04:30; and whenever Legend I's provider-outage
+pause is on. The group finder uses the same rule.
 
 It prints one line counting what happened at most once a minute while it
 works, and whenever it goes quiet, fails or stops, naming the newest kept
@@ -46,7 +47,7 @@ import time
 from array import array
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from . import league_group_store as store
@@ -78,17 +79,20 @@ PROMOTION_RATE_SETTING = "CLASHLENS_PROMOTION_RECHECK_PER_SECOND"
 
 async def quiet(collector: Collector, at: datetime) -> bool:
     """Whether group requests must wait now; True also during Legend I's
-    outage pause. A Monday's re-check, once over, and a Season-end board,
-    once final, are remembered so each is read from the database only
-    until then."""
+    outage pause. A Reset's waits, its Monday re-check and its Season-end
+    board, start at 04:30 and run through midnight until the next day's
+    quiet hours, so they end there at the latest: a board never published
+    cannot stop the reader for good. A Monday's re-check, once over, and a
+    Season-end board, once final, are remembered so each is read from the
+    database only until then."""
     if collector.client.provider_outage.active or quiet_hours(at):
         return True
     at = at.astimezone(UTC)
-    if at.time() < QUIET_FROM:
-        return False
     reset = at.replace(hour=5, minute=0, second=0, microsecond=0)
+    if at.time() < QUIET_FROM:
+        reset -= timedelta(days=1)
     settled = collector.group_settled
-    if at.weekday() == 0 and ("scan", reset) not in settled:
+    if reset.weekday() == 0 and ("scan", reset) not in settled:
         if _promotion_recheck_on() and await collector.database_call(
             store.promotion_scan_due, collector.database, reset
         ):

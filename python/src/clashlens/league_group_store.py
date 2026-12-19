@@ -106,7 +106,7 @@ _SEASON_END_WORK = f"""
                    WHERE job.observation_id IN (work.profile_observation_id,
                          work.battle_log_observation_id, work.league_history_observation_id)
                      AND {_DAY_WORK})))
-    )
+    ) OR clashlens_board_corrections_open(%(reset)s)
 """
 _FIRST_MEMBERS = """
     SELECT g.id, s.player_tag
@@ -401,8 +401,10 @@ def season_end_final(database: CollectorDatabase, reset: datetime) -> bool:
     official Season total from league history corrects a day too. So it is
     final only once none of that Reset's work is unfinished: its collection
     and settlement checks, its league history refreshes, the worker's
-    processing of their answers, and the worker's calculations of the
-    Season's last day and builds of this board."""
+    processing of their answers, the worker's calculations of the Season's
+    last day and builds of this board, and any correction to the board still
+    waiting or underway (``clashlens_board_corrections_open``), since a
+    correction waits for the next rebuild with no job open meanwhile."""
     with database.connection() as connection:
         if not connection.execute(
             "SELECT EXISTS (SELECT FROM clashlens_game_ranking_board(%s))", (reset,)

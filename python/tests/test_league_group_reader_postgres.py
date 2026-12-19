@@ -530,6 +530,7 @@ SEASON_END = datetime(2026, 11, 30, 5, tzinfo=UTC)
         ("daily", WEDNESDAY.replace(hour=4, minute=30)),
         ("daily", WEDNESDAY.replace(hour=7, minute=29)),
         ("monday_scan", WEEK + timedelta(days=7, hours=3)),
+        ("monday_scan", WEEK + timedelta(days=7, hours=19, minutes=30)),
         ("season_end_board", SEASON_END + timedelta(hours=3)),
         ("legend_i_outage", WEDNESDAY),
         ("spool_full", WEDNESDAY),
@@ -540,10 +541,14 @@ def test_no_group_request_while_quiet(
 ) -> None:
     """Quiet: 04:30 to 07:30 UTC daily; on a Monday until the promotion list's
     re-check has asked everyone; on a Season's last Reset until its Daily
-    board is final, published with none of its Reset's work left; while
+    board is final, published with none of its Reset's work left and no
+    correction waiting for the next rebuild; the last two through midnight,
+    as a Monday's 00:30 case and the board's move past midnight show; while
     Legend I's outage pause is on; and while the spool is closed to new
     answers, until the collector's own check finds room again. Once the
-    reason is gone, reading starts."""
+    reason is gone, reading starts. Waiting for a queued board correction
+    and through midnight was the owner's decision when the plan's "until the
+    Day 28 Daily board is final" was reviewed."""
     clock = _Clock(at)
     spool_objects = 1 if name == "spool_full" else 1_000_000
     with _setup(
@@ -551,7 +556,7 @@ def test_no_group_request_while_quiet(
     ) as (connection_info, collector):
         week = league_group_store.week_start(at)
         _groups(connection_info, week, 401)
-        reset = at.replace(hour=5, minute=0)
+        reset = at.replace(hour=5, minute=0) - timedelta(days=1 if at.hour < 5 else 0)
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 """
@@ -591,10 +596,23 @@ def test_no_group_request_while_quiet(
                 with psycopg.connect(connection_info) as connection:
                     connection.execute(
                         """
-                        INSERT INTO leaderboard_snapshots (
-                            snapshot_kind, boundary_at, version, ordering_rule_version,
-                            freshness_rule_version, state, measured_coverage, stale_entry_count
-                        ) VALUES ('frozen', %s, 1, 'ordering-v1', 'freshness-v1', 'published', 1.0, 0)
+                        WITH board AS (
+                            INSERT INTO leaderboard_snapshots (
+                                snapshot_kind, boundary_at, version, ordering_rule_version,
+                                freshness_rule_version, state, measured_coverage,
+                                stale_entry_count
+                            ) VALUES ('frozen', %s, 1, 'ordering-v1', 'freshness-v1',
+                                      'published', 1.0, 0)
+                            RETURNING id, boundary_at
+                        )
+                        INSERT INTO boundary_publication_generations (
+                            boundary_at, generation, ordering_rule_version,
+                            freshness_rule_version, expected_population_count,
+                            expected_population_hash, target_at, snapshot_id, snapshot_state
+                        )
+                        SELECT boundary_at, 1, 'ordering-v1', 'freshness-v1', 1,
+                               repeat('c', 64), boundary_at, id, 'published'
+                        FROM board
                         """,
                         (reset,),
                     )
@@ -611,6 +629,26 @@ def test_no_group_request_while_quiet(
                         """
                         UPDATE python_processing_jobs SET status = 'complete',
                             outcome = 'processed', completed_at = clock_timestamp()
+                        """
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO boundary_publication_corrections
+                            (boundary_at, source_generation_id, affected_artifacts)
+                        SELECT boundary_at, id, ARRAY['snapshot']
+                        FROM boundary_publication_generations
+                        """
+                    )
+                await _read_for(collector, clock, 1)
+                assert _Game.asked == []
+                clock.now = (reset + timedelta(days=1)).replace(hour=0, minute=30)
+                await _read_for(collector, clock, 1)
+                assert _Game.asked == []
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute(
+                        """
+                        UPDATE boundary_publication_corrections
+                        SET state = 'finalized', finalized_at = clock_timestamp()
                         """
                     )
             elif name == "spool_full":
