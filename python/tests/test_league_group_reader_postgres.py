@@ -75,14 +75,16 @@ class _Clock:
 
 class _Game(BaseHTTPRequestHandler):
     """The game: each group's answer at the clock's time, as the fake game
-    service gives it; ``failing`` groups answer 503 and ``fixed`` ones the same
-    bytes whoever asks. Profiles answer for Legend I. ``keys`` lists the key
+    service gives it; ``failing`` groups answer 503, ``dropping`` ones close
+    the connection once asked without answering, and ``fixed`` ones give the
+    same bytes whoever asks. Profiles answer for Legend I. ``keys`` lists the key
     each request carried, by what it asked for, and ``paths`` each group
     request's path and query as sent."""
 
     protocol_version = "HTTP/1.1"
     clock: ClassVar[_Clock]
     failing: ClassVar[set[str]] = set()
+    dropping: ClassVar[set[str]] = set()
     fixed: ClassVar[dict[str, bytes]] = {}
     asked: ClassVar[list[tuple[str, str, float]]] = []
     paths: ClassVar[list[str]] = []
@@ -112,6 +114,9 @@ class _Game(BaseHTTPRequestHandler):
             game.open_requests[1] = max(game.open_requests)
         try:
             time.sleep(0.05)
+            if group in game.dropping:
+                self.close_connection = True
+                return
             if group in game.failing:
                 self._send(503, b'{"reason":"inMaintenance"}')
                 return
@@ -139,7 +144,7 @@ class _Game(BaseHTTPRequestHandler):
 def _game(clock: _Clock) -> Iterator[str]:
     _Game.clock = clock
     _Game.failing, _Game.fixed, _Game.asked, _Game.sent, _Game.keys = set(), {}, [], {}, []
-    _Game.paths = []
+    _Game.paths, _Game.dropping = [], set()
     _Game.open_requests = [0, 0]
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Game)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1107,18 +1112,20 @@ def test_no_waiting_group_request_starts_while_the_spool_is_closed(
         assert len({group for group, _, _ in _Game.asked}) == 60
 
 
+@pytest.mark.parametrize("failure", ["answer_503", "connection_dropped"])
 def test_a_failing_final_counts_each_try_once_and_is_forgotten_when_too_old(
-    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    """A final read that fails is one of its five tries even when keeping
-    its answer's bytes fails too; once its week is too old to be read, the
-    reader forgets the group instead of passing it over at every database
-    check."""
+    """A final read that fails, with an error answer or a connection the game
+    dropped after the request went out, is one of its five tries, even when
+    keeping its answer's bytes fails too; once its week is too old to be
+    read, the reader forgets the group instead of passing it over at every
+    database check."""
     monkeypatch.setattr(league_group_reader, "RETRY_SECONDS", 0.05)
     clock = _Clock(WEEK + timedelta(days=8, hours=5))
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         (failing, group_id), = _groups(connection_info, WEEK - timedelta(days=14), 305).items()
-        _Game.failing.add(failing)
+        (_Game.failing if failure == "answer_503" else _Game.dropping).add(failing)
 
         def database_gone(*_args: Any) -> str:
             raise psycopg.OperationalError("the database closed the connection")
