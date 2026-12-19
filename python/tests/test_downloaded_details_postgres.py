@@ -165,7 +165,10 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
     with domain_database(database_url) as info:
         story = scenarios._story(info, archive_server, monkeypatch, tag)
         player = story.players[tag]
-        player.battles = scenarios.attacks(start, 26, 40, 29, 40) + scenarios.defenses(start, 30, 31, 0)
+        # A full day gains 295 and loses 221. No automatic loss separates
+        # the saved end of the day from the board's Reset total.
+        player.battles = scenarios.attacks(start, 26, 40, 29, 40, 40, 40, 40, 40)
+        player.battles += scenarios.defenses(start, 30, 31, 0, 30, 30, 30, 30, 40)
         monkeypatch.setattr(player, "profile", lambda trophies, _: json.dumps({**profile, "trophies": trophies}).encode())
         log = player.log
 
@@ -183,7 +186,7 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
         monkeypatch.setenv(SWITCH, "false")
         story.reset(start, {tag: (5000, season)})
         story.reset(reset, {tag: (5074, season)})
-        story.reads(reset + timedelta(minutes=20), {tag: 5054}, season)
+        story.reads(reset + timedelta(minutes=20), {tag: 5074}, season)
         story.wait(timedelta(hours=1))
         saved = story.saved_day(tag, start)
         assert saved is not None and saved["end"] == 5074, (saved, story.unfinished_jobs())
@@ -205,8 +208,8 @@ def test_battle_details_only_in_private_replies(database_url, archive_server, mo
             assert response.status_code == 200
             with api.pool.connection() as conn:
                 assert conn.execute("SELECT has_table_privilege('battle_source_rows', 'SELECT')").fetchone() == (False,)
-        for key, expected in (("offense_events", [(None, None), (150, 18)] * 2),
-                              ("defense_events", [(120, 19)] * 3)):
+        attacks = [(None, None), (150, 18)] * 2 + [(150, 18)] * 4
+        for key, expected in (("offense_events", attacks), ("defense_events", [(120, 19)] * 8)):
             assert response.json()[key] == after[key]
             details = [(e["battle_time"], e["opponent_town_hall_level"]) for e in after[key]]
             assert details == expected
