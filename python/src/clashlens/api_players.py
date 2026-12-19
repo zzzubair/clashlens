@@ -39,7 +39,7 @@ from .domain import (
     ranked_day_for,
     season_opening_reset,
 )
-from .season_history import official_history_rows
+from .season_history import official_history_rows, page_history_rows
 from .season_reset_sql import (
     frozen_trophies_sql,
     opening_day_battles_sql,
@@ -55,6 +55,7 @@ def _official_history_payload(history: dict[str, Any]) -> dict[str, Any]:
         "observed_at": history["observed_at"].isoformat(),
         "eod_trophies": history["eod_trophies"],
         "final_placement": history["final_placement"],
+        **({"from_list": True} if history.get("from_list") else {}),
     }
 
 
@@ -837,7 +838,7 @@ def list_player_seasons(
             }
             for row in rows
         }
-        for history in official_history_rows(connection, normalized_tag):
+        for history in page_history_rows(connection, normalized_tag):
             season_id = history["official_season_id"]
             if season_id in seasons:
                 seasons[season_id]["official_history"] = _official_history_payload(
@@ -904,7 +905,7 @@ def get_player_season_summary(
             (normalized_tag, official_season_id),
         )
         row = cursor.fetchone()
-        history_rows = official_history_rows(
+        history_rows = page_history_rows(
             connection, normalized_tag, season_id=official_season_id
         )
         history = history_rows[0] if history_rows else None

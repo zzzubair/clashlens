@@ -1,0 +1,27 @@
+import { expect, test } from "@playwright/test";
+
+import { refuseRefreshes } from "./helpers/worst-case-player";
+
+test("official lists fill recent and older finishes without inventing daily results", async ({
+  page,
+}) => {
+  // The development game replays the 10 August and 5 October 2026 finishes
+  // for a local tag with no tracked days in either Season.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await refuseRefreshes(page);
+  await page.goto("/players/%232PP");
+  const older = page.getByRole("region", { name: "Older history", exact: true });
+  await older.getByText("Older history", { exact: true }).click();
+  const table = older.getByRole("table");
+  const august = table.getByRole("row", { name: /13 Jul – 9 Aug 2026/ });
+  await expect(august.getByRole("cell")).toHaveText(["#1", "5,856"]);
+  await expect(table).not.toContainText("4 Oct 2026");
+  await expect(older).not.toContainText("ClashKing");
+
+  const menu = page.getByRole("combobox", { name: "Season", exact: true });
+  await menu.selectOption({ label: "7 Sep – 4 Oct 2026" });
+  const season = page.getByRole("region", { name: "7 Sep – 4 Oct 2026" });
+  await expect(season.getByText("#1", { exact: true })).toBeVisible();
+  await expect(season.getByText("5,912", { exact: true })).toBeVisible();
+  await expect(season.getByText("Hit rate")).toHaveCount(0);
+});

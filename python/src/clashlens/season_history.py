@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC
 from typing import Any
 
+from . import season_lists
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
 
 _LEGEND_I_TIER_ID = 105000036
@@ -67,3 +68,43 @@ def official_history_rows(
             }
         )
     return valid
+
+
+def page_history_rows(
+    connection: Any, normalized_tag: str, *, season_id: str | None = None
+) -> list[dict[str, Any]]:
+    """Only player pages can fill gaps from a list. Never use it as a Season anchor.
+
+    The sweep still decides conflicts. A list includes players we don't track,
+    so it must not by itself make an unknown player's history addressable.
+    """
+    rows = official_history_rows(connection, normalized_tag, season_id=season_id)
+    if not season_lists.enabled():
+        return rows
+    swept = {row["official_season_id"] for row in rows}
+    finishes = connection.execute(
+        """
+        SELECT finish.season_end, page.completed_at, finish.trophies, finish.placement
+        FROM season_list_finishes AS finish
+        JOIN players AS player USING (normalized_tag)
+        JOIN season_list_pages AS page USING (season_end, page_number)
+        WHERE finish.normalized_tag = %s
+        """,
+        (normalized_tag,),
+    )
+    for end, observed, trophies, placement in finishes:
+        end = end.astimezone(UTC)
+        start = end - SEASON_DURATION
+        identifier = str(int(start.timestamp()))
+        if identifier in swept or (season_id is not None and identifier != season_id):
+            continue
+        rows.append({
+            "official_season_id": identifier,
+            "observed_at": observed.astimezone(UTC),
+            "season_start": start,
+            "season_end": end,
+            "eod_trophies": trophies,
+            "final_placement": placement,
+            "from_list": True,
+        })
+    return rows

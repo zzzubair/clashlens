@@ -25,9 +25,10 @@ from urllib.parse import quote
 
 import certifi
 
+from . import season_lists
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
 from .http_transport import NoRedirectHandler
-from .season_history import official_history_rows
+from .season_history import page_history_rows
 
 CLASHKING_ORIGIN = "https://api.clashk.ing"
 REFRESH_AFTER = timedelta(days=1)
@@ -363,10 +364,11 @@ def _store(
 ) -> None:
     with database.pool.connection() as connection:
         with connection.transaction():
-            connection.execute(
-                "DELETE FROM clashking_season_finishes WHERE player_id = %s",
-                (player_id,),
-            )
+            if not season_lists.enabled():
+                connection.execute(
+                    "DELETE FROM clashking_season_finishes WHERE player_id = %s",
+                    (player_id,),
+                )
             with connection.cursor() as cursor:
                 cursor.executemany(
                     """
@@ -374,6 +376,7 @@ def _store(
                         player_id, season_id, season_start, season_end,
                         source_season, trophies, global_rank
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (player_id, season_id) DO NOTHING
                     """,
                     [
                         (
@@ -410,9 +413,9 @@ def _saved(
             """,
             (player_id,),
         ).fetchall()
-        official = official_history_rows(connection, normalized_tag)
-    # Re-map retained source labels on every read so old cached IDs are also
-    # correct immediately. The normal 24-hour refresh rewrites stored IDs.
+        official = page_history_rows(connection, normalized_tag)
+    # Re-map source labels on every read. With lists enabled, daily refreshes
+    # only fill gaps so an empty answer cannot erase a saved fallback.
     finishes = _season_finishes(
         [{"season": row[0], "trophies": row[1], "rank": row[2]} for row in rows],
         now=now,
@@ -429,6 +432,7 @@ def _saved(
             )
     finishes = sorted(by_season.values(), key=_sort_key, reverse=True)
     finishes = [finish for finish in finishes if _sort_key(finish) >= _FIRST_SHOWN]
+    show_source = season_lists.enabled()
     return {
         "tag": normalized_tag,
         "fetched_at": None if fetched is None else fetched[0],
@@ -439,6 +443,7 @@ def _saved(
                 "season_end": finish.season_end,
                 "trophies": finish.trophies,
                 "global_rank": finish.global_rank,
+                **({"source": "clashking" if finish.source_season else "game"} if show_source else {}),
             }
             for finish in finishes
         ],
