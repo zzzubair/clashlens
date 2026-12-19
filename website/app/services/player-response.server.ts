@@ -87,7 +87,7 @@ function mapOfficialSeasonHistory(value: unknown) {
   if (
     !isRecord(value) ||
     value.source !== "official_league_history" ||
-    !(value.from_list === undefined || typeof value.from_list === "boolean") ||
+    !(value.on_season_list === undefined || typeof value.on_season_list === "boolean") ||
     !isUtcTimestamp(value.observed_at) ||
     !(
       value.eod_trophies === null ||
@@ -100,7 +100,7 @@ function mapOfficialSeasonHistory(value: unknown) {
   )
     malformed();
   return {
-    ...(value.from_list && { fromList: true }),
+    ...(value.on_season_list && { onSeasonList: true }),
     observedAt: value.observed_at,
     eodTrophies: value.eod_trophies as number | null,
     finalPlacement: value.final_placement as number | null,

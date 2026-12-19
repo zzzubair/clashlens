@@ -219,6 +219,7 @@ def test_list_does_not_replace_the_sweep_or_reopen_a_day(
         database = ApiDatabase(as_api_role(info))
         try:
             result = get_player_season_summary(database, "#2PP", "1788757200")
+            assert result["official_history"]["on_season_list"] is True
             assert result["official_history"]["final_placement"] == 208
             assert result["official_history"]["eod_trophies"] == 5418
         finally:

@@ -81,7 +81,7 @@ def page_history_rows(
     rows = official_history_rows(connection, normalized_tag, season_id=season_id)
     if not season_lists.enabled():
         return rows
-    swept = {row["official_season_id"] for row in rows}
+    swept = {row["official_season_id"]: row for row in rows}
     finishes = connection.execute(
         """
         SELECT finish.season_end, page.completed_at, finish.trophies, finish.placement
@@ -96,7 +96,10 @@ def page_history_rows(
         end = end.astimezone(UTC)
         start = end - SEASON_DURATION
         identifier = str(int(start.timestamp()))
-        if identifier in swept or (season_id is not None and identifier != season_id):
+        if season_id is not None and identifier != season_id:
+            continue
+        if identifier in swept:
+            swept[identifier]["on_season_list"] = True
             continue
         rows.append({
             "official_season_id": identifier,
@@ -105,6 +108,6 @@ def page_history_rows(
             "season_end": end,
             "eod_trophies": trophies,
             "final_placement": placement,
-            "from_list": True,
+            "on_season_list": True,
         })
     return rows
