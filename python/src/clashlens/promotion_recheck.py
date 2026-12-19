@@ -230,6 +230,7 @@ async def _ask(collector: Collector, tag: str) -> Answer | None:
             observed_at=at,
             endpoint_version="promotion-recheck",
             parser_version=PROFILE_PARSER_VERSION,
+            tier_names=collector.tier_names,
         )
     except ProfileParseError:
         return None

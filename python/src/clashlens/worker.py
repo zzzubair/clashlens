@@ -39,6 +39,7 @@ from . import (
     ingestion,
     late_battle_sweep,
     league_decider,
+    league_tiers,
     live_board,
     projected_place,
     queue_refresh,
@@ -641,6 +642,7 @@ class ObservationProcessor:
         if claim_batch < 1:
             raise ValueError("claim batch must be positive")
         self.database = database
+        self.tier_names = league_tiers.WorkerNames(database)
         self.archive = archive
         self.stage_metrics = stage_metrics
         self.database.stage_metrics = stage_metrics
@@ -1067,6 +1069,7 @@ class ObservationProcessor:
                 parse_started_at = monotonic()
                 profile = parse_profile(
                     archived.body,
+                    tier_names=self.tier_names,
                     expected_tag=claim.normalized_tag,
                     observed_at=claim.observed_at,
                     endpoint_version=claim.endpoint_version,
