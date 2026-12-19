@@ -52,8 +52,10 @@ class CopyState(StrEnum):
 
     A copy made with ``first_wait`` is never read by a request: a request
     that finds it ``MISSING`` or ``EXPIRED`` starts one background read when
-    none is under way and the wait after a failed one is over, and up to ``SHARED_COPY_FIRST_WAITERS`` requests wait
-    up to ``first_wait`` seconds for it; past that they are refused as busy.
+    none is under way and the wait after a failed one is over, and up to
+    ``SHARED_COPY_FIRST_WAITERS`` requests wait for it, up to ``first_wait``
+    seconds or, asking with ``wait`` None, until it ends; past that they are
+    refused as busy.
 
     Owner: ``SharedCopy._state`` is the only place the state is decided.
     """
@@ -91,8 +93,8 @@ class SharedCopy[Copy]:
     ) -> None:
         if not 0 < seconds <= longest:
             raise ValueError("a shared copy must refresh before it expires")
-        # Only for a copy whose key never changes: its background read
-        # replaces whatever copy is held.
+        # A background read replaces whatever copy is held, so a late one for
+        # an earlier key leaves the current key's copy to be read again.
         self._first_wait = first_wait
         self._first_waiters = 0
         self._read = read
@@ -170,7 +172,7 @@ class SharedCopy[Copy]:
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
             self._load(database, now)
-            return self._await_read(key, self._first_wait)
+            return self._await_read(key, None if wait is None else self._first_wait)
         if not self._reading.acquire(timeout=-1 if wait is None else wait):
             raise CopyBusy
         try:
@@ -183,10 +185,11 @@ class SharedCopy[Copy]:
         finally:
             self._reading.release()
 
-    def _await_read(self, key: Hashable, wait: float) -> Copy:
+    def _await_read(self, key: Hashable, wait: float | None) -> Copy:
         """The copy the background read under way makes, waiting up to
-        ``wait`` seconds; ``CopyBusy`` once it fails or the wait is over."""
-        until = time.monotonic() + wait
+        ``wait`` seconds (None: until it ends); ``CopyBusy`` once it fails or
+        the wait is over."""
+        until = None if wait is None else time.monotonic() + wait
         with self._lock:
             state, served = self._state(key)
             if state in (CopyState.FRESH, CopyState.STALE):
@@ -199,8 +202,8 @@ class SharedCopy[Copy]:
                     state, served = self._state(key)
                     if state in (CopyState.FRESH, CopyState.STALE):
                         return served  # type: ignore[return-value]
-                    left = until - time.monotonic()
-                    if not self._refreshing or left <= 0:
+                    left = None if until is None else until - time.monotonic()
+                    if not self._refreshing or (left is not None and left <= 0):
                         raise CopyBusy
                     self._read_ended.wait(left)
             finally:

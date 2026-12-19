@@ -4,9 +4,13 @@ Saved game data goes through the real worker, which publishes the Reset's
 Daily board; the Live Leaderboard, its search and public profiles' ranks then
 read one shared copy of the board. A copy is never served for a Legend day it
 was not read for, one 20 seconds old is replaced in the background instead of
-making a visitor wait, and one 30 seconds old is never served. While the
-one read of a missing copy is slow, other visitors are refused as busy at
-once, so the health checks still answer.
+making a visitor wait, it is still served while those reads fail or run late,
+and one 10 minutes old is never served. Only the background read reads the
+board, with 60 seconds instead of the API's 10: on 30 November 2026 every read
+ran past 10 seconds under Season-end load and Live and Home showed no
+standings for four hours. While the one read of a missing copy is slow, a few
+visitors wait for it and the rest are refused as busy at once, so the health
+checks still answer.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_for
 from datetime import timedelta
 
+import psycopg
+import pytest
 from api_db_organization_support import create_owner
 from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
@@ -35,6 +41,7 @@ from reset_scenarios_postgres_support import (
 from clashlens import api_accounts, api_leaderboard
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
+from clashlens.shared_copy import SHARED_COPY_FIRST_WAITERS, CopyBusy
 
 FIRST, SECOND, THIRD = "#2PP", "#8PP", "#9PP"
 
@@ -61,9 +68,24 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
         api = ApiDatabase(as_api_role(connection_info))
         owner = ApiDatabase(connection_info)
         clock = [0.0]
-        refreshes = []
-        cache = api_leaderboard.LiveBoardCache(
-            clock=lambda: clock[0], start=refreshes.append)
+        late, refreshes, limits, failing = [False], [], [], [False]
+
+        def start(work):
+            if late[0]:
+                refreshes.append(work)
+            else:
+                work()
+
+        read_live_board = api_leaderboard._read_live_board
+
+        def timed_read(connection, now):
+            limits.append(connection.execute("SHOW statement_timeout").fetchone()[0])
+            if failing[0]:
+                raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+            return read_live_board(connection, now)
+
+        monkeypatch.setattr(api_leaderboard, "_read_live_board", timed_read)
+        cache = api_leaderboard.LiveBoardCache(clock=lambda: clock[0], start=start)
 
         def live(now):
             board = api_leaderboard.get_live_leaderboard(
@@ -99,22 +121,31 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
                 ranked_now = api_leaderboard.live_positions(
                     connection, [FIRST, SECOND, THIRD], now=day_4 + timedelta(minutes=50))
 
+            with api.pool.connection() as connection:
+                page_limit = connection.execute("SHOW statement_timeout").fetchone()[0]
+
             # FIRST's next reading lands; the copy is 25 seconds old, so the
             # next visitor still gets it at once and one background read follows.
             story.players[FIRST].battles.append(
                 Battle(day_4 + timedelta(hours=2, minutes=30), 40, True))
             story.reads(day_4 + timedelta(hours=3), {FIRST: 5380})
             story.run_worker()
+            later = day_4 + timedelta(hours=3, minutes=5)
+            late[0] = True
             clock[0] = 35
-            expired = live(day_4 + timedelta(hours=3, minutes=5))
+            stale = live(later)
+            clock[0] = 9 * 60
+            running_late = live(later)
             queued = len(refreshes)
-            # At 30 seconds old it is never served, though its background
-            # read has not run yet: the visitor waits for a new one.
-            clock[0] = 40
-            too_old = live(day_4 + timedelta(hours=3, minutes=5))
-            for refresh in refreshes:
-                refresh()
-            refreshed = live(day_4 + timedelta(hours=3, minutes=5))
+            failing[0] = True
+            refreshes.pop()()
+            late[0] = False
+            clock[0] = 10 * 60 + 10
+            with pytest.raises(CopyBusy):
+                live(later)
+            failing[0] = False
+            clock[0] = 11 * 60
+            refreshed = live(later)
         finally:
             api.close()
             owner.close()
@@ -131,18 +162,20 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
     assert {result["tag"]: result["rank"] for result in search["results"]} == ranked_now
     assert [(card["tag"], card["rank"]) for card in cards] == [
         (FIRST, ranked_now[FIRST]), (THIRD, ranked_now[THIRD])]
-    assert expired == after_reset
+    assert stale == running_late == after_reset
     assert queued == 1
-    assert too_old == refreshed == {FIRST: 5380, THIRD: 5340, SECOND: 5140}
+    assert refreshed == {FIRST: 5380, THIRD: 5340, SECOND: 5140}
+    assert set(limits) == {"1min"} and page_limit == "10s"
 
 
 def test_a_slow_live_read_leaves_the_health_checks_answering(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """The first Live read after a restart is slow while 40 visitors ask for
-    the board, as many as the API has request threads. Only one waits for
-    it; the rest are refused as busy at once, so the health checks answer
-    within the 3 seconds production allows them. Day 3 as above."""
+    the board, as many as the API has request threads. Only the background
+    read reads it and only SHARED_COPY_FIRST_WAITERS visitors wait for it;
+    the rest are refused as busy at once, so the health checks answer within
+    the 3 seconds production allows them. Day 3 as above."""
     day_3, day_4 = day(3), day(4)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, FIRST, SECOND, THIRD)
@@ -156,7 +189,7 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
         story.run_worker()
 
         # The real read, held until the test lets it finish.
-        read_live_board = api_leaderboard._read_live_board_from
+        read_live_board = api_leaderboard._read_shared_live_board
         reading, release, reads = threading.Event(), threading.Event(), []
 
         def slow_read(database, now):
@@ -165,7 +198,7 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
             assert release.wait(10)
             return read_live_board(database, now)
 
-        monkeypatch.setattr(api_leaderboard, "_read_live_board_from", slow_read)
+        monkeypatch.setattr(api_leaderboard, "_read_shared_live_board", slow_read)
         api = ApiDatabase(as_api_role(connection_info))
         app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
                          clock=lambda: NOW_SECONDS, now=lambda: day_4 - timedelta(minutes=2))
@@ -184,7 +217,7 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
                 health = [pool.submit(get, "/livez"), pool.submit(get, "/readyz")]
                 answered, _ = wait_for(health, timeout=3)
                 release.set()
-                refused = [visitor.result() for visitor in visitors]
+                answers = [visitor.result() for visitor in visitors]
                 served = first.result()
                 after = get("/v1/leaderboards/live")
         finally:
@@ -195,8 +228,11 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
     assert [result[:2] for result in (h.result() for h in health)] == [
         (200, {"live": True}), (200, {"ready": True})]
     assert all(seconds < 3 for _status, _body, seconds in (h.result() for h in health))
-    assert [(status, body) for status, body, _seconds in refused] == [
-        (503, {"error": "busy"})] * 39
+    refused = [body for status, body, _seconds in answers if status == 503]
+    waited = [body for status, body, _seconds in answers if status == 200]
+    assert refused == [{"error": "busy"}] * (40 - SHARED_COPY_FIRST_WAITERS)
+    assert len(waited) == SHARED_COPY_FIRST_WAITERS - 1
+    assert all(body["entries"] == after[1]["entries"] for body in waited)
     assert served[0] == after[0] == 200
     # One read served the first visitor and every visitor after it.
     assert len(reads) == 1

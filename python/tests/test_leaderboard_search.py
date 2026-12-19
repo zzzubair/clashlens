@@ -282,13 +282,18 @@ def test_search_keeps_whole_board_tie_ranks_and_focus_tracks_moves(board_databas
     assert len(moved["entries"]) == 100
 
 
-def test_home_and_rankings_share_one_live_board_for_30_seconds(board_database):
+def test_home_and_rankings_share_one_live_board(board_database):
     database = board_database
     clock = [0.0]
-    refreshes = []
-    cache = api_leaderboard.LiveBoardCache(
-        clock=lambda: clock[0], start=refreshes.append
-    )
+    late, refreshes = [False], []
+
+    def start(work):
+        if late[0]:
+            refreshes.append(work)
+        else:
+            work()
+
+    cache = api_leaderboard.LiveBoardCache(clock=lambda: clock[0], start=start)
     home = api_leaderboard.get_live_leaderboard(database, limit=25, now=NOW, cache=cache)
     target = home["entries"][24]["tag"]
     with database.pool.connection() as connection:
@@ -304,11 +309,13 @@ def test_home_and_rankings_share_one_live_board_for_30_seconds(board_database):
     assert refreshes == []
     # At 20 seconds old it is still served at once while one background read runs.
     clock[0] = 20.0
+    late[0] = True
     expired = api_leaderboard.get_live_leaderboard(database, limit=100, now=NOW, cache=cache)
     api_leaderboard.get_live_leaderboard(database, limit=100, now=NOW, cache=cache)
     assert expired["entries"][:25] == home["entries"]
     assert len(refreshes) == 1
     refreshes.pop()()
+    late[0] = False
     later = api_leaderboard.get_live_leaderboard(database, limit=100, now=NOW, cache=cache)
     assert later["entries"][0]["tag"] == target
     assert later["entries"][0]["trophies"] == 7000
@@ -341,10 +348,17 @@ def test_home_and_rankings_share_one_live_board_for_30_seconds(board_database):
 def test_search_then_focus_read_the_same_cached_board(board_database):
     database = board_database
     clock = [0.0]
-    cache = api_leaderboard.LiveBoardCache(
-        clock=lambda: clock[0], start=lambda refresh: None
-    )
+    late, refreshes = [False], []
+
+    def start(work):
+        if late[0]:
+            refreshes.append(work)
+        else:
+            work()
+
+    cache = api_leaderboard.LiveBoardCache(clock=lambda: clock[0], start=start)
     api_leaderboard.get_live_leaderboard(database, limit=25, now=NOW, cache=cache)
+    late[0] = True
     seed_profile(database, "#PQQ", 7000)
     with database.pool.connection() as connection:
         connection.execute(
@@ -372,8 +386,8 @@ def test_search_then_focus_read_the_same_cached_board(board_database):
     }
     assert search_then_focus("#P22")["results"][0]["trophies"] == 6000
     assert len(search_then_focus("Player")["results"]) == 20
-    # At 30 seconds old with no background read done, it is read again.
-    clock[0] = 30.0
+    # Once the background read the stale copy started is done, both read its board.
+    refreshes.pop()()
     found = search_then_focus("#PQQ")
     assert found["exact_tag"] == "#PQQ"
     assert [(r["rank"], r["trophies"]) for r in found["results"]] == [(1, 7000)]
