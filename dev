@@ -283,9 +283,8 @@ prepare_local_files() {
 }
 
 bootstrap_population() {
-  local registered manifest digest result_file
-  registered=$("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens \
-    -c 'SELECT count(*) FROM players')
+  local registered manifest digest result_file sql=("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens)
+  registered=$("${sql[@]}" -c 'SELECT count(*) FROM players')
   if [[ "$registered" != 0 ]]; then
     [[ "$registered" == "$PLAYERS" ]] || \
       die "this stack already contains $registered players; use the matching --players value"
@@ -298,12 +297,16 @@ bootstrap_population() {
   digest=$(sha256sum "$STATE_DIR/cohort-$PLAYERS.txt" | cut -d' ' -f1)
   result_file="/state/bootstrap-result-$PLAYERS-$(date +%s).json"
   "$PODMAN_BIN" run --rm --pod "$POD" --user 0 \
-    --volume "$STATE_DIR:/state:Z" \
-    --env CLASHLENS_DATABASE_URL_FILE=/state/database-url \
+    --volume "$STATE_DIR:/state:Z" --env CLASHLENS_DATABASE_URL_FILE=/state/database-url \
     "$IMAGE_PREFIX-python" bootstrap-population \
     --cohort-file "$manifest" --expected-sha256 "$digest" \
-    --expected-count "$PLAYERS" --run-id "dev-$REPO_KEY-$PLAYERS" \
-    --result-file "$result_file" >/dev/null
+    --expected-count "$PLAYERS" --run-id "dev-$REPO_KEY-$PLAYERS" --result-file "$result_file" >/dev/null
+  if [[ "${season_lists:-false}" == true ]]; then
+    "${sql[@]}" -c "WITH saved AS (INSERT INTO clashking_history_fetches (player_id)
+      SELECT id FROM players WHERE normalized_tag = '#Q0002' RETURNING player_id)
+      INSERT INTO clashking_season_finishes (player_id, season_id, source_season, trophies, global_rank)
+      SELECT player_id, '2025-09', '2025-09', 6232, 399 FROM saved"
+  fi
 }
 
 initialize_spool() {
@@ -361,10 +364,8 @@ EOF
 }
 
 start_worker() {
-  local env_file="$STATE_DIR/archive.env"
-
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$WORKER" \
-    --env-file "$env_file" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
+    --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
     --volume "$SPOOL_VOLUME:/spool:z" \
     "$IMAGE_PREFIX-python" worker --run-forever --max-jobs 48 --processes 2 \
     --concurrency 16 --response-lanes 12 --database-pool-size 16 --archive-insecure-test-only \
@@ -372,14 +373,13 @@ start_worker() {
 }
 
 start_collector() {
-  local env_file="$STATE_DIR/archive.env"
   local normal_api_keys='normal-1=dev-normal-key'
   if [[ "${CLASHLENS_DEV_TRIAL:-false}" == true ]]; then
     normal_api_keys='normal-1=dev-normal-key-1,normal-2=dev-normal-key-2,normal-3=dev-normal-key-3,normal-4=dev-normal-key-4'
   fi
 
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$COLLECTOR" \
-    --env-file "$env_file" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
+    --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
     --env CLASHLENS_OFFICIAL_API_ORIGIN=http://127.0.0.1:8080 \
     --env CLASHLENS_ALLOW_INSECURE_TEST_ORIGIN=true \
     --env CLASHLENS_ALLOW_REDUCED_KEY_POOLS=true \

@@ -65,6 +65,45 @@ def _reader(info, tmp_path):
             thread.join()
 
 
+def test_off_sends_nothing_and_restart_only_retries_unpublished_seasons(
+    database_url, tmp_path, monkeypatch
+):
+    class October(datetime):
+        @classmethod
+        def now(cls, tz):
+            return SEASON.astimezone(tz)
+
+    class StopAtNextPoll(asyncio.Event):
+        async def wait(self):
+            self.set()
+            return True
+
+    monkeypatch.setattr(season_lists, "datetime", October)
+    monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
+    with (
+        domain_database(database_url) as info,
+        _reader(info, tmp_path) as (reader, _),
+        asyncio.Runner() as loop,
+    ):
+        requests = []
+        fetch = reader.client.fetch_season_list
+
+        async def record(pool, label, after):
+            requests.append((label, after))
+            return await fetch(pool, label, after)
+
+        monkeypatch.setattr(reader.client, "fetch_season_list", record)
+        monkeypatch.delenv(SWITCH, raising=False)
+        loop.run(season_lists.run(reader, StopAtNextPoll()))
+        assert requests == []
+        monkeypatch.setenv(SWITCH, "true")
+        loop.run(season_lists.run(reader, StopAtNextPoll()))
+        assert season_lists.missing(reader.database, SEASON) == [PREVIOUS_SEASON]
+        requests.clear()
+        loop.run(season_lists.run(reader, StopAtNextPoll()))
+        assert requests == [("v2-2026-08-31T05:00:00Z", None)]
+
+
 def test_late_list_waits_for_every_page_then_keeps_the_exact_answers(
     database_url, tmp_path, monkeypatch
 ):

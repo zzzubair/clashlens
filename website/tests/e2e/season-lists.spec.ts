@@ -24,4 +24,15 @@ test("official lists fill recent and older finishes without inventing daily resu
   await expect(season.getByText("#1", { exact: true })).toBeVisible();
   await expect(season.getByText("5,912", { exact: true })).toBeVisible();
   await expect(season.getByText("Hit rate")).toHaveCount(0);
+
+  await page.goto("/players/%23Q0002");
+  await older.getByText("Older history", { exact: true }).click();
+  await expect(august.getByRole("cell")).toHaveText(["#2", "5,830"]);
+  const saved = table.getByRole("row", { name: /Sep 2025/ });
+  await expect(saved.getByRole("cell")).toHaveText(["#399", "6,232"]);
+  await expect(saved.getByLabel("From ClashKing")).toBeVisible();
+  await expect(older.getByRole("link", { name: "ClashKing" })).toHaveAttribute(
+    "href",
+    "https://clashk.ing",
+  );
 });
