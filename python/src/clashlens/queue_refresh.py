@@ -284,10 +284,11 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
     trophies, or whose agreement it corrected: recalculate its ended day and
     the day before, which reads its battles, for both players. Not a settled
     day before (``settled``) for a battle first reported by this log
-    ``SETTLE_WINDOW`` or more into its own day and after the readings its
-    newest result names as proving its Reset total and its automatic loss
-    (``reset_total``, ``loss_rule``): no reading it rests on can show or lag
-    the battle, so neither can change. A battle before such a reading can
+    ``SETTLE_WINDOW`` or more into its own day and after the two readings
+    its newest result names: the one proving its Reset total
+    (``reset_total``) and its end reading, however late, the only one that
+    confirms its automatic loss (``loss_rule``). Neither can show or lag
+    such a battle, so neither result can change. A battle before one can
     make it stale, as a 06:25 reading lagging a 06:20 defense first
     reported at 06:26, so it still recalculates the day. From
     3 to 4 December 2026, 706 of 710 sampled recalculations of a day before
@@ -344,8 +345,7 @@ def queue_for_battles(connection: Any, observation_id: int, corrected_ids: Itera
                        SELECT COALESCE(GREATEST(
                            (newest.formula_components -> 'reset_total'
                                ->> 'proven_at')::timestamptz,
-                           (newest.formula_components
-                               ->> 'next_start_later_reading_at')::timestamptz),
+                           (newest.input_evidence -> 'end_reading' ->> 'read_at')::timestamptz),
                            'infinity')
                        FROM ranked_day_versions AS newest
                        WHERE newest.player_id = day.player_id
@@ -403,10 +403,11 @@ def queue_for_attack_ends(connection: Any, observation_id: int, at: datetime) ->
 
 # Rounds of the one Reset-proof recalculation readings of a day share
 # (``queue_for_reset_proof``); after the last, each reading queues its own,
-# as every reading did before. A round moves on only once a worker has
-# started the one before, so within ``RESET_PROOF_WINDOW`` a day reaches 60
-# only with a reading, log or check a minute. One statement finds the latest
-# round by its unique key, as no index finds a day's Reset-proof work.
+# as every reading did before. A round moves on only when no round waits
+# unclaimed and unlocked, as when a worker has started each, or another
+# reading's transaction holds one, so within ``RESET_PROOF_WINDOW`` a day
+# reaches 60 only with a reading, log or check a minute. One statement finds
+# the rounds by their unique keys, as no index finds a day's Reset-proof work.
 RESET_PROOF_ROUNDS = 60
 
 
@@ -432,8 +433,9 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
     or deferred by a busy lock, which rolled back and read nothing: it
     reads the newest readings when it runs, so a reading adds nothing. It
     stays locked until the reading's transaction ends, so no worker starts
-    it before the reading is saved. One a worker is starting or has started
-    may have read too early, so the reading queues the next round. On
+    it before the reading is saved, even an older round deferred while a
+    newer one runs. One a worker is starting or has started may have read
+    too early, so with none waiting the reading queues the next round. On
     4 December 2026 189 such recalculations for 87 players waited out the
     board's freeze 428 times. The rounds' keys name the day, so a reading of
     a newer result joins one queued for an older; each key is taken under a
@@ -471,13 +473,14 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
         f"SELECT deduplication_key, {state} IN ('pending', 'waiting_dependency')"
         f" FROM {relation} WHERE deduplication_key = ANY(%s)", (rounds,))}
     latest = max((n for n, round_key in enumerate(rounds) if round_key in queued), default=-1)
-    if latest >= 0 and queued[rounds[latest]] and connection.execute(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", (rounds[latest],)
-    ).fetchone()[0] and connection.execute(
-        f"SELECT {state} IN ('pending', 'waiting_dependency') FROM {relation}"
-        " WHERE deduplication_key = %s FOR UPDATE SKIP LOCKED", (rounds[latest],),
-    ).fetchone() == (True,):
-        return
+    for round_key in reversed(rounds[:latest + 1]):
+        if queued.get(round_key) and connection.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", (round_key,)
+        ).fetchone()[0] and connection.execute(
+            f"SELECT {state} IN ('pending', 'waiting_dependency') FROM {relation}"
+            " WHERE deduplication_key = %s FOR UPDATE SKIP LOCKED", (round_key,),
+        ).fetchone() == (True,):
+            return
     for round_key in (*rounds[latest + 1:], f"{key}:{day}"):
         if connection.execute(
             "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", (round_key,)
