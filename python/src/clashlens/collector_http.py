@@ -32,6 +32,7 @@ from urllib3.exceptions import (
 from urllib3.util import connection as urllib3_connection
 
 MAX_REDIRECTS = 3
+LEAGUE_TIERS_PATH = "/v1/leaguetiers"
 SAFE_RESPONSE_HEADERS = (
     "cache-control",
     "content-type",
@@ -1047,7 +1048,7 @@ class OfficialApiClient:
         return await self._fetch(pool, endpoint, self.origin + path + "?" + query)
 
     async def fetch_league_tiers(self, pool: KeyPool) -> FetchedResponse:
-        return await self._fetch(pool, "league_tiers", self.origin + "/v1/leaguetiers")
+        return await self._fetch(pool, "league_tiers", self.origin + LEAGUE_TIERS_PATH)
 
     async def fetch_locations(self, pool: KeyPool) -> FetchedResponse:
         return await self._fetch(pool, "locations", self.origin + "/v1/locations?limit=1000")
@@ -1242,7 +1243,8 @@ class OfficialApiClient:
         _request_context.deadline = deadline
         try:
             current = url
-            for redirect_count in range(MAX_REDIRECTS + 1):
+            max_redirects = 0 if url == self.origin + LEAGUE_TIERS_PATH else MAX_REDIRECTS
+            for redirect_count in range(max_redirects + 1):
                 if redirect_count:
                     redirect_start = asyncio.run_coroutine_threadsafe(
                         start_request(), loop
@@ -1283,7 +1285,7 @@ class OfficialApiClient:
                     }
                     if status in {301, 302, 303, 307, 308}:
                         location = response.headers.get("Location")
-                        if not location or redirect_count == MAX_REDIRECTS:
+                        if not location or redirect_count == max_redirects:
                             raise ProviderFailure("redirect_rejected", retryable=False)
                         target = urljoin(current, location)
                         if _origin(target) != _origin(current):
