@@ -344,6 +344,28 @@ def test_reader_saves_each_group_every_half_hour_asking_with_the_next_member(
         def reads(count: int) -> Callable[[], bool]:
             return lambda: _count(connection_info, "league_group_reads") == count
 
+        taken: list[list[int]] = []
+        due_groups = league_group_store.due_groups
+
+        def watched(*args: Any) -> list[league_group_store.DueGroup]:
+            """Each pass's due groups, in the order the reader starts them:
+            requests started together reach the game in any order."""
+            due = due_groups(*args)
+            taken.append([group.id for group in due])
+            return due
+
+        monkeypatch.setattr(league_group_store, "due_groups", watched)
+        quiet_seen: list[bool] = []
+        quiet = league_group_reader.quiet
+
+        async def watched_quiet(*args: Any) -> bool:
+            """Each answer of the reader's quiet check: once one says quiet,
+            no pass begun before the pause is still running."""
+            quiet_seen.append(await quiet(*args))
+            return quiet_seen[-1]
+
+        monkeypatch.setattr(league_group_reader, "quiet", watched_quiet)
+
         def asked_after(tag: str, member: str) -> str:
             members = sorted(FIXTURES["group_member_tags"](tag))
             return members[(members.index(member) + 1) % len(members)]
@@ -389,13 +411,17 @@ def test_reader_saves_each_group_every_half_hour_asking_with_the_next_member(
 
                 for _failure in range(outage.threshold):
                     outage.record(failed=True, probe=False)
-                await asyncio.sleep(0.2)
+                quiet_before = len(quiet_seen)
+                await _until(lambda: True in quiet_seen[quiet_before:])
                 new = _groups(connection_info, WEEK, 104)
                 clock.now = WEDNESDAY + timedelta(minutes=31)
-                asked_before = len(_Game.asked)
+                passes_before = len(taken)
                 outage.record(failed=False, probe=False)
                 await _until(reads(7))
-                assert _Game.asked[asked_before][0] == next(iter(new))
+                first_pass = next(ids for ids in taken[passes_before:] if ids)
+                assert (first_pass[0], sorted(first_pass)) == (
+                    *new.values(), sorted([*new.values(), *groups.values()])
+                )
                 second = {
                     tag: check_changes(tag, group_id, FIXTURES["group_member_tags"](tag)[5])
                     for tag, group_id in groups.items()
