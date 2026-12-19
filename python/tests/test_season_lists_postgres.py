@@ -25,7 +25,13 @@ import pytest
 from domain_test_support import _as_role, as_api_role, domain_database
 from fastapi.testclient import TestClient
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
-from reset_scenarios_postgres_support import PREVIOUS_SEASON, SEASON, _ranked, _story, day
+from reset_scenarios_postgres_support import (
+    PREVIOUS_SEASON,
+    SEASON,
+    _ranked,
+    _story,
+    day,
+)
 from reset_settlement_collection_postgres_support import _collector
 
 from clashlens import season_lists
