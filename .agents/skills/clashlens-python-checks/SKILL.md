@@ -57,5 +57,6 @@ git archive -o "$A" HEAD && ssh zubair@lab "bash -c $(printf %q "$S") - $R $N" <
 ```
 
 - Only committed files reach lab. Never send `app.env`, secrets or production data there.
-- A heavy replay runs alone and never while Zubair games: wait until `ssh dabba pgrep -f FortniteClient` finds nothing, then run it the same way with `flock 8` in place of `flock -s 8` and the last two lines replaced as for a targeted test.
+- Start no full group or heavy replay while Zubair games: wait until `ssh dabba pgrep -f FortniteClient` finds nothing. Targeted tests may run meanwhile.
+- A heavy replay runs alone: run it the same way with `flock 8` in place of `flock -s 8` and the last two lines replaced as for a targeted test.
 - When Zubair asks to pause lab, run `ssh dabba incus pause lab`; runs freeze where they are. `ssh dabba incus resume lab` continues them.
