@@ -45,7 +45,7 @@ import os
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Container
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple
@@ -251,7 +251,7 @@ def interpret(
     tag: str,
     response: FetchedResponse,
     endpoint_version: str,
-    tier_names: Container[tuple[int, str]],
+    collector: Collector,
 ) -> Answer | None:
     """One profile response as an answer, as the scan has always read one:
     not found, or a recognised league. None when it is no answer: a failed
@@ -268,7 +268,7 @@ def interpret(
             observed_at=at,
             endpoint_version=endpoint_version,
             parser_version=PROFILE_PARSER_VERSION,
-            tier_names=tier_names,
+            tier_names=collector.tier_names,
         )
     except ProfileParseError:
         return None
@@ -305,7 +305,7 @@ async def _ask(collector: Collector, tag: str) -> Answer | None:
         response = await collector.client.fetch_player(collector.regular_keys, tag, "profile")
     except ProviderFailure:
         return None
-    return interpret(tag, response, "promotion-recheck", collector.tier_names)
+    return interpret(tag, response, "promotion-recheck", collector)
 
 
 def save_groups(

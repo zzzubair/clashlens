@@ -101,7 +101,7 @@ def note_profile(collector: Collector, tag: str, response: FetchedResponse) -> N
         or not _NAMES_A_GROUP.search(response.body)
     ):
         return
-    answer = promotion_recheck.interpret(tag, response, "collector-profile", collector.tier_names)
+    answer = promotion_recheck.interpret(tag, response, "collector-profile", collector)
     if answer is not None and answer.group is not None:
         noted.setdefault(answer.group, answer)
 
@@ -480,7 +480,7 @@ class Finder:
                     response = None
                 self.stretch[kind] += 1
                 answer = response and promotion_recheck.interpret(
-                    tag, response, "league-group-finding", collector.tier_names
+                    tag, response, "league-group-finding", collector
                 )
                 if answer is None and tries is None:
                     self.proof_failed.add(tag)
