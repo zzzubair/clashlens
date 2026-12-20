@@ -217,6 +217,7 @@ def load_contributions(
     connection: Any, player_id: int, ranked_day: RankedDay
 ) -> tuple[BattleContribution, ...]:
     """The player's own report of each battle whose report time is in the day."""
+    since, until = domain.battle_window(ranked_day.start)
     contribution_rows = connection.execute(
         f"""
         SELECT
@@ -262,8 +263,7 @@ def load_contributions(
           AND e.battle_timestamp < %(until)s
         ORDER BY b.id, p.perspective
         """,
-        {"day": ranked_day.start, "player": player_id,
-         **dict(zip(("since", "until"), domain.battle_window(ranked_day.start), strict=True))},
+        {"day": ranked_day.start, "player": player_id, "since": since, "until": until},
     ).fetchall()
     return tuple(
         BattleContribution(
