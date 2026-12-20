@@ -74,7 +74,6 @@ GUARD_SECONDS = 1.0
 _WEEK = timedelta(days=7)
 _WEEK_ANCHOR = datetime(2000, 1, 3, 5, tzinfo=UTC)  # a Monday Reset
 _GROUP_TAG = re.compile(r"^#[0289PYLQGRJCUV]+$")
-# Legend I profiles name the group "#0".
 _NO_GROUP = "#0"
 
 
@@ -254,8 +253,9 @@ def interpret(
     collector: Collector,
 ) -> Answer | None:
     """One profile response as an answer, as the scan has always read one:
-    not found, or a recognised league. None when it is no answer: a failed
-    status, an unreadable body or an uncertain tier."""
+    not found, or a recognised league, where every tier other than Legend I,
+    the top, and Legend II and III is below Legend III. None when it is no
+    answer: a failed status, an unreadable body or an uncertain tier."""
     at = response.response_completed_at
     if response.http_status == 404:
         return Answer(tag, Outcome.REMOVED, None, None, at, "not_found")
@@ -285,14 +285,14 @@ def interpret(
             profile.current_league_season_id,
         )
         return Answer(tag, Outcome.LISTED, tier, trophies, at, league, group)
-    # Legend I is the top tier, so every other recognised tier is below Legend III.
     return Answer(tag, Outcome.REMOVED, None, None, at, "below_legend_iii")
 
 
 def _named_group(tier: int, group_tag: object, season_id: str | None) -> NamedGroup | None:
-    """A player not yet in a group names week 0 and no group tag. The week
-    stays text: it only ever matches a known week (``save_groups``), so a
-    number no date can hold costs the group, never the answer."""
+    """A player not yet in a group names week 0 and no group tag, and a
+    Legend I player names group ``#0``. The week stays text: it only ever
+    matches a known week (``save_groups``), so a number no date can hold
+    costs the group, never the answer."""
     if not isinstance(group_tag, str) or group_tag == _NO_GROUP or not _GROUP_TAG.match(group_tag):
         return None
     if season_id is None:

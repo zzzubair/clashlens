@@ -76,15 +76,8 @@ GROUP_READ_WAIT = timedelta(minutes=2)
 POLL_SECONDS = 5.0
 IDLE_SECONDS = 60.0
 COMPARED_GROUPS_PER_PASS = 200
-# Groups kept between two finder steps; past this many, as while the finder
-# waits out quiet hours, the rest are left to finding reads.
 NOTED_GROUPS = 500
-# A group tag longer than Legend I's "#0", so a Legend I profile, nearly every
-# profile the collector downloads, is passed over without being parsed.
 _NAMES_A_GROUP = re.compile(rb'"currentLeagueGroupTag"\s*:\s*"#[0-9A-Z]{2,}"')
-# Leagues with no Legend II or III group all week. A Legend II or III answer
-# read before finding starts, such as a proof or the scan's, leaves the
-# player findable.
 _NO_GROUP_THIS_WEEK = ("legend_i", "below_legend_iii", "not_found")
 
 
@@ -93,7 +86,13 @@ def note_profile(collector: Collector, tag: str, response: FetchedResponse) -> N
     its own work names, with its player's answer, for the finder's next step
     to save if it is of that step's week. Only a readable answer of the
     player asked about is kept, one per group and week, so a stale or
-    unreadable profile never takes the place of a later member's."""
+    unreadable profile never takes the place of a later member's.
+
+    A profile naming no group tag longer than Legend I's ``#0``, so a
+    Legend I profile, nearly every one the collector downloads, is passed
+    over without being parsed. Past ``NOTED_GROUPS`` kept between two finder
+    steps, as while the finder waits out quiet hours, the rest are left to
+    finding reads."""
     noted = collector.noted_groups
     if (
         collector.group_keys is None
@@ -254,7 +253,10 @@ def finding_due(
     each with its tries so far.
 
     A group's first read names all its members, so only first reads are
-    joined; the found member stands in until that read.
+    joined; the found member stands in until that read. Legend I, below
+    Legend III and not found have no Legend II or III group all week
+    (``_NO_GROUP_THIS_WEEK``); a Legend II or III answer read before finding
+    starts, such as a proof or the scan's, leaves the player findable.
     """
     with database.connection() as connection:
         return {
@@ -388,13 +390,17 @@ class Finder:
         self.week = week
         self.compared: list[int] = []
         self.proof_left = True
-        # Asked again after the next pause with nothing else to do.
         self.held: set[str] = set()
         self.proof_failed: set[str] = set()
         self.reads = reads
 
     async def step(self) -> float:
-        """Do one piece of the week's work; returns the seconds to wait first."""
+        """Do one piece of the week's work; returns the seconds to wait first.
+
+        A promotion whose hand-over another job's lock refused (``held``) is
+        asked again after the next pause with nothing else to do, as the scan
+        does. A promotion whose proof failed (``proof_failed``) waits for that
+        retry too, so it never takes a finding read from another candidate."""
         pause = await self._step()
         if pause == IDLE_SECONDS:
             self.held.clear()
@@ -432,8 +438,6 @@ class Finder:
             return IDLE_SECONDS
         if await collector.database_call(unread_groups, database, week, now - GROUP_READ_WAIT):
             return POLL_SECONDS
-        # A promotion whose proof failed waits for its own retry after the
-        # pause, so it never takes a finding read from another candidate.
         due = await collector.database_call(
             finding_due, database, week, sorted(self.held | self.proof_failed),
             min(BATCH_SIZE, READ_CAP - self.reads),
@@ -496,8 +500,6 @@ class Finder:
             raise
         answers = [answer for answer in results if answer is not None]
         if self.hand_on and answers:
-            # A promoted player whose hand-over another job's lock refused
-            # keeps no answer, so it is asked again like the scan does.
             left_due = await collector.database_call(
                 promotion_recheck.record_answers, collector.database, answers
             )

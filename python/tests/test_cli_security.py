@@ -204,8 +204,7 @@ def test_ops_rejects_a_bad_check_limit_before_stopping_and_forwards_a_good_one(
     tmp_path: Path, setting: str | None, forwarded: str | None
 ) -> None:
     ops = Path(__file__).resolve().parents[2] / "ops"
-    # The optional promotion re-check rate and group promotions switch are
-    # forwarded only when set.
+    # The optional re-check rate and group switch are forwarded only when set.
     promotion_rate = "0" if setting == "384" else ""
     group_promotions = "true" if setting == "300" else ""
     # `./ops up` runs with host checks stubbed; stopping the running services

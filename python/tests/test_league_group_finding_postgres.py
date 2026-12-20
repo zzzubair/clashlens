@@ -16,6 +16,12 @@ them. Tags, group tags and places are real readings from 25 October 2026:
 #8VRCL8P the week after; #29JCRU8UY and #2JLLRC9UJ tied 34th and 35th in
 #8V92PYG; #Y0UR8PRPQ finished 3rd in a Legend II group. The weeks are moved
 to a recent one because the fake API's answers carry the real time.
+
+``WEEK`` is the newest week whose finding has started, so answers read now
+come after its sign-ups, unless a Season ends on its Monday, when the reader
+stays quiet until that Daily board is published and the week before is used.
+``THIS_GROUP`` and ``LAST_GROUP`` are real group tags, used for whichever
+group a test needs.
 """
 
 from __future__ import annotations
@@ -56,9 +62,6 @@ from clashlens.league_group_finding import (
 from clashlens.league_group_store import GroupRead
 from clashlens.spool import Spool
 
-# The newest week whose finding has started, so answers read now come after
-# its sign-ups, unless a Season ends on its Monday, when the reader stays quiet
-# until that Daily board is published.
 WEEK = promotion_recheck.week_start(datetime.now(UTC) - FINDING_FROM)
 if is_season_boundary(WEEK):
     WEEK -= timedelta(days=7)
@@ -69,7 +72,6 @@ TIER_NAMES = {
     LEGEND_I: "Legend I", LEGEND_II: "Legend II", LEGEND_III: "Legend III",
     ELECTRO_33: "Electro League 33",
 }
-# Real group tags, used for whichever group a test needs.
 THIS_GROUP, LAST_GROUP = "#8VRCL8P", "#8V92PYG"
 
 
@@ -96,9 +98,12 @@ def _as_collector(connection_info: str) -> str:
 
 @contextmanager
 def _collector_with_groups(origin: str, connection_info: str, tmp_path: Path, groups: bool = True):
+    """A collector with two regular keys, so the scan's two requests leave a
+    key's worth idle, and with ``groups`` the group key and a client with
+    room for the game's own profiles and group answers, which run to tens of
+    kilobytes."""
     database = CollectorDatabase(_as_collector(connection_info))
     collector = _collector(origin, database, tmp_path)
-    # Two regular keys, so the scan's two requests leave a key's worth idle.
     collector.regular_keys = KeyPool(
         [ApiKey("regular-1", "secret"), ApiKey("regular-2", "secret")],
         starts_per_second=25, concurrency_per_key=6,
@@ -106,8 +111,6 @@ def _collector_with_groups(origin: str, connection_info: str, tmp_path: Path, gr
     collector.group_keys = KeyPool(
         [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
     ) if groups else None
-    # Room for the game's own profiles and group answers, which run to tens of
-    # kilobytes.
     collector.group_client = OfficialApiClient(
         origin, allow_insecure_test_origin=True, max_body_bytes=1 << 20
     ) if groups else None
@@ -209,7 +212,11 @@ def _clock(start: datetime) -> tuple[Callable[[], datetime], Callable[[timedelta
 def test_finding_reads_last_weeks_members_first_and_skips_each_found_groups_members(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # One read at a time shows the order and that a found group's members are skipped.
+    """One read at a time: last week's final table, the proof of its
+    promotion, then its other member. Nothing more is read until the reader
+    has read the group found. Its member #29JCRU8UY is skipped; then no
+    group, below Legend III, and Legend III last, and the week is done. A
+    restarted collector asks nobody again."""
     monkeypatch.setattr(league_group_finding, "BATCH_SIZE", 1)
     answers = {
         "#Y0UR8PRPQ": _profile("#Y0UR8PRPQ", LEGEND_I),
@@ -226,21 +233,16 @@ def test_finding_reads_last_weeks_members_first_and_skips_each_found_groups_memb
         clock, advance = _clock(FINDING)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             finder = Finder(collector, hand_on=False, clock=clock)
-            # Last week's table, then the proof of its promotion, then its other member.
             assert _steps(finder, 3) == [0, 0, 0]
             assert _Provider.asked == ["#Y0UR8PRPQ", "#QL9RVYJLY"]
             assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#QL9RVYJLY")]
-            # Nothing is read until the reader has read the group found.
             assert _steps(finder, 1) == [POLL_SECONDS]
             assert len(_Provider.asked) == 2
             _first_read(connection_info, THIS_GROUP, ["#QL9RVYJLY", "#29JCRU8UY"])
             advance(timedelta(seconds=5))
-            # Its member #29JCRU8UY is skipped; no group, below Legend III, then
-            # Legend III last, and the week is done.
             assert _steps(finder, 4) == [0, 0, 0, IDLE_SECONDS]
             assert _Provider.asked[2:] == ["#2JLLRC9UJ", "#2VQ02CCV9", "#2YL2R0QLU"]
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            # A restarted collector asks nobody again.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 3)[-1] == IDLE_SECONDS
         assert len(_Provider.asked) == 5
         assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#QL9RVYJLY")]
@@ -256,6 +258,12 @@ def test_finding_reads_last_weeks_members_first_and_skips_each_found_groups_memb
 def test_finding_waits_for_sign_ups_and_stops_at_the_read_cap_across_a_restart(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With a cap of three finding reads: before 18:00 only the proof of last
+    week's promotion goes out, read after 18:00 by the real clock and no
+    finding read, since nobody has a group of the week to name. When the
+    reader never reads the group found, the finder goes on after two minutes
+    and does not wait for it again. After a restart, last week's table again,
+    then the cap: #QL9RVYJLY, last in order, is never read."""
     monkeypatch.setattr(league_group_finding, "BATCH_SIZE", 1)
     monkeypatch.setattr(league_group_finding, "READ_CAP", 3)
     answers = {
@@ -266,24 +274,18 @@ def test_finding_waits_for_sign_ups_and_stops_at_the_read_cap_across_a_restart(
         "#2YL2R0QLU": _profile("#2YL2R0QLU", LEGEND_II),
     }
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
-        # A promotion's proof, read after 18:00 by the real clock, is no finding read.
         _final_table(connection_info, LAST_GROUP, LEGEND_II, {"#Y0UR8PRPQ": 3})
         _list(connection_info, *((tag, LEGEND_II) for tag in list(answers)[1:]))
         clock, advance = _clock(WEEK + FINDING_FROM - timedelta(minutes=1))
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             finder = Finder(collector, hand_on=False, clock=clock)
-            # Before 18:00 only the proof: nobody has a group of the week to name.
             assert _steps(finder, 3) == [0, 0, IDLE_SECONDS]
             advance(timedelta(minutes=1))
             assert _steps(finder, 2) == [0, POLL_SECONDS]
-            # The reader never reads the group: the finder goes on after two
-            # minutes and does not wait for it again.
             advance(league_group_finding.GROUP_READ_WAIT)
             assert _steps(finder, 3) == [0, 0, IDLE_SECONDS]
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            # Last week's table again, then the cap.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
-        # Three finding reads; #QL9RVYJLY, last in order, is never read.
         assert _Provider.asked == ["#Y0UR8PRPQ", "#29JCRU8UY", "#2JLLRC9UJ", "#2YL2R0QLU"]
 
 
@@ -291,8 +293,11 @@ def test_finding_waits_for_sign_ups_and_stops_at_the_read_cap_across_a_restart(
 def test_a_restart_keeps_the_weeks_read_count_and_each_players_two_tries(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
-    # The week's 75,000 reads and each player's two tries are a firm limit:
-    # a read counts even when it failed or its answer could not be saved.
+    """The week's 75,000 reads and each player's two tries are a firm limit:
+    a read counts even when it failed or its answer could not be saved, while
+    last week's tries are neither counted nor kept. After a restart following
+    each of #29JCRU8UY's two tries, it is skipped and the next candidate takes
+    the third and last read."""
     monkeypatch.setattr(league_group_finding, "BATCH_SIZE", 1)
     monkeypatch.setattr(league_group_finding, "READ_CAP", 3)
     monkeypatch.setattr("clashlens.async_runtime.retry_delay", lambda _attempt: 0.0)
@@ -311,13 +316,11 @@ def test_a_restart_keeps_the_weeks_read_count_and_each_players_two_tries(
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
         _list(connection_info, *((tag, LEGEND_II) for tag in answers))
         with psycopg.connect(connection_info) as connection:
-            # Last week's tries, which this week neither counts nor keeps.
             connection.execute(
                 "INSERT INTO league_group_finding_attempts VALUES (%s, '#QL9RVYJLY', 2)",
                 (LAST_WEEK,),
             )
         clock, _advance = _clock(FINDING)
-        # A restart after each of #29JCRU8UY's two tries.
         for _try in range(2):
             with _collector_with_groups(origin, connection_info, tmp_path) as collector:
                 finder = Finder(collector, hand_on=False, clock=clock)
@@ -327,7 +330,6 @@ def test_a_restart_keeps_the_weeks_read_count_and_each_players_two_tries(
                     with pytest.raises(psycopg.OperationalError):
                         _steps(finder, 1)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            # Skipped after two tries; the next candidate takes the third and last read.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             assert _steps(Finder(collector, hand_on=False, clock=clock), 1) == [IDLE_SECONDS]
@@ -359,9 +361,10 @@ def test_a_promotion_whose_proof_read_fails_is_asked_again_after_each_pause(
 def test_a_try_is_saved_once_before_its_request_when_the_database_reply_is_lost(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The two tries are a firm limit: a write the database runs again after
-    # its reply was lost still saves one try, and giving back a try no key
-    # started gives back only that one.
+    """The two tries are a firm limit: a write the database runs again after
+    its reply was lost still saves one try, and giving back the second try,
+    on a key the game refused, gives back only that one. After a restart the
+    second try goes out, then the player is skipped."""
     monkeypatch.setattr("clashlens.async_runtime.retry_delay", lambda _attempt: 0.0)
 
     def reply_lost_once(write):
@@ -398,7 +401,6 @@ def test_a_try_is_saved_once_before_its_request_when_the_database_reply_is_lost(
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             finder = Finder(collector, hand_on=False, clock=clock)
             assert _steps(finder, 1) == [0]
-            # The second try, on a key the game refused, is given back.
             working = collector.group_keys
             collector.group_keys = KeyPool(
                 [ApiKey("normal-6", "group-secret")], starts_per_second=10, concurrency_per_key=4
@@ -407,7 +409,6 @@ def test_a_try_is_saved_once_before_its_request_when_the_database_reply_is_lost(
             assert _steps(finder, 1) == [IDLE_SECONDS]
             collector.group_keys = working
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
-            # After a restart: the second try, then the player is skipped.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#29JCRU8UY", "#29JCRU8UY"]
         assert saved_when_asked == [(1,), (2,)]
@@ -416,7 +417,9 @@ def test_a_try_is_saved_once_before_its_request_when_the_database_reply_is_lost(
 def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_candidate(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # One finding read left for the week, after sign-ups.
+    """With one finding read left for the week, after sign-ups: last week's
+    table, its promotion's failed proof, then the other candidate takes the
+    read. After the pause the proof is asked again, outside the cap."""
     monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
     answers = {
         "#Y0UR8PRPQ": (503, b'{"reason":"inMaintenance"}'),
@@ -428,10 +431,8 @@ def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_cand
         clock, _advance = _clock(FINDING)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             finder = Finder(collector, hand_on=False, clock=clock)
-            # The table, its failed proof, then the other candidate takes the read.
             assert _steps(finder, 4) == [0, 0, 0, IDLE_SECONDS]
             assert _Provider.asked == ["#Y0UR8PRPQ", "#2JLLRC9UJ"]
-            # After the pause the proof is asked again, outside the cap.
             answers["#Y0UR8PRPQ"] = _profile("#Y0UR8PRPQ", LEGEND_I)
             assert _steps(finder, 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#Y0UR8PRPQ", "#2JLLRC9UJ", "#Y0UR8PRPQ"]
@@ -444,7 +445,6 @@ def test_a_late_promotion_whose_proof_fails_leaves_the_last_read_to_another_cand
 @pytest.mark.parametrize(
     ("scan_at", "last_read", "checks"),
     [
-        # Before sign-ups close, no group may only mean not signed up yet.
         (
             WEEK + FINDING_FROM - timedelta(minutes=1),
             "#2YL2R0QLU",
@@ -474,9 +474,12 @@ def test_players_the_scan_showed_with_no_group_leave_the_last_read_to_another_ca
     player in Legend I, which has no group all week, and the scan stays in
     charge of handing it on; it showed a listed Legend III player in no group.
     The week's last finding read never goes to the Legend I player. It goes to
-    the Legend III one only when the scan read it before finding started;
-    from then on the scan's answer counts as that player's finding read, so
-    the last read goes to the next Legend III player listed."""
+    the Legend III one only when the scan read it before finding started,
+    since before then no group may only mean not signed up yet; from then on
+    the scan's answer counts as that player's finding read, so the last read
+    goes to the next Legend III player listed. The scan saves the time the
+    stand-in game answered, which is now, so the test sets when its answers
+    came in."""
     monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
     answers = {
         "#Y0UR8PRPQ": _profile("#Y0UR8PRPQ", LEGEND_I),
@@ -485,7 +488,6 @@ def test_players_the_scan_showed_with_no_group_leave_the_last_read_to_another_ca
     with domain_database(database_url) as connection_info, _provider(answers) as origin:
         _list(connection_info, ("#Y0UR8PRPQ", LEGEND_II), ("#2YL2R0QLU", LEGEND_III))
         with psycopg.connect(connection_info) as connection:
-            # Monday's Reset collection has finished, so the scan may run.
             connection.execute(
                 "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
                 (WEEK,),
@@ -493,8 +495,6 @@ def test_players_the_scan_showed_with_no_group_leave_the_last_read_to_another_ca
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             _scan(collector)
             with psycopg.connect(connection_info) as connection:
-                # The scan saves the time the stand-in game answered, which is
-                # now; this sets when its answers came in.
                 connection.execute(
                     "UPDATE league_group_promotion_checks SET scan_at = %s WHERE monday_at = %s",
                     (scan_at, WEEK),
@@ -503,7 +503,6 @@ def test_players_the_scan_showed_with_no_group_leave_the_last_read_to_another_ca
             answers["#2YL2R0QLU"] = _profile("#2YL2R0QLU", LEGEND_III, THIS_GROUP)
             answers["#QL9RVYJLY"] = _profile("#QL9RVYJLY", LEGEND_III, THIS_GROUP)
             clock, _advance = _clock(FINDING)
-            # The one read, then the week's reads are spent.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#Y0UR8PRPQ", "#2YL2R0QLU", last_read]
         assert _found(connection_info) == [(THIS_GROUP, LEGEND_III, last_read)]
@@ -545,7 +544,8 @@ def test_a_promotion_another_job_holds_is_handed_on_after_the_next_pause(
 def test_a_group_a_scan_answer_names_costs_no_finding_read(
     database_url: str, tmp_path: Path
 ) -> None:
-    # A scan that runs after sign-ups reads profiles that name this week's group.
+    """A scan that runs after sign-ups reads profiles that name this week's
+    group, so the finder needs no read for it."""
     answers = {
         "#29JCRU8UY": _profile("#29JCRU8UY", LEGEND_II, THIS_GROUP),
         "#QL9RVYJLY": _profile("#QL9RVYJLY", LEGEND_II, THIS_GROUP),
@@ -570,10 +570,12 @@ def test_a_group_a_scan_answer_names_costs_no_finding_read(
 def test_a_group_a_profile_collected_for_tracking_names_costs_no_finding_read(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A profile the collector downloads anyway names its player's group, so
-    # that group needs no finding read. A stale profile naming last week's
-    # group never takes its place; past the bound a profile is still
-    # collected, and its group is left to finding reads.
+    """A profile the collector downloads anyway names its player's group, so
+    that group needs no finding read. A stale profile naming last week's
+    group never takes its place; past the bound a profile is still
+    collected, and its group is left to finding reads. The finder saves the
+    group, then waits for the reader's first read; only the tracking reads
+    reach the game."""
     monkeypatch.setattr(league_group_finding, "NOTED_GROUPS", 2)
     status, body = _profile("#QL9RVYJLY", LEGEND_II, THIS_GROUP)
     stale = {**json.loads(body), "currentLeagueSeasonId": int(LAST_WEEK.timestamp())}
@@ -599,22 +601,22 @@ def test_a_group_a_profile_collected_for_tracking_names_costs_no_finding_read(
 
             assert asyncio.run(collect()) == [["recorded"]] * 3
             finder = Finder(collector, hand_on=False, clock=clock)
-            # The finder saves the group, then waits for the reader's first read.
             assert _steps(finder, 1) == [POLL_SECONDS]
             assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#29JCRU8UY")]
             _first_read(connection_info, THIS_GROUP, ["#29JCRU8UY", "#QL9RVYJLY"])
             advance(timedelta(seconds=5))
             assert _steps(finder, 1) == [IDLE_SECONDS]
-        # The tracking reads alone: no finding read.
         assert _Provider.asked == list(answers)
 
 
 def test_a_league_name_the_collector_learned_from_the_game_still_names_groups(
     database_url: str, tmp_path: Path
 ) -> None:
-    # The game can rename a league. Once the collector has saved the new name
-    # from the game's league list, a profile using it names its group as
-    # before, whether collected for tracking or read to find a group.
+    """The game can rename a league. Once the collector has saved the new name
+    from the game's league list, a profile using it names its group as
+    before, whether collected for tracking or read to find a group: two real
+    group tags, both of this week here. The finding read finds the second
+    group, and the next step waits for its standings."""
     new_name = "Legend II League"
 
     def renamed(tag: str, group: str) -> tuple[int, bytes]:
@@ -622,7 +624,6 @@ def test_a_league_name_the_collector_learned_from_the_game_still_names_groups(
         tier = {"id": LEGEND_II, "name": new_name}
         return status, json.dumps({**json.loads(body), "leagueTier": tier}).encode()
 
-    # Two real group tags, both for this week here.
     answers = {
         "#QL9RVYJLY": renamed("#QL9RVYJLY", THIS_GROUP),
         "#29JCRU8UY": renamed("#29JCRU8UY", LAST_GROUP),
@@ -650,7 +651,6 @@ def test_a_league_name_the_collector_learned_from_the_game_still_names_groups(
             assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#QL9RVYJLY")]
             _first_read(connection_info, THIS_GROUP, ["#QL9RVYJLY"])
             advance(timedelta(seconds=5))
-            # The finding read finds the second group; the next step waits for its standings.
             assert _steps(finder, 2) == [0, POLL_SECONDS]
         assert _Provider.asked == ["#QL9RVYJLY", "#29JCRU8UY"]
         assert _found(connection_info) == [
@@ -659,7 +659,8 @@ def test_a_league_name_the_collector_learned_from_the_game_still_names_groups(
 
 
 def _monday_world(connection_info: str) -> None:
-    """Last week's Legend II and III final tables and the promotion list."""
+    """Last week's Legend II and III final tables and the promotion list,
+    once Monday's Reset collection has finished, so the scan may run."""
     _final_table(connection_info, LAST_GROUP, LEGEND_II,
                  {"#Y0UR8PRPQ": 3, "#29JCRU8UY": 4, "#QL9RVYJLY": 86})
     _final_table(connection_info, THIS_GROUP, LEGEND_III,
@@ -667,7 +668,6 @@ def _monday_world(connection_info: str) -> None:
     _list(connection_info, ("#Y0UR8PRPQ", LEGEND_II), ("#29JCRU8UY", LEGEND_II),
           ("#2YL2R0QLU", LEGEND_III))
     with psycopg.connect(connection_info) as connection:
-        # Monday's Reset collection has finished, so the scan may run.
         connection.execute(
             "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
             (WEEK,),
@@ -683,11 +683,11 @@ MONDAY_ANSWERS = {
 
 def _scan(collector, now: datetime = WEEK + timedelta(minutes=70)) -> None:
     """The scan's batches, by default Monday's at 06:10: the old way of
-    finding promotions."""
+    finding promotions. One batch for Legend II, one for Legend III, and a
+    third finds nobody due."""
     admit = promotion_recheck.Admission(collector, 1000.0, clock=lambda: now)
 
     async def scenario() -> None:
-        # One batch for Legend II, one for Legend III; a third finds nobody due.
         for _ in range(3):
             if not await promotion_recheck.check_batch(collector, admit, set()):
                 return
@@ -718,12 +718,14 @@ def _tracking(connection_info: str) -> dict[str, list[tuple]]:
 def test_monday_saves_the_final_tables_and_proof_beside_the_scan_which_stays_in_charge(
     database_url: str, tmp_path: Path
 ) -> None:
+    """Monday's final tables, the proof of their one promotion, then nothing
+    before 18:00; the scan's answers sit beside them, and the scan hands its
+    promoted player on."""
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _monday_world(connection_info)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             _scan(collector)
             clock, _advance = _clock(WEEK + timedelta(hours=3))
-            # Final tables, the proof of their one promotion, then nothing before 18:00.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 3) == [0, 0, IDLE_SECONDS]
         assert _Provider.asked.count("#Y0UR8PRPQ") == 2
         assert _checks(connection_info) == [
@@ -735,7 +737,6 @@ def test_monday_saves_the_final_tables_and_proof_beside_the_scan_which_stays_in_
             ("#Y0UR8PRPQ", "legend_i", "legend_i", "legend_i"),
         ]
         with psycopg.connect(connection_info) as connection:
-            # The scan handed its promoted player on.
             assert connection.execute(
                 "SELECT normalized_tag FROM players WHERE eligibility_due_at IS NOT NULL"
             ).fetchall() == [("#Y0UR8PRPQ",)]
@@ -747,8 +748,6 @@ CAPTURED = {
         (TESTDATA / "league_group_answers_v1.json").read_text()
     )["answers"]
 }
-# The game's own profiles of four players in those answers, with every number
-# that could identify a player invented (the file's ``source`` says which).
 PROFILES = {
     profile["body"]["tag"]: (profile["status"], json.dumps(profile["body"]).encode())
     for profile in json.loads(
@@ -761,7 +760,8 @@ def _save_captured(collector, connection_info: str, tmp_path: Path, name: str,
                    final: bool) -> list[str]:
     """One of the game's own group answers (``testdata/league_group_answers_v1.json``,
     the group reader's capture), saved for its group and week through the
-    reader's own parsing and storage; returns the members it lists, in place
+    reader's own parsing and storage, with a spool that holds a whole group
+    answer as the reader's does; returns the members it lists, in place
     order."""
     captured = CAPTURED[name]
     body = json.dumps(captured["body"]).encode()
@@ -774,7 +774,6 @@ def _save_captured(collector, connection_info: str, tmp_path: Path, name: str,
             " VALUES (%s, %s, %s, %s) RETURNING id",
             (datetime.fromtimestamp(int(week), UTC), LEGEND_II, group, asked),
         ).fetchone()[0]
-    # A spool that holds a whole group answer, as the reader's does.
     spool = Spool(tmp_path / "group-spool", max_body_bytes=1 << 20)
     league_group_store.save_read(collector.database, spool, GroupRead(
         group_id, asked,
@@ -793,8 +792,8 @@ def test_the_games_own_final_table_gives_each_member_the_league_their_place_give
     database_url: str, tmp_path: Path
 ) -> None:
     """A finished Legend II week's final table as the game wrote it: on
-    Monday each of its 100 members gets the league their place gives, and
-    its top 3 get a profile read."""
+    Monday each of its 100 members gets the league their place gives, its
+    top 3 get a profile read, and nothing more goes out before 18:00."""
     monday = _captured_week("group-legend-ii-last-week") + timedelta(days=7)
     members = [
         member["playerTag"] for member in CAPTURED["group-legend-ii-last-week"]["body"]["members"]
@@ -804,7 +803,6 @@ def test_the_games_own_final_table_gives_each_member_the_league_their_place_give
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             _save_captured(collector, connection_info, tmp_path, "group-legend-ii-last-week", True)
             clock, _advance = _clock(monday + timedelta(hours=3))
-            # The comparison, the proof of its promotions, then nothing before 18:00.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 3) == [0, 0, IDLE_SECONDS]
         assert sorted(_Provider.asked) == sorted(members[:3])
         with psycopg.connect(connection_info) as connection:
@@ -845,20 +843,21 @@ def test_the_games_own_group_answer_spares_a_finding_read_for_every_member_it_li
 def test_the_games_own_profiles_name_the_groups_the_finder_saves(
     database_url: str, tmp_path: Path
 ) -> None:
-    """Four listed players' profiles as the game wrote them: each Legend II
-    or III profile names its group of the week, saved with its league; the
-    Legend I profile, of a player promoted since the list was made, names
-    none; and each read saves the league it proves."""
+    """Four listed players' profiles as the game wrote them, with every
+    number that could identify a player invented (the file's ``source`` says
+    which): each Legend II or III profile names its group of the week, saved
+    with its league; the Legend I profile, of a player promoted since the
+    list was made, names none; and each read saves the league it proves. One
+    batch reads all four, then the finder waits for the reader's first reads
+    of #G0002 and #G0009, the groups the saved group answers read."""
     week = _captured_week("group-legend-ii-asked-by-own-member")
     with domain_database(database_url) as connection_info, _provider(PROFILES) as origin:
         _list(connection_info, ("#Q0000", LEGEND_II), ("#Q02LG", LEGEND_II),
               ("#Q0208", LEGEND_III), ("#Q02LC", LEGEND_II))
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             clock, _advance = _clock(week + timedelta(hours=20))
-            # One batch of finding reads, then a wait for the reader's first reads.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, POLL_SECONDS]
         assert sorted(_Provider.asked) == ["#Q0000", "#Q0208", "#Q02LC", "#Q02LG"]
-        # #G0002 and #G0009 are the groups the saved group answers read.
         assert _found(connection_info, week) == [
             ("#G0002", LEGEND_II, "#Q0000"),
             ("#G0009", LEGEND_III, "#Q0208"),
@@ -875,8 +874,8 @@ def test_the_games_own_profiles_name_the_groups_the_finder_saves(
 def test_legend_i_tracking_is_unchanged_while_the_switch_is_off(
     database_url: str, tmp_path: Path
 ) -> None:
-    # The finder reads #QL9RVYJLY, a member of last week's table off the
-    # promotion list, and finds it in Legend I; only the scan hands players on.
+    """The finder reads #QL9RVYJLY, a member of last week's table off the
+    promotion list, and finds it in Legend I; only the scan hands players on."""
     answers = {**MONDAY_ANSWERS, "#QL9RVYJLY": _profile("#QL9RVYJLY", LEGEND_I)}
     states = []
     for groups in (False, True):
@@ -900,7 +899,9 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
 ) -> None:
     """Started as the collector starts them: the group key from its settings
     (``league_group_api.attach``), the scan, then the finder with the
-    reader's quiet check."""
+    reader's quiet check. With the switch off, the scan in charge has asked
+    everyone, which the finder waits for. Without a group key the scan stays
+    in charge and hands its promoted player on."""
     now = WEEK + timedelta(hours=3)
     admission = promotion_recheck.Admission
     monkeypatch.setattr(
@@ -920,7 +921,6 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _monday_world(connection_info)
         if setup == "switch off":
-            # The scan in charge has asked everyone, which the finder waits for.
             with psycopg.connect(connection_info) as connection:
                 connection.execute(
                     "UPDATE promotion_candidates SET checked_at = %s", (WEEK + timedelta(hours=2),)
@@ -955,7 +955,6 @@ def test_with_the_switch_on_the_finder_hands_on_promotions_and_the_scan_stops(
         if json.loads(line)["event"] == "promotion_recheck"
     ]
     if setup == "switch on without a group key":
-        # The scan stays in charge and hands its promoted player on.
         assert (retired, sorted(_Provider.asked), handed) == (
             False, ["#29JCRU8UY", "#2YL2R0QLU", "#Y0UR8PRPQ"], [("#Y0UR8PRPQ",)]
         )
@@ -998,8 +997,6 @@ def _restarted_finder_asks(
     return sorted(_Provider.asked)
 
 
-# The Monday proof read of last week's third place, then one finding read of
-# each other member of last week's two groups, the listed players among them.
 MONDAY_AND_FINDING_READS = [
     "#29JCRU8UY", "#2JLLRC9UJ", "#2VQ02CCV9", "#2YL2R0QLU", "#QL9RVYJLY", "#Y0UR8PRPQ"
 ]
@@ -1011,22 +1008,25 @@ def test_the_finder_keeps_the_readers_quiet_hours_and_the_scans_wait_unless_grou
 ) -> None:
     """The reader's quiet check: nothing from 04:30 to 07:30 UTC, and from a
     Monday's 04:30 until the scan has asked everyone, past midnight, the next
-    day's 07:30 and a restart, unless the scan is retired."""
+    day's 07:30 and a restart, unless the scan is retired. The list is not
+    yet asked this Monday, and a promotion waits for its proof. Then Tuesday
+    00:30 and 08:00 in the same run, and 08:00 again after a restart, read
+    the Monday proof of last week's third place and one finding read of each
+    other member of last week's two groups, the listed players among them.
+    With the scan in charge, it asks everyone while the finder waits, which
+    starts in that run."""
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.delenv("CLASHLENS_PROMOTION_RECHECK_PER_SECOND", raising=False)
     if groups_decide:
         monkeypatch.setenv("CLASHLENS_GROUP_PROMOTIONS_ENABLED", "true")
     tuesday = WEEK + timedelta(days=1)
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
-        # The list is not yet asked this Monday, and a promotion waits for its proof.
         _monday_world(connection_info)
         with _collector_with_groups(origin, connection_info, tmp_path) as collector:
             assert _restarted_finder_asks(collector, WEEK + timedelta(hours=1)) == []
             assert _restarted_finder_asks(collector, WEEK + timedelta(hours=3)) == (
                 ["#Y0UR8PRPQ"] if groups_decide else []
             )
-            # Tuesday 00:30, then 08:00 in the same run, then 08:00 again
-            # after a restart.
             assert _restarted_finder_asks(
                 collector, tuesday - timedelta(hours=4, minutes=30), tuesday + timedelta(hours=3)
             ) == (MONDAY_AND_FINDING_READS if groups_decide else [])
@@ -1041,8 +1041,6 @@ def test_the_finder_keeps_the_readers_quiet_hours_and_the_scans_wait_unless_grou
                         (tuesday + timedelta(hours=3),),
                     )
 
-            # With the scan in charge, it asks everyone while the finder waits,
-            # which starts in that run.
             assert _restarted_finder_asks(
                 collector, tuesday + timedelta(hours=3), scan_done
             ) == MONDAY_AND_FINDING_READS
@@ -1057,7 +1055,10 @@ def test_the_finder_waits_through_the_next_day_until_a_season_end_board_is_final
     """The reader's quiet check after a Season's last Reset, also with the
     scan retired: nothing until that Daily board is final, with no correction
     waiting for its next rebuild, past midnight, the next day's 07:30 and a
-    restart."""
+    restart. Legend I collected that Reset, so its board is awaited; it is
+    published with none of its Reset's work left, but a day saved after its
+    deadline queued a correction for the next rebuild. When the correction
+    finishes while the finder waits, it reads in that run."""
     assert is_season_boundary(SEASON_END)
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.setenv("CLASHLENS_GROUP_PROMOTIONS_ENABLED", "true")
@@ -1065,9 +1066,6 @@ def test_the_finder_waits_through_the_next_day_until_a_season_end_board_is_final
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _list(connection_info, ("#29JCRU8UY", LEGEND_II))
         with psycopg.connect(connection_info) as connection:
-            # Legend I collected that Reset, so its board is awaited. The board
-            # is published with none of its Reset's work left, and a day saved
-            # after its deadline queues a correction for the next rebuild.
             connection.execute(
                 "INSERT INTO collector_reset_sweeps (boundary_at, member_ids) VALUES (%s, '{}')",
                 (SEASON_END,),
@@ -1110,7 +1108,6 @@ def test_the_finder_waits_through_the_next_day_until_a_season_end_board_is_final
                     )
 
             assert _restarted_finder_asks(collector, tuesday + timedelta(hours=3)) == []
-            # The correction finishes while the finder waits: it reads in that run.
             assert _restarted_finder_asks(
                 collector, tuesday + timedelta(hours=3), correction_done
             ) == ["#29JCRU8UY"]
@@ -1122,7 +1119,11 @@ def test_the_finder_waits_through_the_next_day_until_a_season_end_board_is_final
 def test_a_request_no_key_started_costs_no_read_and_pauses_finding(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_back_by: str
 ) -> None:
-    # With a cap of one read, a charged or failed request would end the week's finding.
+    """With a cap of one read, a charged or failed request would end the
+    week's finding. Held back by Legend I's outage pause, a key the game
+    refused, or the reader's requests holding the key past the client's wait
+    for a start, the finder asks nothing and pauses; a restarted finder still
+    has the read and the player's tries."""
     monkeypatch.setattr(league_group_finding, "READ_CAP", 1)
     with domain_database(database_url) as connection_info, _provider(MONDAY_ANSWERS) as origin:
         _list(connection_info, ("#29JCRU8UY", LEGEND_II))
@@ -1144,7 +1145,6 @@ def test_a_request_no_key_started_costs_no_read_and_pauses_finding(
                 )
                 collector.group_keys.quarantine("normal-6")
             else:
-                # The reader's requests hold the key past the client's wait for a start.
                 collector.group_keys = KeyPool(
                     [ApiKey("normal-6", "group-secret")], starts_per_second=10,
                     concurrency_per_key=4, before_start=lambda: asyncio.sleep(1),
@@ -1159,7 +1159,6 @@ def test_a_request_no_key_started_costs_no_read_and_pauses_finding(
             if outage.active:
                 outage.record(failed=False, probe=False)
             collector.group_keys, collector.group_client = working
-            # A restarted finder still has the read and the player's tries.
             assert _steps(Finder(collector, hand_on=False, clock=clock), 2) == [0, IDLE_SECONDS]
         assert _Provider.asked == ["#29JCRU8UY"]
 
@@ -1168,7 +1167,8 @@ def test_a_request_no_key_started_costs_no_read_and_pauses_finding(
 def test_a_profile_week_no_date_can_hold_costs_the_group_not_the_scan_answer(
     database_url: str, tmp_path: Path, groups: bool
 ) -> None:
-    # The week in milliseconds, not seconds: a year past any date's range.
+    """A profile's week in milliseconds, not seconds, a year past any date's
+    range, saves no group, and the scan still lists its answer."""
     status, body = _profile("#29JCRU8UY", LEGEND_II, THIS_GROUP)
     profile = {**json.loads(body), "currentLeagueSeasonId": int(WEEK.timestamp()) * 1000}
     answers = {"#29JCRU8UY": (status, json.dumps(profile).encode())}
