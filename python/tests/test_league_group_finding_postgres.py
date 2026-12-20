@@ -258,12 +258,14 @@ def test_finding_reads_last_weeks_members_first_and_skips_each_found_groups_memb
 def test_finding_waits_for_sign_ups_and_stops_at_the_read_cap_across_a_restart(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With a cap of three finding reads: before 18:00 only the proof of last
-    week's promotion goes out, read after 18:00 by the real clock and no
-    finding read, since nobody has a group of the week to name. When the
-    reader never reads the group found, the finder goes on after two minutes
-    and does not wait for it again. After a restart, last week's table again,
-    then the cap: #QL9RVYJLY, last in order, is never read."""
+    """With a cap of three finding reads. At 17:59 the finder sends only the
+    proof of last week's promotion, which is no finding read: finding waits
+    for 18:00, though #29JCRU8UY's answer would name a group of the week.
+    When the reader never reads the group found, the finder goes on after two
+    minutes and does not wait for it again. The third finding read reaches
+    the cap; after a restart the finder compares last week's final table
+    again, asking nothing, and stays at the cap: #QL9RVYJLY, last in order,
+    is never read."""
     monkeypatch.setattr(league_group_finding, "BATCH_SIZE", 1)
     monkeypatch.setattr(league_group_finding, "READ_CAP", 3)
     answers = {
@@ -1009,12 +1011,14 @@ def test_the_finder_keeps_the_readers_quiet_hours_and_the_scans_wait_unless_grou
     """The reader's quiet check: nothing from 04:30 to 07:30 UTC, and from a
     Monday's 04:30 until the scan has asked everyone, past midnight, the next
     day's 07:30 and a restart, unless the scan is retired. The list is not
-    yet asked this Monday, and a promotion waits for its proof. Then Tuesday
-    00:30 and 08:00 in the same run, and 08:00 again after a restart, read
-    the Monday proof of last week's third place and one finding read of each
-    other member of last week's two groups, the listed players among them.
-    With the scan in charge, it asks everyone while the finder waits, which
-    starts in that run."""
+    yet asked this Monday, and a promotion waits for its proof. Each check
+    reads every request the game has had so far in the test, repeats
+    included. With the scan retired, Monday 08:00 sends the proof of last
+    week's third place, Tuesday's run adds one finding read of each other
+    member of last week's two groups, the listed players among them, and the
+    restart at Tuesday 08:00 adds none. With the scan in charge, nothing goes
+    out until the test marks everyone asked by the scan; the finder then
+    starts in that run and sends the same requests."""
     monkeypatch.setattr(league_group_finding, "IDLE_SECONDS", 0.05)
     monkeypatch.delenv("CLASHLENS_PROMOTION_RECHECK_PER_SECOND", raising=False)
     if groups_decide:
