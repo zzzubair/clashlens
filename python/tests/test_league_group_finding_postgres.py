@@ -650,7 +650,8 @@ def test_a_league_name_the_collector_learned_from_the_game_still_names_groups(
             assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#QL9RVYJLY")]
             _first_read(connection_info, THIS_GROUP, ["#QL9RVYJLY"])
             advance(timedelta(seconds=5))
-            assert _steps(finder, 1) == [POLL_SECONDS]
+            # The finding read finds the second group; the next step waits for its standings.
+            assert _steps(finder, 2) == [0, POLL_SECONDS]
         assert _Provider.asked == ["#QL9RVYJLY", "#29JCRU8UY"]
         assert _found(connection_info) == [
             (LAST_GROUP, LEGEND_II, "#29JCRU8UY"), (THIS_GROUP, LEGEND_II, "#QL9RVYJLY"),
