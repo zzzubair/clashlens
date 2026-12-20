@@ -305,8 +305,6 @@ sudo apt-get install -y -qq podman catatonit slirp4netns >/dev/null
 printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
   sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
 grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
-# InstaBox lays its own boot id file over /proc; while it is there the kernel refuses rootless containers a /proc of their own.
-! grep -q ' /proc/sys/kernel/random/boot_id ' /proc/self/mountinfo || sudo umount /proc/sys/kernel/random/boot_id
 sudo loginctl enable-linger "$(id -un)"
 timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
 cd src/website
@@ -332,6 +330,9 @@ c=$(instabox create --name "$M" --template ci --vcpus 4 --mem-mib 8192 --secrets
 I=$(printf '%s' "$c" | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["id"])') || exit 1
 exec 9>&-
 git archive "$h" | instabox exec "$I" --stdin --timeout 600 -- 'mkdir src && tar -x -C src' &&
+  # InstaBox lays its own boot id file over /proc; while it is there the kernel refuses rootless containers a /proc of their own.
+  # It goes before the job starts: InstaBox reports a job that sees the boot id change as ended, with no exit status.
+  instabox exec "$I" -- "! grep -q ' /proc/sys/kernel/random/boot_id ' /proc/self/mountinfo || sudo umount /proc/sys/kernel/random/boot_id" </dev/null &&
   { printf 'E=%q\n' "$E"; printf '%s\n' "$S"; } | instabox exec "$I" --stdin -- 'cat >run.sh' &&
   j=$(instabox exec --background "$I" --json -- bash run.sh </dev/null | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["jobId"])') ||
   exit 1
