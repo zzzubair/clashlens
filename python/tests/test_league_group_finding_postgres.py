@@ -41,6 +41,7 @@ from clashlens import (
     league_group_finding,
     league_group_reader,
     league_group_store,
+    league_tiers,
     promotion_recheck,
 )
 from clashlens.collector_db import CollectorDatabase, CollectorWork
@@ -606,6 +607,54 @@ def test_a_group_a_profile_collected_for_tracking_names_costs_no_finding_read(
             assert _steps(finder, 1) == [IDLE_SECONDS]
         # The tracking reads alone: no finding read.
         assert _Provider.asked == list(answers)
+
+
+def test_a_league_name_the_collector_learned_from_the_game_still_names_groups(
+    database_url: str, tmp_path: Path
+) -> None:
+    # The game can rename a league. Once the collector has saved the new name
+    # from the game's league list, a profile using it names its group as
+    # before, whether collected for tracking or read to find a group.
+    new_name = "Legend II League"
+
+    def renamed(tag: str, group: str) -> tuple[int, bytes]:
+        status, body = _profile(tag, LEGEND_II, group)
+        tier = {"id": LEGEND_II, "name": new_name}
+        return status, json.dumps({**json.loads(body), "leagueTier": tier}).encode()
+
+    # Two real group tags, both for this week here.
+    answers = {
+        "#QL9RVYJLY": renamed("#QL9RVYJLY", THIS_GROUP),
+        "#29JCRU8UY": renamed("#29JCRU8UY", LAST_GROUP),
+    }
+    with domain_database(database_url) as connection_info, _provider(answers) as origin:
+        _list(connection_info, ("#29JCRU8UY", LEGEND_II))
+        [tracked] = _players(connection_info, "#QL9RVYJLY")
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                "INSERT INTO league_tier_lists (received_at, body) VALUES (%s, %s)", (WEEK, b"{}")
+            )
+            connection.execute(
+                "INSERT INTO league_tiers (tier_id, name, first_list_at) VALUES (%s, %s, %s)",
+                (LEGEND_II, new_name, WEEK),
+            )
+        clock, advance = _clock(FINDING)
+        with _collector_with_groups(origin, connection_info, tmp_path) as collector:
+            asyncio.run(league_tiers.load(collector))
+            work = CollectorWork(tracked, "#QL9RVYJLY", datetime.now(UTC))
+            assert asyncio.run(
+                collector.collect_player(work, lane="ordinary", endpoints=("profile",))
+            ) == ["recorded"]
+            finder = Finder(collector, hand_on=False, clock=clock)
+            assert _steps(finder, 1) == [POLL_SECONDS]
+            assert _found(connection_info) == [(THIS_GROUP, LEGEND_II, "#QL9RVYJLY")]
+            _first_read(connection_info, THIS_GROUP, ["#QL9RVYJLY"])
+            advance(timedelta(seconds=5))
+            assert _steps(finder, 1) == [POLL_SECONDS]
+        assert _Provider.asked == ["#QL9RVYJLY", "#29JCRU8UY"]
+        assert _found(connection_info) == [
+            (LAST_GROUP, LEGEND_II, "#29JCRU8UY"), (THIS_GROUP, LEGEND_II, "#QL9RVYJLY"),
+        ]
 
 
 def _monday_world(connection_info: str) -> None:
