@@ -7,7 +7,13 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
-from . import api_leaderboard, api_player_lookup, live_board, missing_profiles, season_lists
+from . import (
+    api_leaderboard,
+    api_player_lookup,
+    live_board,
+    missing_profiles,
+    season_lists,
+)
 from .api_dashboard_facts import (
     dashboard_goal,
     dashboard_season,
