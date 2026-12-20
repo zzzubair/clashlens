@@ -60,7 +60,7 @@ def test_day_calculations_look_up_battles_by_player_under_stale_statistics(
     assert unfinished == []
     assert {tag: (saved["state"], saved["start"], saved["end"], saved["attacks"],
                   saved["defenses"]) for tag, saved in days.items()} == dict.fromkeys(
-        tags, ("complete", 5300, 5380, 8, 8))
+        tags, ("Complete", 5300, 5380, 8, 8))
     assert _ranked(board) == dict.fromkeys(tags, 5380)
     assert {name: bool(plans[name]) for name in LOOKUPS} == dict.fromkeys(LOOKUPS, True)
     read = {name: max(_battles_read(plan) for plan in plans[name]) for name in LOOKUPS}
