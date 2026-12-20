@@ -104,7 +104,7 @@ class Collector:
         self.group_keys: KeyPool | None = None
         self.group_client: OfficialApiClient | None = None
         self.group_settled: set[tuple[str, datetime]] = set()
-        self.noted_groups: dict[promotion_recheck.NamedGroup, promotion_recheck.Reading] = {}
+        self.noted_groups: dict[promotion_recheck.NamedGroup, promotion_recheck.Answer] = {}
         self.overlay_players = partial(collector_overlays.players_in_use, database)
         self._overlays: list[tuple[int, str]] = []
         self._overlays_after = 0.0

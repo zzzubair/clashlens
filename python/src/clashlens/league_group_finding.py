@@ -62,7 +62,7 @@ from typing import TYPE_CHECKING
 from . import promotion_recheck
 from .collector_db import CollectorDatabase
 from .collector_http import FetchedResponse, ProviderFailure
-from .promotion_recheck import LEGEND_II_TIER_ID, Reading, week_start
+from .promotion_recheck import LEGEND_II_TIER_ID, Answer, week_start
 
 if TYPE_CHECKING:
     from .collector import Collector
@@ -101,17 +101,17 @@ def note_profile(collector: Collector, tag: str, response: FetchedResponse) -> N
         or not _NAMES_A_GROUP.search(response.body)
     ):
         return
-    reading = promotion_recheck.interpret(tag, response, "collector-profile")
-    if reading is not None and reading.group is not None:
-        noted.setdefault(reading.group, reading)
+    answer = promotion_recheck.interpret(tag, response, "collector-profile", collector.tier_names)
+    if answer is not None and answer.group is not None:
+        noted.setdefault(answer.group, answer)
 
 
 def save_noted(
-    database: CollectorDatabase, week: datetime, readings: list[Reading], at: datetime
+    database: CollectorDatabase, week: datetime, answers: list[Answer], at: datetime
 ) -> int:
     """Save each group of ``week`` the noted profiles name; returns the new ones."""
     with database.connection() as connection, connection.transaction():
-        return promotion_recheck.save_groups(connection, week, readings, at)
+        return promotion_recheck.save_groups(connection, week, answers, at)
 
 
 def compare_finals(database: CollectorDatabase, monday: datetime, compared: list[int]) -> list[int]:
@@ -317,7 +317,7 @@ def finding_due(
 
 
 def record_readings(
-    database: CollectorDatabase, week: datetime, readings: list[Reading], at: datetime
+    database: CollectorDatabase, week: datetime, answers: list[Answer], at: datetime
 ) -> int:
     """Save the answers as the week's own profile answers, a newer one
     winning, and each group of the week they name. Returns the groups new to
@@ -336,12 +336,12 @@ def record_readings(
             """,
             (
                 week,
-                [reading.answer.tag for reading in readings],
-                [reading.answer.league for reading in readings],
-                [reading.answer.answered_at for reading in readings],
+                [answer.tag for answer in answers],
+                [answer.league for answer in answers],
+                [answer.answered_at for answer in answers],
             ),
         )
-        return promotion_recheck.save_groups(connection, week, readings, at)
+        return promotion_recheck.save_groups(connection, week, answers, at)
 
 
 def comparison(database: CollectorDatabase, monday: datetime) -> dict[str, int]:
@@ -455,7 +455,7 @@ class Finder:
         gate = asyncio.Semaphore(IN_FLIGHT)
         unsent = False
 
-        async def ask(tag: str) -> Reading | None:
+        async def ask(tag: str) -> Answer | None:
             nonlocal unsent
             async with gate:
                 if collector.stopping.is_set():
@@ -479,12 +479,12 @@ class Finder:
                         return None
                     response = None
                 self.stretch[kind] += 1
-                reading = response and promotion_recheck.interpret(
-                    tag, response, "league-group-finding"
+                answer = response and promotion_recheck.interpret(
+                    tag, response, "league-group-finding", collector.tier_names
                 )
-                if reading is None and tries is None:
+                if answer is None and tries is None:
                     self.proof_failed.add(tag)
-                return reading
+                return answer
 
         tasks = [asyncio.create_task(ask(tag)) for tag in tags]
         try:
@@ -494,21 +494,19 @@ class Finder:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
-        readings = [reading for reading in results if reading is not None]
-        if self.hand_on and readings:
+        answers = [answer for answer in results if answer is not None]
+        if self.hand_on and answers:
             # A promoted player whose hand-over another job's lock refused
             # keeps no answer, so it is asked again like the scan does.
             left_due = await collector.database_call(
-                promotion_recheck.record_answers,
-                collector.database,
-                [reading.answer for reading in readings],
+                promotion_recheck.record_answers, collector.database, answers
             )
-            readings = [reading for reading in readings if reading.answer.tag not in left_due]
+            answers = [answer for answer in answers if answer.tag not in left_due]
             self.held |= left_due
             self.stretch.update(left_due=len(left_due))
         self.stretch.update(
             groups_found=await collector.database_call(
-                record_readings, collector.database, week, readings, self.clock()
+                record_readings, collector.database, week, answers, self.clock()
             )
         )
         return IDLE_SECONDS if unsent else 0.0

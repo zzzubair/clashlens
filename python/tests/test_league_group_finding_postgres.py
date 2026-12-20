@@ -301,10 +301,10 @@ def test_a_restart_keeps_the_weeks_read_count_and_each_players_two_tries(
     else:
         save = league_group_finding.record_readings
 
-        def database_refuses(database, week, readings, at):
-            if any(reading.answer.tag == "#29JCRU8UY" for reading in readings):
+        def database_refuses(database, week, answers, at):
+            if any(answer.tag == "#29JCRU8UY" for answer in answers):
                 raise psycopg.OperationalError("the database refused the save")
-            return save(database, week, readings, at)
+            return save(database, week, answers, at)
 
         monkeypatch.setattr(league_group_finding, "record_readings", database_refuses)
     with domain_database(database_url) as connection_info, _provider(answers) as origin:

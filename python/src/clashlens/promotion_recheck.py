@@ -45,7 +45,7 @@ import os
 import re
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple
@@ -93,18 +93,6 @@ class Outcome(StrEnum):
 LEGEND_II_TIER_ID, LEGEND_III_TIER_ID = CANDIDATE_TIERS_IN_ORDER
 
 
-class Answer(NamedTuple):
-    """``league`` names the answer's league as the Monday comparison saves
-    it: legend_i, legend_ii, legend_iii, below_legend_iii or not_found."""
-
-    tag: str
-    outcome: Outcome
-    tier: int | None
-    trophies: int | None
-    answered_at: datetime
-    league: str
-
-
 class NamedGroup(NamedTuple):
     """The Legend II or III group a profile names, and the week it is for:
     that week's Monday Reset in Unix seconds, as the profile words it."""
@@ -114,12 +102,19 @@ class NamedGroup(NamedTuple):
     tag: str
 
 
-class Reading(NamedTuple):
-    """A usable answer and the group its profile names, if any; the profile
-    itself is not kept."""
+class Answer(NamedTuple):
+    """``league`` names the answer's league as the Monday comparison saves
+    it: legend_i, legend_ii, legend_iii, below_legend_iii or not_found.
+    ``group`` is the group its profile names, if any; the profile itself is
+    not kept."""
 
-    answer: Answer
-    group: NamedGroup | None
+    tag: str
+    outcome: Outcome
+    tier: int | None
+    trophies: int | None
+    answered_at: datetime
+    league: str
+    group: NamedGroup | None = None
 
 
 class Step(StrEnum):
@@ -252,13 +247,18 @@ def record_answers(database: CollectorDatabase, answers: list[Answer]) -> set[st
     return {answer.tag for answer, next_step in steps if next_step is Step.LEAVE_DUE}
 
 
-def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Reading | None:
+def interpret(
+    tag: str,
+    response: FetchedResponse,
+    endpoint_version: str,
+    tier_names: Container[tuple[int, str]],
+) -> Answer | None:
     """One profile response as an answer, as the scan has always read one:
     not found, or a recognised league. None when it is no answer: a failed
     status, an unreadable body or an uncertain tier."""
     at = response.response_completed_at
     if response.http_status == 404:
-        return Reading(Answer(tag, Outcome.REMOVED, None, None, at, "not_found"), None)
+        return Answer(tag, Outcome.REMOVED, None, None, at, "not_found")
     if response.http_status != 200:
         return None
     try:
@@ -268,7 +268,7 @@ def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Rea
             observed_at=at,
             endpoint_version=endpoint_version,
             parser_version=PROFILE_PARSER_VERSION,
-            tier_names=collector.tier_names,
+            tier_names=tier_names,
         )
     except ProfileParseError:
         return None
@@ -276,7 +276,7 @@ def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Rea
         return None
     tier = profile.league_tier_id
     if tier == LEGEND_I_TIER_ID:
-        return Reading(Answer(tag, Outcome.PROMOTED, None, profile.trophies, at, "legend_i"), None)
+        return Answer(tag, Outcome.PROMOTED, None, profile.trophies, at, "legend_i")
     if tier in CANDIDATE_TIER_IDS:
         trophies = profile.trophies if profile.trophies >= 0 else None
         league = "legend_ii" if tier == LEGEND_II_TIER_ID else "legend_iii"
@@ -284,9 +284,9 @@ def interpret(tag: str, response: FetchedResponse, endpoint_version: str) -> Rea
             tier, profile.profile_json.get("currentLeagueGroupTag"),
             profile.current_league_season_id,
         )
-        return Reading(Answer(tag, Outcome.LISTED, tier, trophies, at, league), group)
+        return Answer(tag, Outcome.LISTED, tier, trophies, at, league, group)
     # Legend I is the top tier, so every other recognised tier is below Legend III.
-    return Reading(Answer(tag, Outcome.REMOVED, None, None, at, "below_legend_iii"), None)
+    return Answer(tag, Outcome.REMOVED, None, None, at, "below_legend_iii")
 
 
 def _named_group(tier: int, group_tag: object, season_id: str | None) -> NamedGroup | None:
@@ -300,23 +300,23 @@ def _named_group(tier: int, group_tag: object, season_id: str | None) -> NamedGr
     return NamedGroup(season_id, tier, group_tag)
 
 
-async def _ask(collector: Collector, tag: str) -> Reading | None:
+async def _ask(collector: Collector, tag: str) -> Answer | None:
     try:
         response = await collector.client.fetch_player(collector.regular_keys, tag, "profile")
     except ProviderFailure:
         return None
-    return interpret(tag, response, "promotion-recheck")
+    return interpret(tag, response, "promotion-recheck", collector.tier_names)
 
 
 def save_groups(
-    connection: psycopg.Connection, week: datetime, readings: list[Reading], found_at: datetime
+    connection: psycopg.Connection, week: datetime, answers: list[Answer], found_at: datetime
 ) -> int:
-    """Save each group of ``week`` the readings name, once, with the player
+    """Save each group of ``week`` the answers name, once, with the player
     who named it; returns the groups new to the week."""
     named = [
-        (reading.answer.tag, reading.group)
-        for reading in readings
-        if reading.group is not None and reading.group.week == str(int(week.timestamp()))
+        (answer.tag, answer.group)
+        for answer in answers
+        if answer.group is not None and answer.group.week == str(int(week.timestamp()))
     ]
     return len(connection.execute(
         """
@@ -337,13 +337,12 @@ def save_groups(
 
 
 def record_scan(
-    database: CollectorDatabase, monday: datetime, readings: list[Reading], at: datetime
+    database: CollectorDatabase, monday: datetime, answers: list[Answer], at: datetime
 ) -> None:
-    """Save the readings as Monday ``monday``'s scan answers, a newer one
+    """Save the answers as Monday ``monday``'s scan answers, a newer one
     winning, and the groups of that week they name."""
-    answers = [reading.answer for reading in readings]
     with database.connection() as connection, connection.transaction():
-        save_groups(connection, monday, readings, at)
+        save_groups(connection, monday, answers, at)
         connection.execute(
             """
             INSERT INTO league_group_promotion_checks AS checks (
@@ -439,7 +438,7 @@ async def check_batch(
     gate = asyncio.Semaphore(IN_FLIGHT)
     refused: set[str] = set()
 
-    async def ask(tag: str) -> Reading | None:
+    async def ask(tag: str) -> Answer | None:
         async with gate:
             if not await admit():
                 refused.add(tag)
@@ -454,8 +453,7 @@ async def check_batch(
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
-    readings = [reading for reading in answers if reading is not None]
-    found = [reading.answer for reading in readings]
+    found = [answer for answer in answers if answer is not None]
     asked = len(tags) - len(refused)
     if not asked:
         return None
@@ -463,7 +461,7 @@ async def check_batch(
     if found and getattr(collector, "group_keys", None) is not None:
         try:
             await collector.database_call(
-                record_scan, collector.database, week_start(now), readings, now
+                record_scan, collector.database, week_start(now), found, now
             )
         except Exception as error:  # noqa: BLE001 - the comparison never holds up the scan
             print(
