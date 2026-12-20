@@ -60,6 +60,7 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **Index**: an extra lookup list in the database that helps it find matching records without reading every row.
 - **Fixture**: a fake version of an outside service (Clash API, Google login, storage) that runs locally so nothing needs real credentials.
 - **Trial**: a timed run of the whole system against fake players to see if it keeps up.
+- **InstaBox machine**: a throwaway cloud computer, rented from InstaBox for one test run or one website check, that is deleted when it ends.
 - **Reconciliation**: working out a player's real daily result when their battles and profile snapshots don't line up.
 - **Webhook**: a secret Discord URL the alert check posts messages to.
 - **Quadlet**: Podman's text-file way of running a container as a system service.
