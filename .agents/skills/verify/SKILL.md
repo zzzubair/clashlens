@@ -11,7 +11,7 @@ It does not replace the end-to-end test that `CLAUDE.md` requires for calculatio
 
 ## Where things run and why
 
-- **An InstaBox machine** runs the stack, the tests and the browser. Each Launch or test run makes its own from InstaBox's `ci` template (Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner), 4 vCPU and 8 GiB, and deletes it after, so runs never share ports or files. It installs Node 24 as CI does, rootless Podman with CI's registry mirror, and Playwright's browsers. It costs about $0.034 an hour while it runs.
+- **An InstaBox machine** runs the stack, the tests and the browser. Each Launch or test run makes its own from InstaBox's `ci` template (Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner), 4 vCPU and 8 GiB, and deletes it after, so runs never share ports or files. It installs Node 24 as CI does, rootless Podman with CI's registry mirror, and Playwright's browsers. For rootless Podman it adds the two helpers the template lacks and removes the boot id file InstaBox lays over `/proc`, which otherwise stops every container. It costs about $0.034 an hour while it runs.
 - **This machine (shake)** keeps the evidence and runs nothing: it has Node 22, no Podman, and its ports 5173, 8011 and 8012 are taken. It drives the machines with the `instabox` command line tool, installed and signed in, in `~/.bun/bin`. Use only the `ci` template, and ask Zubair before any GPU or macOS machine.
 - Before it makes a machine, each command checks, as the [Python tests](../clashlens-python-checks/SKILL.md#tests-run-on-throwaway-instabox-machines) do, that at least $1 of this month's credit is left and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing; run it again later. Runs started together on shake take turns at this check and the machine's creation.
 - Never send `app.env`, secrets or production data. Only files git tracks go, as they are in your worktree, and nothing reached through a tracked folder that became a link; to send a new file, run `git add -N <file>` first. A command stops before it makes a machine if git would send a file its ignore rules exclude, or one such as `.env`, a copy of `app.env`, `.npmrc`, a `secrets/` folder, a private key or a database copy. Machines get no InstaBox Secrets or Vault items. **Never** run this on the Fedora server (`rogue`); it is production.
@@ -76,10 +76,13 @@ mkdir node
 tar -xJf "$n" -C node --strip-components=1
 export PATH=$HOME/node/bin:$PATH
 sudo apt-get update -qq
-sudo apt-get install -y -qq podman >/dev/null
+# The ci template's Podman lacks the pod pause helper and the network helper GitHub's runner has.
+sudo apt-get install -y -qq podman catatonit slirp4netns >/dev/null
 printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
   sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
 grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+# InstaBox lays its own boot id file over /proc; while it is there the kernel refuses rootless containers a /proc of their own.
+! grep -q ' /proc/sys/kernel/random/boot_id ' /proc/self/mountinfo || sudo umount /proc/sys/kernel/random/boot_id
 sudo loginctl enable-linger "$(id -un)"
 timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
 cd src/website
@@ -297,10 +300,13 @@ mkdir node
 tar -xJf "$n" -C node --strip-components=1
 export PATH=$HOME/node/bin:$PATH
 sudo apt-get update -qq
-sudo apt-get install -y -qq podman >/dev/null
+# The ci template's Podman lacks the pod pause helper and the network helper GitHub's runner has.
+sudo apt-get install -y -qq podman catatonit slirp4netns >/dev/null
 printf '[[registry]]\nlocation = "docker.io"\n[[registry.mirror]]\nlocation = "mirror.gcr.io"\n' |
   sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf >/dev/null
 grep -q "^$(id -un):" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+# InstaBox lays its own boot id file over /proc; while it is there the kernel refuses rootless containers a /proc of their own.
+! grep -q ' /proc/sys/kernel/random/boot_id ' /proc/self/mountinfo || sudo umount /proc/sys/kernel/random/boot_id
 sudo loginctl enable-linger "$(id -un)"
 timeout 30 sh -c 'until [ -d /run/user/$(id -u) ]; do sleep 1; done'
 cd src/website
