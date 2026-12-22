@@ -365,12 +365,18 @@ def get_public_user(
 
 
 def get_public_user_days(
-    database: ApiDatabase, normalized_username: str, *, now: datetime
+    database: ApiDatabase,
+    normalized_username: str,
+    *,
+    now: datetime,
+    live_board: api_leaderboard.LiveBoardCache | None = None,
 ) -> dict[str, Any] | None:
     """What the public profile's player cards add to their numbers, for the
     same verified players as ``get_public_user``, at most as many: each one's
     place at the last Reset and this Season's days, read for every player at
-    once (``api_leaderboard.linked_season_days``)."""
+    once (``api_leaderboard.linked_season_days``), the Reset's board taken
+    from ``live_board``'s shared read when one is given."""
+    live = None if live_board is None else live_board.current(database, now)
     with database.pool.connection() as connection:
         account = connection.execute(
             "SELECT id FROM clash_lens_accounts WHERE normalized_username = %s",
@@ -392,7 +398,7 @@ def get_public_user_days(
                 (int(account[0]), PUBLIC_PLAYER_LIMIT),
             ).fetchall()
         ]
-        players = api_leaderboard.linked_season_days(connection, tags, now)
+        players = api_leaderboard.linked_season_days(connection, tags, now, live)
     return {
         "kind": "public-user-days",
         "calendar": calendar_payload(now),

@@ -890,7 +890,10 @@ def create_app(
         except ValueError as error:
             raise ApiError(404, "user_not_found") from error
         result = api_accounts.get_public_user_days(
-            production_database, normalized_username, now=current_time()
+            production_database,
+            normalized_username,
+            now=current_time(),
+            live_board=live_board,
         )
         if result is None:
             raise ApiError(404, "user_not_found")

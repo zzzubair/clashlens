@@ -273,6 +273,7 @@ class _LiveBoard:
     tracked_population: int
     season_reset_pending: int
     rows: list[_LiveEntry]
+    reset_board: tuple[str, int] | None
     index_by_tag: dict[str, int] = field(init=False, repr=False)
     search_names: tuple[str, ...] = field(init=False, repr=False)
     sorted_observed_at: tuple[datetime, ...] = field(init=False, repr=False)
@@ -353,6 +354,7 @@ def _read_live_board(connection: Any, now: datetime) -> _LiveBoard:
         tracked_population=int(rows[0][0]),
         season_reset_pending=int(rows[0][1]),
         rows=[_LiveEntry(*row[2:]) for row in rows if row[2] is not None],
+        reset_board=_reset_board(connection, now),
     )
 
 
@@ -473,7 +475,9 @@ def get_live_leaderboard(
             }
         )
     with database.pool.connection() as connection:
-        at_reset = _reset_entries(connection, [entry["tag"] for entry in entries], now)
+        at_reset = _reset_entries(
+            connection, [entry["tag"] for entry in entries], now, board.reset_board
+        )
     for entry in entries:
         (
             entry["reset_position"],
@@ -583,45 +587,46 @@ def _frozen_publications() -> str:
     return v2_publications + " UNION ALL " + legacy_publications
 
 
-def _reset_place_sql(connection: Any) -> tuple[str, str]:
-    """The newest Daily board published at ``%(reset)s`` for Season
-    ``%(season_id)s``, as a ``WITH`` clause, and the joins that give each
-    ``player`` row its ``place.position`` there, or none off it. A Season's
-    first Legend day has no such board: the one at its Reset is the Season
-    before's."""
-    publications = _frozen_publications()
-    v2_entry = (
-        """
+def _reset_board(connection: Any, now: datetime) -> tuple[str, int] | None:
+    """The newest Daily board published at the last Reset for this Season,
+    as (source, id). A Season's first Legend day has none: the board at its
+    Reset is the Season before's."""
+    day = ranked_day_for(now)
+    row = connection.execute(
+        f"""
+        SELECT source, id FROM ({_frozen_publications()}) AS publication
+        WHERE boundary_at = %(reset)s AND official_season_id = %(season_id)s
+        ORDER BY (source = 'v2') DESC, version DESC, generation DESC, id DESC
+        LIMIT 1
+        """,
+        {"reset": day.start, "season_id": day.official_season_id},
+    ).fetchone()
+    return None if row is None else (text_value(row[0]), int(row[1]))
+
+
+def _board_params(board: tuple[str, int] | None) -> dict[str, Any]:
+    """The parameters by which ``_RESET_PLACE_SQL`` gives each ``player`` row
+    its ``place.position`` on ``board``, or none off it or with no board."""
+    source, board_id = board or (None, None)
+    return {"board_source": source, "board_id": board_id}
+
+
+_RESET_PLACE_SQL = """
+    LEFT JOIN LATERAL (
         SELECT position FROM leaderboard_snapshot_entries
-        WHERE board.source = 'v2' AND snapshot_id = board.id
+        WHERE %(board_source)s::text = 'v2' AND snapshot_id = %(board_id)s::bigint
           AND player_id = player.id
         UNION ALL
-        """
-    )
-    return (
-        f"""
-        WITH board AS (
-            SELECT source, id
-            FROM ({publications}) AS publication
-            WHERE boundary_at = %(reset)s AND official_season_id = %(season_id)s
-            ORDER BY (source = 'v2') DESC, version DESC, generation DESC, id DESC
-            LIMIT 1
-        )
-        """,
-        f"""
-        LEFT JOIN board ON true
-        LEFT JOIN LATERAL (
-            {v2_entry}
-            SELECT position FROM api_frozen_leaderboard_entries
-            WHERE board.source = 'legacy' AND leaderboard_id = board.id
-              AND player_id = player.id
-        ) AS place ON true
-        """,
-    )
+        SELECT position FROM api_frozen_leaderboard_entries
+        WHERE %(board_source)s::text = 'legacy'
+          AND leaderboard_id = %(board_id)s::bigint
+          AND player_id = player.id
+    ) AS place ON true
+"""
 
 
 def linked_season_days(
-    connection: Any, tags: list[str], now: datetime
+    connection: Any, tags: list[str], now: datetime, live: _LiveBoard | None = None
 ) -> list[dict[str, Any]]:
     """What a public profile's player cards add to their numbers, for every
     tag at once in a fixed number of reads: each player's place on the newest
@@ -635,20 +640,19 @@ def linked_season_days(
     Seasons stay well under the website's 2 MiB response limit. ``unplayed``
     is a day known to be 5,000 to 5,000 with no battles; ``listed`` is false
     for a day outside Legend I that the player page's log leaves out. Its
-    battles are never read."""
+    battles are never read. The board is ``live``'s when given."""
     if not tags:
         return []
-    board, place = _reset_place_sql(connection)
+    board = _reset_board(connection, now) if live is None else live.reset_board
     day = ranked_day_for(now)
     rows = connection.execute(
         f"""
-        {board}
         SELECT player.id, player.normalized_tag, place.position,
                daily.ranked_day_start, daily.attack_count, daily.defense_count,
                daily.net_trophy_change, daily.coverage, daily.partial_reasons,
                ranked_day.start_trophies
         FROM players AS player
-        {place}
+        {_RESET_PLACE_SQL}
         LEFT JOIN LATERAL (
             SELECT DISTINCT ON (saved.ranked_day_start)
                    saved.ranked_day_start, saved.attack_count, saved.defense_count,
@@ -667,8 +671,8 @@ def linked_season_days(
         {
             "first": day.season_start,
             "reset": day.start,
-            "season_id": day.official_season_id,
             "tags": tags,
+            **_board_params(board),
         },
     ).fetchall()
     players: dict[int, dict[str, Any]] = {}
@@ -717,10 +721,10 @@ def linked_season_days(
 
 
 def _reset_entries(
-    connection: Any, tags: list[str], now: datetime
+    connection: Any, tags: list[str], now: datetime, board: tuple[str, int] | None
 ) -> dict[str, tuple[int | None, int | None, list[dict[str, Any]]]]:
-    """Each tag's place on the newest Daily board published at the last
-    Reset, its net so far today, and each of the last 7 finished Legend days
+    """Each tag's place on ``board``, the newest Daily board published at
+    the last Reset (``_reset_board``), its net so far today, and each of the last 7 finished Legend days
     by its start, oldest first, with that day's result or None.
 
     Today's net and each day's result come from the day's newest saved log,
@@ -732,7 +736,6 @@ def _reset_entries(
     tags' rows."""
     if not tags:
         return {}
-    board, place = _reset_place_sql(connection)
     day = ranked_day_for(now)
     window = [
         start
@@ -741,13 +744,12 @@ def _reset_entries(
     ]
     rows = connection.execute(
         f"""
-        {board}
         SELECT player.normalized_tag, place.position, daily.ranked_day_start,
                daily.attack_count, daily.attack_gain, daily.defense_count,
                daily.defense_loss, daily.net_trophy_change, daily.coverage,
                daily.partial_reasons
         FROM players AS player
-        {place}
+        {_RESET_PLACE_SQL}
         LEFT JOIN LATERAL (
             SELECT DISTINCT ON (saved.ranked_day_start)
                    saved.ranked_day_start, saved.attack_count, saved.attack_gain,
@@ -763,8 +765,8 @@ def _reset_entries(
         {
             "first": window[0] if window else day.start,
             "reset": day.start,
-            "season_id": day.official_season_id,
             "tags": tags,
+            **_board_params(board),
         },
     ).fetchall()
     places: dict[str, int] = {}

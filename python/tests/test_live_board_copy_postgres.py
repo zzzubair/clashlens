@@ -2,9 +2,11 @@
 
 Saved game data goes through the real worker, which publishes the Reset's
 Daily board; the Live Leaderboard, its search and public profiles' ranks then
-read one shared copy of the board. A copy is never served for a Legend day it
-was not read for, one 20 seconds old is replaced in the background instead of
-making a visitor wait, it is still served while those reads fail or run late,
+read one shared copy of the board, which also names the Daily board
+published at the last Reset, so a page and a public profile's days read each
+player's place there without searching every published board again. A copy
+is never served for a Legend day it was not read for, one 20 seconds old is
+replaced in the background instead of making a visitor wait, it is still served while those reads fail or run late,
 and one 10 minutes old is never served. A read still running at a Reset
 delays the new day's read until it ends, but its failure adds no wait to it,
 and a read that cannot start is retried like a failed one. Only the background read reads the
@@ -132,6 +134,28 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
             cards = api_accounts.get_public_user(
                 api, "groupowner", now=day_4 + timedelta(minutes=50), live_board=cache,
             )["verified_players"]
+            searches = []
+            execute = psycopg.Connection.execute
+
+            def recording(connection, query, params=None, **kwargs):
+                if "boundary_publication_generations" in str(query):
+                    searches.append(str(query))
+                return execute(connection, query, params, **kwargs)
+
+            monkeypatch.setattr(psycopg.Connection, "execute", recording)
+            places = {
+                entry["tag"]: entry["reset_position"]
+                for entry in api_leaderboard.get_live_leaderboard(
+                    api, limit=100, now=day_4 + timedelta(minutes=50), cache=cache,
+                )["entries"]
+            }
+            profile_places = {
+                player["tag"]: player["reset_position"]
+                for player in api_accounts.get_public_user_days(
+                    api, "groupowner", now=day_4 + timedelta(minutes=50), live_board=cache,
+                )["players"]
+            }
+            monkeypatch.setattr(psycopg.Connection, "execute", execute)
             with api.pool.connection() as connection:
                 ranked_now = api_leaderboard.live_positions(
                     connection, [FIRST, SECOND, THIRD], now=day_4 + timedelta(minutes=50))
@@ -185,6 +209,9 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
     assert {result["tag"]: result["rank"] for result in search["results"]} == ranked_now
     assert [(card["tag"], card["rank"]) for card in cards] == [
         (FIRST, ranked_now[FIRST]), (THIRD, ranked_now[THIRD])]
+    assert places == {FIRST: 1, THIRD: 2, SECOND: 3}
+    assert profile_places == {FIRST: 1, THIRD: 2}
+    assert searches == []
     assert stale == running_late == after_reset
     assert queued == 1
     assert refreshed == {FIRST: 5380, THIRD: 5340, SECOND: 5140}
