@@ -729,6 +729,10 @@ def _record_battle_sources(
     are matched by hash in that list, read by id, and only the rest are
     looked up or saved by hash. A report's hash names exactly one row, so
     the ids are the ones a lookup by hash would find.
+
+    A list saved here is the list this log reads back, so the source row
+    view is read only when no list was saved: the payload was already
+    listed, or was first listed row by row before lists existed.
     """
     rows = [
         {
@@ -799,7 +803,6 @@ def _record_battle_sources(
                 parsed_payload_id, reporting_player_id, source_row_ids
             )
             SELECT %s, %s, array_agg(
-                -- Only a report the earlier list did not hold is looked up.
                 COALESCE(input.source_row_id, (
                     SELECT source.id FROM battle_source_rows AS source
                     WHERE source.report_hash = input.report_hash
@@ -840,7 +843,6 @@ def _record_battle_sources(
         ),
     ).fetchone()
     if listed is not None:
-        # The list just saved is the one this log reads back.
         return {
             index: int(source_row_id)
             for index, source_row_id in enumerate(listed[0])
