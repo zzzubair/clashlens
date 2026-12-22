@@ -71,10 +71,134 @@ def _check_progress(
     return LookupState.UNKNOWN
 
 
+_PLAYERS_SQL = f"""
+    SELECT player.id, {missing_profiles.TRACKED}, player.eligibility_state,
+           EXISTS (SELECT 1 FROM player_profile_versions AS profile
+                   WHERE profile.player_id = player.id),
+           player.current_profile_version_id IS NULL,
+           EXISTS (SELECT 1 FROM league_week_dirty AS mark
+                   WHERE mark.player_id = player.id AND mark.failed_at IS NULL),
+           player.normalized_tag
+    FROM players AS player
+    WHERE player.normalized_tag = ANY(%s)
+"""
+
+_CHECKS_SQL = """
+    -- Cleanup deletes only finished jobs, so a saved profile
+    -- response whose job is gone was processed.
+    SELECT work.status, work.failure_category,
+           COALESCE(processing.status, CASE
+               WHEN work.profile_observation_id IS NOT NULL THEN 'complete'
+           END),
+           -- A profile saved since the read above, committed with its job.
+           EXISTS (SELECT 1 FROM player_profile_versions AS profile
+                   WHERE profile.player_id = want.player_id),
+           want.player_id
+    FROM unnest(%s::bigint[]) AS want(player_id)
+    CROSS JOIN LATERAL (
+        SELECT status, failure_category, profile_observation_id
+        FROM collector_work
+        WHERE player_id = want.player_id
+          AND kind IN ('initial_collection', 'live_refresh', 'discovery_profile')
+        ORDER BY id DESC LIMIT 1
+    ) AS work
+    LEFT JOIN LATERAL (
+        SELECT status FROM python_processing_jobs
+        WHERE observation_id = work.profile_observation_id
+          AND work_type = 'process_observation'
+        ORDER BY id DESC LIMIT 1
+    ) AS processing ON true
+"""
+
+_NEWEST_PROFILE_SQL = """
+    CROSS JOIN LATERAL (
+        SELECT profile.current_league_season_id,
+               profile.eligibility_reason, profile.eligibility_state,
+               profile.source_contract_state, profile.name,
+               profile.profile_json->'clan'->>'name' AS clan_name,
+               profile.trophies, profile.league_tier_name,
+               profile.profile_json->'clan'->>'tag' AS clan_tag
+        FROM player_profile_versions AS profile
+        CROSS JOIN LATERAL (
+            SELECT max(observed_at) AS observed_at FROM player_profile_effects
+            WHERE profile_version_id = profile.id
+        ) AS effect
+        WHERE profile.player_id = player.id
+          AND (player.current_profile_version_id IS NULL
+               OR profile.id = player.current_profile_version_id
+               OR profile.source_contract_state <> 'accepted')
+        ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
+                 profile.id DESC
+        LIMIT 1
+    ) AS profile
+"""
+
+_PROFILE_COLUMNS = """
+    profile.current_league_season_id, profile.eligibility_reason,
+    profile.eligibility_state, profile.source_contract_state,
+    profile.name, profile.clan_name, profile.trophies
+"""
+
+
+_PLAYED_DAY_SQL = """
+    day.ranked_day_start >= %(season_start)s
+    AND jsonb_array_length(day.battles) > 0
+    AND NOT EXISTS (
+        SELECT 1 FROM api_player_daily_logs AS newer
+        WHERE newer.player_id = day.player_id
+          AND newer.ranked_day_start = day.ranked_day_start
+          AND newer.version > day.version)
+"""
+
+
+def _kind(row: Any) -> str:
+    """How a ``_PLAYERS_SQL`` row is answered: ``deciding``, ``tracked``,
+    ``off_board`` or ``unsaved``."""
+    _, active, _, confirmed, _, deciding = row[:6]
+    if not active and confirmed and deciding:
+        # The weekly league record decides within seconds whether a
+        # player whose profile was just saved is tracked.
+        return "deciding"
+    if active:
+        return "tracked"
+    return "off_board" if confirmed else "unsaved"
+
+
 def read_lookup(
     connection: Any, tag: str, now: datetime | None = None
 ) -> dict[str, Any]:
-    return read_lookups(connection, [tag], now)[tag]
+    now = now or datetime.now(UTC)
+    row = connection.execute(_PLAYERS_SQL, ([tag],)).fetchone()
+    if row is None:
+        return {"tag": tag, "state": LookupState.UNKNOWN}
+    kind = _kind(row)
+    if kind == "deciding":
+        return {"tag": tag, "state": LookupState.CHECKING}
+    if kind == "unsaved":
+        check = connection.execute(_CHECKS_SQL, ([int(row[0])],)).fetchone()
+        if check is not None and check[3]:
+            return read_lookup(connection, tag, now)
+        return _checked(tag, check)
+    newest = connection.execute(
+        f"""
+        SELECT {_PROFILE_COLUMNS},
+               CASE WHEN profile.current_league_season_id = '0'
+                     AND profile.eligibility_reason = 'confirmed_legend_i'
+                     AND profile.source_contract_state = 'conflict'
+                    THEN EXISTS (SELECT 1 FROM api_player_daily_logs AS day
+                                 WHERE day.player_id = player.id AND {_PLAYED_DAY_SQL})
+                    ELSE false END,
+               profile.league_tier_name, profile.clan_tag
+        FROM players AS player
+        {_NEWEST_PROFILE_SQL}
+        WHERE player.id = %(player)s
+        """,
+        {"player": int(row[0]), "season_start": ranked_day_for(now).season_start},
+    ).fetchone()
+    profile = None if newest is None else (*newest[:7], *newest[8:])
+    if kind == "tracked":
+        return _tracked(connection, tag, row[4], profile, bool(newest and newest[7]), now)
+    return _off_board(tag, row[2], profile)
 
 
 def read_lookups(
@@ -84,117 +208,55 @@ def read_lookups(
     however many tags there are."""
     now = now or datetime.now(UTC)
     players = {
-        text_value(row[0]): row[1:]
+        text_value(row[6]): row
         for row in connection.execute(
-            f"""
-            SELECT player.normalized_tag, player.id, {missing_profiles.TRACKED},
-                   player.eligibility_state,
-                   EXISTS (SELECT 1 FROM player_profile_versions AS profile
-                           WHERE profile.player_id = player.id),
-                   player.current_profile_version_id IS NULL,
-                   EXISTS (SELECT 1 FROM league_week_dirty AS mark
-                           WHERE mark.player_id = player.id AND mark.failed_at IS NULL)
-            FROM players AS player
-            WHERE player.normalized_tag = ANY(%s)
-            """,
-            (list(dict.fromkeys(tags)),),
+            _PLAYERS_SQL, (list(dict.fromkeys(tags)),)
         ).fetchall()
     }
     results: dict[str, dict[str, Any]] = {}
-    tracked: dict[str, tuple[int, bool]] = {}
-    off_board: dict[str, tuple[int, str]] = {}
+    tracked: dict[str, Any] = {}
+    off_board: dict[str, Any] = {}
     unsaved: dict[str, int] = {}
     for tag in tags:
-        if tag not in players:
+        row = players.get(tag)
+        kind = "unknown" if row is None else _kind(row)
+        if kind == "unknown":
             results[tag] = {"tag": tag, "state": LookupState.UNKNOWN}
-            continue
-        player_id, active, eligibility, confirmed, no_current_profile, deciding = players[tag]
-        if not active and confirmed and deciding:
-            # The weekly league record decides within seconds whether a
-            # player whose profile was just saved is tracked.
+        elif kind == "deciding":
             results[tag] = {"tag": tag, "state": LookupState.CHECKING}
-        elif active:
-            tracked[tag] = (int(player_id), bool(no_current_profile))
-        elif confirmed:
-            off_board[tag] = (int(player_id), text_value(eligibility))
+        elif kind == "tracked":
+            tracked[tag] = row
+        elif kind == "off_board":
+            off_board[tag] = row
         else:
-            unsaved[tag] = int(player_id)
+            unsaved[tag] = int(row[0])
     newest = _newest_profiles(
-        connection,
-        [player_id for player_id, _ in [*tracked.values(), *off_board.values()]],
+        connection, [int(row[0]) for row in [*tracked.values(), *off_board.values()]]
     )
     played = _played_this_season(
         connection,
-        [player_id for player_id, _ in tracked.values()
-         if _season_unconfirmed(newest.get(player_id))],
+        [int(row[0]) for row in tracked.values()
+         if _season_unconfirmed(newest.get(int(row[0])))],
         now,
     )
-    for tag, (player_id, no_current_profile) in tracked.items():
-        why = _why_no_results(connection, tag, newest.get(player_id), player_id in played, now)
-        # A newest rejected profile is explained even after accepted ones.
-        if no_current_profile or why.get("reason", "pending") != "pending":
-            results[tag] = {"tag": tag, "state": LookupState.TRACKING, **why}
-        else:
-            results[tag] = {"tag": tag, "state": LookupState.TRACKING}
-    for tag, (player_id, eligibility) in off_board.items():
-        # Off the board, the newest saved profile still names the player,
-        # and its league when that profile is itself outside Legend I.
-        _, _, newest_eligibility, _, name, clan, trophies, league, clan_tag = newest[player_id]
-        profile = {
-            "name": text_value(name),
-            "clan": text_value(clan),
-            "clan_tag": text_value(clan_tag),
-            "trophies": trophies,
-        }
-        if text_value(newest_eligibility) == "ineligible" and league is not None:
-            profile["league"] = text_value(league)
-        results[tag] = {
-            "tag": tag,
-            "state": LookupState.NOT_IN_LEGEND
-            if eligibility == "ineligible" else LookupState.UNCERTAIN,
-            "profile": profile,
-        }
+    for tag, row in tracked.items():
+        player_id = int(row[0])
+        results[tag] = _tracked(
+            connection, tag, row[4], newest.get(player_id), player_id in played, now
+        )
+    for tag, row in off_board.items():
+        results[tag] = _off_board(tag, row[2], newest.get(int(row[0])))
     checks = {
-        int(row[0]): row[1:]
-        for row in connection.execute(
-            """
-            -- Cleanup deletes only finished jobs, so a saved profile
-            -- response whose job is gone was processed.
-            SELECT want.player_id, work.status, work.failure_category,
-                   COALESCE(processing.status, CASE
-                       WHEN work.profile_observation_id IS NOT NULL THEN 'complete'
-                   END),
-                   -- A profile saved since the read above, committed with its job.
-                   EXISTS (SELECT 1 FROM player_profile_versions AS profile
-                           WHERE profile.player_id = want.player_id)
-            FROM unnest(%s::bigint[]) AS want(player_id)
-            CROSS JOIN LATERAL (
-                SELECT status, failure_category, profile_observation_id
-                FROM collector_work
-                WHERE player_id = want.player_id
-                  AND kind IN ('initial_collection', 'live_refresh', 'discovery_profile')
-                ORDER BY id DESC LIMIT 1
-            ) AS work
-            LEFT JOIN LATERAL (
-                SELECT status FROM python_processing_jobs
-                WHERE observation_id = work.profile_observation_id
-                  AND work_type = 'process_observation'
-                ORDER BY id DESC LIMIT 1
-            ) AS processing ON true
-            """,
-            (list(unsaved.values()),),
-        ).fetchall()
+        int(row[4]): row
+        for row in connection.execute(_CHECKS_SQL, (list(unsaved.values()),)).fetchall()
     } if unsaved else {}
     saved_since = []
     for tag, player_id in unsaved.items():
-        state = LookupState.UNKNOWN
-        if player_id in checks:
-            work, failure, processing, saved = checks[player_id]
-            if saved:
-                saved_since.append(tag)
-                continue
-            state = _check_progress(text_value(work), text_value(failure), text_value(processing))
-        results[tag] = {"tag": tag, "state": state}
+        check = checks.get(player_id)
+        if check is not None and check[3]:
+            saved_since.append(tag)
+        else:
+            results[tag] = _checked(tag, check)
     if saved_since:
         results.update(read_lookups(connection, saved_since, now))
     return results
@@ -212,33 +274,11 @@ def _newest_profiles(connection: Any, player_ids: list[int]) -> dict[int, Any]:
     return {
         int(row[0]): row[1:]
         for row in connection.execute(
-            """
-            SELECT player.id,
-                   profile.current_league_season_id, profile.eligibility_reason,
-                   profile.eligibility_state, profile.source_contract_state,
-                   profile.name, profile.clan_name, profile.trophies,
+            f"""
+            SELECT player.id, {_PROFILE_COLUMNS},
                    profile.league_tier_name, profile.clan_tag
             FROM players AS player
-            CROSS JOIN LATERAL (
-                SELECT profile.current_league_season_id,
-                       profile.eligibility_reason, profile.eligibility_state,
-                       profile.source_contract_state, profile.name,
-                       profile.profile_json->'clan'->>'name' AS clan_name,
-                       profile.profile_json->'clan'->>'tag' AS clan_tag,
-                       profile.trophies, profile.league_tier_name
-                FROM player_profile_versions AS profile
-                CROSS JOIN LATERAL (
-                    SELECT max(observed_at) AS observed_at FROM player_profile_effects
-                    WHERE profile_version_id = profile.id
-                ) AS effect
-                WHERE profile.player_id = player.id
-                  AND (player.current_profile_version_id IS NULL
-                       OR profile.id = player.current_profile_version_id
-                       OR profile.source_contract_state <> 'accepted')
-                ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
-                         profile.id DESC
-                LIMIT 1
-            ) AS profile
+            {_NEWEST_PROFILE_SQL}
             WHERE player.id = ANY(%s)
             """,
             (player_ids,),
@@ -265,20 +305,56 @@ def _played_this_season(
     return {
         int(row[0])
         for row in connection.execute(
-            """
+            f"""
             SELECT DISTINCT day.player_id
             FROM api_player_daily_logs AS day
-            WHERE day.player_id = ANY(%s)
-              AND day.ranked_day_start >= %s
-              AND jsonb_array_length(day.battles) > 0
-              AND NOT EXISTS (
-                  SELECT 1 FROM api_player_daily_logs AS newer
-                  WHERE newer.player_id = day.player_id
-                    AND newer.ranked_day_start = day.ranked_day_start
-                    AND newer.version > day.version)
+            WHERE day.player_id = ANY(%(players)s) AND {_PLAYED_DAY_SQL}
             """,
-            (player_ids, ranked_day_for(now).season_start),
+            {"players": player_ids, "season_start": ranked_day_for(now).season_start},
         ).fetchall()
+    }
+
+
+def _checked(tag: str, check: Any) -> dict[str, Any]:
+    """The answer for a player with no saved profile from its newest check
+    (a ``_CHECKS_SQL`` row), or none."""
+    if check is None:
+        return {"tag": tag, "state": LookupState.UNKNOWN}
+    work, failure, processing = check[:3]
+    return {
+        "tag": tag,
+        "state": _check_progress(text_value(work), text_value(failure), text_value(processing)),
+    }
+
+
+def _tracked(
+    connection: Any, tag: str, no_current_profile: Any, profile: Any, battles: bool,
+    now: datetime,
+) -> dict[str, Any]:
+    why = _why_no_results(connection, tag, profile, battles, now)
+    # A newest rejected profile is explained even after accepted ones.
+    if no_current_profile or why.get("reason", "pending") != "pending":
+        return {"tag": tag, "state": LookupState.TRACKING, **why}
+    return {"tag": tag, "state": LookupState.TRACKING}
+
+
+def _off_board(tag: str, eligibility: Any, newest: Any) -> dict[str, Any]:
+    # Off the board, the newest saved profile still names the player,
+    # and its league when that profile is itself outside Legend I.
+    _, _, newest_eligibility, _, name, clan, trophies, league, clan_tag = newest
+    profile = {
+        "name": text_value(name),
+        "clan": text_value(clan),
+        "clan_tag": text_value(clan_tag),
+        "trophies": trophies,
+    }
+    if text_value(newest_eligibility) == "ineligible" and league is not None:
+        profile["league"] = text_value(league)
+    return {
+        "tag": tag,
+        "state": LookupState.NOT_IN_LEGEND
+        if text_value(eligibility) == "ineligible" else LookupState.UNCERTAIN,
+        "profile": profile,
     }
 
 
