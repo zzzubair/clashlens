@@ -1074,7 +1074,6 @@ def test_a_new_player_saved_while_a_rebuild_waits_on_its_freeze(
         "rebuilds": [('active', ['army', 'snapshot'], [], 1, 2, 1)],
     }
     assert seen["NEW's day"] == "Partial"
-    # NEW waits in the queue behind the rebuild in progress.
     assert _short(seen["NEW saved"]) == {
         "versions": [
             (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
@@ -1085,8 +1084,6 @@ def test_a_new_player_saved_while_a_rebuild_waits_on_its_freeze(
             ('queued', ['army', 'snapshot'], [], 2, None, 1),
         ],
     }
-    # The retry froze the members it took, A and B, and the next rebuild
-    # took NEW in.
     assert final["versions"] == [
         (1, 'published', 'published', 'finalized', [], None, 'snapshot@1:m1', 'army@1:m2', 1, 1),
         (2, 'published', 'published', 'finalized', ['army', 'snapshot'], 1, 'snapshot@2:m3', 'army@2:m4', 2, 2),
