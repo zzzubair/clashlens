@@ -15,7 +15,9 @@ import psycopg
 from discord_alerts_postgres_support import SITE, FakeDiscord, _summary_switch, _switch
 from discord_bot_postgres_support import DISCORD_ID, _account, _verify
 from domain_test_support import as_api_role, as_bot_role, domain_database
+from freshness_metrics_postgres_support import seed_check
 from reset_scenarios_postgres_support import (
+    PREVIOUS_SEASON,
     SEASON,
     Battle,
     Player,
@@ -31,7 +33,7 @@ from bot import picture
 from bot.alerts import AlertLoop, AlertStore
 from bot.store import Store
 from bot.summaries import Summaries, SummaryLoop
-from clashlens import api_db, api_leaderboard, reconciliation_db
+from clashlens import api_db, api_leaderboard, league_days, reconciliation_db
 from clashlens.api_db import ApiDatabase
 
 DEFENDER = "#2PP"
@@ -49,8 +51,11 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
     the Day 2 summary, the alert and its picture still go out, the last two
     without a rank. Once the board can be read, CLIMBER takes 3 attacks to
     5,180 and LEADER attacks DEFENDER: that alert, the first in 25 seconds,
-    shows LEADER 2nd, not 1st as in the bot's copy of the board. While the
-    board cannot be read again, the bot shows the ranks it last read."""
+    shows LEADER 2nd, not 1st as in the bot's copy of the board, and its
+    picture DEFENDER 3rd. While the board cannot be read again, the bot shows
+    the ranks it last read, but none once that copy turns 10 minutes old,
+    even while a reply waits for a newer one. A player who leaves the board
+    after the copy was read shows no rank."""
     day_2, day_3 = day(2), day(3)
     now = day_3 + timedelta(hours=6)
     with domain_database(database_url) as connection_info:
@@ -78,10 +83,11 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
         api = ApiDatabase(as_api_role(connection_info))
         bot = ApiDatabase(as_bot_role(connection_info))
         slow = psycopg.connect(connection_info)
-        clock, reads = [0.0], []
+        clock, reads, passes = [0.0], [], [0.0]
 
         def start(work):
             reads.append(work)
+            clock[0] += passes[0]
             threading.Thread(target=work, daemon=True).start()
 
         discord, summaries = FakeDiscord(), FakeDiscord()
@@ -129,8 +135,13 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
                 Battle(day_3 + timedelta(hours=3), -20, False))
             story.read(DEFENDER, day_3 + timedelta(hours=5))
             story.run_worker()
+            reconciliation_db.enqueue_reconciliation(
+                owner, player_tag=DEFENDER, day_start=day_3, now=now, request_key="day-3-later")
+            story.run_worker()
             clock[0] = 25
             asyncio.run(alerts.tick())
+            asyncio.run(alerts.tick())
+            pictures_once_read = len(discord.pictures)
             with owner.pool.connection() as connection:
                 ranked_afresh = api_leaderboard.live_positions(connection, PLAYERS, now=now)
             second = {tag: store.player_page(tag, now)["rank"] for tag in PLAYERS}
@@ -139,8 +150,48 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
             clock[0] = 50
             slow_again = store.player_page(LEADER, now)["rank"]
             slow.rollback()
-            # Let that read end before the database goes.
             store.live_board.current(bot, now, stale_wait=30)
+
+            # The copy from 50 is 599 seconds old when the reply starts to
+            # wait and 603 when it stops.
+            slow.execute("LOCK TABLE live_attack_tallies IN ACCESS EXCLUSIVE MODE")
+            clock[0], passes[0] = 649, 4
+            expired_while_waiting = store.player_page(LEADER, now)["rank"]
+            passes[0] = 0
+            slow.rollback()
+            copy = store.live_board.current(bot, now, wait=None)
+
+            def rank_after(change: str, tag: str) -> int | None:
+                with owner.pool.connection() as connection:
+                    changed = connection.execute(change, {
+                        "tag": tag, "now": now, "last_season": str(int(PREVIOUS_SEASON.timestamp())),
+                    }).rowcount
+                assert changed > 0
+                return store.player_page(tag, now)["rank"]
+
+            # As the worker takes a week out of Legend I: its days first.
+            with owner.pool.connection() as connection:
+                leader_id = connection.execute(
+                    "SELECT id FROM players WHERE normalized_tag = %s", (LEADER,)).fetchone()[0]
+                league_days.withdraw(owner, connection, leader_id, [SEASON])
+            left = [
+                rank_after(
+                    "UPDATE player_profile_versions SET current_league_season_id = %(last_season)s"
+                    " WHERE normalized_tag = %(tag)s", CLIMBER),
+                rank_after(
+                    "UPDATE player_league_weeks SET league = 'below_legend_i', entry = NULL"
+                    " WHERE player_id = (SELECT id FROM players WHERE normalized_tag = %(tag)s)",
+                    LEADER),
+                rank_after(
+                    "UPDATE players SET active = false WHERE normalized_tag = %(tag)s", DEFENDER),
+            ]
+            with owner.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE players SET active = true WHERE normalized_tag = %s", (DEFENDER,))
+            back = store.player_page(DEFENDER, now)["rank"]
+            with owner.pool.connection() as connection:
+                seed_check(connection, DEFENDER, "profile", None, not_found=now)
+            left.append(store.player_page(DEFENDER, now)["rank"])
         finally:
             slow.close()
             bot.close()
@@ -159,4 +210,7 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
     assert first == {LEADER: 1, CLIMBER: 2, DEFENDER: 3}
     assert "🌍 **#2**" in second_alert
     assert second == ranked_afresh == {CLIMBER: 1, LEADER: 2, DEFENDER: 3}
-    assert slow_again == 2
+    assert (pictures_once_read, drawn[1]["rank"]) == (2, 3)
+    assert (slow_again, expired_while_waiting) == (2, None)
+    assert copy.positions(PLAYERS) == second
+    assert (left, back) == ([None] * 4, 3)
