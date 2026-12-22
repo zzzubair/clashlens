@@ -55,6 +55,8 @@ LOOKUPS = ("load_contributions", "load_unshown_reports", "load_first_reports")
 OWN_BATTLES = 3 * 2 * MAX_DAILY_DEFENSES
 """A lookup spans at most 3 Legend days, each with at most 8 attacks and 8
 defenses of the player's."""
+ATTACKERS, DEFENDER = ("#2PP", "#2PY", "#2PL"), "#8PP"
+"""The battle log fixture's first row is an attack on DEFENDER."""
 OTHERS = 10**12
 """Player ids above every saved player's, for battles no lookup asks for."""
 WATCHED = {
@@ -107,9 +109,10 @@ def test_day_calculations_boards_and_pass_look_up_battles_by_player_under_stale_
 def test_live_battle_logs_look_up_battles_by_player_under_stale_statistics(
     database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
-    """The defender's log of the live day disagrees with the attacker's,
-    which queues a live recalculation of both players' days: each player's
-    battles are found by player, and the battle's players by the battle."""
+    """The defender's log of the live day disagrees with each of 3 attackers',
+    which queues a live recalculation of all 4 players' days: each player's
+    battles are found by player, and the battles' players by the battles,
+    as at production's 20 December 2026 lookup of 3 changed battles."""
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         today = ranked_day_for(fixed_clock.now()).start
         _seed_battle_anchor(connection_info, today)
@@ -120,30 +123,30 @@ def test_live_battle_logs_look_up_battles_by_player_under_stale_statistics(
             _analyze_and_keep(connection)
         _other_players_battles(connection_info, [today])
         observed_at = today + timedelta(hours=2)
-        attacker_log = json.loads(BATTLE_FIXTURE.read_bytes())
-        attacker_log["items"] = attacker_log["items"][:1]
-        attacker_log["items"][0]["battleTimestamp"] = (
-            today + timedelta(hours=1)).strftime("%Y%m%dT%H%M%S.000Z")
-        defender_log = json.loads(json.dumps(attacker_log))
-        defender_log["items"][0].update(
-            attack=False, armyShareCode="disagreed-share-code",
-            opponentPlayerTag="#2PP", opponentName="Synthetic Attacker")
+        attack = json.loads(BATTLE_FIXTURE.read_bytes())["items"][0]
+        attacks = {tag: dict(attack, battleTimestamp=(
+            today + timedelta(hours=1, minutes=10 * n)).strftime("%Y%m%dT%H%M%S.000Z"))
+            for n, tag in enumerate(ATTACKERS)}
+        defenses = [dict(row, attack=False, armyShareCode="disagreed-share-code",
+                         opponentPlayerTag=tag, opponentName="Synthetic Attacker")
+                    for tag, row in attacks.items()]
         watched = _explain_watched(monkeypatch)
         database, processor = _processor(connection_info, archive_server)
         try:
-            assert processor.process_job(_log_job(
-                connection_info, archive_server, "#2PP", attacker_log, observed_at),
-                owner="attacker") is not None
+            for tag, row in attacks.items():
+                assert processor.process_job(_log_job(
+                    connection_info, archive_server, tag, [row], observed_at),
+                    owner=tag) is not None
             decide_leagues(database, observed_at)
-            for job in _pending_live(connection_info):
-                assert processor.process_job(job[0], owner="attacker-live").outcome == "processed"
+            for job, _player in _pending_live(connection_info):
+                assert processor.process_job(job, owner="attackers-live").outcome == "processed"
             assert processor.process_job(_log_job(
-                connection_info, archive_server, "#8PP", defender_log,
-                observed_at + timedelta(minutes=3)), owner="defender") is not None
+                connection_info, archive_server, DEFENDER, defenses,
+                observed_at + timedelta(minutes=3)), owner=DEFENDER) is not None
         finally:
             database.close()
         live = {player for _job, player in _pending_live(connection_info)}
-        players = _player_ids(connection_info, ["#2PP", "#8PP"])
+        players = _player_ids(connection_info, [*ATTACKERS, DEFENDER])
     assert live == players
     assert {"changed battles' players", "live day"} <= watched.keys(), watched.keys()
     assert _over_bound(watched) == {}
@@ -196,12 +199,12 @@ def _other_players_battles(connection_info: str, days: list[datetime]) -> None:
         )
 
 
-def _log_job(connection_info: str, archive_server, tag: str, log: dict,
+def _log_job(connection_info: str, archive_server, tag: str, rows: list[dict],
              observed_at: datetime) -> int:
     return store_observation(
         connection_info, archive_server, occurrence_key=f"{tag}-{observed_at.isoformat()}",
-        endpoint="battle_log", body=json.dumps(log).encode(), observed_at=observed_at,
-        normalized_tag=tag)[1]
+        endpoint="battle_log", body=json.dumps({"items": rows}).encode(),
+        observed_at=observed_at, normalized_tag=tag)[1]
 
 
 def _pending_live(connection_info: str) -> list[tuple[int, int]]:
