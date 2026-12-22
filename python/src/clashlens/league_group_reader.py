@@ -25,8 +25,9 @@ answers already asked for are saved before the reader ends.
 
 Quiet (``quiet``): no group request from 04:30 to 07:30 UTC every day; on a
 Monday from 04:30 until the promotion list's re-check has asked everyone
-(07:30 if that re-check is off); on the Reset that ends a Season from 04:30
-until that Reset's Daily board is final
+(07:30 if that re-check is off, or retired because the groups decide
+promotions: ``promotion_recheck.groups_decide``); on the Reset that ends a
+Season from 04:30 until that Reset's Daily board is final
 (``league_group_store.season_end_final``), both however many days that
 takes; and whenever Legend I's provider-outage pause is on. The group
 finder uses the same rule.
@@ -52,6 +53,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from . import league_group_store as store
+from . import promotion_recheck
 from .async_runtime import drain_awaitable, wait_or_stop
 from .collector_http import FetchedResponse, ProviderFailure
 from .domain import ranked_day_for
@@ -96,7 +98,7 @@ async def quiet(collector: Collector, at: datetime) -> bool:
     season_end = ranked_day_for(reset).season_start
     settled = collector.group_settled
     if ("scan", monday) not in settled:
-        if _promotion_recheck_on() and await collector.database_call(
+        if _promotion_recheck_on(collector) and await collector.database_call(
             store.promotion_scan_due, collector.database, monday
         ):
             return True
@@ -110,7 +112,9 @@ async def quiet(collector: Collector, at: datetime) -> bool:
     return False
 
 
-def _promotion_recheck_on() -> bool:
+def _promotion_recheck_on(collector: Collector) -> bool:
+    if promotion_recheck.groups_decide(collector):
+        return False
     try:
         rate = float(os.environ.get(PROMOTION_RATE_SETTING, "20"))
     except ValueError:
