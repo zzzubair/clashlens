@@ -7,7 +7,13 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
-from . import api_leaderboard, api_player_lookup, live_board, missing_profiles
+from . import (
+    api_leaderboard,
+    api_player_lookup,
+    live_board,
+    missing_profiles,
+    season_lists,
+)
 from .api_dashboard_facts import (
     dashboard_goal,
     dashboard_season,
@@ -39,7 +45,7 @@ from .domain import (
     ranked_day_for,
     season_opening_reset,
 )
-from .season_history import official_history_rows
+from .season_history import official_history_rows, page_history_rows
 from .season_reset_sql import (
     frozen_trophies_sql,
     opening_day_battles_sql,
@@ -837,7 +843,7 @@ def list_player_seasons(
             }
             for row in rows
         }
-        for history in official_history_rows(connection, normalized_tag):
+        for history in page_history_rows(connection, normalized_tag):
             season_id = history["official_season_id"]
             if season_id in seasons:
                 seasons[season_id]["official_history"] = _official_history_payload(
@@ -853,6 +859,7 @@ def list_player_seasons(
                 "end_trophies": history["eod_trophies"],
                 "published_at": None,
                 "source": "official_league_history",
+                **({"show_finish": True} if season_lists.enabled() else {}),
                 "official_history": _official_history_payload(history),
                 "_sort_start": history["season_start"],
                 **summary_bounds_payload(
@@ -904,7 +911,7 @@ def get_player_season_summary(
             (normalized_tag, official_season_id),
         )
         row = cursor.fetchone()
-        history_rows = official_history_rows(
+        history_rows = page_history_rows(
             connection, normalized_tag, season_id=official_season_id
         )
         history = history_rows[0] if history_rows else None

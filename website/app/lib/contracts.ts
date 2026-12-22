@@ -478,6 +478,7 @@ export interface OfficialSeasonHistory {
 }
 
 export interface SummarizedSeasonRef {
+  showFinish?: boolean;
   seasonStart: string | null;
   seasonEnd: string | null;
   lastDayStart: string | null;
@@ -491,6 +492,7 @@ export interface SummarizedSeasonRef {
 }
 
 export interface PastSeasonFinish {
+  source?: "game" | "clashking";
   seasonId: string;
   seasonStart: string | null;
   seasonEnd: string | null;

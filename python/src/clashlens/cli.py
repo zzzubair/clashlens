@@ -36,7 +36,7 @@ from . import (
     republish,
 )
 from . import db as _db
-from .api import ClashKingClient, create_app
+from .api import create_app
 from .api_db import ApiDatabase
 from .archive import MAX_ARCHIVE_POOL_SIZE, SpoolFirstReader
 from .collector import Collector
@@ -1284,7 +1284,6 @@ def _serve_app(arguments: argparse.Namespace) -> tuple[Any, ApiDatabase]:
             max_body_bytes=arguments.max_body_bytes,
             verification_client=verification_client,
             official_credential_fingerprint=fingerprint,
-            clashking_client=ClashKingClient(enabled=not arguments.allow_insecure_official_origin),
             dashboard_enabled=arguments.enable_dashboard,
         )
     except BaseException:

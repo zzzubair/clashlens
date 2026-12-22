@@ -1,43 +1,19 @@
-"""Past Legend Season finishes for the player's history table.
+"""Read saved ClashKing finishes for the player page, never for daily totals.
 
-ClashKing agreed on 2026-10-04 that Clash Lens may show a player's past Legend
-Season finishes from its public API, credited with a link. Nothing else from
-ClashKing is used. ClashKing history is fetched only when someone views
-their page, at most once a day per player and at most two requests a second
-in total. The rows are third-party reports kept in their own table; they never
-feed our daily logs or totals.
+The original labels, unlike some stored IDs, identify the correct Season.
+ClashKing's permission to show these results requires a link with credit.
 """
 
 from __future__ import annotations
 
-import json
 import re
-import ssl
-import threading
-import time
-import urllib.error
-import urllib.request
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import quote
 
-import certifi
-
+from . import season_lists
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
-from .http_transport import NoRedirectHandler
-from .season_history import official_history_rows
-
-CLASHKING_ORIGIN = "https://api.clashk.ing"
-REFRESH_AFTER = timedelta(days=1)
-RETRY_AFTER = timedelta(hours=1)
-REQUEST_TIMEOUT_SECONDS = 2.5
-MAX_RESPONSE_BYTES = 512 * 1024
-MIN_REQUEST_GAP_SECONDS = 0.5
-MAX_CONCURRENT_REQUESTS = 2
-FIRST_BACKOFF_SECONDS = 60.0
-MAX_BACKOFF_SECONDS = 3600.0
+from .season_history import page_history_rows
 
 # ClashKing's v2 label is a week before the Season END. Confirmed against
 # official history for three players on 2026-10-05. Dated copies name that
@@ -55,10 +31,6 @@ _FIRST_SEASON_ID = str(
 _FIRST_SHOWN = datetime(2025, 1, 1, tzinfo=UTC)
 
 
-class ClashKingUnavailable(RuntimeError):
-    pass
-
-
 @dataclass(frozen=True, slots=True)
 class SeasonFinish:
     season_id: str
@@ -74,26 +46,8 @@ class SeasonFinish:
         return self.season_start + SEASON_DURATION
 
 
-def parse_season_finishes(payload: bytes, *, now: datetime) -> list[SeasonFinish]:
-    """Finished Legend seasons from one legend-history response, newest first.
-
-    Rows outside Legend, off our 28-day Season phase or not yet finished are
-    left out. When two rows describe the same Season, the v2 row wins: its rank
-    matches official results, and the dated copy's win counts can exceed what
-    28 days allow. A row ending 2025-10-06 and repeating the
-    2025-09 row's trophies and rank is a copy of that month and is left out.
-    """
-    try:
-        document = json.loads(payload)
-    except (UnicodeDecodeError, ValueError) as error:
-        raise ClashKingUnavailable("malformed legend history") from error
-    items = document.get("items") if isinstance(document, dict) else None
-    if not isinstance(items, list):
-        raise ClashKingUnavailable("malformed legend history")
-    return _season_finishes(items, now=now)
-
-
-def _season_finishes(items: list[Any], *, now: datetime) -> list[SeasonFinish]:
+def parse_season_finishes(items: list[Any], *, now: datetime) -> list[SeasonFinish]:
+    """Prefer v2 over dated copies and omit the repeated September 2025 result."""
     chosen: dict[str, tuple[bool, SeasonFinish]] = {}
     for item in items:
         try:
@@ -177,123 +131,13 @@ def _sort_key(finish: SeasonFinish) -> datetime:
     return datetime(int(year), int(month), 1, tzinfo=UTC)
 
 
-Transport = Callable[[str, float], tuple[int, dict[str, str], bytes]]
-
-
-def _urllib_transport(url: str, timeout: float) -> tuple[int, dict[str, str], bytes]:
-    context = ssl.create_default_context(cafile=certifi.where())
-    # A redirect comes back as a failed fetch instead of leaving api.clashk.ing,
-    # and no proxy from the environment sits in between.
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        urllib.request.HTTPSHandler(context=context),
-        NoRedirectHandler(),
-    )
-    request = urllib.request.Request(
-        url, headers={"Accept": "application/json", "User-Agent": "ClashLens"}
-    )
-    try:
-        with opener.open(request, timeout=timeout) as response:
-            return (
-                response.status,
-                dict(response.headers),
-                response.read(MAX_RESPONSE_BYTES + 1),
-            )
-    except urllib.error.HTTPError as error:
-        return error.code, dict(error.headers or {}), b""
-
-
-class ClashKingClient:
-    """Shared request pacing for every ClashKing call this process makes.
-
-    Requests are spaced at least half a second apart, measured from when each
-    is sent, and at most two run at once. A 429 or 5xx answer, or no answer,
-    pauses every request: one minute, doubling up to an hour, or longer when
-    ClashKing asks for it. Calls never wait for a slot; a view that cannot have
-    one shows what is already saved.
-    """
-
-    def __init__(
-        self,
-        *,
-        enabled: bool = True,
-        transport: Transport = _urllib_transport,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        # Stacks running against a fake Clash API never call the real ClashKing.
-        self._enabled = enabled
-        self._transport = transport
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
-        self._next_request_at = 0.0
-        self._backoff = 0.0
-
-    def try_acquire(self) -> bool:
-        """Take a request slot without waiting; every True needs a release().
-
-        This only checks that a request could start now. The gap is taken when
-        the request is sent, so it may still be refused then.
-        """
-        if not self._slots.acquire(blocking=False):
-            return False
-        with self._lock:
-            if self._enabled and self._clock() >= self._next_request_at:
-                return True
-        self._slots.release()
-        return False
-
-    def release(self) -> None:
-        self._slots.release()
-
-    def fetch_legend_history(self, normalized_tag: str) -> bytes | None:
-        """The player's legend history, or None when pacing refuses to send."""
-        with self._lock:
-            now = self._clock()
-            if not self._enabled or now < self._next_request_at:
-                return None
-            self._next_request_at = now + MIN_REQUEST_GAP_SECONDS
-        url = f"{CLASHKING_ORIGIN}/v2/player/{quote(normalized_tag, safe='')}/legend-history"
-        try:
-            status, headers, body = self._transport(url, REQUEST_TIMEOUT_SECONDS)
-        except OSError as error:
-            self._pause(None)
-            raise ClashKingUnavailable("no answer") from error
-        if status == 429 or status >= 500:
-            self._pause(headers.get("Retry-After") or headers.get("retry-after"))
-            raise ClashKingUnavailable(f"HTTP {status}")
-        with self._lock:
-            self._backoff = 0.0
-        if status == 404:
-            return b'{"items":[]}'
-        if status != 200 or len(body) > MAX_RESPONSE_BYTES:
-            raise ClashKingUnavailable(f"HTTP {status}")
-        return body
-
-    def _pause(self, retry_after: str | None) -> None:
-        with self._lock:
-            self._backoff = min(
-                MAX_BACKOFF_SECONDS, max(FIRST_BACKOFF_SECONDS, self._backoff * 2)
-            )
-            pause = self._backoff
-            if (retry_after is not None and retry_after.isascii()
-                    and retry_after.isdigit()):
-                pause = max(pause, min(MAX_BACKOFF_SECONDS, float(retry_after)))
-            self._next_request_at = max(self._next_request_at, self._clock() + pause)
-
-
 def get_past_seasons(
-    database: Any, client: ClashKingClient, normalized_tag: str, *, now: datetime
+    database: Any, normalized_tag: str, *, now: datetime
 ) -> dict[str, Any] | None:
-    """Official finishes with saved ClashKing history filling older gaps.
-
-    None means we do not know the player, so nothing is fetched for them. The
-    database connection is returned before any request to ClashKing.
-    """
     with database.pool.connection() as connection:
-        row = connection.execute(
+        player = connection.execute(
             """
-            SELECT player.id, history.attempted_at, history.fetched_at
+            SELECT player.id, history.fetched_at
             FROM players AS player
             LEFT JOIN clashking_history_fetches AS history
                 ON history.player_id = player.id
@@ -301,107 +145,9 @@ def get_past_seasons(
             """,
             (normalized_tag,),
         ).fetchone()
-    if row is None:
-        return None
-    player_id, attempted_at, fetched_at = row
-    due = (fetched_at is None or fetched_at <= now - REFRESH_AFTER) and (
-        attempted_at is None or attempted_at <= now - RETRY_AFTER
-    )
-    # The slot comes before the claim, so a refused view writes nothing.
-    if due and client.try_acquire():
-        try:
-            if _claim(database, player_id, now):
-                payload = client.fetch_legend_history(normalized_tag)
-                if payload is None:
-                    _release(database, player_id, now, attempted_at)
-                else:
-                    finishes = parse_season_finishes(payload, now=now)
-                    _store(database, player_id, finishes, now)
-        except ClashKingUnavailable:
-            pass
-        finally:
-            client.release()
-    return _saved(database, player_id, normalized_tag, now=now)
-
-
-def _claim(database: Any, player_id: int, now: datetime) -> bool:
-    with database.pool.connection() as connection:
-        claimed = connection.execute(
-            """
-            INSERT INTO clashking_history_fetches AS history (player_id, attempted_at)
-            VALUES (%(player)s, %(now)s)
-            ON CONFLICT (player_id) DO UPDATE SET attempted_at = EXCLUDED.attempted_at
-            WHERE (history.attempted_at IS NULL OR history.attempted_at <= %(retry_before)s)
-              AND (history.fetched_at IS NULL OR history.fetched_at <= %(stale_before)s)
-            RETURNING player_id
-            """,
-            {
-                "player": player_id,
-                "now": now,
-                "retry_before": now - RETRY_AFTER,
-                "stale_before": now - REFRESH_AFTER,
-            },
-        ).fetchone()
-    return claimed is not None
-
-
-def _release(
-    database: Any, player_id: int, claimed_at: datetime, previous: datetime | None
-) -> None:
-    with database.pool.connection() as connection:
-        connection.execute(
-            """
-            UPDATE clashking_history_fetches SET attempted_at = %s
-            WHERE player_id = %s AND attempted_at = %s
-            """,
-            (previous, player_id, claimed_at),
-        )
-
-
-def _store(
-    database: Any, player_id: int, finishes: list[SeasonFinish], now: datetime
-) -> None:
-    with database.pool.connection() as connection:
-        with connection.transaction():
-            connection.execute(
-                "DELETE FROM clashking_season_finishes WHERE player_id = %s",
-                (player_id,),
-            )
-            with connection.cursor() as cursor:
-                cursor.executemany(
-                    """
-                    INSERT INTO clashking_season_finishes (
-                        player_id, season_id, season_start, season_end,
-                        source_season, trophies, global_rank
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    [
-                        (
-                            player_id,
-                            finish.season_id,
-                            finish.season_start,
-                            finish.season_end,
-                            finish.source_season,
-                            finish.trophies,
-                            finish.global_rank,
-                        )
-                        for finish in finishes
-                    ],
-                )
-            connection.execute(
-                "UPDATE clashking_history_fetches SET fetched_at = %s WHERE player_id = %s",
-                (now, player_id),
-            )
-
-
-def _saved(
-    database: Any, player_id: int, normalized_tag: str, *, now: datetime
-) -> dict[str, Any]:
-    with database.pool.connection() as connection:
-        fetched = connection.execute(
-            "SELECT fetched_at FROM clashking_history_fetches WHERE player_id = %s",
-            (player_id,),
-        ).fetchone()
+        if player is None:
+            return None
+        player_id, fetched_at = player
         rows = connection.execute(
             """
             SELECT source_season, trophies, global_rank
@@ -410,13 +156,12 @@ def _saved(
             """,
             (player_id,),
         ).fetchall()
-        official = official_history_rows(connection, normalized_tag)
-    # Re-map retained source labels on every read so old cached IDs are also
-    # correct immediately. The normal 24-hour refresh rewrites stored IDs.
-    finishes = _season_finishes(
-        [{"season": row[0], "trophies": row[1], "rank": row[2]} for row in rows],
+        official = page_history_rows(connection, normalized_tag)
+    finishes = parse_season_finishes(
+        [{"season": label, "trophies": trophies, "rank": rank} for label, trophies, rank in rows],
         now=now,
     )
+    show_source = season_lists.enabled()
     by_season = {finish.season_id: finish for finish in finishes}
     for row in official:
         if row["season_end"] <= now:
@@ -431,7 +176,7 @@ def _saved(
     finishes = [finish for finish in finishes if _sort_key(finish) >= _FIRST_SHOWN]
     return {
         "tag": normalized_tag,
-        "fetched_at": None if fetched is None else fetched[0],
+        "fetched_at": fetched_at,
         "seasons": [
             {
                 "season_id": finish.season_id,
@@ -439,6 +184,7 @@ def _saved(
                 "season_end": finish.season_end,
                 "trophies": finish.trophies,
                 "global_rank": finish.global_rank,
+                **({"source": "clashking" if finish.source_season else "game"} if show_source else {}),
             }
             for finish in finishes
         ],

@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { Await } from "react-router";
 
 import type { PastSeasonFinish } from "../lib/contracts";
-import { seasonRange } from "../lib/season-end";
+import { LAST_OLDER_SEASON_END, seasonRange } from "../lib/season-end";
 
 const endFormatter = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -16,8 +16,6 @@ const monthFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
-const LAST_OLDER_SEASON_END = Date.parse("2026-09-07T05:00:00Z");
-
 export function PastSeasons({
   finishes,
 }: {
@@ -30,6 +28,7 @@ export function PastSeasons({
         {(resolved) => {
           const older = (resolved ?? []).filter(
             (finish) =>
+              finish.source === "clashking" ||
               finish.seasonEnd === null ||
               Date.parse(finish.seasonEnd) <= LAST_OLDER_SEASON_END,
           );
@@ -41,22 +40,35 @@ export function PastSeasons({
 }
 
 export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
+  const allOfficial = finishes.every((finish) => finish.source === "game");
+  const mixed = !allOfficial && finishes.some((finish) => finish.source === "game");
+  const legacy = finishes.some((finish) => finish.source === undefined);
+  const recent = finishes.some(
+    (finish) => finish.seasonEnd && Date.parse(finish.seasonEnd) > LAST_OLDER_SEASON_END,
+  );
   return (
     <section className="data-section past-seasons" aria-labelledby="past-seasons-title">
       <details>
         <summary>
           <h2 id="past-seasons-title">Older history</h2>
           <span>
-            Seasons that ended up to{" "}
-            {endFormatter.format(LAST_OLDER_SEASON_END).replace("Sept", "Sep")}
+            {recent
+              ? "Includes recent finishes missing from the game"
+              : `Seasons that ended up to ${endFormatter.format(LAST_OLDER_SEASON_END).replace("Sept", "Sep")}`}
           </span>
         </summary>
-        <p className="section-note">
-          From{" "}
-          <a href="https://clashk.ing" rel="noopener">
-            ClashKing
-          </a>
-          , or the game&apos;s own Season results where it has them.
+        <p className="section-note" data-sources={legacy ? undefined : ""}>
+          {allOfficial ? (
+            "Official results from the game."
+          ) : (
+            <>
+              {mixed && "Official results from the game. * "}From{" "}
+              <a href="https://clashk.ing" rel="noopener">
+                ClashKing
+              </a>
+              {legacy ? ", or the game's own Season results where it has them." : "."}
+            </>
+          )}
         </p>
         <div
           className="table-wrap top-space"
@@ -75,7 +87,15 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
             <tbody>
               {finishes.map((finish) => (
                 <tr key={finish.seasonId}>
-                  <th scope="row">{pastSeasonLabel(finish)}</th>
+                  <th scope="row">
+                    {pastSeasonLabel(finish)}
+                    {mixed && finish.source === "clashking" && (
+                      <>
+                        <sup aria-hidden="true">*</sup>
+                        <span className="sr-only"> From ClashKing</span>
+                      </>
+                    )}
+                  </th>
                   {finish.globalRank === null ? (
                     <td>Not recorded</td>
                   ) : (

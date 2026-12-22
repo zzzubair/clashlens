@@ -55,7 +55,7 @@ from .army_analytics import (
     ArmyTypesPreparing,
     CurrentSeasonEmpty,
 )
-from .clashking import ClashKingClient, get_past_seasons
+from .clashking import get_past_seasons
 from .db import CONTRACT_VERSION
 from .domain import SEASON_DAY_COUNT, ranked_day_for
 from .hmac_proof import InvalidProof, VerifiedProof, verify_proof
@@ -156,7 +156,6 @@ def create_app(
     official_credential_fingerprint: str | None = None,
     verification_cooldown_seconds: int = 5,
     api_metrics: ApiMetrics | None = None,
-    clashking_client: ClashKingClient | None = None,
     dashboard_enabled: bool = False,
 ) -> FastAPI:
     if not 1 <= max_body_bytes <= _MAX_SUPPORTED_BODY_BYTES:
@@ -181,7 +180,6 @@ def create_app(
     army_reader = api_analytics.ArmyAnalyticsReader(database.pool)
     current_time = now or (lambda: datetime.fromtimestamp(int(clock()), tz=UTC))
     operating_metrics = api_metrics or ApiMetrics()
-    clashking = clashking_client or ClashKingClient()
     freshness_lock = Lock()
     live_board = api_leaderboard.LiveBoardCache()
     dashboard_board = api_dashboard.DashboardBoard(live_board)
@@ -518,9 +516,7 @@ def create_app(
     @app.get("/v1/players/{tag}/past-seasons")
     def player_past_seasons(tag: str, request: Request) -> JSONResponse:
         authorize(request, "player.read", production_database)
-        result = get_past_seasons(
-            production_database, clashking, safe_tag(tag), now=current_time()
-        )
+        result = get_past_seasons(production_database, safe_tag(tag), now=current_time())
         if result is None:
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))

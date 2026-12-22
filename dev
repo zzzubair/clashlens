@@ -283,27 +283,30 @@ prepare_local_files() {
 }
 
 bootstrap_population() {
-  local registered manifest digest result_file
-  registered=$("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens \
-    -c 'SELECT count(*) FROM players')
+  local registered manifest digest result_file sql=("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens)
+  registered=$("${sql[@]}" -c 'SELECT count(*) FROM players')
   if [[ "$registered" != 0 ]]; then
     [[ "$registered" == "$PLAYERS" ]] || \
       die "this stack already contains $registered players; use the matching --players value"
     return
   fi
   manifest="/state/cohort-$PLAYERS.txt"
-  "$PODMAN_BIN" run --rm --pod "$POD" --user 0 \
-    --volume "$STATE_DIR:/state:Z" "$IMAGE_PREFIX-fixtures" \
-    manifest --players "$PLAYERS" --output "$manifest"
+  "$PODMAN_BIN" run --rm --pod "$POD" --user 0 --volume "$STATE_DIR:/state:Z" \
+    "$IMAGE_PREFIX-fixtures" manifest --players "$PLAYERS" --output "$manifest"
   digest=$(sha256sum "$STATE_DIR/cohort-$PLAYERS.txt" | cut -d' ' -f1)
   result_file="/state/bootstrap-result-$PLAYERS-$(date +%s).json"
   "$PODMAN_BIN" run --rm --pod "$POD" --user 0 \
-    --volume "$STATE_DIR:/state:Z" \
-    --env CLASHLENS_DATABASE_URL_FILE=/state/database-url \
-    "$IMAGE_PREFIX-python" bootstrap-population \
-    --cohort-file "$manifest" --expected-sha256 "$digest" \
-    --expected-count "$PLAYERS" --run-id "dev-$REPO_KEY-$PLAYERS" \
-    --result-file "$result_file" >/dev/null
+    --volume "$STATE_DIR:/state:Z" --env CLASHLENS_DATABASE_URL_FILE=/state/database-url \
+    "$IMAGE_PREFIX-python" bootstrap-population --cohort-file "$manifest" --expected-sha256 "$digest" \
+    --expected-count "$PLAYERS" --run-id "dev-$REPO_KEY-$PLAYERS" --result-file "$result_file" >/dev/null
+  if [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]]; then
+    "${sql[@]}" -c "WITH saved AS (INSERT INTO clashking_history_fetches (player_id)
+      SELECT id FROM players WHERE normalized_tag = '#Q0002' RETURNING player_id)
+      INSERT INTO clashking_season_finishes
+      SELECT player_id, '2025-09', NULL, NULL, '2025-09', 6232, 399 FROM saved UNION ALL
+      SELECT player_id, '1791176400', timestamptz '2026-10-05 05:00+00', timestamptz '2026-11-02 05:00+00',
+             'v2-2026-10-26T05:00:00Z', 5926, 1 FROM saved"
+  fi
 }
 
 initialize_spool() {
@@ -361,10 +364,8 @@ EOF
 }
 
 start_worker() {
-  local env_file="$STATE_DIR/archive.env"
-
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$WORKER" \
-    --env-file "$env_file" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
+    --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
     --volume "$SPOOL_VOLUME:/spool:z" \
     "$IMAGE_PREFIX-python" worker --run-forever --max-jobs 48 --processes 2 \
     --concurrency 16 --response-lanes 12 --database-pool-size 16 --archive-insecure-test-only \
@@ -372,20 +373,19 @@ start_worker() {
 }
 
 start_collector() {
-  local env_file="$STATE_DIR/archive.env"
   local normal_api_keys='normal-1=dev-normal-key'
   if [[ "${CLASHLENS_DEV_TRIAL:-false}" == true ]]; then
     normal_api_keys='normal-1=dev-normal-key-1,normal-2=dev-normal-key-2,normal-3=dev-normal-key-3,normal-4=dev-normal-key-4'
   fi
 
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$COLLECTOR" \
-    --env-file "$env_file" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
+    --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
     --env CLASHLENS_OFFICIAL_API_ORIGIN=http://127.0.0.1:8080 \
     --env CLASHLENS_ALLOW_INSECURE_TEST_ORIGIN=true \
     --env CLASHLENS_ALLOW_REDUCED_KEY_POOLS=true \
     --env CLASHLENS_NORMAL_API_KEYS="$normal_api_keys" \
     --env CLASHLENS_INTERACTIVE_API_KEYS=interactive-1=dev-interactive-key \
-    --env CLASHLENS_ENABLE_GLOBAL_RANKINGS=true \
+    --env CLASHLENS_ENABLE_GLOBAL_RANKINGS=true --env CLASHLENS_SEASON_LISTS_ENABLED="${season_lists:-false}" \
     --env CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=25 \
     --env CLASHLENS_CONCURRENCY_PER_KEY=6 \
     --env CLASHLENS_HEALTH_LISTEN=127.0.0.1:8081 \
@@ -400,7 +400,7 @@ start_application() {
 
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$API" \
     --volume "$STATE_DIR:/run/clashlens-dev:ro,Z" \
-    --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
+    --env CLASHLENS_DATABASE_URL="$DATABASE_URL" --env CLASHLENS_SEASON_LISTS_ENABLED="${season_lists:-false}" \
     "$IMAGE_PREFIX-python" serve --host 0.0.0.0 --port 8000 \
     --secret-file /run/clashlens-dev/hmac-key \
     --official-key-file /run/clashlens-dev/official-key \
@@ -459,18 +459,18 @@ show_readiness_diagnostics() {
 }
 
 wait_for_application() {
-  local attempt profiles ranked
+  local attempt profiles ranked wanted=0 history=""
   # Browser tests read the Live board from the start, so their stacks also
   # wait until the API's Live board lists every synthetic player. The API
   # keeps one shared copy of the board for up to 30 seconds and the player
   # page below reads it too: read sooner, it holds only the players on the
   # board so far, those tracked yet and, on a Season's first Legend day, only
   # those whose saved battles explain their trophies.
-  local wanted=0
   [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] && wanted=$PLAYERS
+  [[ "${season_lists:-false}" == true ]] && history="AND EXISTS (SELECT 1 FROM season_list_finishes WHERE normalized_tag='#Q0002')"
   for attempt in $(seq 1 120); do
     profiles=$("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens \
-      -c "SELECT count(*) FROM players WHERE normalized_tag='#2PP' AND current_profile_version_id IS NOT NULL")
+      -c "SELECT count(*) FROM players WHERE normalized_tag='#2PP' AND current_profile_version_id IS NOT NULL $history")
     ranked=0
     if [[ "$profiles" == 1 ]] && ((wanted > 0)); then
       ranked=$("$PODMAN_BIN" exec "$API" python -m clashlens.cli probe \
@@ -549,7 +549,7 @@ run_checks() {
   select_project check
   trap 'remove_stack true' EXIT
   trap 'status=$?; trap - ERR; show_logs; exit "$status"' ERR
-  up_stack true
+  season_lists=true up_stack true
   trap - ERR
 
   "$PODMAN_BIN" build --target check --file "$ROOT/website/Containerfile" \
@@ -569,7 +569,7 @@ e2e_server() {
   PLAYERS=200 TRUSTED_PROXY_IP=127.0.0.1 # Browser tests name each Clasher's address.
   select_project e2e
   trap 'remove_stack true' EXIT INT TERM
-  up_stack true
+  season_lists=${CLASHLENS_SEASON_LISTS_ENABLED:-true} up_stack true
   while "$PODMAN_BIN" pod exists "$POD"; do
     sleep 1
   done

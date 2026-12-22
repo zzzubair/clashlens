@@ -37,6 +37,8 @@ export function expireSeasonTrophies<
   };
 }
 
+export const LAST_OLDER_SEASON_END = Date.parse("2026-09-07T05:00:00Z");
+
 const SEASON_DAY = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",

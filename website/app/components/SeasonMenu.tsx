@@ -1,10 +1,8 @@
 import { Form, useLocation, useNavigate } from "react-router";
 import type { SummarizedSeasonRef } from "../lib/contracts";
-import { seasonDates } from "../lib/season-end";
+import { LAST_OLDER_SEASON_END, seasonDates } from "../lib/season-end";
 import { canonicalPlayerPath } from "../lib/player-tag";
 
-// A player's Season menu: This Season, then each past Season with Clash Lens
-// days named by its dates, in the same bold style as the Analytics filters.
 export function SeasonMenu({
   tag,
   seasons,
@@ -19,9 +17,14 @@ export function SeasonMenu({
   const navigate = useNavigate();
   const location = useLocation();
   const path = canonicalPlayerPath(tag);
-  // Older finishes without Clash Lens days are in the separate Older history table.
   const past = seasons
-    .filter((season) => season.source === "tracked_summary")
+    .filter(
+      (season) =>
+        season.source === "tracked_summary" ||
+        (season.showFinish &&
+          season.seasonEnd !== null &&
+          Date.parse(season.seasonEnd) > LAST_OLDER_SEASON_END),
+    )
     .map(({ seasonId, seasonStart, seasonEnd }) => ({
       seasonId,
       seasonStart,

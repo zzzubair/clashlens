@@ -183,7 +183,7 @@ load_production_config() {
   [[ "$(setting CLASHLENS_API_KEY_HOST_DIR)" == /* && "$(setting CLASHLENS_API_KEY_HOST_DIR)" != / ]] || die "CLASHLENS_API_KEY_HOST_DIR must be an absolute non-root path"
   validate_production_spool
   for name in CLASHLENS_PLAYER_DISCOVERY_ENABLED CLASHLENS_GLOBAL_RANKINGS_ENABLED CLASHLENS_ENABLE_WEEKLY_ELIGIBILITY CLASHLENS_PAUSE_MISSING_PLAYERS \
-      CLASHLENS_DASHBOARD_ENABLED CLASHLENS_GAME_RANKINGS_ENABLED CLASHLENS_LEAGUE_TIERS_ENABLED CLASHLENS_PROFILE_EXTRAS_ENABLED; do
+      CLASHLENS_DASHBOARD_ENABLED CLASHLENS_GAME_RANKINGS_ENABLED CLASHLENS_LEAGUE_TIERS_ENABLED CLASHLENS_PROFILE_EXTRAS_ENABLED CLASHLENS_SEASON_LISTS_ENABLED; do
     [[ "$(setting "$name" false)" =~ ^(true|false)$ ]] || die "$name must be true or false"
   done
   local previous_id previous_file
@@ -801,7 +801,7 @@ write_environment() {
   local collector_optional=() worker_optional=() item hmac_caller hmac_key_id dashboard_enabled crews_enabled profile_extras
   profile_extras=CLASHLENS_PROFILE_EXTRAS_ENABLED=$(setting CLASHLENS_PROFILE_EXTRAS_ENABLED false)
   [[ -z "$official_proxy" ]] || collector_optional+=("CLASHLENS_OFFICIAL_API_PROXY_URL=$official_proxy")
-  for item in CLASHLENS_REGULAR_PARALLELISM CLASHLENS_PROMOTION_RECHECK_PER_SECOND CLASHLENS_GAME_RANKINGS_ENABLED; do [[ -z "$(setting "$item" '')" ]] || collector_optional+=("$item=$(setting "$item" '')"); done
+  for item in CLASHLENS_REGULAR_PARALLELISM CLASHLENS_PROMOTION_RECHECK_PER_SECOND CLASHLENS_GAME_RANKINGS_ENABLED CLASHLENS_SEASON_LISTS_ENABLED; do [[ -z "$(setting "$item" '')" ]] || collector_optional+=("$item=$(setting "$item" '')"); done
   write_env collector.env "${common[@]}" "$profile_extras" "${collector_optional[@]}" CLASHLENS_DATABASE_URL_FILE=/run/secrets/database-url \
     CLASHLENS_ARCHIVE_ACCESS_KEY_FILE=/run/secrets/archive-access-key CLASHLENS_ARCHIVE_SECRET_KEY_FILE=/run/secrets/archive-secret-key \
     "CLASHLENS_OFFICIAL_API_ORIGIN=$official_origin" "CLASHLENS_ENABLE_GLOBAL_RANKINGS=$(setting CLASHLENS_GLOBAL_RANKINGS_ENABLED false)" \
@@ -814,7 +814,7 @@ write_environment() {
   hmac_key_id=$(setting CLASHLENS_HMAC_KEY_ID current)
   local api_environment=(CLASHLENS_DATABASE_URL_FILE=/run/secrets/database-url "CLASHLENS_HMAC_CALLER=$hmac_caller" "CLASHLENS_HMAC_KEY_ID=$hmac_key_id"
     CLASHLENS_HMAC_SECRET_FILE=/run/secrets/clashlens-hmac-current CLASHLENS_OFFICIAL_KEY_FILE=/run/secrets/clashlens-interactive-1
-    "CLASHLENS_OFFICIAL_API_ORIGIN=$official_origin" "$dashboard_enabled" "$profile_extras")
+    "CLASHLENS_OFFICIAL_API_ORIGIN=$official_origin" "$dashboard_enabled" "$profile_extras" "CLASHLENS_SEASON_LISTS_ENABLED=$(setting CLASHLENS_SEASON_LISTS_ENABLED false)")
   [[ -z "$official_proxy" ]] || api_environment+=("CLASHLENS_OFFICIAL_PROXY_URL=$official_proxy")
   if [[ -n "$(setting CLASHLENS_HMAC_PREVIOUS_KEY_ID)" ]]; then
     api_environment+=("CLASHLENS_HMAC_PREVIOUS_KEY_ID=$(setting CLASHLENS_HMAC_PREVIOUS_KEY_ID)" CLASHLENS_HMAC_PREVIOUS_SECRET_FILE=/run/secrets/clashlens-hmac-previous)

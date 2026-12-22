@@ -68,6 +68,7 @@ export function mapPlayerSeasons(payload: unknown): SummarizedSeasonRef[] {
     )
       malformed();
     return {
+      ...(value.show_finish === true && { showFinish: true }),
       seasonId: value.official_season_id,
       seasonStart: nullableTimestamp(value.season_start),
       seasonEnd: nullableTimestamp(value.season_end),

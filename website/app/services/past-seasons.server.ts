@@ -35,6 +35,11 @@ export async function getPastSeasons(tag: string): Promise<PastSeasonFinish[]> {
     if (
       !isRecord(item) ||
       !(dated || monthly) ||
+      !(
+        item.source === undefined ||
+        item.source === "game" ||
+        item.source === "clashking"
+      ) ||
       !(item.trophies === null || (isInteger(item.trophies) && item.trophies >= 0)) ||
       !(
         item.global_rank === null ||
@@ -43,6 +48,7 @@ export async function getPastSeasons(tag: string): Promise<PastSeasonFinish[]> {
     )
       throw new PythonApiError(502, { error: "malformed" });
     return {
+      source: item.source,
       seasonId: item.season_id as string,
       seasonStart: item.season_start as string | null,
       seasonEnd: item.season_end as string | null,

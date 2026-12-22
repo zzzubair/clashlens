@@ -18,7 +18,7 @@ from pathlib import Path
 from statistics import median
 from time import monotonic, sleep
 from typing import ClassVar
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 TAG_ALPHABET = "0289PYLQGRJCUV"
 BOOTSTRAP_SEASON_START = 1_783_918_800
@@ -300,6 +300,9 @@ class QuietHandler(BaseHTTPRequestHandler):
 
 
 class ClashHandler(QuietHandler):
+    """Season lists retain game ranks and trophies, with shortened pages and local tags."""
+
+    season_lists: ClassVar[dict] = json.loads(Path(__file__).with_name("season_lists.json").read_bytes())
     population: tuple[str, ...] = ()
     tag_indexes: ClassVar[dict[str, int]] = {}
     trial_generation: ClassVar[int] = 0
@@ -400,6 +403,19 @@ class ClashHandler(QuietHandler):
             return
         if path == "/v1/locations/global/rankings/players":
             self.send_json(200, ranking_payload(self.population))
+            return
+        seasons = "/v1/leagues/29000022/seasons/"
+        if path == seasons.rstrip("/"):
+            self.send_json(200, {"items": [{"id": label} for label in self.season_lists]})
+            return
+        if path.startswith(seasons):
+            query = parse_qs(urlsplit(self.path).query)
+            pages = self.season_lists.get(path.removeprefix(seasons), {})
+            page = pages.get(query.get("after", [""])[0])
+            if page is None or query.get("limit") != ["25000"]:
+                self.send_json(404, {"reason": "notFound"})
+            else:
+                self.send_json(200, page)
             return
         prefix = "/v1/players/"
         if not path.startswith(prefix):
