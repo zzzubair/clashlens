@@ -17,6 +17,7 @@ from api_db_public_ops_support import (
 from api_migration_support import migrated_production_database
 from collector_db_postgres_support import _handoff, _hash
 from domain_test_support import _processor, decide_leagues, store_observation
+from frozen_board_locator_postgres_support import _rows_read
 from psycopg.conninfo import make_conninfo
 
 from clashlens import api_leaderboard, api_player_lookup, api_players, live_board
@@ -881,9 +882,10 @@ def test_other_rejected_profiles_get_their_own_explanation(
             database.close()
 
 
-def test_read_lookups_batches_mixed_states_and_matches_single_reads(
+def test_lookups_of_mixed_states_answer_each_tag_in_three_reads(
     database_url, archive_server
 ):
+    """A page of players reads their lookups together, not one by one."""
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
@@ -913,14 +915,11 @@ def test_read_lookups_batches_mixed_states_and_matches_single_reads(
             )
             titan_result = processor.process_job(titan_job, owner="lookup-test")
             assert titan_result is not None and titan_result.outcome == "processed"
+            decide_leagues(processor.database, NOW)
             assert submit(database, "#9PQ")["state"] == "checking"
 
             tags = ["#2PP", "#8PY", "#9PQ", "#UNKNOWN1"]
             with database.pool.connection() as connection:
-                single = {
-                    tag: api_player_lookup.read_lookup(connection, tag, NOW)
-                    for tag in tags
-                }
                 queries = 0
                 original_execute = connection.execute
 
@@ -935,8 +934,87 @@ def test_read_lookups_batches_mixed_states_and_matches_single_reads(
                 finally:
                     connection.execute = original_execute
 
-            assert batched == single
+            assert batched == {
+                "#2PP": {"tag": "#2PP", "state": "tracking"},
+                "#8PY": {
+                    "tag": "#8PY",
+                    "state": "not_in_legend",
+                    "profile": {
+                        "name": "Synthetic Legend I", "clan": "Synthetic Clan",
+                        "clan_tag": "#2CLAN", "trophies": 4890, "league": "Legend II",
+                    },
+                },
+                "#9PQ": {"tag": "#9PQ", "state": "checking"},
+                "#UNKNOWN1": {"tag": "#UNKNOWN1", "state": "unknown"},
+            }
             assert queries == 3
+        finally:
+            worker.close()
+            database.close()
+
+
+def test_lookup_of_a_long_tracked_player_reads_only_its_current_and_rejected_profiles(
+    database_url, archive_server
+):
+    """In December 2026 production answered about 82,000 lookups a day at 0.4
+    to 0.5 seconds each, reading every saved profile a player ever had, up
+    to 1,080 for one player, to find the newest."""
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+        profiles = 60
+        body = json.loads(
+            (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
+        )
+        try:
+            assert submit(database)["state"] == "checking"
+            for reading in range(profiles):
+                rejected = reading == profiles // 2
+                _, job = store_observation(
+                    info,
+                    archive_server,
+                    occurrence_key=f"reading-{reading}",
+                    endpoint="profile",
+                    body=json.dumps({
+                        **body,
+                        "trophies": 5000 + 10 * reading,
+                        **({"currentLeagueSeasonId": ""} if rejected else {}),
+                    }).encode(),
+                    observed_at=NOW - timedelta(minutes=profiles - reading),
+                    normalized_tag="#2PP",
+                    parser_version=PROFILE_PARSER_VERSION,
+                )
+                result = processor.process_job(job, owner="lookup-test")
+                assert result is not None and result.outcome == "processed"
+            decide_leagues(processor.database, NOW)
+            with psycopg.connect(info, autocommit=True) as connection:
+                connection.execute("ANALYZE")
+
+            searches: list[tuple[str, object]] = []
+            with database.pool.connection() as connection:
+                original_execute = connection.execute
+
+                def recording_execute(query, params=None, *args, **kwargs):
+                    if "FROM player_profile_effects" in str(query):
+                        searches.append((str(query), params))
+                    return original_execute(query, params, *args, **kwargs)
+
+                connection.execute = recording_execute
+                try:
+                    lookup = api_player_lookup.read_lookup(connection, "#2PP", NOW)
+                finally:
+                    connection.execute = original_execute
+                assert len(searches) == 1
+                plan = connection.execute(
+                    "EXPLAIN (ANALYZE, FORMAT JSON) " + searches[0][0], searches[0][1]
+                ).fetchone()[0]
+            if isinstance(plan, str):
+                plan = json.loads(plan)
+
+            assert lookup == {"tag": "#2PP", "state": "tracking"}
+            assert _rows_read(plan[0]["Plan"], "player_profile_effects") <= 2, plan
         finally:
             worker.close()
             database.close()
