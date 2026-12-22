@@ -222,7 +222,10 @@ def test_a_battle_log_for_an_older_day_does_not_wait_for_the_late_battle_check(
     shows only day 2 battles, so it needs only the day 3 Reset, and is
     processed at once instead of waiting for A's newer day. Before the fix
     the check still held the day 3 Reset it took for A's day 2, and B's
-    battle log gave up after 250 ms: ("retrying", "database_lock_busy")."""
+    battle log gave up after 250 ms: ("retrying", "database_lock_busy").
+    Six hours on, the day 3 Reset's board is rebuilt with both players'
+    corrected day 2 results and their two attacks each, A's recorded by the
+    check alongside its newer day."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, A, B, NEW)
         _late_battle(story, late_for=(A, B), logged=(A,))
@@ -252,10 +255,20 @@ def test_a_battle_log_for_an_older_day_does_not_wait_for_the_late_battle_check(
         story.run_worker()
         unfinished = story.unfinished_jobs()
         days = {tag: story.saved_day(tag, day(2))["attacks"] for tag in (A, B)}
+        story.wait(timedelta(hours=6))
+        day_3_board = board_transcript(info, day(3))
     assert checked["result"] == (1, 0)
     assert unfinished == []
     assert days == {A: 2, B: 2}
     assert log == [("processed", None)]
+    snapshot, army = day_3_board["versions"][-1][6:8]
+    assert [row for row in day_3_board["frozen"]
+            if row[0] in (snapshot, army) and row[1] in (A, B)] == [
+        (snapshot, A, 3, "Partial", [5100, -1436, "eligible"]),
+        (snapshot, B, 3, "Partial", [5101, -1436, "eligible"]),
+        (army, A, 3, "Partial", ["u1x0-2x1", "u1x0-2x1"]),
+        (army, B, 3, "Partial", ["u1x0-2x1", "u1x0-2x1"]),
+    ]
 
 
 def test_late_battle_check_crossing_the_board_build(
