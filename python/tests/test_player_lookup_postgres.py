@@ -879,3 +879,64 @@ def test_other_rejected_profiles_get_their_own_explanation(
         finally:
             worker.close()
             database.close()
+
+
+def test_read_lookups_batches_mixed_states_and_matches_single_reads(
+    database_url, archive_server
+):
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+        try:
+            assert submit(database, "#2PP")["state"] == "checking"
+            _process_profile(info, archive_server, processor, "legend")
+            assert submit(database, "#8PY")["state"] == "checking"
+            titan_body = json.loads(
+                (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
+            )
+            titan_body.update(
+                tag="#8PY",
+                leagueTier={"id": 105000035, "name": "Legend II"},
+                trophies=4890,
+            )
+            _, titan_job = store_observation(
+                info,
+                archive_server,
+                occurrence_key="titan",
+                endpoint="profile",
+                body=json.dumps(titan_body).encode(),
+                observed_at=NOW,
+                normalized_tag="#8PY",
+                parser_version=PROFILE_PARSER_VERSION,
+            )
+            titan_result = processor.process_job(titan_job, owner="lookup-test")
+            assert titan_result is not None and titan_result.outcome == "processed"
+            assert submit(database, "#9PQ")["state"] == "checking"
+
+            tags = ["#2PP", "#8PY", "#9PQ", "#UNKNOWN1"]
+            with database.pool.connection() as connection:
+                single = {
+                    tag: api_player_lookup.read_lookup(connection, tag, NOW)
+                    for tag in tags
+                }
+                queries = 0
+                original_execute = connection.execute
+
+                def counting_execute(*args, **kwargs):
+                    nonlocal queries
+                    queries += 1
+                    return original_execute(*args, **kwargs)
+
+                connection.execute = counting_execute
+                try:
+                    batched = api_player_lookup.read_lookups(connection, tags, NOW)
+                finally:
+                    connection.execute = original_execute
+
+            assert batched == single
+            assert queries == 3
+        finally:
+            worker.close()
+            database.close()

@@ -71,6 +71,7 @@ class ArmyAnalyticsReader:
             pool.timeout, ARMY_ANALYTICS_REQUEST_TIMEOUT_SECONDS
         )
         self._cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+        self._cohort_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
         self._cache_lock = Lock()
         self.fact_slots = BoundedSemaphore(max(1, pool.max_size // 4))
 
@@ -82,16 +83,35 @@ class ArmyAnalyticsReader:
             if result is None:
                 return None
             self._cache[key] = result
-            return deepcopy(result)
+        return deepcopy(result)
 
     def cache_put(self, key: tuple[Any, ...], result: dict[str, Any]) -> None:
         if not self._cache_capacity:
             return
+        stored = deepcopy(result)
         with self._cache_lock:
-            self._cache[key] = deepcopy(result)
+            self._cache[key] = stored
             self._cache.move_to_end(key)
             while len(self._cache) > self._cache_capacity:
                 self._cache.popitem(last=False)
+
+    def cohort_get(self, key: tuple[Any, ...]) -> Any:
+        if not self._cache_capacity:
+            return None
+        with self._cache_lock:
+            if key not in self._cohort_cache:
+                return None
+            self._cohort_cache.move_to_end(key)
+            return self._cohort_cache[key]
+
+    def cohort_put(self, key: tuple[Any, ...], value: Any) -> None:
+        if not self._cache_capacity:
+            return
+        with self._cache_lock:
+            self._cohort_cache[key] = value
+            self._cohort_cache.move_to_end(key)
+            while len(self._cohort_cache) > self._cache_capacity:
+                self._cohort_cache.popitem(last=False)
 
 
 def list_army_seasons(database: ApiDatabase) -> list[str]:
@@ -294,6 +314,38 @@ def _army_fact_admission(database: ArmyAnalyticsReader, selection: ArmyAnalytics
         database.fact_slots.release()
 
 
+def _streak_cohort(
+    connection: Any, snapshot_ids: list[int], limit: int
+) -> tuple[tuple[int, ...], int, int]:
+    grouped_rows = connection.execute(
+        """
+        SELECT player_id,
+               count(DISTINCT snapshot_id) AS days_seen,
+               bool_or(
+                   NOT (freshness = 'fresh'
+                        AND confidence = 'confirmed')) AS weak
+        FROM leaderboard_snapshot_entries
+        WHERE snapshot_id = ANY(%s::bigint[])
+          AND position <= %s
+        GROUP BY player_id
+        """,
+        (snapshot_ids, limit),
+    ).fetchall()
+    target_days = len(snapshot_ids)
+    kept_members: list[int] = []
+    excluded_players = 0
+    stale_or_uncertain_members = 0
+    for row in grouped_rows:
+        if int(row[1]) == target_days:
+            kept_members.append(int(row[0]))
+            if row[2]:
+                stale_or_uncertain_members += 1
+        else:
+            excluded_players += 1
+    kept_members.sort()
+    return tuple(kept_members), excluded_players, stale_or_uncertain_members
+
+
 def consistent_top_members(
     connection, snapshot_ids: list[int], limit: int
 ) -> list[int]:
@@ -303,15 +355,7 @@ def consistent_top_members(
     trophy counts seen. Old or uncertain counts still count; nobody below
     the cutoff moves up to fill a gap.
     """
-    rows = connection.execute(
-        """
-        SELECT player_id FROM leaderboard_snapshot_entries
-        WHERE snapshot_id=ANY(%s::bigint[]) AND position<=%s
-        GROUP BY player_id HAVING count(DISTINCT snapshot_id)=%s
-        """,
-        (snapshot_ids, limit, len(snapshot_ids)),
-    ).fetchall()
-    return sorted(int(row[0]) for row in rows)
+    return list(_streak_cohort(connection, snapshot_ids, limit)[0])
 
 
 def get_army_analytics(
@@ -527,24 +571,22 @@ def get_army_analytics(
                 snapshot_versions = [board[1] for board in board_by_day.values()]
                 excluded_players = 0
                 shielded_player_days = 0
+                cohort_cache_key = (tuple(snapshot_ids), population)
+                has_cohort_cache = isinstance(database, ArmyAnalyticsReader)
                 if streak:
                     limit = int(population.removeprefix("streak-top-"))
-                    member_ids = consistent_top_members(
-                        connection, snapshot_ids, limit
+                    cached_cohort = (
+                        database.cohort_get(cohort_cache_key)
+                        if has_cohort_cache
+                        else None
                     )
-                    any_snapshot_ids = {
-                        int(row[0])
-                        for row in connection.execute(
-                            """
-                            SELECT DISTINCT player_id
-                            FROM leaderboard_snapshot_entries
-                            WHERE snapshot_id = ANY(%s::bigint[])
-                              AND position <= %s
-                            """,
-                            (snapshot_ids, limit),
-                        ).fetchall()
-                    }
-                    excluded_players = len(any_snapshot_ids - set(member_ids))
+                    if cached_cohort is None:
+                        cached_cohort = _streak_cohort(connection, snapshot_ids, limit)
+                        if has_cohort_cache:
+                            database.cohort_put(cohort_cache_key, cached_cohort)
+                    member_ids = list(cached_cohort[0])
+                    excluded_players = int(cached_cohort[1])
+                    stale_or_uncertain_members = int(cached_cohort[2])
                     if member_ids is not None:
                         version_row = connection.execute(
                             """
@@ -591,45 +633,34 @@ def get_army_analytics(
                         assert version_row is not None
                         shielded_player_days = int(version_row[0])
                         streak_version_digest = text_value(version_row[1])
-                    # Members whose saved trophy count was old or
-                    # uncertain on at least one day stay in the group;
-                    # this only says how many there are.
-                    stale_or_uncertain_members = int(
-                        connection.execute(
-                            """
-                            SELECT count(*) FROM (
-                                SELECT player_id
-                                FROM leaderboard_snapshot_entries
-                                WHERE snapshot_id = ANY(%s::bigint[])
-                                  AND position <= %s
-                                GROUP BY player_id
-                                HAVING count(DISTINCT snapshot_id) = %s
-                                   AND bool_or(
-                                       NOT (freshness = 'fresh'
-                                            AND confidence = 'confirmed'))
-                            ) AS weak_members
-                            """,
-                            (snapshot_ids, limit, len(snapshot_ids)),
-                        ).fetchone()[0]
-                    )
                 else:
-                    low, high = (
-                        (1, int(population.removeprefix("top-")))
-                        if population.startswith("top-")
-                        else map(int, population.removeprefix("band-").split("-"))
+                    cached_cohort = (
+                        database.cohort_get(cohort_cache_key)
+                        if has_cohort_cache
+                        else None
                     )
-                    cohort_players, stale_or_uncertain_members = connection.execute(
-                        """
-                        SELECT count(DISTINCT player_id),
-                               count(DISTINCT player_id) FILTER (
-                                   WHERE NOT (freshness = 'fresh'
-                                              AND confidence = 'confirmed'))
-                        FROM leaderboard_snapshot_entries
-                        WHERE snapshot_id = ANY(%s::bigint[])
-                          AND position BETWEEN %s AND %s
-                        """,
-                        (snapshot_ids, low, high),
-                    ).fetchone()
+                    if cached_cohort is None:
+                        low, high = (
+                            (1, int(population.removeprefix("top-")))
+                            if population.startswith("top-")
+                            else map(int, population.removeprefix("band-").split("-"))
+                        )
+                        counts = connection.execute(
+                            """
+                            SELECT count(DISTINCT player_id),
+                                   count(DISTINCT player_id) FILTER (
+                                       WHERE NOT (freshness = 'fresh'
+                                                  AND confidence = 'confirmed'))
+                            FROM leaderboard_snapshot_entries
+                            WHERE snapshot_id = ANY(%s::bigint[])
+                              AND position BETWEEN %s AND %s
+                            """,
+                            (snapshot_ids, low, high),
+                        ).fetchone()
+                        cached_cohort = (counts[0], counts[1])
+                        if has_cohort_cache:
+                            database.cohort_put(cohort_cache_key, cached_cohort)
+                    cohort_players, stale_or_uncertain_members = cached_cohort
                 cohort_evidence = {
                     "cohort_players": (
                         len(member_ids) if member_ids is not None else cohort_players
