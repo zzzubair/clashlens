@@ -166,8 +166,11 @@ jobs:
         # Pillow is upgraded.
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/clashlens-runtime-requirements.txt
+          # Read apart from the comparison, where a failed date would read as
+          # empty, sort first, and keep skipping the advisory.
+          today=$(date -u +%F)
           ignore=()
-          if [[ $(date -u +%F) < 2027-01-16 ]]; then
+          if [[ $today < 2027-01-16 ]]; then
             ignore=(--ignore-vuln GHSA-rr9w-vmjp-9cg9)
           fi
           uv tool run --from pip-audit==2.10.1 pip-audit --strict --disable-pip --progress-spinner off "${ignore[@]}" --requirement /tmp/clashlens-runtime-requirements.txt
