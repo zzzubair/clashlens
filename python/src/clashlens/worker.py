@@ -867,14 +867,10 @@ class ObservationProcessor:
         except (DeadlockDetected, SerializationFailure):
             pass
         except DATABASE_REJECTIONS as error:
-            return self._fail_rejected(claim, error)
-        except (AssertionError, KeyError, TypeError, ValueError) as error:
-            if claim.work_type != "reconcile_ranked_day":
-                raise
-            # A calculation fault fails this day within its attempts; raised,
-            # it stopped every lane of the process, on each of its tries.
-            return self._fail(claim, "calculation_error",
-                              detail=type(error).__name__, retryable=True)
+            # PostgreSQL refused this job's writes, such as a Reset evidence
+            # row its check rejects: keep its reason without the row values.
+            return self._fail_within_attempts(
+                claim, "database_rejected", error.diag.message_primary or type(error).__name__)
         except LockNotAvailable:
             # A short lock wait limit, such as a battle log's on a busy Reset,
             # gave up and its transaction rolled back.
@@ -895,6 +891,12 @@ class ObservationProcessor:
             # No pool connection came free in time, so this job's next write
             # never started.
             reason = "database_pool_timeout"
+        except Exception as error:  # noqa: BLE001 - one job's fault stays in that job
+            # Any other error, such as a calculation's KeyError, fails only
+            # this job within its attempts: raised, it would stop every lane
+            # of the process, on each of its tries. Only its type is kept, as
+            # its message can carry the job's data.
+            return self._fail_within_attempts(claim, "calculation_error", type(error).__name__)
         finally:
             if claim.work_type in POPULATION_BUILD_WORK_TYPES:
                 # Return freed build buffers to the OS instead of retaining them.
@@ -1142,15 +1144,11 @@ class ObservationProcessor:
             return ProcessResult(claim.job_id, "lease_lost")
         return ProcessResult(claim.job_id, outcome)
 
-    def _fail_rejected(self, claim: Claim, error: Error) -> ProcessResult:
-        # PostgreSQL refused this job's writes, such as a Reset evidence row
-        # its check rejects. Fail only this job, retrying it within its
-        # attempts, and record the database's reason without the row values.
-        detail = error.diag.message_primary or type(error).__name__
+    def _fail_within_attempts(self, claim: Claim, category: str, detail: str) -> ProcessResult:
         try:
-            return self._fail(claim, "database_rejected", detail=detail, retryable=True)
+            return self._fail(claim, category, detail=detail, retryable=True)
         except SESSION_ENDED:
-            saved = self._saved_result(claim, "database_rejected")
+            saved = self._saved_result(claim, category)
             if saved is not None:
                 return saved
         except (
@@ -1165,7 +1163,7 @@ class ObservationProcessor:
         # Recording the failure was refused, conflicted or timed out too.
         # Leave the lease to run out so queue maintenance retries the job
         # or fails its last try.
-        return ProcessResult(claim.job_id, "retrying", "database_rejected")
+        return ProcessResult(claim.job_id, "retrying", category)
 
     def _saved_result(self, claim: Claim, reason: str) -> ProcessResult | None:
         try:
