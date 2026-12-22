@@ -804,7 +804,7 @@ class Collector:
         # Discovery admission runs beside the picks, one at a time: after the
         # 9 Nov 2026 Monday Reset each took 30 to 60 s, so inside the pick it
         # held every Reset and settlement check behind it, and three timed out
-        # in a row stopped the collector. A failed one is retried next pass.
+        # in a row stopped the collector. A failed one is retried 2 s after it began.
         admission: asyncio.Future[None] | None = None
         loop = asyncio.get_running_loop()
         next_admission = 0.0
