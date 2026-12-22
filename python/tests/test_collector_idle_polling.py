@@ -26,6 +26,7 @@ class _IntentStore(_Store):
         self.failed_admissions = 0
         self.polls = {True: 0, False: 0}
         self.due: dict[bool, list[CollectorIntent]] = {True: [], False: []}
+        self.reset_work: dict[int, tuple[str, timedelta]] = {}
         self.sweeps = 0
 
     def admit_discovery_profiles(self, _now: datetime) -> None:
@@ -43,11 +44,13 @@ class _IntentStore(_Store):
         return due[:limit]
 
     def begin_reset(self, boundary: datetime, *, local_regular_inflight: int) -> int | None:
+        if not self.reset_work:
+            return None
         self.sweeps += 1
-        self.due[False] = [CollectorIntent(
-            "reset_baseline", boundary, 2, "#2", work_id=2, sweep_id=1,
-            due_at=boundary + collector_reset.PROFILE_PASS_FROM,
-        )]
+        self.due[False] = [
+            CollectorIntent(kind, boundary, work_id, f"#{work_id}", work_id=work_id, sweep_id=1, due_at=boundary + after)
+            for work_id, (kind, after) in self.reset_work.items()
+        ]
         return 1
 
     @staticmethod
@@ -115,8 +118,9 @@ def test_a_failed_discovery_admission_is_tried_again_two_seconds_after_it_began(
     assert 1.95 <= store.admissions[1] - store.admissions[0] < 2.2
 
 
-def test_reset_profiles_start_on_the_pass_they_come_due(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Reset's profiles come due 3 min 40 s after it begins, while other
+def test_reset_work_starts_on_the_pass_it_comes_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Reset's profiles come due 3 min 40 s after it begins, its battle
+    logs at 7 min 20 s and its settlement checks at 20 min, each while other
     intent work is idle and backed off for 2 s."""
     boundary = datetime.now(UTC).replace(hour=5, minute=0, second=0, microsecond=0)
     clock = [boundary + timedelta(seconds=1)]
@@ -128,25 +132,38 @@ def test_reset_profiles_start_on_the_pass_they_come_due(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(collector_module, "datetime", Clock)
     store = _IntentStore(_Spool())
+    store.reset_work = {
+        2: ("reset_baseline", collector_reset.PROFILE_PASS_FROM),
+        3: ("reset_baseline", collector_reset.BATTLE_LOG_PASS_FROM),
+        4: ("reset_settlement", collector_reset.SETTLEMENT_DELAY),
+    }
     collector, started = _intent_collector(store)
 
-    async def run() -> float:
+    async def run() -> list[float]:
         stop = asyncio.Event()
         task = asyncio.create_task(collector._intent_loop(stop, False, 0.001))
+        delays = []
         try:
-            await asyncio.sleep(0.3)
-            assert store.sweeps == 1 and not started
-            clock[0] = boundary + collector_reset.PROFILE_PASS_FROM
-            due_at = time.monotonic()
-            async with asyncio.timeout(2):
-                while 2 not in started:
-                    await asyncio.sleep(0.001)
-            return started[2] - due_at
+            for work_id, (_kind, after) in store.reset_work.items():
+                await asyncio.sleep(0.3)
+                polls = store.polls[False]
+                await asyncio.sleep(0.3)
+                assert (store.polls[False], work_id in started) == (polls, False)
+                clock[0] = boundary + after
+                due_at = time.monotonic()
+                async with asyncio.timeout(2):
+                    while work_id not in started:
+                        await asyncio.sleep(0.001)
+                delays.append(started[work_id] - due_at)
+            return delays
         finally:
             stop.set()
             await task
 
-    assert asyncio.run(run()) < 0.1
+    delays = asyncio.run(run())
+
+    assert store.sweeps == 1
+    assert max(delays) < 0.1
 
 
 class _ClaimStore(_Store):
@@ -215,35 +232,53 @@ def test_freed_slots_refill_at_once_while_keys_could_start_more() -> None:
     assert len(finished) >= 120
 
 
+class _HeldChecks:
+    """Player checks that end only when released. Once closed, every check,
+    one that starts later included, ends at once, so the loop can drain."""
+
+    def __init__(self, collector: object) -> None:
+        self.releases: list[asyncio.Event] = []
+        self.starts: list[float] = []
+        self.closed = False
+        collector.collect_player = self.check  # type: ignore[attr-defined]
+
+    async def check(self, _work: CollectorWork, *, lane: str, **_kwargs: object) -> list[str]:
+        release = asyncio.Event()
+        if self.closed:
+            release.set()
+        self.releases.append(release)
+        self.starts.append(time.monotonic())
+        await release.wait()
+        return ["recorded"]
+
+    def close(self) -> None:
+        self.closed = True
+        for release in self.releases:
+            release.set()
+
+
 def test_while_every_key_is_busy_freed_slots_are_claimed_together() -> None:
     """A claim per 4 freed slots (a quarter of 16), not one per freed slot."""
     store = _ClaimStore(_Spool(), due=10_000)
     collector = _collector(store.spool, store, _Client(store.spool))
     collector.regular_parallelism = 16
     collector.regular_keys = SimpleNamespace(waiting=3)  # type: ignore[assignment]
-    releases: list[asyncio.Event] = []
+    checks = _HeldChecks(collector)
     inflight: list[int] = []
-
-    async def check(_work: CollectorWork, *, lane: str, **_kwargs: object) -> list[str]:
-        release = asyncio.Event()
-        releases.append(release)
-        await release.wait()
-        return ["recorded"]
-
-    collector.collect_player = check  # type: ignore[method-assign]
 
     async def run() -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(collector._regular_loop(stop, 0.001))
-        await asyncio.sleep(0.05)
-        for index in range(12):
-            releases[index].set()
+        try:
             await asyncio.sleep(0.05)
-            inflight.append(collector.regular_inflight)
-        stop.set()
-        for release in releases:
-            release.set()
-        await task
+            for index in range(12):
+                checks.releases[index].set()
+                await asyncio.sleep(0.05)
+                inflight.append(collector.regular_inflight)
+        finally:
+            stop.set()
+            checks.close()
+            await task
 
     asyncio.run(run())
 
@@ -253,43 +288,35 @@ def test_while_every_key_is_busy_freed_slots_are_claimed_together() -> None:
 
 def test_one_freed_slot_is_claimed_at_once_when_the_key_queue_drains() -> None:
     """While requests wait for keys one freed slot of 16 waits for the round;
-    once no request waits, it is claimed within 0.1 s, not up to 1 s later."""
+    once no request waits, its next check starts within 0.1 s, not up to 1 s
+    later."""
     store = _ClaimStore(_Spool(), due=10_000)
     collector = _collector(store.spool, store, _Client(store.spool))
     collector.regular_parallelism = 16
     keys = SimpleNamespace(waiting=3)
     collector.regular_keys = keys  # type: ignore[assignment]
-    releases: list[asyncio.Event] = []
-
-    async def check(_work: CollectorWork, *, lane: str, **_kwargs: object) -> list[str]:
-        release = asyncio.Event()
-        releases.append(release)
-        await release.wait()
-        return ["recorded"]
-
-    collector.collect_player = check  # type: ignore[method-assign]
+    checks = _HeldChecks(collector)
 
     async def run() -> tuple[tuple[int, int], float]:
         stop = asyncio.Event()
         task = asyncio.create_task(collector._regular_loop(stop, 0.001))
         try:
             await asyncio.sleep(0.05)
-            releases[0].set()
+            checks.releases[0].set()
             await asyncio.sleep(0.2)
-            held = (store.rounds, collector.regular_inflight)
+            held = (len(checks.starts), collector.regular_inflight)
             keys.waiting = 0
             drained = time.monotonic()
             async with asyncio.timeout(1):
-                while store.rounds < 2:
+                while len(checks.starts) < 17:
                     await asyncio.sleep(0.001)
-            return held, time.monotonic() - drained
+            return held, checks.starts[16] - drained
         finally:
             stop.set()
-            for release in releases:
-                release.set()
+            checks.close()
             await task
 
-    held, claimed_after = asyncio.run(run())
+    held, started_after = asyncio.run(run())
 
-    assert held == (1, 15)
-    assert claimed_after < 0.1
+    assert held == (16, 15)
+    assert started_after < 0.1

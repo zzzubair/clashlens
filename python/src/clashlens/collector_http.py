@@ -1324,8 +1324,9 @@ class OfficialApiClient:
         """A gzip answer is unpacked, so the saved raw response and its hash are
         the JSON itself however it was packed; Season pages keep their gzip
         bytes (season_lists). An error answer whose gzip body cannot be
-        unpacked keeps its status with an empty body, so key pauses,
-        restrictions and retries still follow the status."""
+        unpacked keeps its status and the bytes as received, marked with their
+        content encoding, so key pauses, restrictions and retries still follow
+        the status and the saved reply is the one the game sent."""
         if not deadline.begin():
             raise ProviderFailure("timeout", retryable=True)
         _request_context.deadline = deadline
@@ -1399,7 +1400,7 @@ class OfficialApiClient:
                             body = gunzip_capped(body, limit)
                         except ValueError as error:
                             if not 200 <= status < 300:
-                                body = b""
+                                headers["content-encoding"] = "gzip"
                             elif isinstance(error, UnpackedTooLarge):
                                 raise ProviderFailure("response_too_large", retryable=False) from error
                             else:

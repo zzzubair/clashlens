@@ -318,6 +318,9 @@ def test_queued_request_waits_for_the_first_key_to_leave_its_pause() -> None:
     assert 0.9 <= elapsed < 2
 
 
+_DAMAGED_ERRORS = {"GZIPBUSY": 429, "GZIPDENIED": 403, "GZIPDOWN": 503}
+
+
 class _OfficialHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     authorization = ""
@@ -397,9 +400,8 @@ class _OfficialHandler(BaseHTTPRequestHandler):
                 "GZIPCUT": body[:-6],
                 "GZIPTWO": gzip.compress(b'{"tag":') + gzip.compress(b'"#GZIPTWO"}'),
                 "GZIPTRAIL": body + b"junk",
-                "GZIPBUSY": body[:-6],
-            }.get(tag, body)
-            self.send_response(429 if tag == "GZIPBUSY" else 200)
+            }.get(tag, body[:-6] if tag in _DAMAGED_ERRORS else body)
+            self.send_response(_DAMAGED_ERRORS.get(tag, 200))
             self.send_header("Content-Encoding", "x-gzip" if tag == "GZIPTWO" else "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -620,8 +622,9 @@ def test_official_client_asks_for_gzip_and_keeps_the_json_bytes(
     """PR 730: gzip shrinks game answers on the wire; the saved raw response
     stays the JSON itself, so its hash matches an uncompressed answer, however
     many gzip members it came in. The unpacked size counts against the cap; a
-    cut-off stream or trailing bytes are not an answer, but a rate limit whose
-    body is damaged still pauses its key."""
+    cut-off stream or trailing bytes are not an answer. An error whose body is
+    damaged keeps its status and the bytes the game sent, marked as gzip, so a
+    rate limit still pauses its key and a denied key is still set aside."""
     client = OfficialApiClient(
         official_server, allow_insecure_test_origin=True, max_body_bytes=1024
     )
@@ -641,9 +644,16 @@ def test_official_client_asks_for_gzip_and_keeps_the_json_bytes(
     for damaged in ("#GZIPCUT", "#GZIPTRAIL"):
         with pytest.raises(ProviderFailure, match="invalid_provider_response"):
             asyncio.run(client.fetch_player(pool, damaged, "profile"))
-    limited = asyncio.run(client.fetch_player(pool, "#GZIPBUSY", "profile"))
-    assert (limited.http_status, limited.body) == (429, b"")
-    assert pool.health()["paused"] == 1
+    sent = gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)[:-6]
+    for tag, status, health in (
+        ("#GZIPDOWN", 503, {"configured": 1, "healthy": 1, "paused": 0}),
+        ("#GZIPBUSY", 429, {"configured": 1, "healthy": 1, "paused": 1}),
+        ("#GZIPDENIED", 403, {"configured": 1, "healthy": 0, "paused": 0}),
+    ):
+        keys = KeyPool([ApiKey("regular-1", "secret")], starts_per_second=25, concurrency_per_key=1)
+        failed = asyncio.run(client.fetch_player(keys, tag, "profile"))
+        assert (failed.http_status, failed.body, failed.headers["content-encoding"]) == (status, sent, "gzip")
+        assert keys.health() == health
 
 
 def test_cancellation_keeps_key_permit_until_blocking_request_ends(

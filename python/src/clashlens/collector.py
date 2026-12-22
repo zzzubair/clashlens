@@ -542,7 +542,7 @@ class Collector:
             evidence_headers={
                 name.lower(): value
                 for name, value in response.headers.items()
-                if name.lower() in SAFE_RESPONSE_HEADERS
+                if name.lower() in (*SAFE_RESPONSE_HEADERS, "content-encoding")
             },
             collector_work_id=work.collector_work_id,
         )
