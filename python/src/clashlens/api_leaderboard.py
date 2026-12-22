@@ -605,8 +605,11 @@ def _reset_board_sql() -> str:
 
 def _reset_board(connection: Any, now: datetime) -> tuple[str, int] | None:
     """The newest Daily board published at the last Reset for this Season
-    (``_reset_board_sql``)."""
+    (``_reset_board_sql``), never looked for on the Season's first Legend
+    day, which has none."""
     day = ranked_day_for(now)
+    if day.day_number == 1:
+        return None
     row = connection.execute(
         _reset_board_sql(), {"reset": day.start, "season_id": day.official_season_id}
     ).fetchone()
