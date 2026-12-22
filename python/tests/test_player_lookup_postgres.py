@@ -18,10 +18,13 @@ from api_db_public_ops_support import (
 from api_migration_support import migrated_production_database
 from collector_db_postgres_support import _handoff, _hash
 from domain_test_support import _processor, decide_leagues, store_observation
+from fastapi.testclient import TestClient
 from frozen_board_locator_postgres_support import _rows_read
+from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from psycopg.conninfo import make_conninfo
 
 from clashlens import api_leaderboard, api_player_lookup, api_players, live_board
+from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
@@ -145,12 +148,13 @@ def test_first_profile_retains_real_identity_and_uses_existing_eligibility(
             database.close()
 
 
+@pytest.mark.parametrize("batched", [False, True])
 @pytest.mark.parametrize(
     ("tier", "state"),
     [(None, "uncertain"), ({"id": 105000036, "name": "Legend I"}, "tracking")],
 )
 def test_a_profile_processed_while_the_lookup_reads_is_never_a_failed_check(
-    database_url, archive_server, tier, state
+    database_url, archive_server, tier, state, batched
 ):
     # Until 11 Oct 2026 the lookup read "no saved profile" first and "its
     # processing is complete" second, so a profile saved in between read as a
@@ -200,8 +204,10 @@ def test_a_profile_processed_while_the_lookup_reads_is_never_a_failed_check(
                     return self.connection.execute(*args)
 
             with database.pool.connection() as connection:
-                lookup = api_player_lookup.read_lookup(
-                    ProcessedAfterFirstRead(connection), "#2PP"
+                reader = ProcessedAfterFirstRead(connection)
+                lookup = (
+                    api_player_lookup.read_lookups(reader, ["#2PP"])["#2PP"]
+                    if batched else api_player_lookup.read_lookup(reader, "#2PP")
                 )
             # Still checking until the weekly league record decides.
             assert lookup["state"] == "checking"
@@ -884,10 +890,11 @@ def test_other_rejected_profiles_get_their_own_explanation(
             database.close()
 
 
-def test_lookups_of_mixed_states_answer_each_tag_in_three_reads(
+def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_three_reads(
     database_url, archive_server
 ):
-    """A page of players reads their lookups together, not one by one."""
+    """A page of players reads their lookups together, not one by one, and
+    each answer is the one that tag's own lookup route gives."""
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
@@ -920,7 +927,7 @@ def test_lookups_of_mixed_states_answer_each_tag_in_three_reads(
             decide_leagues(processor.database, NOW)
             assert submit(database, "#9PQ")["state"] == "checking"
 
-            tags = ["#2PP", "#8PY", "#9PQ", "#UNKNOWN1"]
+            tags = ["#2PP", "#8PY", "#9PQ", "#QQQ"]
             with database.pool.connection() as connection:
                 queries = 0
                 original_execute = connection.execute
@@ -935,8 +942,17 @@ def test_lookups_of_mixed_states_answer_each_tag_in_three_reads(
                     batched = api_player_lookup.read_lookups(connection, tags, NOW)
                 finally:
                     connection.execute = original_execute
+            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+                             clock=lambda: NOW_SECONDS, now=lambda: NOW)
+            routed = {}
+            with TestClient(app) as client:
+                for tag in tags:
+                    target = f"/v1/players/%23{tag[1:]}/lookup"
+                    response = client.get(target, headers=signed_headers(target))
+                    assert response.status_code == 200, response.text
+                    routed[tag] = response.json()
 
-            assert batched == {
+            assert routed == batched == {
                 "#2PP": {"tag": "#2PP", "state": "tracking"},
                 "#8PY": {
                     "tag": "#8PY",
@@ -947,7 +963,7 @@ def test_lookups_of_mixed_states_answer_each_tag_in_three_reads(
                     },
                 },
                 "#9PQ": {"tag": "#9PQ", "state": "checking"},
-                "#UNKNOWN1": {"tag": "#UNKNOWN1", "state": "unknown"},
+                "#QQQ": {"tag": "#QQQ", "state": "unknown"},
             }
             assert queries == 3
         finally:
