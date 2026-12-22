@@ -111,52 +111,6 @@ _CHECKS_SQL = """
 """
 
 _NEWEST_PROFILE_SQL = """
-    LEFT JOIN LATERAL (
-        SELECT response.response_completed_at AS observed_at
-        FROM collector_observations AS response
-        WHERE response.player_id = player.id AND response.endpoint = 'profile'
-          AND EXISTS (
-              SELECT FROM player_profile_effects AS effect
-              JOIN player_profile_versions AS version
-                ON version.id = effect.profile_version_id
-              WHERE effect.observation_id = response.id
-                AND version.player_id = player.id
-              -- Checked response by response, as in newest_profiles.
-              OFFSET 0)
-        ORDER BY response.response_completed_at DESC, response.id DESC
-        LIMIT 1
-    ) AS seen ON true
-    CROSS JOIN LATERAL (
-        SELECT sighting.profile_id FROM (
-            SELECT effect.profile_version_id AS profile_id, effect.observed_at
-            FROM collector_observations AS response
-            JOIN player_profile_effects AS effect
-              ON effect.observation_id = response.id
-            JOIN player_profile_versions AS version
-              ON version.id = effect.profile_version_id
-            WHERE response.player_id = player.id
-              AND response.endpoint = 'profile'
-              AND response.response_completed_at = seen.observed_at
-              AND version.player_id = player.id
-            UNION ALL
-            SELECT version.id, version.observed_at
-            FROM (
-                SELECT version.id, version.observed_at, version.player_id
-                FROM player_profile_versions AS version
-                WHERE version.normalized_tag = player.normalized_tag
-                  AND version.observed_at >= COALESCE(seen.observed_at, '-infinity')
-                -- Found by tag and time alone: given the player's number
-                -- too, PostgreSQL also read all of the player's profiles.
-                OFFSET 0
-            ) AS version
-            WHERE version.player_id = player.id
-              AND NOT EXISTS (
-                  SELECT FROM player_profile_effects AS effect
-                  WHERE effect.profile_version_id = version.id)
-        ) AS sighting
-        ORDER BY sighting.observed_at DESC, sighting.profile_id DESC
-        LIMIT 1
-    ) AS newest
     CROSS JOIN LATERAL (
         SELECT profile.current_league_season_id,
                profile.eligibility_reason, profile.eligibility_state,
@@ -165,7 +119,14 @@ _NEWEST_PROFILE_SQL = """
                profile.trophies, profile.league_tier_name,
                profile.profile_json->'clan'->>'tag' AS clan_tag
         FROM player_profile_versions AS profile
-        WHERE profile.id = newest.profile_id
+        CROSS JOIN LATERAL (
+            SELECT max(observed_at) AS observed_at FROM player_profile_effects
+            WHERE profile_version_id = profile.id
+        ) AS effect
+        WHERE profile.player_id = player.id
+        ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
+                 profile.id DESC
+        LIMIT 1
     ) AS profile
 """
 
@@ -313,14 +274,11 @@ def read_lookups(
 
 def _newest_profiles(connection: Any, player_ids: list[int]) -> dict[int, Any]:
     """Each player's newest processed profile, read without accepting it:
-    the one sighted last, then the highest profile number.
-
-    A sighting's time is its profile response's time (``newest_profiles``),
-    so the player's newest response that saved a sighting gives the latest
-    sighting time. Only the profiles sighted then, and any saved profile
-    never sighted from then on, are compared. On production in December
-    2026 that read 50 pages for a player with 1,080 saved profiles, against
-    6,460 when every profile and each one's sightings were looked up."""
+    the one sighted last, then the highest profile number, as the one-player
+    lookup reads it. Every saved profile of the player is compared: an old
+    profile can be sighted again, and the faster search by profile response
+    reads collector records the website's and the Discord bot's database
+    accounts may not read."""
     if not player_ids:
         return {}
     return {

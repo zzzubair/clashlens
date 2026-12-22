@@ -17,9 +17,13 @@ from api_db_public_ops_support import (
 )
 from api_migration_support import migrated_production_database
 from collector_db_postgres_support import _handoff, _hash
-from domain_test_support import _processor, decide_leagues, store_observation
+from domain_test_support import (
+    _processor,
+    as_api_role,
+    decide_leagues,
+    store_observation,
+)
 from fastapi.testclient import TestClient
-from frozen_board_locator_postgres_support import _rows_read
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from psycopg.conninfo import make_conninfo
 
@@ -203,16 +207,20 @@ def test_a_profile_processed_while_the_lookup_reads_is_never_a_failed_check(
                         assert result is not None and result.outcome == "processed"
                     return self.connection.execute(*args)
 
-            with database.pool.connection() as connection:
-                reader = ProcessedAfterFirstRead(connection)
-                lookup = (
-                    api_player_lookup.read_lookups(reader, ["#2PP"])["#2PP"]
-                    if batched else api_player_lookup.read_lookup(reader, "#2PP")
-                )
-            # Still checking until the weekly league record decides.
-            assert lookup["state"] == "checking"
-            decide_leagues(worker, NOW)
-            assert api_player_lookup.get_lookup(database, "#2PP")["state"] == state
+            api = ApiDatabase(as_api_role(info))
+            try:
+                with api.pool.connection() as connection:
+                    reader = ProcessedAfterFirstRead(connection)
+                    lookup = (
+                        api_player_lookup.read_lookups(reader, ["#2PP"])["#2PP"]
+                        if batched else api_player_lookup.read_lookup(reader, "#2PP")
+                    )
+                # Still checking until the weekly league record decides.
+                assert lookup["state"] == "checking"
+                decide_leagues(worker, NOW)
+                assert api_player_lookup.get_lookup(api, "#2PP")["state"] == state
+            finally:
+                api.close()
         finally:
             worker.close()
             database.close()
@@ -890,19 +898,47 @@ def test_other_rejected_profiles_get_their_own_explanation(
             database.close()
 
 
-def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_three_reads(
+def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_five_reads(
     database_url, archive_server
 ):
     """A page of players reads their lookups together, not one by one, and
-    each answer is the one that tag's own lookup route gives."""
+    each answer is the one that tag's own lookup route gives, both read with
+    the website's database account."""
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
         database = ApiDatabase(info)
+        api = ApiDatabase(as_api_role(info))
         worker, processor = _processor(info, archive_server)
         try:
             assert submit(database, "#2PP")["state"] == "checking"
             _process_profile(info, archive_server, processor, "legend")
+            for tag, changes in (
+                ("#8QQ", {"currentLeagueSeasonId": ""}),
+                ("#9RR", {"leagueTier": {"id": 123, "name": "Unknown tier"}}),
+            ):
+                assert submit(database, tag)["state"] == "checking"
+                _process_profile(info, archive_server, processor, f"{tag}-before", tag=tag)
+                _process_profile(info, archive_server, processor, f"{tag}-after",
+                                 tag=tag, **changes)
+            for tag in ("#2LL", "#2GG"):
+                assert submit(database, tag)["state"] == "checking"
+                _process_profile(info, archive_server, processor, f"{tag}-season-0",
+                                 tag=tag, trophies=5000, currentLeagueSeasonId=0)
+            with database.pool.connection() as connection:
+                connection.execute("SET LOCAL session_replication_role = replica")
+                connection.execute(
+                    """
+                    INSERT INTO api_player_daily_logs (
+                        player_id, ranked_day_start, version, state, coverage, battles,
+                        week_start, league
+                    )
+                    SELECT id, %(start)s, 1, 'Live', 'partial', '[{}]',
+                           clashlens_week_start(%(start)s), 'legend_i'
+                    FROM players WHERE normalized_tag = '#2GG'
+                    """,
+                    {"start": ranked_day_for(datetime.now(UTC)).season_start},
+                )
             assert submit(database, "#8PY")["state"] == "checking"
             titan_body = json.loads(
                 (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
@@ -927,8 +963,8 @@ def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_three_reads(
             decide_leagues(processor.database, NOW)
             assert submit(database, "#9PQ")["state"] == "checking"
 
-            tags = ["#2PP", "#8PY", "#9PQ", "#QQQ"]
-            with database.pool.connection() as connection:
+            tags = ["#2PP", "#8QQ", "#9RR", "#2LL", "#2GG", "#8PY", "#9PQ", "#QQQ"]
+            with api.pool.connection() as connection:
                 queries = 0
                 original_execute = connection.execute
 
@@ -939,10 +975,10 @@ def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_three_reads(
 
                 connection.execute = counting_execute
                 try:
-                    batched = api_player_lookup.read_lookups(connection, tags, NOW)
+                    batched = api_player_lookup.read_lookups(connection, tags)
                 finally:
                     connection.execute = original_execute
-            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+            app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
                              clock=lambda: NOW_SECONDS, now=lambda: NOW)
             routed = {}
             with TestClient(app) as client:
@@ -954,6 +990,18 @@ def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_three_reads(
 
             assert routed == batched == {
                 "#2PP": {"tag": "#2PP", "state": "tracking"},
+                "#8QQ": {"tag": "#8QQ", "state": "tracking", "reason": "profile_rejected"},
+                "#9RR": {"tag": "#9RR", "state": "tracking", "reason": "unknown_tier"},
+                "#2LL": {"tag": "#2LL", "state": "tracking"},
+                "#2GG": {
+                    "tag": "#2GG",
+                    "state": "tracking",
+                    "reason": "season_unconfirmed",
+                    "profile": {
+                        "name": "Synthetic Legend I", "clan": "Synthetic Clan",
+                        "clan_tag": "#2CLAN", "trophies": 5000,
+                    },
+                },
                 "#8PY": {
                     "tag": "#8PY",
                     "state": "not_in_legend",
@@ -965,86 +1013,10 @@ def test_a_page_of_lookups_answers_as_each_tags_signed_route_in_three_reads(
                 "#9PQ": {"tag": "#9PQ", "state": "checking"},
                 "#QQQ": {"tag": "#QQQ", "state": "unknown"},
             }
-            assert queries == 3
+            assert queries == 5
         finally:
             worker.close()
-            database.close()
-
-
-def test_lookup_of_a_long_tracked_player_reads_only_its_latest_sighting(
-    database_url, archive_server
-):
-    """In December 2026 production answered about 82,000 lookups a day at 0.4
-    to 0.5 seconds each, reading every saved profile a player ever had, up
-    to 1,080 for one player, and each one's sightings, to find the newest.
-    Of this player's 60 readings the lookup reads 4 profile rows (the newest
-    sighting's, the ones sighted then, the ones saved since and the answer)
-    and 3 sightings (the newest response's, those at its time and the check
-    that the profile saved since was sighted).
-
-    The plan is read with sequential scans off, as production finds each
-    profile's readings by index: this small table would otherwise be read
-    whole for every profile looked at, however few they are."""
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as info:
-        database = ApiDatabase(info)
-        worker, processor = _processor(info, archive_server)
-        profiles = 60
-        body = json.loads(
-            (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
-        )
-        try:
-            assert submit(database)["state"] == "checking"
-            for reading in range(profiles):
-                rejected = reading == profiles // 2
-                _, job = store_observation(
-                    info,
-                    archive_server,
-                    occurrence_key=f"reading-{reading}",
-                    endpoint="profile",
-                    body=json.dumps({
-                        **body,
-                        "trophies": 5000 + 10 * reading,
-                        **({"currentLeagueSeasonId": ""} if rejected else {}),
-                    }).encode(),
-                    observed_at=NOW - timedelta(minutes=profiles - reading),
-                    normalized_tag="#2PP",
-                    parser_version=PROFILE_PARSER_VERSION,
-                )
-                result = processor.process_job(job, owner="lookup-test")
-                assert result is not None and result.outcome == "processed"
-            decide_leagues(processor.database, NOW)
-            with psycopg.connect(info, autocommit=True) as connection:
-                connection.execute("ANALYZE")
-
-            searches: list[tuple[str, object]] = []
-            with database.pool.connection() as connection:
-                original_execute = connection.execute
-
-                def recording_execute(query, params=None, *args, **kwargs):
-                    if "FROM player_profile_effects" in str(query):
-                        searches.append((str(query), params))
-                    return original_execute(query, params, *args, **kwargs)
-
-                connection.execute = recording_execute
-                try:
-                    lookup = api_player_lookup.read_lookup(connection, "#2PP", NOW)
-                finally:
-                    connection.execute = original_execute
-                assert len(searches) == 1
-                connection.execute("SET LOCAL enable_seqscan = off")
-                plan = connection.execute(
-                    "EXPLAIN (ANALYZE, FORMAT JSON) " + searches[0][0], searches[0][1]
-                ).fetchone()[0]
-            if isinstance(plan, str):
-                plan = json.loads(plan)
-
-            assert lookup == {"tag": "#2PP", "state": "tracking"}
-            assert _rows_read(plan[0]["Plan"], "player_profile_versions") <= 4, plan
-            assert _rows_read(plan[0]["Plan"], "player_profile_effects") <= 3, plan
-        finally:
-            worker.close()
+            api.close()
             database.close()
 
 
@@ -1068,7 +1040,8 @@ def test_lookups_of_unplayed_season_zero_players_check_them_together(
                     info, archive_server, processor, f"season-0-{tag}",
                     tag=tag, trophies=5000, currentLeagueSeasonId=0,
                 )
-            with database.pool.connection() as connection:
+            api = ApiDatabase(as_api_role(info))
+            with api.pool.connection() as connection:
                 reads = 0
                 original_execute = connection.execute
 
@@ -1087,6 +1060,7 @@ def test_lookups_of_unplayed_season_zero_players_check_them_together(
                     none_reads = reads
                 finally:
                     connection.execute = original_execute
+            api.close()
         finally:
             worker.close()
             database.close()
@@ -1157,9 +1131,11 @@ def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_
                     """,
                     (player_id,),
                 ).fetchone()
-            with database.pool.connection() as connection:
+            api = ApiDatabase(as_api_role(info))
+            with api.pool.connection() as connection:
                 one = api_player_lookup.read_lookup(connection, "#8PY", NOW)
                 many = api_player_lookup.read_lookups(connection, ["#8PY"], NOW)
+            api.close()
         finally:
             collector.close()
             worker.close()
