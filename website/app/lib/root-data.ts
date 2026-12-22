@@ -10,6 +10,7 @@ export interface RootLoaderData {
   updateStatus: UpdateStatus | null;
   dashboardEnabled?: boolean;
   crewsEnabled?: boolean;
+  newLook?: boolean;
   analytics?: AnalyticsSettings | null;
   /** The site's public origin, for each page's canonical address; null when unreadable. */
   origin?: string | null;

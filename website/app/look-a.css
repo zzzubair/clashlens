@@ -1,0 +1,394 @@
+/* The new look ("Home A"), on only while CLASHLENS_NEW_LOOK is "true": root
+   sets html[data-look="a"]. Every rule here sits under that attribute, so
+   the site without it is exactly as before. A sky-blue day and a navy
+   night, white sheets, a gold primary button, Tomorrow for titles, Saira
+   for numbers and Reddit Sans for words. The top bar and the phone's tab
+   bar take the look on every page; a page's own body takes it once the
+   page is rebuilt for it (marked .look-a, see below). */
+
+@font-face {
+  font-family: "Reddit Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/reddit-sans-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tomorrow";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/tomorrow-700-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tomorrow";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/fonts/tomorrow-800-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Saira";
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url("/fonts/saira-latin.woff2") format("woff2");
+}
+
+:root[data-look="a"] {
+  --la-font: "Reddit Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --la-title: Tomorrow, "Reddit Sans", sans-serif;
+  --la-num: Saira, "Reddit Sans", sans-serif;
+  /* The sky at the top of the painted scene; the top bar wears it too. */
+  --la-sky: #67baf0;
+  --la-ink: #102439;
+  --la-label: #445975;
+  --la-base: #e6f0fa;
+  --la-sheet: #fff;
+  --la-high: #d9e8f8;
+  --la-key: #c1d3eb;
+  --la-wash: #edf4ff;
+  --la-route: #2466ac;
+  --la-prize-ink: #905105;
+  --la-up: #117347;
+  --la-down: #b42c43;
+  --la-violet: #673eca;
+  --la-lift: 0 3px 0 #12214a42;
+  /* The gold button: a lit top, a darker lip under it. */
+  --la-gold: linear-gradient(#ffda58, #ffac21);
+  --la-gold-lip: inset 0 -3px #e98e14;
+  --la-on-gold: #251400;
+  /* The score strip under a player's name, the same in both themes. */
+  --la-deck: #132d47;
+  --la-rim: #ffbd38;
+  --la-prize: #ffd25a;
+  --la-linen: #c4d6e4;
+  --cl-header-bg: var(--la-sky);
+  --cl-header-solid: var(--la-sky);
+  --cl-header-ink: var(--la-ink);
+  --cl-header-muted: #173a5c;
+  --cl-header-soft: rgb(255 255 255 / 0.24);
+}
+
+:root[data-look="a"][data-theme="dark"] {
+  --la-sky: #030519;
+  --la-ink: #f0f6ff;
+  --la-label: #c0d1ef;
+  --la-base: #182750;
+  --la-sheet: #223665;
+  --la-high: #2c4378;
+  --la-key: #3c5387;
+  --la-wash: #1e315f;
+  --la-route: #85d7ff;
+  --la-prize-ink: #ffdb63;
+  --la-up: #63f1bd;
+  --la-down: #ff99a7;
+  --la-violet: #c4abff;
+  --la-lift: 0 3px 0 #0007;
+  --la-gold: linear-gradient(#ffda41, #ff9d0d);
+  --la-gold-lip: inset 0 -3px #db7206;
+  --la-deck: #0d101c;
+  --la-rim: #ffb722;
+  --la-prize: #ffcd36;
+  --la-linen: #bcc6dc;
+  --cl-header-ink: #f6f7ff;
+  --cl-header-muted: #c3cbe0;
+  --cl-header-soft: rgb(255 255 255 / 0.1);
+}
+
+/* A rebuilt page carries the look all through: its words, panels, menus,
+   notices and the footer under it read these instead of the old ones. */
+:root[data-look="a"]:has(body > .look-a) {
+  background: var(--la-base);
+}
+:root[data-look="a"] body:has(> .look-a) {
+  --cl-ink: var(--la-ink);
+  --cl-paper: var(--la-base);
+  --cl-surface: var(--la-sheet);
+  --cl-solid: var(--la-sheet);
+  --cl-panel: var(--la-wash);
+  --cl-raised: var(--la-high);
+  --cl-fill-hover: var(--la-high);
+  --cl-muted: var(--la-label);
+  --cl-faint: var(--la-label);
+  --cl-border: var(--la-key);
+  --cl-outline: var(--la-key);
+  --cl-card-line: var(--la-key);
+  --cl-accent: var(--la-route);
+  --cl-accent-contrast: var(--la-route);
+  --cl-action-text: var(--la-route);
+  --cl-action-soft: var(--la-wash);
+  --cl-positive: var(--la-up);
+  --cl-negative: var(--la-down);
+  --cl-glass: var(--la-sheet);
+  --cl-glass-strong: var(--la-sheet);
+  --cl-glass-edge: var(--la-key);
+  --cl-font: var(--la-font);
+  --cl-font-heading: var(--la-title);
+  --cl-font-score: var(--la-num);
+  color: var(--la-ink);
+  background: var(--la-base);
+  font-family: var(--la-font);
+}
+
+/* ---------- Top bar ---------- */
+
+:root[data-look="a"] .site-header {
+  box-shadow: none;
+  font-family: var(--la-font);
+}
+:root[data-look="a"] .site-header::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-look="a"] .site-brand-mark {
+  display: none;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+/* Home shows the wordmark large in its scene, so the bar keeps the mark. */
+:root[data-look="a"]:has(.home-a) .site-brand-logo {
+  display: none;
+}
+:root[data-look="a"]:has(.home-a) .site-brand-mark {
+  display: block;
+}
+:root[data-look="a"] .primary-nav {
+  gap: 0.25rem;
+}
+:root[data-look="a"] .primary-nav a {
+  min-height: 2.75rem;
+  color: var(--cl-header-ink);
+  background: none;
+  border-radius: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+:root[data-look="a"] .primary-nav a:hover {
+  background: none;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.45em;
+}
+/* The current tab: an ink bar under its name. */
+:root[data-look="a"] .primary-nav a[aria-current="page"] {
+  color: var(--cl-header-ink);
+  background: none;
+  text-decoration: none;
+}
+:root[data-look="a"] .primary-nav a[aria-current="page"]::after {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.2rem;
+  left: 0.9rem;
+  height: 3px;
+  background: currentColor;
+  border-radius: 0;
+  content: "";
+}
+:root[data-look="a"] .site-header .nav-link-primary {
+  color: var(--la-on-gold);
+  background: var(--la-gold);
+  border: 0;
+  border-radius: 4px;
+  box-shadow: var(--la-gold-lip);
+  font-weight: 800;
+}
+:root[data-look="a"] .site-header .nav-link-primary:is(:hover, :focus-visible) {
+  color: var(--la-on-gold);
+  background: var(--la-gold);
+  filter: brightness(1.07);
+}
+
+/* ---------- Phone and tablet tab bar ---------- */
+
+/* A flat bar along the screen's bottom edge, in the page's own sheet
+   colour, with a gold bar over the chosen tab. */
+@media (max-width: 64rem), (hover: none) and (pointer: coarse) {
+  :root[data-look="a"] .bottom-tabs {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: var(--cl-bottom-bar-top);
+    max-width: none;
+    padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-top: 1px solid var(--la-key);
+    border-radius: 0;
+    box-shadow: none;
+    font-family: var(--la-font);
+  }
+  :root[data-look="a"] .bottom-tabs::before {
+    background: var(--la-wash);
+    border-radius: 0;
+  }
+  :root[data-look="a"] .bottom-tabs::after {
+    content: none;
+  }
+  :root[data-look="a"] .bottom-tab {
+    color: var(--la-label);
+    border-radius: 0;
+    font-weight: 700;
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    ) {
+    color: var(--la-ink);
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    )
+    svg {
+    background: none;
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    )::before {
+    position: absolute;
+    top: -1px;
+    left: 50%;
+    width: 2.75rem;
+    height: 4px;
+    background: #ff9e29;
+    transform: translateX(-50%);
+    content: "";
+  }
+}
+
+/* The bar and its sheet hold the look's colours on every page. */
+:root[data-look="a"] :is(.bottom-tabs, .site-menu-panel) {
+  --cl-ink: var(--la-ink);
+  --cl-solid: var(--la-sheet);
+  --cl-panel: var(--la-high);
+  --cl-muted: var(--la-label);
+  --cl-glass-edge: var(--la-key);
+  --cl-action-text: var(--la-ink);
+  --cl-action-soft: var(--la-high);
+  --cl-header-ink: var(--la-ink);
+  --cl-header-muted: var(--la-label);
+}
+
+/* ---------- Shared pieces of rebuilt pages ---------- */
+
+:root[data-look="a"] .look-a :is(h1, h2, h3) {
+  font-family: var(--la-title);
+  letter-spacing: -0.016em;
+}
+:root[data-look="a"] .la-wrap,
+:root[data-look="a"] .ha-wrap {
+  width: min(calc(100% - 2rem), var(--la-width, 75rem));
+  margin-inline: auto;
+}
+@media (max-width: 383px) {
+  :root[data-look="a"] .la-wrap,
+  :root[data-look="a"] .ha-wrap {
+    width: calc(100% - 1.5rem);
+  }
+}
+
+/* The painted scene: four canvases, the far ones drifting slower than the
+   page (Scenery.tsx sets how far). */
+:root[data-look="a"] .scenery {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  contain: paint;
+}
+:root[data-look="a"] .scenery :is(canvas, .scenery-wind) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+:root[data-look="a"] .scenery .high {
+  transform: translateY(var(--high, 0px));
+}
+:root[data-look="a"] .scenery .skyline {
+  transform: translateY(var(--skyline, 0px));
+}
+:root[data-look="a"] .scenery .hills {
+  transform: translateY(var(--hills, 0px));
+}
+:root[data-look="a"] .scenery-wind {
+  transform: translateY(var(--air, 0px));
+}
+:root[data-look="a"] .scenery-balloon {
+  position: absolute;
+  top: var(--by);
+  left: var(--bx);
+  width: var(--bw);
+  transform: rotate(5deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="a"] .scenery-balloon {
+    animation: la-float 6s ease-in-out 1;
+  }
+}
+@keyframes la-float {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(5deg);
+  }
+  50% {
+    transform: translate(3px, -5px) rotate(-3deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="a"] .scenery > * {
+    transform: none !important;
+  }
+}
+/* The ground's pixel edge under a scene. */
+:root[data-look="a"] :is(.ha-curb, .la-curb) {
+  display: block;
+  width: 100%;
+  height: 12px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+@media (max-width: 559px) {
+  :root[data-look="a"] :is(.ha-curb, .la-curb) {
+    height: 8px;
+  }
+}
+
+/* The gold button: the one main action of a section. */
+:root[data-look="a"] .ha-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0 1.5rem;
+  color: var(--la-on-gold);
+  background: var(--la-gold);
+  border-radius: 4px;
+  box-shadow: var(--la-gold-lip);
+  font-size: 1rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+:root[data-look="a"] .ha-primary:is(:hover, :focus-visible) {
+  color: var(--la-on-gold);
+  filter: brightness(1.07);
+}
+
+/* The page's footer under a rebuilt page. */
+:root[data-look="a"] body:has(> .look-a) .page-footer {
+  color: var(--la-label);
+  border-top-color: var(--la-key);
+}

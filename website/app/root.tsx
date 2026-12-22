@@ -52,6 +52,7 @@ import "./header-search.css";
 import "./brand.css";
 import "./quiet-glass.css";
 import "./account-menu.css";
+import "./look-a.css";
 
 /**
  * Root loader for the navigation bar and the delayed-updates notice. The
@@ -65,12 +66,25 @@ export async function loader({ request }: LoaderFunctionArgs): Promise<RootLoade
     .then(({ loadUpdateStatus }) => loadUpdateStatus())
     .catch(() => null);
   const switches = import("./server/config.server")
-    .then(({ isDashboardEnabled, isCrewsEnabled, loadAnalyticsSettings }) => ({
-      dashboardEnabled: isDashboardEnabled(),
-      crewsEnabled: isCrewsEnabled(),
-      analytics: loadAnalyticsSettings(),
-    }))
-    .catch(() => ({ dashboardEnabled: false, crewsEnabled: false, analytics: null }));
+    .then(
+      ({
+        isDashboardEnabled,
+        isCrewsEnabled,
+        isNewLookEnabled,
+        loadAnalyticsSettings,
+      }) => ({
+        dashboardEnabled: isDashboardEnabled(),
+        crewsEnabled: isCrewsEnabled(),
+        newLook: isNewLookEnabled(),
+        analytics: loadAnalyticsSettings(),
+      }),
+    )
+    .catch(() => ({
+      dashboardEnabled: false,
+      crewsEnabled: false,
+      newLook: false,
+      analytics: null,
+    }));
   const origin = import("./server/public-origin.server")
     .then(({ getPublicOrigin }) => getPublicOrigin().origin)
     .catch(() => null);
@@ -149,8 +163,14 @@ const FONT_FILES = [
   "/fonts/archivo-latin.woff2",
   "/fonts/big-shoulders-display-latin.woff2",
 ];
+const NEW_LOOK_FONT_FILES = [
+  "/fonts/reddit-sans-latin.woff2",
+  "/fonts/tomorrow-800-latin.woff2",
+  "/fonts/saira-latin.woff2",
+];
 
 export function Layout({ children }: { children: ReactNode }) {
+  const newLook = useRouteLoaderData<typeof loader>("root")?.newLook === true;
   if (useBarePage()) {
     return (
       <html lang="en" className="obs-page">
@@ -168,7 +188,7 @@ export function Layout({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-look={newLook ? "a" : undefined} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -180,7 +200,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <link rel="manifest" href="/site.webmanifest" />
         {/* The faces brand.css uses on every page, fetched with the page
             instead of after its styles are read. */}
-        {FONT_FILES.map((href) => (
+        {(newLook ? NEW_LOOK_FONT_FILES : FONT_FILES).map((href) => (
           <link
             key={href}
             rel="preload"
@@ -603,6 +623,15 @@ function SiteHeader({ data }: { data: RootLoaderData | undefined }) {
           width="78"
           height="48"
         />
+        {data?.newLook ? (
+          <img
+            className="site-brand-mark"
+            src="/images/mark-cl-block.svg"
+            alt=""
+            width="44"
+            height="44"
+          />
+        ) : null}
       </Link>
       <nav className="primary-nav" aria-label="Main navigation">
         <SiteTabs data={data} />

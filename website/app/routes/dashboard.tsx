@@ -9,6 +9,7 @@ import {
   useLoaderData,
   useNavigation,
   useRevalidator,
+  useRouteLoaderData,
   useSearchParams,
 } from "react-router";
 import { BattleStatistics } from "../components/BattleStatistics";
@@ -20,12 +21,16 @@ import { Dashboard } from "../components/DashboardGrid";
 import { DashboardIcon } from "../components/DashboardIcon";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { FRONT_PAGE_PLAYERS, FrontPage } from "../components/FrontPage";
+import { DashboardHero } from "../components/DashboardHero";
+import { HomeA } from "../components/HomeA";
+import { SeasonDaysRead } from "../components/SeasonDaysBoard";
 import { SeasonStory } from "../components/SeasonStory";
 import { ViewAsBar, ViewAsForm } from "../components/ViewAs";
 import type { LinkedPlayerCard } from "../lib/account-contracts";
+import type { RootLoaderData } from "../lib/root-data";
 import { publicPageMeta } from "../lib/blog";
 import type { Calendar, PlayerPage, WebsiteErrorResponse } from "../lib/contracts";
-import type { DashboardSettings } from "../lib/dashboard";
+import type { CardId, DashboardSettings } from "../lib/dashboard";
 import {
   ACCOUNT_CARDS,
   CARD_IDS,
@@ -51,6 +56,8 @@ import "../dashboard-armies.css";
 import "../front-page.css";
 import "../player.css";
 import "../view-as.css";
+import "../look-a-home.css";
+import "../look-a-dashboard.css";
 
 // Never kept by Cloudflare or any other shared cache: View as above all.
 const NO_STORE = { "Cache-Control": "private, no-store" };
@@ -87,7 +94,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (query.has("q")) {
     throw redirect(`/search?${new URLSearchParams({ q: query.get("q") ?? "" })}`);
   }
-  const { getWebsiteConfig, isDashboardEnabled } =
+  const { getWebsiteConfig, isDashboardEnabled, isNewLookEnabled } =
     await import("../server/config.server");
   const { readLoginIdentity, freshIdempotencyKey, isAccountNotFoundError } =
     await import("../server/actions.server");
@@ -172,7 +179,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       readCards(
         (only
           ? CARD_IDS.filter((card) => only.includes(card))
-          : shownCards(settings.layout)
+          : withSeasonStory(shownCards(settings.layout), isNewLookEnabled())
         ).filter((card) => viewing === undefined || !ACCOUNT_CARDS.includes(card)),
         {
           client,
@@ -239,6 +246,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     },
     { headers: NO_STORE },
   );
+}
+
+function withSeasonStory(cards: CardId[], newLook: boolean): CardId[] {
+  return newLook && !cards.includes("heat-map") ? [...cards, "heat-map"] : cards;
 }
 
 /** The front page, with the top players when the private API answers. */
@@ -480,7 +491,9 @@ export default function DashboardRoute() {
     loaderData.kind === "signed-in" ? loaderData.dayEndsMs : Number.POSITIVE_INFINITY,
     loaderData.kind === "signed-in" ? loaderData.cards : null,
   );
-  if (loaderData.kind === "signed-out") return <FrontPage data={loaderData} />;
+  const newLook = useRouteLoaderData<RootLoaderData>("root")?.newLook === true;
+  if (loaderData.kind === "signed-out")
+    return newLook ? <HomeA data={loaderData} /> : <FrontPage data={loaderData} />;
   if (loaderData.kind === "error") {
     return (
       <main id="main-content" tabIndex={-1} className="page-shell dash-page">
@@ -492,15 +505,19 @@ export default function DashboardRoute() {
       </main>
     );
   }
-  return <SignedInDashboard loaderData={loaderData} dayOver={dayOver} />;
+  return (
+    <SignedInDashboard loaderData={loaderData} dayOver={dayOver} newLook={newLook} />
+  );
 }
 
 function SignedInDashboard({
   loaderData,
   dayOver,
+  newLook,
 }: {
   loaderData: Extract<DashboardLoaderData, { kind: "signed-in" }>;
   dayOver: boolean;
+  newLook: boolean;
 }) {
   // A switch shows the new player's tab and empty cards at once, never the
   // last player's numbers under the new name.
@@ -537,19 +554,22 @@ function SignedInDashboard({
         <ViewAsBar viewAs={viewAs} choices={loaderData.ownerChoices ?? null} />
       </main>
     );
-  return (
-    <main id="main-content" tabIndex={-1} className="page-shell dash-page">
-      <h1 className="sr-only">Dashboard</h1>
+  const tabs =
+    !viewAs && loaderData.players.length > 0 ? (
+      <AccountTabs
+        players={loaderData.players}
+        selectedTag={selectedTag}
+        dayOver={dayOver}
+      />
+    ) : null;
+  const hero =
+    newLook && selected ? <DashboardHero player={selected}>{tabs}</DashboardHero> : null;
+  const body = (
+    <>
       {viewAs ? (
         <ViewAsBar viewAs={viewAs} choices={loaderData.ownerChoices ?? null} />
       ) : null}
-      {!viewAs && loaderData.players.length > 0 ? (
-        <AccountTabs
-          players={loaderData.players}
-          selectedTag={selectedTag}
-          dayOver={dayOver}
-        />
-      ) : null}
+      {hero ? null : tabs}
       {!viewAs && loaderData.canViewAs ? (
         <ViewAsForm pinned={loaderData.ownerChoices?.pinned ?? null} />
       ) : null}
@@ -594,6 +614,12 @@ function SignedInDashboard({
       ) : (
         <>
           {dayOver ? <NewDayNotice /> : null}
+          {newLook && !switching && !dayOver ? (
+            <SeasonDaysRead
+              read={loaderData.cards["heat-map"]}
+              now={{ trophies: selected.trophies, rank: selected.rank }}
+            />
+          ) : null}
           <Dashboard
             // A card order changed in View as stays with that view alone.
             key={viewAs ? `view-as ${selected.tag}` : selected.tag}
@@ -604,9 +630,21 @@ function SignedInDashboard({
             dayOver={dayOver}
             idempotencyKey={loaderData.idempotencyKey}
             fetcher={fetcher}
+            hide={newLook ? ["heat-map"] : []}
           />
         </>
       )}
+    </>
+  );
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className={newLook ? "dash-page dash-a look-a" : "page-shell dash-page"}
+    >
+      <h1 className="sr-only">Dashboard</h1>
+      {hero}
+      {newLook ? <div className="la-wrap da-body">{body}</div> : body}
     </main>
   );
 }

@@ -663,6 +663,7 @@ export function Dashboard({
   dayOver,
   idempotencyKey,
   fetcher,
+  hide = [],
 }: {
   tag: string;
   viewAs?: string | null;
@@ -671,6 +672,7 @@ export function Dashboard({
   dayOver: boolean;
   idempotencyKey: string;
   fetcher: FetcherWithComponents<DashboardActionData>;
+  hide?: readonly CardId[];
 }) {
   const refresher = useFetcher<DashboardLoaderData>();
   const [ownLayout, setOwnLayout] = useState<DashboardSettings["layout"]>(null);
@@ -753,7 +755,9 @@ export function Dashboard({
   const save = (next: DashboardSettings) =>
     saveSettings(fetcher, viewAs, idempotencyKey, next);
 
-  const cards = shownCards(editing ? draft : settings.layout);
+  const cards = shownCards(editing ? draft : settings.layout).filter(
+    (card) => editing || !hide.includes(card),
+  );
   const wide = cardPlaces(cards, 3, !editing);
   const medium = cardPlaces(cards, 2, !editing);
   const change = (next: CardId[], message: string) =>
