@@ -2,13 +2,12 @@ const WINDOW_MS = 60_000;
 const MAX_TRACKED_IDENTITIES = 10_000;
 
 type RateLimitedRequest =
-  "refresh" | "automaticRefresh" | "verification" | "liveClan" | "search" | "dayImage";
+  "refresh" | "automaticRefresh" | "verification" | "search" | "dayImage";
 
 const LIMITS: Record<RateLimitedRequest, number> = {
   refresh: 6,
   automaticRefresh: 3,
   verification: 6,
-  liveClan: 6,
   search: 60,
   dayImage: 6,
 };
@@ -24,7 +23,6 @@ const windows: Record<RateLimitedRequest, Map<string, RateWindow>> = {
   refresh: new Map(),
   automaticRefresh: new Map(),
   verification: new Map(),
-  liveClan: new Map(),
   search: new Map(),
   dayImage: new Map(),
 };
@@ -48,10 +46,6 @@ export function allowAutomaticRefresh(identity: string, now = Date.now()): boole
 
 export function allowVerification(identity: string, now = Date.now()): boolean {
   return admit("verification", identity, now);
-}
-
-export function allowLiveClanRead(identity: string, now = Date.now()): boolean {
-  return admit("liveClan", identity, now);
 }
 
 export function allowSearch(identity: string, now = Date.now()): boolean {

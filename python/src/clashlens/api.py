@@ -27,7 +27,6 @@ from . import (
     api_discord_alerts,
     api_groups,
     api_leaderboard,
-    api_live_clan,
     api_player_lookup,
     api_players,
     api_status,
@@ -199,12 +198,6 @@ def create_app(
         "dashboard_setups", api_dashboard_setups.SetupDays().read
     )
     known_players = api_players.KnownPlayerNames()
-    live_clans = api_live_clan.LiveClans(
-        database,
-        verification_client,
-        official_credential_fingerprint,
-        cooldown_seconds=verification_cooldown_seconds,
-    )
     freshness_refresh_after = 0.0
     leaderboard_metrics: dict[str, Any] = {}
 
@@ -414,20 +407,6 @@ def create_app(
         if result is None:
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))
-
-    @app.get("/v1/players/{tag}/clan")
-    async def player_live_clan(tag: str, request: Request) -> JSONResponse:
-        await asyncio.to_thread(authorize, request, "player.read", production_database)
-        normalized_tag = safe_tag(tag)
-        clan = await asyncio.to_thread(live_clans.read, normalized_tag)
-        content: dict[str, Any] = {"tag": normalized_tag, "live": clan.live}
-        if clan.live:
-            content["clan"] = (
-                None if clan.tag is None else {"name": clan.name, "tag": clan.tag}
-            )
-        else:
-            content["reason"] = clan.reason
-        return JSONResponse(content=content, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/players/{tag}/today")
     def player_today(

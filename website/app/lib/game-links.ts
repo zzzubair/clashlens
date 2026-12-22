@@ -10,7 +10,3 @@ export function copyArmyLink(armyShareCode: string): string {
 export function playerProfileLink(tag: string): string {
   return `${GAME_LINK}?action=OpenPlayerProfile&tag=${encodeURIComponent(tag)}`;
 }
-
-export function clanProfileLink(tag: string): string {
-  return `${GAME_LINK}?action=OpenClanProfile&tag=${encodeURIComponent(tag)}`;
-}

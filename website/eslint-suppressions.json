@@ -491,7 +491,7 @@
   },
   "app/routes/player.tsx": {
     "clashlens/no-comments": {
-      "count": 37
+      "count": 32
     }
   },
   "app/routes/refresh.ts": {
@@ -622,11 +622,6 @@
   "app/services/group-players.server.ts": {
     "clashlens/no-comments": {
       "count": 4
-    }
-  },
-  "app/services/live-clan.server.ts": {
-    "clashlens/no-comments": {
-      "count": 2
     }
   },
   "app/services/past-seasons.server.ts": {
@@ -1066,7 +1061,7 @@
   },
   "tests/unit/player-game-links.test.ts": {
     "clashlens/no-comments": {
-      "count": 14
+      "count": 4
     }
   },
   "tests/unit/player-live-day.test.ts": {
