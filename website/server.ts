@@ -161,9 +161,9 @@ function parseQuality(params: string[]): number {
 
 function selectEncoding(
   acceptEncoding: string | undefined,
-  file: StaticFile,
-): "br" | "gzip" | "identity" {
-  if (!acceptEncoding || (!file.br && !file.gzip)) return "identity";
+  file: Pick<StaticFile, "br" | "gzip">,
+): "br" | "gzip" | "identity" | undefined {
+  if (!acceptEncoding) return "identity";
   const explicit = new Map<string, number>();
   for (const entry of acceptEncoding.split(",")) {
     const [rawCoding, ...params] = entry.split(";");
@@ -192,7 +192,16 @@ function selectEncoding(
       bestWeight = q;
     }
   }
-  return best;
+  const identityRefused = explicit.has("identity")
+    ? explicit.get("identity") === 0
+    : explicit.get("*") === 0;
+  return best === "identity" && identityRefused ? undefined : best;
+}
+
+function refuseEncodings(response: ServerResponse) {
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("Vary", "Accept-Encoding");
+  response.writeHead(406).end();
 }
 
 async function loadStaticFile(
@@ -318,6 +327,10 @@ export async function createWebsiteServer(
         response.writeHead(304).end();
         return;
       }
+      if (!selectEncoding(request.headers["accept-encoding"], {})) {
+        refuseEncodings(response);
+        return;
+      }
       response.setHeader("Content-Type", "text/plain; charset=utf-8");
       response.setHeader("Content-Length", Buffer.byteLength(body));
       response.end(request.method === "HEAD" ? undefined : body);
@@ -346,6 +359,10 @@ export async function createWebsiteServer(
         return;
       }
       const encoding = selectEncoding(request.headers["accept-encoding"], file);
+      if (!encoding) {
+        refuseEncodings(response);
+        return;
+      }
       response.setHeader("Content-Type", file.contentType);
       const compressed =
         encoding === "br" ? file.br : encoding === "gzip" ? file.gzip : undefined;

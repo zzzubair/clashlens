@@ -437,11 +437,13 @@ it("accepts the visitor header only on the configured proxy connection", async (
 
 it("serves built assets with caching, compression and HEAD without exposing other files", async () => {
   const url = `http://127.0.0.1:${port}`;
-  const asset = await fetch(`${url}/assets/app.js`);
+  const asset = await fetch(`${url}/assets/app.js`, {
+    headers: { "Accept-Encoding": "gzip" },
+  });
   expect(asset.status).toBe(200);
   expect(asset.headers.get("content-type")).toBe("text/javascript");
   expect(asset.headers.get("cache-control")).toContain("immutable");
-  expect(["br", "gzip"]).toContain(asset.headers.get("content-encoding"));
+  expect(asset.headers.get("content-encoding")).toBe("gzip");
   expect(await asset.text()).toBe(appAsset);
   for (const staticPath of ["/fonts/test.woff2", "/images/test.webp"]) {
     const res = await fetch(`${url}${staticPath}`);
@@ -540,6 +542,23 @@ it("returns 304 Not Modified before encoding selection without Content-Encoding"
   });
   expect(miss.status).toBe(200);
   expect(miss.headers["content-encoding"]).toBe("br");
+});
+
+it.each([
+  ["/assets/app.js", "br;q=0, gzip;q=0, identity;q=0"],
+  ["/assets/app.js", "deflate, *;q=0"],
+  ["/assets/tiny.js", "br, gzip, identity;q=0"],
+  ["/robots.txt", "identity;q=0"],
+  ["/robots.txt", "*;q=0"],
+])("refuses %s when %s rules out every version it has", async (path, accept) => {
+  for (const method of ["GET", "HEAD"]) {
+    const refused = await getResponse(path, accept, method);
+    expect(refused.status).toBe(406);
+    expect(refused.body.byteLength).toBe(0);
+    expect(refused.headers["content-encoding"]).toBeUndefined();
+    expect(refused.headers["cache-control"]).toBe("no-store");
+    expect(refused.headers.vary).toBe("Accept-Encoding");
+  }
 });
 
 it("never expands tiny or incompressible static files", async () => {

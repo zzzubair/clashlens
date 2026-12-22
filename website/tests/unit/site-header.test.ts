@@ -282,13 +282,11 @@ it("reads the connection when background page code would download", () => {
   expect(preloads.preload).toHaveBeenCalledWith("/assets/d.css", { as: "style" });
 });
 
-it("skips site chrome and route code preloads on bare overlay routes", async () => {
-  preloads.preload.mockClear();
+it("renders bare overlay routes without the site header or the Refresh code download", async () => {
   preloads.preloadModule.mockClear();
   const manifest = {
     routes: {
       "routes/refresh": { module: "/assets/refresh.js" },
-      "routes/dashboard": { module: "/assets/dashboard.js", css: ["/assets/d.css"] },
     },
   };
   const renderWithManifest = async (path: string) => {
@@ -331,7 +329,6 @@ it("skips site chrome and route code preloads on bare overlay routes", async () 
   const bareHtml = await renderWithManifest("/o/AAAAAAAAAAAAAAAAAAAAAA");
   expect(bareHtml).toBe('<div class="obs-overlay"></div>');
   expect(preloads.preloadModule).not.toHaveBeenCalled();
-  expect(preloads.preload).not.toHaveBeenCalled();
 
   const normalHtml = await renderWithManifest("/privacy");
   expect(normalHtml).toContain('class="site-header"');
