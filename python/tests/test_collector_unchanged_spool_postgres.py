@@ -513,7 +513,7 @@ def test_a_body_confirmed_for_its_day_is_not_checked_again_until_a_later_day(
     database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """CLAS-195: this uploads-and-archive check ran 100.8 million times in 13
-    days. The later day's deadline is midnight after 15 Sep 2020 plus 86 days
+    days. The next day's deadline is midnight after 14 Sep 2020 plus 86 days
     (migration 0087)."""
     with upload_database(database_url) as connection_info:
         database = CollectorDatabase(connection_info)
@@ -548,7 +548,7 @@ def test_a_body_confirmed_for_its_day_is_not_checked_again_until_a_later_day(
             assert checked == [NOW + timedelta(minutes=5)]
             assert _sightings(connection_info)[0] == 5
 
-            later = NOW + timedelta(days=2)
+            later = NOW + timedelta(days=1)
             assert database.record_unchanged_response(poll("later-day", later))
             assert database.record_unchanged_response(poll("later-day-2", later + timedelta(minutes=5)))
             assert checked[1:] == [later, later + timedelta(minutes=5)]
@@ -556,6 +556,6 @@ def test_a_body_confirmed_for_its_day_is_not_checked_again_until_a_later_day(
             assert (polls, sighting) == (7, later)
             with psycopg.connect(connection_info) as connection:
                 deadline = connection.execute("SELECT retire_after FROM archive_catalogue").fetchone()
-            assert deadline == (datetime(2020, 12, 11, tzinfo=UTC),)
+            assert deadline == (datetime(2020, 12, 10, tzinfo=UTC),)
         finally:
             database.close()

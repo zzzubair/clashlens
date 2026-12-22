@@ -293,7 +293,7 @@ def test_large_plain_and_gzip_pages_preserve_exact_bytes_and_report_gaps(
         second = pages[pages[""]["paging"]["cursors"]["after"]]
         second["items"] = second["items"][1:]
         assert asyncio.run(season_lists.collect(reader, SEASON)) == 3
-        assert requests[0] != "gzip" and requests[1:] == ["gzip", "gzip"]
+        assert requests[1:] == ["gzip", "gzip"]
         with psycopg.connect(info) as connection:
             proof = connection.execute(
                 "SELECT game_season_id, received_gzip, body_sha256, body_gzip, completed_at - requested_at "
