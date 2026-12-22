@@ -226,8 +226,11 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
     up waiting for it, about 4 seconds, while 40 visitors ask for the board, as many as the API has request
     threads. Only one read runs; the first 8 visitors wait 4 seconds for it
     and are refused as busy, the other 32 are refused at once, and the health
-    checks answer within the 3 seconds production allows them. Once the read
-    ends, the next visitor gets its board. Day 3 as above."""
+    checks answer within the 3 seconds production allows them. Meanwhile a
+    public profile's days, and an unknown profile, answer at once, the days
+    with the same places on the Daily board saved at the last Reset as once
+    the board is read: THIRD, at 5,220 the lowest total there, is third. Once the read ends, the next visitor gets its board.
+    Day 3 as above."""
     day_3, day_4 = day(3), day(4)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, FIRST, SECOND, THIRD)
@@ -251,6 +254,13 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
             return read_live_board(connection, now)
 
         monkeypatch.setattr(api_leaderboard, "_read_live_board", slow_read)
+        owner = ApiDatabase(connection_info)
+        try:
+            account_id = create_owner(owner)
+            for tag in (FIRST, THIRD):
+                link_player(owner, account_id, tag)
+        finally:
+            owner.close()
         api = ApiDatabase(as_api_role(connection_info))
         app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
                          clock=lambda: NOW_SECONDS, now=lambda: day_4 - timedelta(minutes=2))
@@ -268,10 +278,13 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
                 refused_at_once, _ = wait_for(visitors, timeout=3)
                 health = [pool.submit(get, "/livez"), pool.submit(get, "/readyz")]
                 answered, _ = wait_for(health, timeout=3)
+                days_meanwhile = get("/v1/users/groupowner/days")
+                nobody_meanwhile = get("/v1/users/nobody/days")
                 answers = [visitor.result() for visitor in visitors]
                 still_reading = not release.is_set() and len(reads) == 1
                 release.set()
                 after = get("/v1/leaderboards/live")
+                days_after = get("/v1/users/groupowner/days")
         finally:
             release.set()
             api.close()
@@ -287,5 +300,10 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
     assert len(waited) == 8 and all(3.9 < seconds < 5 for seconds in waited)
     assert still_reading
     assert after[0] == 200 and len(reads) == 1
+    assert days_meanwhile[:2] == (200, days_after[1]) and days_meanwhile[2] < 3
+    assert nobody_meanwhile[:2] == (404, {"error": "user_not_found"})
+    assert nobody_meanwhile[2] < 3
+    assert {player["tag"]: player["reset_position"]
+            for player in days_after[1]["players"]}[THIRD] == 3
     assert {e["tag"]: e["trophies"] for e in after[1]["entries"]} == {
         FIRST: 5340, THIRD: 5340, SECOND: 5100}

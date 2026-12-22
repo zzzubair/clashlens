@@ -375,8 +375,8 @@ def get_public_user_days(
     same verified players as ``get_public_user``, at most as many: each one's
     place at the last Reset and this Season's days, read for every player at
     once (``api_leaderboard.linked_season_days``), the Reset's board taken
-    from ``live_board``'s shared read when one is given."""
-    live = None if live_board is None else live_board.current(database, now)
+    from ``live_board``'s copy when one is ready, and otherwise found in the
+    same read, never waiting for Live standings."""
     with database.pool.connection() as connection:
         account = connection.execute(
             "SELECT id FROM clash_lens_accounts WHERE normalized_username = %s",
@@ -398,6 +398,7 @@ def get_public_user_days(
                 (int(account[0]), PUBLIC_PLAYER_LIMIT),
             ).fetchall()
         ]
+        live = None if live_board is None else live_board.ready(now)
         players = api_leaderboard.linked_season_days(connection, tags, now, live)
     return {
         "kind": "public-user-days",

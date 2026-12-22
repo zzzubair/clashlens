@@ -155,6 +155,12 @@ class SharedCopy[Copy]:
         if start:
             self._begin(database, now, key)
 
+    def ready(self, now: datetime) -> Copy | None:
+        """The copy for ``now`` when one may be served, without reading,
+        refreshing or waiting for one."""
+        with self._lock:
+            return self._state(self._key(now))[1]
+
     def current(
         self,
         database: Any,
