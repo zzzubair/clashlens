@@ -223,8 +223,10 @@ class _CorrectedAfterFirstRead(Store):
         super().__init__(bot)
         self.correct: Callable[[], None] | None = correct
 
-    def player_page(self, tag: str, now: datetime) -> dict[str, Any] | None:
-        page = super().player_page(tag, now)
+    def player_page(
+        self, tag: str, now: datetime, *, rank: bool = True
+    ) -> dict[str, Any] | None:
+        page = super().player_page(tag, now, rank=rank)
         if self.correct is not None:
             correct, self.correct = self.correct, None
             correct()

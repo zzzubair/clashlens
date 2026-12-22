@@ -23,6 +23,7 @@ from clashlens import (
 from clashlens.api_db import ApiDatabase
 from clashlens.api_requests import AccountContext
 from clashlens.domain import SEASON_START_TROPHIES
+from clashlens.shared_copy import CopyBusy
 
 from . import replies
 
@@ -50,6 +51,7 @@ def link_colours(connection: Any, account_id: int) -> dict[str, int]:
 class Store:
     def __init__(self, database: ApiDatabase) -> None:
         self.database = database
+        self.live_board = api_leaderboard.LiveBoardCache()
 
     def account(self, discord_id: str) -> AccountContext | None:
         """The Clash Lens account this Discord user connected, if any."""
@@ -129,9 +131,17 @@ class Store:
         with self.database.pool.connection() as connection:
             return api_accounts.default_player_tag(connection, account.internal_id)
 
-    def player_page(self, tag: str, now: datetime) -> dict[str, Any] | None:
-        """The website's player page with the player's lookup state, reason
-        and live board position, all from one read-only database snapshot.
+    def player_page(
+        self, tag: str, now: datetime, *, rank: bool = True
+    ) -> dict[str, Any] | None:
+        """The website's player page with the player's lookup state and reason,
+        from one read-only database snapshot, and, unless `rank` is False,
+        their live board position. The position comes from the shared Live
+        board copy, so it can be about 20 seconds older than the page, or up
+        to 10 minutes while the board cannot be read in time; None while
+        there is no copy, as for a player off the board. Ranking every
+        tracked player inside this read ran past its 10 seconds near the
+        Resets of 19 to 21 December 2026.
         A known player with no page gets only their lookup state; None when
         Clash Lens has never heard of the tag."""
         with self.database.pool.connection() as connection:
@@ -158,13 +168,22 @@ class Store:
                     "reason": lookup.get("reason"),
                     "rank": None,
                 }
-            rank = api_leaderboard.live_positions(connection, [tag], now=now).get(tag)
+        position = None
+        if rank:
+            try:
+                board = self.live_board.current(
+                    self.database, now,
+                    stale_wait=api_leaderboard.LIVE_BOARD_FIRST_WAIT_SECONDS,
+                )
+                position = board.positions([tag]).get(tag)
+            except CopyBusy:
+                pass
         return {
             **page,
             "observed_at": datetime.fromisoformat(page["observed_at"]),
             "state": lookup["state"],
             "reason": lookup.get("reason"),
-            "rank": rank,
+            "rank": position,
         }
 
     def search(self, query: str, now: datetime) -> list[dict[str, Any]]:
