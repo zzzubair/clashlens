@@ -48,6 +48,7 @@ _PLAYER_ENDPOINTS = {"profile", "battle_log", "league_history"}
 # are retried later instead of holding collection behind it.
 _WORKER_LOCK_WAIT = "SET LOCAL lock_timeout = '3s'"
 _SPOOL_DELETE_THREADS = 16
+_CONFIRMED_LIMIT = 200_000
 # Cleanup's walk starts here: before every kept upload.
 _CLEANUP_START = (datetime.min.replace(tzinfo=UTC), datetime.min.replace(tzinfo=UTC), "")
 
@@ -138,6 +139,11 @@ class TransportFailure:
     key_label: str
 
 
+def _utc_day(at: datetime) -> int:
+    """The day clashlens_season_retire_after rounds to (migration 0087)."""
+    return int(at.timestamp() // 86400)
+
+
 class CollectorDatabase:
     """Synchronous DB interface for calls made from collector threads."""
 
@@ -147,6 +153,7 @@ class CollectorDatabase:
         self.database_url = database_url
         self._cleanup_after = _CLEANUP_START
         self._next_missing_check = datetime.min.replace(tzinfo=UTC)
+        self._confirmed: tuple[int | None, set[tuple[str, str | None]]] = (None, set())
         self.pool = ConnectionPool(
             conninfo=database_url,
             min_size=1,
@@ -1116,13 +1123,14 @@ class CollectorDatabase:
         # 86 days off, never due now; the sighting time also orders spool cleanup,
         # which a day's precision serves. Marked ones never pass.
         at = handoff.response_completed_at
-        sighted, deadline = connection.execute(
-            """SELECT EXISTS (SELECT FROM collector_response_uploads WHERE response_hash = %(h)s
-                AND clashlens_season_retire_after(latest_sighting_at) >= clashlens_season_retire_after(%(at)s)),
-            (SELECT availability = 'verified' AND retire_after >= clashlens_season_retire_after(%(at)s)
-                FROM archive_catalogue WHERE response_hash = %(h)s AND archive_reference = %(r)s)""",
-            {"h": retained[0], "r": retained[1], "at": at},
-        ).fetchone()
+        key = (retained[0], retained[1])
+        day, confirmed = self._confirmed
+        if day == _utc_day(at) and key in confirmed:
+            sighted, deadline = True, True
+        else:
+            sighted, deadline = self._sighting(connection, retained, at)
+            if sighted and (deadline or retained[1] is None):
+                self._confirm(at, key)
         moves_deadline = retained[1] is not None and not deadline
         if moves_deadline and connection.execute(
             """SELECT availability FROM archive_catalogue
@@ -1155,6 +1163,29 @@ class CollectorDatabase:
                 (at, *retained, at),
             )
         return True
+
+    @staticmethod
+    def _sighting(connection: Any, retained: Any, at: datetime) -> Any:
+        return connection.execute(
+            """SELECT EXISTS (SELECT FROM collector_response_uploads WHERE response_hash = %(h)s
+                AND clashlens_season_retire_after(latest_sighting_at) >= clashlens_season_retire_after(%(at)s)),
+            (SELECT availability = 'verified' AND retire_after >= clashlens_season_retire_after(%(at)s)
+                FROM archive_catalogue WHERE response_hash = %(h)s AND archive_reference = %(r)s)""",
+            {"h": retained[0], "r": retained[1], "at": at},
+        ).fetchone()
+
+    def _confirm(self, at: datetime, key: tuple[str, str | None]) -> None:
+        """Skip the sighting check for this body for the rest of ``at``'s UTC
+        day: its upload's latest sighting and its copy's deadline only move
+        later, and retention retires a verified copy only after its deadline,
+        so both keep covering the day. About 39,000 bodies a day (Dec 2026)."""
+        day, confirmed = self._confirmed
+        if day is not None and _utc_day(at) < day:
+            return
+        if _utc_day(at) != day or len(confirmed) >= _CONFIRMED_LIMIT:
+            confirmed = set()
+            self._confirmed = (_utc_day(at), confirmed)
+        confirmed.add(key)
 
     def _record_response(
         self,

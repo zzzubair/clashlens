@@ -667,6 +667,31 @@ def test_an_upload_makes_two_database_calls(monkeypatch: pytest.MonkeyPatch) -> 
     assert calls == ["release", "claim", f"complete:{reference}", "claim"]
 
 
+def test_idle_uploaders_claim_once_per_idle_wait_while_the_archive_works(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLAS-195: 16 owners claiming every second found nothing 78% of the
+    time. Now each owner claims once, then not again before 5 s; the owner
+    that uploaded claims once more at once. At 1 s that would be 48 or more."""
+    spool = _Spool()
+    spool.verify = lambda _digest, _size: b"body"  # type: ignore[attr-defined]
+    claim = UploadClaim("a" * 64, "one", 4, "uploader", "token", datetime.now(UTC), 1)
+    calls = _one_claim(monkeypatch, claim)
+    uploader = _uploader(spool, _Store(spool), _ReadyArchive())
+
+    async def run() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(uploader.run(stop, 0.01))
+        await asyncio.sleep(2.5)
+        stop.set()
+        await task
+
+    asyncio.run(run())
+
+    assert uploader.outcomes.get("uploaded") == 1
+    assert calls.count("claim") == uploader_module.UPLOADS_AT_ONCE + 1
+
+
 @pytest.mark.parametrize("generation", ["", "b" * 32])
 def test_a_lost_saved_copy_already_archived_completes_without_writing(
     monkeypatch: pytest.MonkeyPatch, generation: str

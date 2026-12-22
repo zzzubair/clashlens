@@ -64,6 +64,9 @@ _CLEANUP_BATCH_SIZE, _CLEANUP_LOOKUP_SIZE, _CLEANUP_IDLE_SECONDS = 64, 1024, 30.
 _SHUTDOWN_CLEANUP_SIZE = 32
 _REGULAR_PARALLELISM = 256
 _ORDINARY_INTENT_PARALLELISM = 32
+_CLAIM_ROUND_SECONDS = 1.0
+_ADMISSION_SECONDS = 2.0
+_IDLE_INTENT_SECONDS = {True: 0.5, False: 2.0}
 
 
 class Collector:
@@ -633,10 +636,17 @@ class Collector:
     async def _regular_loop(
         self, stop_requested: asyncio.Event, idle_seconds: float
     ) -> None:
+        """Claims due players at once while keys could start more requests and
+        players are due; otherwise one claim a second gathers the freed slots.
+        Due players wait under a second, so quiet players keep their 90 s checks.
+        Claims ran 9.8 times a second before, nearly all for one or two players
+        or none (CLAS-195 audit, Dec 2026)."""
         pending: dict[asyncio.Task[list[str]], CollectorWork] = {}
         paused_tasks: set[asyncio.Task[list[str]]] = set()
         retry_work: list[CollectorWork] = []
         stop_wait = asyncio.create_task(stop_requested.wait())
+        loop = asyncio.get_running_loop()
+        next_round, caught_up = 0.0, False
         graceful = False
         try:
             while not stop_requested.is_set():
@@ -671,6 +681,16 @@ class Collector:
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     continue
+                hold = next_round - loop.time()
+                if hold > 0 and (caught_up or (
+                    self.regular_parallelism - len(pending) < max(1, self.regular_parallelism // 4)
+                    and self.regular_keys.waiting
+                )):
+                    await asyncio.wait(
+                        {*pending, stop_wait}, timeout=hold, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    continue
+                next_round, caught_up = loop.time() + _CLAIM_ROUND_SECONDS, False
                 work: list[CollectorWork] = []
                 async with self._regular_admission_lock:
 
@@ -720,13 +740,13 @@ class Collector:
                         )
                     available = self.regular_parallelism - len(pending)
                     if available > 0:
-                        admit(
-                            await self.database_call(
-                                self.database.claim_due_players,
-                                limit=available,
-                                now=claim_time,
-                            )
+                        claimed = await self.database_call(
+                            self.database.claim_due_players,
+                            limit=available,
+                            now=claim_time,
                         )
+                        caught_up = len(claimed) < available
+                        admit(claimed)
                 if work:
                     continue
                 if pending:
@@ -767,6 +787,11 @@ class Collector:
         rankings_enabled: bool,
         idle_seconds: float,
     ) -> None:
+        """Discovery admission runs at most every 2 s, and each lane group
+        (Refreshes, or the rest) queries again only after one of its rows
+        finishes, the Reset starts, rankings are scheduled, its last query
+        started something, or 0.5 s (Refreshes) or 2 s pass. Admission ran 3.2
+        times a second and intent queries 6.4, nearly all empty (CLAS-195)."""
         active: dict[int, tuple[str, asyncio.Task[str]]] = {}
         slots = {
             "interactive": 6,
@@ -781,6 +806,9 @@ class Collector:
         # held every Reset and settlement check behind it, and three timed out
         # in a row stopped the collector. A failed one is retried next pass.
         admission: asyncio.Future[None] | None = None
+        loop = asyncio.get_running_loop()
+        next_admission = 0.0
+        next_poll = {True: 0.0, False: 0.0}
         graceful = False
         try:
             while not stop_requested.is_set():
@@ -797,14 +825,16 @@ class Collector:
                             "error": type(error).__name__,
                         }), flush=True)
                     admission = None
-                if admission is None:
+                if admission is None and loop.time() >= next_admission:
+                    next_admission = loop.time() + _ADMISSION_SECONDS
                     admission = asyncio.ensure_future(
                         asyncio.to_thread(self.database.admit_discovery_profiles, now)
                     )
                 if rankings_enabled and now >= next_rankings_at:
-                    await self.database_call(
+                    if await self.database_call(
                         self.database.schedule_rankings_cycle, now
-                    )
+                    ):
+                        next_poll[False] = 0.0
                     next_rankings_at = _next_five_minute_cycle(now)
                 boundary = now.replace(hour=5, minute=0, second=0, microsecond=0)
                 if now >= next_expiry_at:
@@ -824,10 +854,12 @@ class Collector:
                             )
                             if sweep_id is not None:
                                 scheduled_boundary = boundary
-                for job_id, (_lane, task) in list(active.items()):
+                                next_poll[False] = 0.0
+                for job_id, (lane, task) in list(active.items()):
                     if task.done():
                         await task
                         del active[job_id]
+                        next_poll[lane == "interactive"] = 0.0
                 for is_interactive, lanes in (
                     (True, ("interactive",)),
                     (False, ("reset", "ordinary")),
@@ -837,7 +869,7 @@ class Collector:
                         - sum(kind == lane for kind, _task in active.values())
                         for lane in lanes
                     }
-                    if max(available.values()) <= 0:
+                    if max(available.values()) <= 0 or loop.time() < next_poll[is_interactive]:
                         continue
                     intents = await self.database_call(
                         self.database.pending_intents,
@@ -849,6 +881,8 @@ class Collector:
                     )
                     if stop_requested.is_set():
                         break
+                    if all(intent.work_id in active for intent in intents):
+                        next_poll[is_interactive] = loop.time() + _IDLE_INTENT_SECONDS[is_interactive]
                     for intent in intents:
                         lane = collector_intents.lane_for(intent)
                         if (

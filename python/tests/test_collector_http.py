@@ -321,6 +321,7 @@ def test_queued_request_waits_for_the_first_key_to_leave_its_pause() -> None:
 class _OfficialHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     authorization = ""
+    accept_encoding = ""
     paths_started: ClassVar[dict[str, list[float]]] = defaultdict(list)
     cancel_calls = 0
     cancel_started = threading.Event()
@@ -331,6 +332,7 @@ class _OfficialHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         type(self).authorization = self.headers.get("Authorization", "")
+        type(self).accept_encoding = self.headers.get("Accept-Encoding", "")
         with type(self).state_lock:
             type(self).paths_started[self.path].append(monotonic())
         if self.path.endswith("%23SLOWHEADERS"):
@@ -387,8 +389,12 @@ class _OfficialHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"b\r\nxxxxxxxxxxx\r\n0\r\n\r\n")
             return
-        if self.path.endswith("%23COMPRESSED"):
+        if self.path.endswith(("%23COMPRESSED", "%23GZIPLARGE", "%23GZIPCUT")):
             body = gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)
+            if self.path.endswith("%23GZIPLARGE"):
+                body = gzip.compress(b'{"tag":"#GZIPLARGE","pad":"' + b" " * 2048 + b'"}')
+            if self.path.endswith("%23GZIPCUT"):
+                body = body[:-6]
             self.send_response(200)
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
@@ -604,10 +610,15 @@ def test_unread_responses_do_not_poison_or_drain_single_connection_pool(
     assert following.body == b"ok"
 
 
-def test_official_client_keeps_content_encoded_response_bytes_exact(
+def test_official_client_asks_for_gzip_and_keeps_the_json_bytes(
     official_server: str,
 ) -> None:
-    client = OfficialApiClient(official_server, allow_insecure_test_origin=True)
+    """PR 730: gzip shrinks game answers on the wire; the saved raw response
+    stays the JSON itself, so its hash matches an uncompressed answer. The
+    unpacked size counts against the cap; a cut-off stream is not an answer."""
+    client = OfficialApiClient(
+        official_server, allow_insecure_test_origin=True, max_body_bytes=1024
+    )
     pool = KeyPool(
         [ApiKey("regular-1", "secret")],
         starts_per_second=25,
@@ -616,7 +627,12 @@ def test_official_client_keeps_content_encoded_response_bytes_exact(
 
     response = asyncio.run(client.fetch_player(pool, "#COMPRESSED", "profile"))
 
-    assert response.body == gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)
+    assert _OfficialHandler.accept_encoding == "gzip"
+    assert response.body == b'{"tag":"#COMPRESSED"}'
+    with pytest.raises(ProviderFailure, match="response_too_large"):
+        asyncio.run(client.fetch_player(pool, "#GZIPLARGE", "profile"))
+    with pytest.raises(ProviderFailure, match="invalid_provider_response"):
+        asyncio.run(client.fetch_player(pool, "#GZIPCUT", "profile"))
 
 
 def test_cancellation_keeps_key_permit_until_blocking_request_ends(

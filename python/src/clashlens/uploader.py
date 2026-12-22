@@ -45,6 +45,7 @@ from .spool import SpoolError
 from .stage_metrics import StageMetrics
 
 UPLOADS_AT_ONCE = 16
+IDLE_CLAIM_SECONDS = 5.0
 DATABASE_CONNECTIONS = 4
 LEASE_SECONDS = 60
 RENEW_INTERVAL = 20.0
@@ -206,12 +207,16 @@ class Uploader:
     async def _owner_loop(
         self, owner: str, stop_requested: asyncio.Event, idle_seconds: float
     ) -> None:
+        """An owner that found nothing waits IDLE_CLAIM_SECONDS, or 1 s while
+        the archive is failing so its re-checks continue. At 1 s every time,
+        78% of 3.7 million claims in 54 hours came back empty (CLAS-195)."""
         while not stop_requested.is_set():
             if self.gate() is UploadGate.SPOOL_FAILED:
                 await wait_or_stop(stop_requested, max(1.0, idle_seconds))
                 continue
             if not await self.upload_once(owner=owner):
-                await wait_or_stop(stop_requested, max(1.0, idle_seconds))
+                idle = 1.0 if self.archive_health is ArchiveHealth.DEGRADED else IDLE_CLAIM_SECONDS
+                await wait_or_stop(stop_requested, max(idle, idle_seconds))
 
     async def upload_once(self, *, owner: str) -> bool:
         if self.gate() in {UploadGate.NO_ARCHIVE, UploadGate.ARCHIVE_STOPPED}:

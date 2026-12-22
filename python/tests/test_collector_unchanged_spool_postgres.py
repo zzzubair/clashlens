@@ -507,3 +507,55 @@ def test_a_response_is_new_needs_its_own_proof_or_confirms_the_saved_one(
         finally:
             database.close()
 
+
+
+def test_a_body_confirmed_for_its_day_is_not_checked_again_until_a_later_day(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLAS-195: this uploads-and-archive check ran 100.8 million times in 13
+    days. The later day's deadline is midnight after 15 Sep 2020 plus 86 days
+    (migration 0087)."""
+    with upload_database(database_url) as connection_info:
+        database = CollectorDatabase(connection_info)
+        player_id = _player(connection_info, now=_PLAYER_NOW)
+        _archive_instance(connection_info)
+        checked: list[datetime] = []
+        check = CollectorDatabase._sighting
+
+        def counted(connection: object, retained: object, at: datetime) -> object:
+            checked.append(at)
+            return check(connection, retained, at)
+
+        monkeypatch.setattr(CollectorDatabase, "_sighting", staticmethod(counted))
+
+        def poll(key: str, at: datetime) -> ResponseHandoff:
+            return _handoff(
+                occurrence_key=key, response_hash="a" * 64,
+                player_id=player_id, completed_at=at,
+            )
+
+        try:
+            database.record_response(poll("first", NOW))
+            claim = claim_upload(database, owner="uploader", now=NOW)
+            assert claim is not None
+            complete_upload(
+                database, claim, archive_reference="s3://evidence/kept",
+                archive_instance_id="fixture-instance", now=NOW,
+            )
+            for minutes in (5, 10, 15, 20):
+                at = NOW + timedelta(minutes=minutes)
+                assert database.record_unchanged_response(poll(f"same-day-{minutes}", at))
+            assert checked == [NOW + timedelta(minutes=5)]
+            assert _sightings(connection_info)[0] == 5
+
+            later = NOW + timedelta(days=2)
+            assert database.record_unchanged_response(poll("later-day", later))
+            assert database.record_unchanged_response(poll("later-day-2", later + timedelta(minutes=5)))
+            assert checked[1:] == [later, later + timedelta(minutes=5)]
+            polls, sighting, _observations = _sightings(connection_info)
+            assert (polls, sighting) == (7, later)
+            with psycopg.connect(connection_info) as connection:
+                deadline = connection.execute("SELECT retire_after FROM archive_catalogue").fetchone()
+            assert deadline == (datetime(2020, 12, 11, tzinfo=UTC),)
+        finally:
+            database.close()
