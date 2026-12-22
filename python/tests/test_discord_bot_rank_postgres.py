@@ -31,7 +31,7 @@ from bot import picture
 from bot.alerts import AlertLoop, AlertStore
 from bot.store import Store
 from bot.summaries import Summaries, SummaryLoop
-from clashlens import api_db, api_leaderboard
+from clashlens import api_db, api_leaderboard, reconciliation_db
 from clashlens.api_db import ApiDatabase
 
 DEFENDER = "#2PP"
@@ -103,6 +103,9 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
             story.players[DEFENDER].battles.append(
                 Battle(day_3 + timedelta(hours=1), -30, False))
             story.read(DEFENDER, day_3 + timedelta(hours=2))
+            # The worker queues the day under way by the real clock, long past Day 3.
+            reconciliation_db.enqueue_reconciliation(
+                owner, player_tag=DEFENDER, day_start=day_3, now=now, request_key="day-3")
             story.run_worker()
 
             # Only the Live board reads this table.
@@ -151,7 +154,8 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
     first_alert, second_alert = [reply.text for _, reply in discord.sent[1:]]
     assert "Attacker stats" in first_alert and "🎯" in first_alert
     assert "🌍" not in first_alert
-    assert (drawn[0]["trophies"], drawn[0]["rank"]) == (4930, None)
+    assert ([defense["trophies"] for defense in drawn[0]["defenses"]], drawn[0]["rank"]) == (
+        [-30], None)
     assert first == {LEADER: 1, CLIMBER: 2, DEFENDER: 3}
     assert "🌍 **#2**" in second_alert
     assert second == ranked_afresh == {CLIMBER: 1, LEADER: 2, DEFENDER: 3}
