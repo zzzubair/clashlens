@@ -958,7 +958,11 @@ def test_lookup_of_a_long_tracked_player_reads_only_its_current_and_rejected_pro
 ):
     """In December 2026 production answered about 82,000 lookups a day at 0.4
     to 0.5 seconds each, reading every saved profile a player ever had, up
-    to 1,080 for one player, to find the newest."""
+    to 1,080 for one player, to find the newest.
+
+    The plan is read with sequential scans off, as production finds each
+    profile's readings by index: this small table would otherwise be read
+    whole for every profile looked at, however few they are."""
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
@@ -1007,6 +1011,7 @@ def test_lookup_of_a_long_tracked_player_reads_only_its_current_and_rejected_pro
                 finally:
                     connection.execute = original_execute
                 assert len(searches) == 1
+                connection.execute("SET LOCAL enable_seqscan = off")
                 plan = connection.execute(
                     "EXPLAIN (ANALYZE, FORMAT JSON) " + searches[0][0], searches[0][1]
                 ).fetchone()[0]

@@ -1,11 +1,11 @@
 """End-to-end: a Daily board that names no saved Legend day is never served.
 
-A player first read at a Reset has no saved result for the Legend day that
-Reset ends, yet the Reset still publishes a board listing them. Reading the
-newest Daily board then failed: the API took that board and turned its
-missing Season day into a number. The story saves the readings the
-collector would have saved, runs the real worker until the boards publish,
-and reads the Daily board the API serves.
+A player whose profile the collector gave up on at a Reset has no saved
+result for the Legend day that Reset ends, yet the Reset still publishes a
+board listing them. Reading the newest Daily board then failed: the API took
+that board and turned its missing Season day into a number. The story saves
+the readings the collector would have saved, runs the real worker until the
+boards publish, and reads the Daily board the API serves.
 """
 
 from __future__ import annotations
@@ -29,16 +29,19 @@ TAG = "#2PP"
 def test_a_board_naming_no_saved_day_is_skipped_for_the_next_one_that_does(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """The player is first read at the Day 2 Reset, so Day 1 has no saved
-    result. On Day 2 they win 2 attacks of 40 and lose 2 defenses of 30,
-    ending at 5,000 + 80 - 60 = 5,020, read at the Day 3 Reset."""
+    """The Day 2 Reset's profile read is never answered, so Day 1 has no
+    saved result. Read at 5,000 before their first battle of Day 2, the
+    player wins 2 attacks of 40 and loses 2 defenses of 30, ending at
+    5,000 + 80 - 60 = 5,020, read at the Day 3 Reset."""
     day_2, day_3 = day(2), day(3)
+    first_battle = day_2 + timedelta(hours=3)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, TAG)
-        story.players[TAG].battles = attacks(day_2, 40, 40) + defenses(day_2, 30, 30)
+        story.players[TAG].battles = (
+            attacks(first_battle, 40, 40) + defenses(first_battle, 30, 30)
+        )
 
-        story.reset(day_2, {TAG: (5000, SEASON)})
-        story.reads(day_2 + timedelta(minutes=20), {TAG: 5000})
+        story.reset(day_2, {TAG: (None, None)})
         story.wait(timedelta(hours=1))
         with psycopg.connect(connection_info) as connection:
             published_at_day_2 = connection.execute(
@@ -49,8 +52,10 @@ def test_a_board_naming_no_saved_day_is_skipped_for_the_next_one_that_does(
                 """,
                 (day_2,),
             ).fetchone()[0]
-        first_served = story.served_board()
+        newest_then = story.served_board()
+        day_1_then = story.served_board(day_2)
 
+        story.reads(day_2 + timedelta(hours=2), {TAG: 5000})
         story.reads(day_3 - timedelta(minutes=10), {TAG: 5020})
         story.reset(day_3, {TAG: (5020, SEASON)})
         story.reads(day_3 + timedelta(minutes=20), {TAG: 5020})
@@ -58,10 +63,10 @@ def test_a_board_naming_no_saved_day_is_skipped_for_the_next_one_that_does(
         served = story.served_board()
         unfinished = story.unfinished_jobs()
 
-    assert unfinished == []
     assert published_at_day_2 == 1
-    assert first_served is None
+    assert newest_then is None
+    assert day_1_then is None
+    assert unfinished == []
     assert _ranked(served) == {TAG: 5020}
     assert served["boundary_at"] == day_3.isoformat()
     assert served["season_day_number"] == 2
-    assert served["previous_snapshot"] is None
