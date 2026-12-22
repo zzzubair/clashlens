@@ -1,6 +1,7 @@
 """A battle log repeats most of its rows from the last one. Saving it must
-look up only the reports it has not saved before, and save exactly what a
-full lookup would: the same battles, reports, day results and board.
+look up by fingerprint only the reports the player's newest other saved
+log does not list, and save exactly what a full lookup would: the same
+battles, reports, day results and board.
 
 From 05:00 to 05:45 on 12 and 13 November 2026, saving a battle log's
 battles took 41% of each log's time on production, and looking up every
@@ -59,8 +60,9 @@ def test_a_repeated_battle_log_looks_up_only_its_new_reports(
     Each player's log at the first Reset shows no battle yet, so the 10
     saved logs list 98 rows. The 14 and 16 battles are each reported once,
     by the player who fought them, and each army is saved once: 30 of each.
-    Each report is looked up by its fingerprint only when it is new: at
-    most twice, once to save it and once to list it."""
+    Every log here lists all rows of the player's log before it, so each
+    report is looked up by its fingerprint only when first shown: at most
+    twice, once to save it and once to list it."""
     wednesday, thursday = day(10), day(11)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, STEADY, CLIMBER)
