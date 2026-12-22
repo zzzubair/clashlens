@@ -236,6 +236,7 @@ load_production_config() {
   done
   KEY_RATE=$(setting CLASHLENS_REQUESTS_PER_SECOND_PER_KEY 25)
   [[ "$KEY_RATE" =~ ^([1-9]|[12][0-9])$ ]] || die "CLASHLENS_REQUESTS_PER_SECOND_PER_KEY must be a whole number from 1 to 29"
+  GROUP_RATE=$(setting CLASHLENS_LEAGUE_GROUPS_PER_SECOND 0); [[ "$GROUP_RATE" =~ ^([0-9]|10)$ ]] || die "CLASHLENS_LEAGUE_GROUPS_PER_SECOND must be a whole number from 0 to 10"; [[ "$GROUP_RATE" == 0 || ",$REGULAR_KEY_NAMES," != *,normal-6,* ]] || die "CLASHLENS_LEAGUE_GROUPS_PER_SECOND must be 0 while normal-6 is a regular key; the League group key is normal-6"
   validate_production_secret_files
   validate_backup_config
   PREFIX=clashlens
@@ -292,7 +293,7 @@ load_fixture_config() {
   POSTGRES_DB=clashlens
   POSTGRES_USER=clashlens
   REGULAR_KEY_NAMES=normal-1,normal-2,normal-3,normal-4,extra-1,extra-2
-  KEY_RATE=25
+  KEY_RATE=25 GROUP_RATE=$(setting CLASHLENS_LEAGUE_GROUPS_PER_SECOND 0)
   CONFIG[POSTGRES_PASSWORD]=fixture_admin_password_000000000001
   CONFIG[CLASHLENS_COLLECTOR_DB_PASSWORD]=fixture_collector_password_0000001
   CONFIG[CLASHLENS_WORKER_DB_PASSWORD]=fixture_worker_password_00000000001
@@ -461,7 +462,7 @@ guard_existing_resources() {
     clashlens-collector-archive-access-key clashlens-collector-archive-secret-key clashlens-worker-archive-access-key clashlens-worker-archive-secret-key
     clashlens-normal-api-keys clashlens-interactive-api-keys clashlens-interactive-1 clashlens-hmac-current clashlens-hmac-previous
     clashlens-login-secret clashlens-google-client-secret clashlens-discord-client-secret clashlens-init-database-url clashlens-walg-config clashlens-walg-pgp-public-key
-    clashlens-archive-operator-database-url clashlens-archive-operator-access-key clashlens-archive-operator-secret-key clashlens-history-operator-database-url clashlens-discord-bot-token clashlens-discord-bot-database-url"
+    clashlens-archive-operator-database-url clashlens-archive-operator-access-key clashlens-archive-operator-secret-key clashlens-history-operator-database-url clashlens-discord-bot-token clashlens-discord-bot-database-url clashlens-league-group-api-key"
   # One listing and one label read per kind (two calls per name took 25 s); anything unexpected, a failed listing included, falls back to guard_resource.
   for kind in container pod network volume secret; do
     if [[ "$kind" == container ]]; then list=(--all --format '{{.Names}}'); else list=(--format '{{.Name}}'); fi
@@ -701,7 +702,8 @@ render() {
 
 render_units() {
   mkdir -p "$QUADLET_DIR" "$USER_UNIT_DIR"
-  local template base fixture_requires= fixture_ports= backup_secret= archive_args= backup_requires= alert_requires=
+  local template base fixture_requires= fixture_ports= backup_secret= archive_args= backup_requires= alert_requires= group_secret=
+  [[ "$GROUP_RATE" == 0 ]] || group_secret='Secret=clashlens-league-group-api-key,type=env,target=CLASHLENS_LEAGUE_GROUP_API_KEY'
   [[ "$MODE" != fixture ]] || fixture_requires='Wants=clashlens-archive.service clashlens-clash-api.service clashlens-login.service'
   [[ "$MODE" != fixture ]] || fixture_ports=$'PublishPort=127.0.0.1:8011:8011\nPublishPort=127.0.0.1:8012:8012'
   if backup_enabled; then
@@ -717,7 +719,7 @@ render_units() {
     fi
     render "$template" "$QUADLET_DIR/$base" \
       PREFIX "$PREFIX" NETWORK_NAME "$NETWORK_NAME" POSTGRES_VOLUME "$POSTGRES_VOLUME" \
-      BACKUP_SECRET "$backup_secret" POSTGRES_ARCHIVE_ARGS "$archive_args" \
+      BACKUP_SECRET "$backup_secret" POSTGRES_ARCHIVE_ARGS "$archive_args" LEAGUE_GROUP_SECRET "$group_secret" \
       FIXTURE_PORTS "$fixture_ports" BLOG_VOLUME "${BLOG_DIR:+Volume=$BLOG_DIR:/blog:ro,z}" NETWORK_SUBNET "${NETWORK_SUBNET:+Subnet=$NETWORK_SUBNET}" POD_ADDRESS "${POD_IP:+IP=$POD_IP}" \
       ENV_DIR "$STATE_DIR/env" SPOOL_ROOT "$SPOOL_ROOT" ARCHIVE_ROOT "$ARCHIVE_ROOT" \
       POSTGRES_IMAGE "${RELEASE[POSTGRES_IMAGE]}" COLLECTOR_IMAGE "${RELEASE[COLLECTOR_IMAGE]}" \
@@ -806,7 +808,7 @@ write_environment() {
     CLASHLENS_ARCHIVE_ACCESS_KEY_FILE=/run/secrets/archive-access-key CLASHLENS_ARCHIVE_SECRET_KEY_FILE=/run/secrets/archive-secret-key \
     "CLASHLENS_OFFICIAL_API_ORIGIN=$official_origin" "CLASHLENS_ENABLE_GLOBAL_RANKINGS=$(setting CLASHLENS_GLOBAL_RANKINGS_ENABLED false)" \
     "CLASHLENS_ENABLE_WEEKLY_ELIGIBILITY=$(setting CLASHLENS_ENABLE_WEEKLY_ELIGIBILITY true)" \
-    "CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=$KEY_RATE" CLASHLENS_HEALTH_LISTEN=0.0.0.0:8081 "CLASHLENS_ALLOW_INSECURE_TEST_ORIGIN=$([[ "$MODE" == fixture ]] && printf true || printf false)"
+    "CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=$KEY_RATE" "CLASHLENS_LEAGUE_GROUPS_PER_SECOND=$GROUP_RATE" CLASHLENS_HEALTH_LISTEN=0.0.0.0:8081 "CLASHLENS_ALLOW_INSECURE_TEST_ORIGIN=$([[ "$MODE" == fixture ]] && printf true || printf false)"
   for item in CLASHLENS_BACKGROUND_JOB_LIMIT CLASHLENS_DAY_RECHECK_JOB_LIMIT CLASHLENS_RESET_ACCEPTANCE_RECHECK_ALL; do [[ -z "$(setting "$item" '')" ]] || worker_optional+=("$item=$(setting "$item" '')"); done; write_env worker.env "${common[@]}" "${worker_optional[@]}" CLASHLENS_DATABASE_URL_FILE=/run/secrets/database-url \
     CLASHLENS_ARCHIVE_ACCESS_KEY_FILE=/run/secrets/archive-access-key CLASHLENS_ARCHIVE_SECRET_KEY_FILE=/run/secrets/archive-secret-key
   dashboard_enabled=CLASHLENS_DASHBOARD_ENABLED=$(setting CLASHLENS_DASHBOARD_ENABLED false); crews_enabled=CLASHLENS_CREWS_ENABLED=$(setting CLASHLENS_CREWS_ENABLED false)
@@ -878,7 +880,7 @@ read_secret_value() {
 validate_production_secret_files() {
   local secret_dir name file value
   secret_dir=$(setting CLASHLENS_API_KEY_HOST_DIR)
-  for name in ${REGULAR_KEY_NAMES//,/ } interactive-1 $([[ "$(setting CLASHLENS_DISCORD_BOT off)" != on ]] || printf discord-bot.token); do
+  for name in ${REGULAR_KEY_NAMES//,/ } interactive-1 $([[ "$GROUP_RATE" == 0 ]] || printf normal-6) $([[ "$(setting CLASHLENS_DISCORD_BOT off)" != on ]] || printf discord-bot.token); do
     file="$secret_dir/clashlens-$name"
     read_secret_value "$file"
     value=$SECRET_VALUE
@@ -934,6 +936,7 @@ prepare_secrets() {
     replace_secret clashlens-normal-api-keys normal-1=dev-normal-key-1,normal-2=dev-normal-key-2,normal-3=dev-normal-key-3,normal-4=dev-normal-key-4,extra-1=dev-extra-key-1,extra-2=dev-extra-key-2
     replace_secret clashlens-interactive-api-keys interactive-1=dev-interactive-key
     replace_secret clashlens-interactive-1 dev-interactive-key
+    [[ "$GROUP_RATE" == 0 ]] || replace_secret clashlens-league-group-api-key normal-6=dev-normal-key-6
     replace_secret clashlens-hmac-current AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
     replace_secret clashlens-hmac-previous disabled
     replace_secret clashlens-login-secret QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8
@@ -960,6 +963,7 @@ prepare_secrets() {
     replace_secret clashlens-normal-api-keys "$normal_keys"
     replace_secret clashlens-interactive-api-keys "interactive-1=$interactive_key"
     replace_file_secret clashlens-interactive-1 "$secret_dir/$name"
+    if [[ "$GROUP_RATE" != 0 ]]; then IFS= read -r key_value < "$secret_dir/clashlens-normal-6" || true; [[ -n "$key_value" && "$key_value" != *[[:space:],=]* ]] || die "$secret_dir/clashlens-normal-6 contains an invalid API key"; replace_secret clashlens-league-group-api-key "normal-6=$key_value"; fi
     replace_file_secret clashlens-hmac-current "$secret_dir/${CONFIG[CLASHLENS_HMAC_SECRET_FILE]##*/}"
     [[ "$(setting CLASHLENS_DISCORD_BOT off)" != on ]] || replace_file_secret clashlens-discord-bot-token "$secret_dir/clashlens-discord-bot.token"
     if [[ -n "$(setting CLASHLENS_HMAC_PREVIOUS_KEY_ID)" ]]; then

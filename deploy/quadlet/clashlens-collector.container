@@ -24,6 +24,7 @@ Secret=clashlens-collector-archive-access-key,type=mount,target=/run/secrets/arc
 Secret=clashlens-collector-archive-secret-key,type=mount,target=/run/secrets/archive-secret-key,uid=10001,gid=10001,mode=0400
 Secret=clashlens-normal-api-keys,type=env,target=CLASHLENS_NORMAL_API_KEYS
 Secret=clashlens-interactive-api-keys,type=env,target=CLASHLENS_INTERACTIVE_API_KEYS
+@@LEAGUE_GROUP_SECRET@@
 ReadOnly=true
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m
 DropCapability=all
