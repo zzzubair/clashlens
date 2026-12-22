@@ -568,8 +568,7 @@ def _record_boundary_generation(
     current = connection.execute(
         """
         SELECT id, generation, snapshot_state, army_state,
-               correction_state, snapshot_manifest_id, army_manifest_id,
-               affected_artifacts
+               correction_state, snapshot_manifest_id, army_manifest_id
         FROM boundary_publication_generations
         WHERE boundary_at = %s
           AND snapshot_state <> 'superseded'
@@ -647,23 +646,9 @@ def _record_boundary_generation(
                         generation_id=generation_id)
                 return True
         changed = bool(changes)
-        frozen_artifacts = [
-            kind
-            for kind, manifest_id in (
-                ("snapshot", current[5]),
-                ("army", current[6]),
-            )
-            if manifest_id is not None
-        ]
         correction_active = text_value(current[4]) == "active"
-        goes_to_next_rebuild = changed and (frozen_artifacts or joins)
-        if correction_active and current[7] and not goes_to_next_rebuild:
-            affected = {text_value(value) for value in current[7]}
-            frozen_artifacts = [
-                kind for kind in frozen_artifacts if kind in affected
-            ]
-        elif goes_to_next_rebuild:
-            frozen_artifacts = changes
+        frozen = current[5] is not None or current[6] is not None
+        frozen_artifacts = changes if frozen or joins else []
         queued = (
             connection.execute(
                 """
