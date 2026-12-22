@@ -159,9 +159,18 @@ jobs:
           sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf <<<"$DOCKER_HUB_MIRROR" >/dev/null
       - name: Python runtime dependency audit (blocking)
         working-directory: python
+        # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): ImageMath dividing a crafted
+        # 32-bit image crashes the process. Every Pillow release up to 13.0.0
+        # has it, and Clash Lens never loads ImageMath. Pillow 13.1.0, due
+        # 2027-01-02, fixes it; from 2027-01-16 this step fails again until
+        # Pillow is upgraded.
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/clashlens-runtime-requirements.txt
-          uv tool run --from pip-audit==2.10.1 pip-audit --strict --disable-pip --progress-spinner off --requirement /tmp/clashlens-runtime-requirements.txt
+          ignore=()
+          if [[ $(date -u +%F) < 2027-01-16 ]]; then
+            ignore=(--ignore-vuln GHSA-rr9w-vmjp-9cg9)
+          fi
+          uv tool run --from pip-audit==2.10.1 pip-audit --strict --disable-pip --progress-spinner off "${ignore[@]}" --requirement /tmp/clashlens-runtime-requirements.txt
       # The other production images build in the main-only full container check.
       - name: Build production database and relay images
         run: |
