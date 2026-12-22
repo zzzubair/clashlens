@@ -542,7 +542,9 @@ def get_live_leaderboard(
 
 def _frozen_publications() -> str:
     """Every published Daily board, legacy and v2, as SQL giving (source, id,
-    boundary_at, version, generation, official_season_id, season_day_number)."""
+    boundary_at, version, generation, official_season_id, season_day_number).
+    A board no saved Legend day names is left out, as it has no Season day
+    to be read by."""
     legacy_publications = """
         SELECT 'legacy'::text AS source, leaderboard.id,
                leaderboard.boundary_at, leaderboard.version, 0 AS generation,
@@ -583,6 +585,8 @@ def _frozen_publications() -> str:
         ) AS generation_day ON true
         WHERE snapshot.snapshot_kind = 'frozen' AND snapshot.state = 'published'
           AND (generation.id IS NULL OR generation.snapshot_state <> 'superseded')
+          AND COALESCE(generation_day.official_season_id, source_day.official_season_id) IS NOT NULL
+          AND COALESCE(generation_day.season_day_number, source_day.season_day_number) IS NOT NULL
     """
     return v2_publications + " UNION ALL " + legacy_publications
 
