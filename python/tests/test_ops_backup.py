@@ -286,8 +286,6 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
 
 
 @pytest.mark.parametrize("mode", ["production", "fixture"])
-# The League group reader and finder run only on their own key, normal-6, at a
-# rate above 0; without the setting the collector gets rate 0 and no group key.
 @pytest.mark.parametrize(("rate", "group_rate"), [(1, None), (25, "0"), (29, "5")])
 def test_regular_and_group_keys_and_rates_reach_the_collector(tmp_path, mode_config, mode, rate, group_rate):
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
@@ -335,7 +333,6 @@ def test_regular_and_group_keys_and_rates_reach_the_collector(tmp_path, mode_con
         f"CLASHLENS_REQUESTS_PER_SECOND_PER_KEY={rate if mode == 'production' else 25}"
         in collector_env.read_text().splitlines()
     )
-    # The fixture reads no app.env, so only production turns the groups on here.
     on = mode == "production" and group_rate == "5"
     group = store / "clashlens-league-group-api-key"
     assert (group.read_text() if group.exists() else None) == ("normal-6=fixture-normal-6" if on else None)
@@ -368,7 +365,6 @@ def test_regular_and_group_keys_and_rates_reach_the_collector(tmp_path, mode_con
         ),
         ("CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=30", "1 to 29"),
         ("CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=0", "1 to 29"),
-        # The League group reader and finder share normal-6, a key of their own.
         ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "clashlens-normal-6"),
         ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=11", "0 to 10"),
         ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=2.5", "0 to 10"),
