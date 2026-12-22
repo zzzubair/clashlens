@@ -150,8 +150,8 @@ WHERE evidence.battle_timestamp >= %(window_start)s
 GROUP BY battle.player_id
 """
 """Attacks and defenses are looked up apart, so PostgreSQL can search each by
-the player whatever its statistics know; in one OR, statistics that predate
-the days can make it read every battle of all 3. On production on 22
+the player even when its statistics predate the days; in one OR, such
+statistics can make it read every battle of all 3. On production on 22
 December 2026, with statistics knowing days up to 20 December, a step of 500
 players took 956 to 2,367 ms in one OR, still searched by player there,
 against 460 to 644 ms looked up apart."""

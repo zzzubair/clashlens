@@ -50,7 +50,9 @@ from clashlens import (
 )
 from clashlens.domain import MAX_DAILY_DEFENSES, ranked_day_for
 
-PLAYERS, OLDER_DAYS, OTHER_BATTLES = 40, 60, 1000
+PLAYERS, OTHER_BATTLES = 40, 1000
+OLDER_DAYS = [datetime(2026, 7, 1, 5, tzinfo=UTC) - timedelta(days=n) for n in range(1, 61)]
+"""60 Legend days long before the tests' Season, for battles the statistics know."""
 LOOKUPS = ("load_contributions", "load_unshown_reports", "load_first_reports")
 OWN_BATTLES = 3 * 2 * MAX_DAILY_DEFENSES
 """A lookup spans at most 3 Legend days, each with at most 8 attacks and 8
@@ -116,9 +118,7 @@ def test_live_battle_logs_look_up_battles_by_player_under_stale_statistics(
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         today = ranked_day_for(fixed_clock.now()).start
         _seed_battle_anchor(connection_info, today)
-        _other_players_battles(connection_info, [
-            datetime(2026, 7, 1, 5, tzinfo=UTC) - timedelta(days=n)
-            for n in range(1, OLDER_DAYS + 1)])
+        _other_players_battles(connection_info, OLDER_DAYS)
         with psycopg.connect(connection_info, autocommit=True) as connection:
             _analyze_and_keep(connection)
         _other_players_battles(connection_info, [today])
@@ -155,21 +155,25 @@ def test_live_battle_logs_look_up_battles_by_player_under_stale_statistics(
 def _stale_statistics(connection_info: str) -> None:
     """Statistics that know only the saved battles so far, as production's
     knew days up to 3 days before a Reset: the story's battles of day 4,
-    copied onto OLDER_DAYS Legend days before July 2026, long before its
-    Season, so the table holds enough battles that PostgreSQL looks them up
-    through an index."""
+    copied onto OLDER_DAYS, so the table holds enough battles that
+    PostgreSQL looks them up through an index, and other players' battles
+    on those days, so the statistics know a thousand players, as
+    production's knew over 20,000. Knowing only the story's few dozen
+    players, PostgreSQL found a day's attacks by searching the defenders'
+    index once for each defender it knew, reading the whole day, a path
+    that 20,000 known defenders would make far too costly to choose."""
     with psycopg.connect(connection_info, autocommit=True) as connection:
         connection.execute("SET session_replication_role = replica")
         connection.execute(
             """
             INSERT INTO legend_battles (ranked_day_start, attacker_player_id, defender_player_id)
-            SELECT timestamptz '2026-07-01 05:00+00' - n * interval '1 day',
-                   battle.attacker_player_id, battle.defender_player_id
-            FROM legend_battles AS battle, generate_series(1, %s) AS n
+            SELECT older.day, battle.attacker_player_id, battle.defender_player_id
+            FROM legend_battles AS battle, unnest(%s::timestamptz[]) AS older(day)
             WHERE battle.ranked_day_start = %s
             """,
             (OLDER_DAYS, day(4)),
         )
+        _other_players_battles(connection_info, OLDER_DAYS)
         _analyze_and_keep(connection)
 
 
@@ -263,23 +267,31 @@ def _explain_watched(monkeypatch) -> dict[str, list[tuple[int, int]]]:
         if name is not None:
             plan = execute(connection, f"EXPLAIN (ANALYZE, FORMAT JSON) {query}",
                            params).fetchone()[0][0]["Plan"]
-            runs.setdefault(name, []).append((_battles_read(plan), _bound(name, params)))
+            runs.setdefault(name, []).append(
+                (_battles_read(plan), _bound(connection, name, params)))
         return execute(connection, query, params, **kwargs)
 
     monkeypatch.setattr(psycopg.Connection, "execute", explained)
     return runs
 
 
-def _bound(name: str, params: Any) -> int:
+def _bound(connection: Any, name: str, params: Any) -> int:
+    """The asked battles, or the saved battles of the asked players on the
+    days the query spans, once for each side they are asked on: the story's
+    opponents are asked too, and fight more than a Legend day allows."""
     if name == "changed battles' players":
         return len(params[0])
     if name == "live day":
         return 2 * MAX_DAILY_DEFENSES
-    if name == "recount":
-        return len(params["players"]) * OWN_BATTLES
-    if name == "copies":
-        return len(params["players"]) * 2 * MAX_DAILY_DEFENSES
-    return len(params["player_ids"]) * 2 * MAX_DAILY_DEFENSES
+    players = params.get("players", params.get("player_ids"))
+    asked_day = params.get("day", params.get("day_start"))
+    days = [asked_day + timedelta(days=n) for n in ((-1, 0, 1) if name == "recount" else (0,))]
+    return connection.execute(
+        """
+        SELECT count(*) FILTER (WHERE attacker_player_id = ANY(%(players)s::bigint[]))
+             + count(*) FILTER (WHERE defender_player_id = ANY(%(players)s::bigint[]))
+        FROM legend_battles WHERE ranked_day_start = ANY(%(days)s::timestamptz[])
+        """, {"players": players, "days": days}).fetchone()[0]
 
 
 def _over_bound(runs: dict[str, list[tuple[int, int]]]) -> dict[str, list[tuple[int, int]]]:
