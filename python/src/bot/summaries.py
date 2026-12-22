@@ -279,7 +279,7 @@ class Summaries:
             days = [
                 day
                 for tag in tags
-                if (page := self.store.player_page(tag, now)) is not None
+                if (page := self.store.player_page(tag, now, rank=False)) is not None
                 and (day := replies.summary_day(page, reset, *standing[tag])) is not None
             ]
             self._saved_ends(reset, days)
