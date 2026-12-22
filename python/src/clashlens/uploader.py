@@ -104,7 +104,8 @@ class UploadGate(StrEnum):
 
     The first claim also checks the archive's identity against PostgreSQL once
     per process; a mismatch is a terminal failure. Owners that may not claim
-    wait a second and ask again.
+    ask again after a second while the spool failed or the archive is failing,
+    otherwise after ``IDLE_CLAIM_SECONDS``.
     """
 
     OPEN = "open"
@@ -209,7 +210,7 @@ class Uploader:
     ) -> None:
         """An owner that found nothing waits IDLE_CLAIM_SECONDS, or 1 s while
         the archive is failing so its re-checks continue. At 1 s every time,
-        78% of 3.7 million claims in 54 hours came back empty (CLAS-195)."""
+        78% of 3.7 million claims in 54 hours came back empty (Dec 2026)."""
         while not stop_requested.is_set():
             if self.gate() is UploadGate.SPOOL_FAILED:
                 await wait_or_stop(stop_requested, max(1.0, idle_seconds))

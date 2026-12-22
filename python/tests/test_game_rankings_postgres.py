@@ -1272,7 +1272,9 @@ def test_missing_profiles_leave_the_sweep_but_quiet_players_still_rank(
 ) -> None:
     """The 30-day not-found rule applies to ordinary and Reset checks even
     between worker passes. An unchanged successful profile keeps its schedule.
-    A single successful daily check restores tracking."""
+    A single successful daily check restores tracking. A claim for one player
+    still reaches a quiet player queued behind a missing one, so a short claim
+    means none are left (the collector waits a second after one)."""
     gone, quiet, other = "#8PP", TRACKED, "#2QQ"
     totals = {quiet: 5100, other: 5090}
     now = RESET - timedelta(minutes=30)
@@ -1322,7 +1324,12 @@ def test_missing_profiles_leave_the_sweep_but_quiet_players_still_rank(
         reply(quiet, now - timedelta(hours=2), 200)
         assert not reply(quiet, now - timedelta(minutes=1), 200)
         assert _swept(info, RESET) == sorted(totals)
-        assert [w.normalized_tag for w in db.claim_due_players(10, now, only=list(ids.values()))] == [quiet]
+        with psycopg.connect(info) as connection:
+            connection.execute(
+                "UPDATE players SET next_due_at = %s, first_battle_pending = true WHERE id = %s",
+                (now - timedelta(seconds=1), ids[gone]),
+            )
+        assert [w.normalized_tag for w in db.claim_due_players(1, now, only=list(ids.values()))] == [quiet]
         with psycopg.connect(_as_role(info, "clashlens_python_worker")) as worker:
             missing_profiles.refresh_missing_profiles(worker, now)
             worker.commit()

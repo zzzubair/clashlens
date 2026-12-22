@@ -1,17 +1,19 @@
 """The collector's loops query the database less while nothing is due, and
-still start due work at once (CLAS-195 audit, finding 3)."""
+still start due work at once (Dec 2026 audit of idle database polling)."""
 
 from __future__ import annotations
 
 import asyncio
 import importlib
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from collector_support import _Client, _collector, _Spool, _Store
 
+from clashlens import collector_reset
 from clashlens.collector_db import CollectorIntent, CollectorWork
 
 collector_module = importlib.import_module("clashlens.collector")
@@ -20,28 +22,32 @@ collector_module = importlib.import_module("clashlens.collector")
 class _IntentStore(_Store):
     def __init__(self, spool: _Spool) -> None:
         super().__init__(spool)
-        self.admissions = 0
+        self.admissions: list[float] = []
+        self.failed_admissions = 0
         self.polls = {True: 0, False: 0}
         self.due: dict[bool, list[CollectorIntent]] = {True: [], False: []}
-        self.sweep_from = float("inf")
-        self.sweeps: list[float] = []
+        self.sweeps = 0
 
     def admit_discovery_profiles(self, _now: datetime) -> None:
-        self.admissions += 1
+        self.admissions.append(time.monotonic())
+        if len(self.admissions) <= self.failed_admissions:
+            raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
 
     def pending_intents(
-        self, limit: int, _now: datetime | None = None, *,
+        self, limit: int, now: datetime, *,
         interactive: bool | None = None, **_kwargs: object,
     ) -> list[CollectorIntent]:
         assert interactive is not None
         self.polls[interactive] += 1
-        return self.due[interactive][:limit]
+        due = [intent for intent in self.due[interactive] if intent.due_at is None or intent.due_at <= now]
+        return due[:limit]
 
-    def begin_reset(self, _boundary: datetime, *, local_regular_inflight: int) -> int | None:
-        if time.monotonic() < self.sweep_from:
-            return None
-        self.sweeps.append(time.monotonic())
-        self.due[False] = [CollectorIntent("reset_baseline", _boundary, 2, "#2", work_id=2, sweep_id=1)]
+    def begin_reset(self, boundary: datetime, *, local_regular_inflight: int) -> int | None:
+        self.sweeps += 1
+        self.due[False] = [CollectorIntent(
+            "reset_baseline", boundary, 2, "#2", work_id=2, sweep_id=1,
+            due_at=boundary + collector_reset.PROFILE_PASS_FROM,
+        )]
         return 1
 
     @staticmethod
@@ -74,13 +80,13 @@ def test_idle_intent_loop_backs_off_and_a_new_refresh_still_starts_within_half_a
         task = asyncio.create_task(collector._intent_loop(stop, False, 0.001))
         try:
             await asyncio.sleep(1.25)
-            idle = (store.admissions, dict(store.polls))
+            idle = (list(store.admissions), dict(store.polls))
             store.due[True] = [CollectorIntent("live_refresh", datetime.now(UTC), 1, "#1", work_id=1)]
             due_at = time.monotonic()
             async with asyncio.timeout(2):
                 while 1 not in started:
                     await asyncio.sleep(0.001)
-            assert idle[0] == 1
+            assert len(idle[0]) == 1
             assert idle[1][False] == 1
             assert 2 <= idle[1][True] <= 4
             return started[1] - due_at
@@ -91,34 +97,56 @@ def test_idle_intent_loop_backs_off_and_a_new_refresh_still_starts_within_half_a
     assert asyncio.run(run()) < 0.6
 
 
-def test_reset_work_starts_on_the_pass_its_sweep_begins(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Other intent work is idle and backed off for 2 s when the Reset begins."""
-    reset = datetime.now(UTC).replace(hour=5, minute=0, second=1, microsecond=0)
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
-            return reset
-
-    monkeypatch.setattr(collector_module, "datetime", Clock)
+def test_a_failed_discovery_admission_is_tried_again_two_seconds_after_it_began() -> None:
     store = _IntentStore(_Spool())
-    store.sweep_from = time.monotonic() + 0.5
-    collector, started = _intent_collector(store)
+    store.failed_admissions = 1
+    collector, _started = _intent_collector(store)
 
     async def run() -> None:
         stop = asyncio.Event()
         task = asyncio.create_task(collector._intent_loop(stop, False, 0.001))
+        await asyncio.sleep(2.3)
+        stop.set()
+        await task
+
+    asyncio.run(run())
+
+    assert len(store.admissions) == 2
+    assert 1.95 <= store.admissions[1] - store.admissions[0] < 2.2
+
+
+def test_reset_profiles_start_on_the_pass_they_come_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Reset's profiles come due 3 min 40 s after it begins, while other
+    intent work is idle and backed off for 2 s."""
+    boundary = datetime.now(UTC).replace(hour=5, minute=0, second=0, microsecond=0)
+    clock = [boundary + timedelta(seconds=1)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+            return clock[0]
+
+    monkeypatch.setattr(collector_module, "datetime", Clock)
+    store = _IntentStore(_Spool())
+    collector, started = _intent_collector(store)
+
+    async def run() -> float:
+        stop = asyncio.Event()
+        task = asyncio.create_task(collector._intent_loop(stop, False, 0.001))
         try:
+            await asyncio.sleep(0.3)
+            assert store.sweeps == 1 and not started
+            clock[0] = boundary + collector_reset.PROFILE_PASS_FROM
+            due_at = time.monotonic()
             async with asyncio.timeout(2):
                 while 2 not in started:
                     await asyncio.sleep(0.001)
+            return started[2] - due_at
         finally:
             stop.set()
             await task
 
-    asyncio.run(run())
-
-    assert started[2] - store.sweeps[0] < 0.1
+    assert asyncio.run(run()) < 0.1
 
 
 class _ClaimStore(_Store):
@@ -221,3 +249,47 @@ def test_while_every_key_is_busy_freed_slots_are_claimed_together() -> None:
 
     assert store.rounds == 4
     assert min(inflight) >= 12
+
+
+def test_one_freed_slot_is_claimed_at_once_when_the_key_queue_drains() -> None:
+    """While requests wait for keys one freed slot of 16 waits for the round;
+    once no request waits, it is claimed within 0.1 s, not up to 1 s later."""
+    store = _ClaimStore(_Spool(), due=10_000)
+    collector = _collector(store.spool, store, _Client(store.spool))
+    collector.regular_parallelism = 16
+    keys = SimpleNamespace(waiting=3)
+    collector.regular_keys = keys  # type: ignore[assignment]
+    releases: list[asyncio.Event] = []
+
+    async def check(_work: CollectorWork, *, lane: str, **_kwargs: object) -> list[str]:
+        release = asyncio.Event()
+        releases.append(release)
+        await release.wait()
+        return ["recorded"]
+
+    collector.collect_player = check  # type: ignore[method-assign]
+
+    async def run() -> tuple[tuple[int, int], float]:
+        stop = asyncio.Event()
+        task = asyncio.create_task(collector._regular_loop(stop, 0.001))
+        try:
+            await asyncio.sleep(0.05)
+            releases[0].set()
+            await asyncio.sleep(0.2)
+            held = (store.rounds, collector.regular_inflight)
+            keys.waiting = 0
+            drained = time.monotonic()
+            async with asyncio.timeout(1):
+                while store.rounds < 2:
+                    await asyncio.sleep(0.001)
+            return held, time.monotonic() - drained
+        finally:
+            stop.set()
+            for release in releases:
+                release.set()
+            await task
+
+    held, claimed_after = asyncio.run(run())
+
+    assert held == (1, 15)
+    assert claimed_after < 0.1

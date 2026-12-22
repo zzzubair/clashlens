@@ -512,9 +512,10 @@ def test_a_response_is_new_needs_its_own_proof_or_confirms_the_saved_one(
 def test_a_body_confirmed_for_its_day_is_not_checked_again_until_a_later_day(
     database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CLAS-195: this uploads-and-archive check ran 100.8 million times in 13
-    days. The next day's deadline is midnight after 14 Sep 2020 plus 86 days
-    (migration 0087)."""
+    """The uploads-and-archive check ran 100.8 million times in 13 days (Dec
+    2026). Now it runs once a day per kept body: again once its upload gives it
+    an archive reference, and again on the next day, whose deadline is midnight
+    after 14 Sep 2020 plus 86 days (migration 0087). Every poll still counts."""
     with upload_database(database_url) as connection_info:
         database = CollectorDatabase(connection_info)
         player_id = _player(connection_info, now=_PLAYER_NOW)
@@ -528,32 +529,40 @@ def test_a_body_confirmed_for_its_day_is_not_checked_again_until_a_later_day(
 
         monkeypatch.setattr(CollectorDatabase, "_sighting", staticmethod(counted))
 
-        def poll(key: str, at: datetime) -> ResponseHandoff:
-            return _handoff(
-                occurrence_key=key, response_hash="a" * 64,
+        def poll(minutes: int, day: int = 0) -> bool:
+            at = NOW + timedelta(days=day, minutes=minutes)
+            return database.record_unchanged_response(_handoff(
+                occurrence_key=f"poll-{day}-{minutes}", response_hash="a" * 64,
                 player_id=player_id, completed_at=at,
-            )
+            ))
+
+        def last_seen() -> datetime:
+            with psycopg.connect(connection_info) as connection:
+                return connection.execute(
+                    "SELECT last_seen_at FROM collector_response_state"
+                ).fetchone()[0]
 
         try:
-            database.record_response(poll("first", NOW))
+            database.record_response(_handoff(
+                occurrence_key="first", response_hash="a" * 64,
+                player_id=player_id, completed_at=NOW,
+            ))
+            assert poll(1) and poll(2)
             claim = claim_upload(database, owner="uploader", now=NOW)
             assert claim is not None
             complete_upload(
                 database, claim, archive_reference="s3://evidence/kept",
                 archive_instance_id="fixture-instance", now=NOW,
             )
-            for minutes in (5, 10, 15, 20):
-                at = NOW + timedelta(minutes=minutes)
-                assert database.record_unchanged_response(poll(f"same-day-{minutes}", at))
-            assert checked == [NOW + timedelta(minutes=5)]
-            assert _sightings(connection_info)[0] == 5
+            assert poll(5) and poll(10) and poll(15)
+            assert checked == [NOW + timedelta(minutes=1), NOW + timedelta(minutes=5)]
+            assert (_sightings(connection_info)[0], last_seen()) == (6, NOW + timedelta(minutes=15))
 
+            assert poll(0, day=1) and poll(5, day=1)
             later = NOW + timedelta(days=1)
-            assert database.record_unchanged_response(poll("later-day", later))
-            assert database.record_unchanged_response(poll("later-day-2", later + timedelta(minutes=5)))
-            assert checked[1:] == [later, later + timedelta(minutes=5)]
+            assert checked[2:] == [later]
             polls, sighting, _observations = _sightings(connection_info)
-            assert (polls, sighting) == (7, later)
+            assert (polls, sighting, last_seen()) == (8, later, later + timedelta(minutes=5))
             with psycopg.connect(connection_info) as connection:
                 deadline = connection.execute("SELECT retire_after FROM archive_catalogue").fetchone()
             assert deadline == (datetime(2020, 12, 10, tzinfo=UTC),)
