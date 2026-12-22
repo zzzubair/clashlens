@@ -725,10 +725,12 @@ def _record_battle_sources(
 
     A battle log repeats most of its rows from the player's last one, and
     looking a report up by its hash reads a random part of a large index.
-    So the rows the newest earlier listed log of this player already holds
-    are matched by hash in that list, read by id, and only the rest are
-    looked up or saved by hash. A report's hash names exactly one row, so
-    the ids are the ones a lookup by hash would find.
+    So one other log is checked: this player's newest other log with a
+    saved payload, of the same parser version. Only if that log has a row
+    list do the rows whose hash it holds reuse its ids, read by id. Every
+    other row, new or seen only in an older log, is looked up or saved by
+    hash. A report's hash names exactly one row, so a reused id is the one
+    a lookup by hash would find.
 
     A list saved here is the list this log reads back, so the source row
     view is read only when no list was saved: the payload was already
