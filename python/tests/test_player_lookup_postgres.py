@@ -702,7 +702,7 @@ def _process_profile(info, archive_server, processor, key, **changes) -> None:
         endpoint="profile",
         body=json.dumps(body).encode(),
         observed_at=NOW,
-        normalized_tag="#2PP",
+        normalized_tag=body["tag"],
         parser_version=PROFILE_PARSER_VERSION,
     )
     result = processor.process_job(job, owner="lookup-test")
@@ -1030,6 +1030,55 @@ def test_lookup_of_a_long_tracked_player_reads_only_its_latest_sighting(
         finally:
             worker.close()
             database.close()
+
+
+def test_lookups_of_unplayed_season_zero_players_check_them_together(
+    database_url, archive_server
+):
+    """A page of Legend I players whose newest profile names Season 0 at
+    5,000, none of whom has played, such as a Crew's, asks whether they have
+    played in one read for all of them: three cards take as many reads as
+    one, and a page with no cards takes none."""
+    tags = ["#2PP", "#8PY", "#9PQ"]
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+        try:
+            for tag in tags:
+                assert submit(database, tag)["state"] == "checking"
+                _process_profile(
+                    info, archive_server, processor, f"season-0-{tag}",
+                    tag=tag, trophies=5000, currentLeagueSeasonId=0,
+                )
+            with database.pool.connection() as connection:
+                reads = 0
+                original_execute = connection.execute
+
+                def counting_execute(*args, **kwargs):
+                    nonlocal reads
+                    reads += 1
+                    return original_execute(*args, **kwargs)
+
+                connection.execute = counting_execute
+                try:
+                    one = api_player_lookup.read_lookups(connection, tags[:1])
+                    one_reads, reads = reads, 0
+                    many = api_player_lookup.read_lookups(connection, tags)
+                    many_reads, reads = reads, 0
+                    none = api_player_lookup.read_lookups(connection, [])
+                    none_reads = reads
+                finally:
+                    connection.execute = original_execute
+        finally:
+            worker.close()
+            database.close()
+
+    assert one == {"#2PP": {"tag": "#2PP", "state": "tracking"}}
+    assert many == {tag: {"tag": tag, "state": "tracking"} for tag in tags}
+    assert none == {}
+    assert (many_reads, none_reads) == (one_reads, 0)
 
 
 def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_one(

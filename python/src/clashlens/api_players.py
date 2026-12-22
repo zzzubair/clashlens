@@ -699,9 +699,9 @@ def player_cards(
     ranks: bool = True,
 ) -> list[dict[str, Any]]:
     """Each player's current trophies, Live Leaderboard position and today's
-    battles so far. Initial profile and day reads are batched; lookup evidence
-    is read separately for each player. Without ``ranks`` the caller fills
-    the positions with ``rank_cards``.
+    battles so far. Profiles, days and lookups are each read for every
+    player at once (``api_player_lookup.read_lookups``). Without ``ranks``
+    the caller fills the positions with ``rank_cards``.
 
     ``players`` holds (player id, tag, name, clan, league). Every card carries the
     lookup state and reason its own page explains, and the player's Live

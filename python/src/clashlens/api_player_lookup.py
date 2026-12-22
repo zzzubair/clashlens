@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from . import api_db, api_leaderboard, api_requests, live_board, missing_profiles
+from . import api_db, api_requests, live_board, missing_profiles
 from .api_db import ApiDatabase
 from .api_requests import OperationResult, RequestBinding
 from .db_rows import text_value
@@ -233,7 +233,12 @@ def read_lookup(
     ).fetchone()
     profile = None if newest is None else (*newest[:7], *newest[8:])
     if kind == "tracked":
-        return _tracked(connection, tag, row[4], profile, bool(newest and newest[7]), now)
+        battles = bool(newest and newest[7])
+        unplayed = (
+            _season_unconfirmed(profile) and not battles
+            and tag in _unplayed(connection, [tag], now)
+        )
+        return _tracked(tag, row[4], profile, battles, unplayed)
     return _off_board(tag, row[2], profile)
 
 
@@ -241,7 +246,9 @@ def read_lookups(
     connection: Any, tags: list[str], now: datetime | None = None
 ) -> dict[str, dict[str, Any]]:
     """``read_lookup`` for every tag at once, in a fixed number of reads
-    however many tags there are."""
+    however many tags there are, and none for no tags."""
+    if not tags:
+        return {}
     now = now or datetime.now(UTC)
     players = {
         text_value(row[6]): row
@@ -275,10 +282,16 @@ def read_lookups(
          if _season_unconfirmed(newest.get(int(row[0])))],
         now,
     )
+    unplayed = _unplayed(
+        connection,
+        [tag for tag, row in tracked.items()
+         if _season_unconfirmed(newest.get(int(row[0]))) and int(row[0]) not in played],
+        now,
+    )
     for tag, row in tracked.items():
         player_id = int(row[0])
         results[tag] = _tracked(
-            connection, tag, row[4], newest.get(player_id), player_id in played, now
+            tag, row[4], newest.get(player_id), player_id in played, tag in unplayed
         )
     for tag, row in off_board.items():
         results[tag] = _off_board(tag, row[2], newest.get(int(row[0])))
@@ -366,11 +379,31 @@ def _checked(tag: str, check: Any) -> dict[str, Any]:
     }
 
 
+def _unplayed(connection: Any, tags: list[str], now: datetime) -> set[str]:
+    """The tags whose newest profile the Live Leaderboard ranks at 5,000
+    because they have not played this Season, as
+    ``api_leaderboard.UNPLAYED_PROFILE_SQL`` finds them, read together."""
+    if not tags:
+        return set()
+    return {
+        text_value(row[0])
+        for row in connection.execute(
+            f"""
+            SELECT player.normalized_tag
+            FROM players AS player
+            {live_board.CURRENT_PROFILE_JOINS}JOIN LATERAL (
+                {live_board.UNPLAYED_SEARCH_SQL}) AS unplayed ON true
+            WHERE player.normalized_tag = ANY(%(tags)s)
+            """,
+            {**live_board.season_params(now), "tags": tags},
+        ).fetchall()
+    }
+
+
 def _tracked(
-    connection: Any, tag: str, no_current_profile: Any, profile: Any, battles: bool,
-    now: datetime,
+    tag: str, no_current_profile: Any, profile: Any, battles: bool, unplayed: bool
 ) -> dict[str, Any]:
-    why = _why_no_results(connection, tag, profile, battles, now)
+    why = _why_no_results(profile, battles, unplayed)
     # A newest rejected profile is explained even after accepted ones.
     if no_current_profile or why.get("reason", "pending") != "pending":
         return {"tag": tag, "state": LookupState.TRACKING, **why}
@@ -397,16 +430,14 @@ def _off_board(tag: str, eligibility: Any, newest: Any) -> dict[str, Any]:
     }
 
 
-def _why_no_results(
-    connection: Any, tag: str, row: Any, battles: bool, now: datetime
-) -> dict[str, Any]:
+def _why_no_results(row: Any, battles: bool, unplayed: bool) -> dict[str, Any]:
     """Explain why a tracked player's newest processed profile gives no
     current results.
 
     Among tracked players, only a Legend I profile whose Season ID is 0 shows
     its name, clan and trophies, and only on the player's own page. One the
-    Live Leaderboard ranks at 5,000 needs none: the player has not played
-    yet, and their page shows them at 5,000.
+    Live Leaderboard ranks at 5,000 (``unplayed``) needs none: the player has
+    not played yet, and their page shows them at 5,000.
     """
     if row is None:
         return {"reason": "pending"}
@@ -416,10 +447,7 @@ def _why_no_results(
         and text_value(reason) == "confirmed_legend_i"
         and text_value(contract) == "conflict"
     ):
-        if not battles and connection.execute(
-            api_leaderboard.UNPLAYED_PROFILE_SQL,
-            {**live_board.season_params(now), "tag": tag},
-        ).fetchone():
+        if unplayed:
             return {}
         return {
             # Every such player checked on 2026-10-03 had no Legend battle
