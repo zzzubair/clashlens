@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -25,6 +26,7 @@ from clashlens.api_db import ApiDatabase
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
 from clashlens.profile import PROFILE_PARSER_VERSION
+from clashlens.response_fields import content_fingerprint
 from clashlens.shared_copy import CopyBusy
 
 
@@ -953,12 +955,16 @@ def test_lookups_of_mixed_states_answer_each_tag_in_three_reads(
             database.close()
 
 
-def test_lookup_of_a_long_tracked_player_reads_only_its_current_and_rejected_profiles(
+def test_lookup_of_a_long_tracked_player_reads_only_its_latest_sighting(
     database_url, archive_server
 ):
     """In December 2026 production answered about 82,000 lookups a day at 0.4
     to 0.5 seconds each, reading every saved profile a player ever had, up
-    to 1,080 for one player, to find the newest.
+    to 1,080 for one player, and each one's sightings, to find the newest.
+    Of this player's 60 readings the lookup reads 4 profile rows (the newest
+    sighting's, the ones sighted then, the ones saved since and the answer)
+    and 3 sightings (the newest response's, those at its time and the check
+    that the profile saved since was sighted).
 
     The plan is read with sequential scans off, as production finds each
     profile's readings by index: this small table would otherwise be read
@@ -1019,7 +1025,87 @@ def test_lookup_of_a_long_tracked_player_reads_only_its_current_and_rejected_pro
                 plan = json.loads(plan)
 
             assert lookup == {"tag": "#2PP", "state": "tracking"}
-            assert _rows_read(plan[0]["Plan"], "player_profile_effects") <= 2, plan
+            assert _rows_read(plan[0]["Plan"], "player_profile_versions") <= 4, plan
+            assert _rows_read(plan[0]["Plan"], "player_profile_effects") <= 3, plan
         finally:
             worker.close()
             database.close()
+
+
+def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_one(
+    database_url, archive_server
+):
+    """The newest profile is the one sighted last, then the highest profile
+    number. A Legend II player is read at 4,890 trophies, then at 4,922, then
+    at 4,890 again. That last check confirms the 4,890 profile before the
+    4,922 reading is processed, so 4,922 never becomes current, yet one
+    player's lookup and a page of lookups both show it as the newest."""
+    first, raised, back = (NOW - timedelta(minutes=minutes) for minutes in (20, 10, 5))
+    body = json.loads(
+        (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
+    )
+    body.update(tag="#8PY", leagueTier={"id": 105000035, "name": "Legend II"})
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+        collector = CollectorDatabase(info)
+
+        def reading(key: str, at: datetime, trophies: int) -> int:
+            _, job = store_observation(
+                info, archive_server, occurrence_key=key, endpoint="profile",
+                body=json.dumps({**body, "trophies": trophies}).encode(), observed_at=at,
+                normalized_tag="#8PY", parser_version=PROFILE_PARSER_VERSION,
+            )
+            return job
+
+        def process(job: int) -> None:
+            result = processor.process_job(job, owner="lookup-test")
+            assert result is not None and result.outcome == "processed"
+            decide_leagues(processor.database, NOW)
+
+        try:
+            process(reading("first", first, 4890))
+            late = reading("raised", raised, 4922)
+            unchanged = json.dumps({**body, "trophies": 4890}).encode()
+            digest = hashlib.sha256(unchanged).hexdigest()
+            with psycopg.connect(info) as connection:
+                player_id = connection.execute(
+                    "SELECT id FROM players WHERE normalized_tag = '#8PY'"
+                ).fetchone()[0]
+            collector.record_response(_handoff(
+                occurrence_key="back", response_hash=digest, player_id=player_id,
+                tag="#8PY", completed_at=back,
+                content_fingerprint=content_fingerprint(
+                    "profile", unchanged, http_status=200, response_hash=digest
+                ),
+            ))
+            process(late)
+            with psycopg.connect(info) as connection:
+                current = connection.execute(
+                    """
+                    SELECT profile.trophies, player.current_profile_confirmed_at
+                    FROM players AS player JOIN player_profile_versions AS profile
+                      ON profile.id = player.current_profile_version_id
+                    WHERE player.id = %s
+                    """,
+                    (player_id,),
+                ).fetchone()
+            with database.pool.connection() as connection:
+                one = api_player_lookup.read_lookup(connection, "#8PY", NOW)
+                many = api_player_lookup.read_lookups(connection, ["#8PY"], NOW)
+        finally:
+            collector.close()
+            worker.close()
+            database.close()
+
+    assert current == (4890, back)
+    assert one == many["#8PY"] == {
+        "tag": "#8PY",
+        "state": "not_in_legend",
+        "profile": {
+            "name": "Synthetic Legend I", "clan": "Synthetic Clan",
+            "clan_tag": "#2CLAN", "trophies": 4922, "league": "Legend II",
+        },
+    }
