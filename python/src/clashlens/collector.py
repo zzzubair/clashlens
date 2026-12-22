@@ -21,6 +21,8 @@ from . import (
     collector_liveness,
     collector_overlays,
     game_rankings,
+    league_group_api,
+    league_group_reader,
     league_tiers,
     promotion_recheck,
     season_lists,
@@ -98,6 +100,9 @@ class Collector:
         self.uploads = uploads
         self.tier_names = league_tiers.CollectorNames()
         self.battle_logs = BattleLogSchedule(self.tier_names)
+        self.group_keys: KeyPool | None = None
+        self.group_client: OfficialApiClient | None = None
+        self.group_settled: set[tuple[str, datetime]] = set()
         self.overlay_players = partial(collector_overlays.players_in_use, database)
         self._overlays: list[tuple[int, str]] = []
         self._overlays_after = 0.0
@@ -583,6 +588,8 @@ class Collector:
             if league_tiers.enabled():
                 tasks.append(asyncio.create_task(league_tiers.run(self, stop_requested)))
             tasks.append(asyncio.create_task(season_lists.run(self, stop_requested)))
+            league_group_api.attach(self)
+            tasks.append(asyncio.create_task(league_group_reader.run(self, stop_requested)))
             done, _pending = await asyncio.wait(
                 [*tasks, stop_task], return_when=asyncio.FIRST_COMPLETED
             )
@@ -598,6 +605,8 @@ class Collector:
             outage = getattr(self.client, "provider_outage", None)
             if outage is not None:
                 outage.stop()
+            if self.group_client is not None:
+                self.group_client.provider_outage.stop()
             await self.commits.stop()
             await asyncio.gather(*tasks)
             await drain_to_thread(self.commits.sweep_unreferenced)

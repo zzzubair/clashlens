@@ -653,15 +653,17 @@ def test_full_caller_load_shares_the_relay_within_its_cap_and_budgets(
     }
 
 
-@pytest.mark.parametrize(("concurrency", "refused"), [(7, True), (6, False)])
+@pytest.mark.parametrize(
+    ("regular_keys", "concurrency", "refused"), [(9, 7, True), (9, 6, False), (7, 8, False)]
+)
 def test_collector_refuses_keys_that_could_overfill_the_relay(
-    monkeypatch, concurrency, refused
+    monkeypatch, regular_keys, concurrency, refused
 ):
-    # Nine regular keys and the interactive one at seven requests each could
-    # hold 70 relay connections; the collector's share of the relay's 96 is 64.
+    # Nine regular keys and the interactive one at seven each could hold 70 relay
+    # connections, over the collector's 64 of 96; seven and it at eight fill 64.
     monkeypatch.delenv("CLASHLENS_DATABASE_URL", raising=False)
     monkeypatch.delenv("CLASHLENS_DATABASE_URL_FILE", raising=False)
-    keys = ",".join(f"normal-{index}=key-{index}" for index in range(1, 10))
+    keys = ",".join(f"normal-{index}=key-{index}" for index in range(1, regular_keys + 1))
     arguments = build_parser().parse_args(
         [
             "collector",

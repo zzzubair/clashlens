@@ -47,6 +47,10 @@ SAFE_RESPONSE_HEADERS = (
 
 
 class ProviderFailure(RuntimeError):
+    """A request that got no usable answer. ``sent`` says whether a key
+    started it; the client sets it, so a failure raised before any start (no
+    key, no start in time) keeps False."""
+
     def __init__(
         self,
         category: str,
@@ -60,6 +64,7 @@ class ProviderFailure(RuntimeError):
         self.retryable = retryable
         self.http_status = http_status
         self.key_label = key_label
+        self.sent = False
 
 
 class CollectionWindowClosed(RuntimeError):
@@ -82,6 +87,23 @@ class _DetachedCancellation(asyncio.CancelledError):
 class ApiKey:
     label: str
     value: str = field(repr=False)
+
+
+def parse_api_keys(value: str) -> list[ApiKey]:
+    keys: list[ApiKey] = []
+    for item in value.split(",") if value else ():
+        label, separator, secret = item.partition("=")
+        if (
+            separator != "="
+            or not label
+            or not secret
+            or label != label.strip()
+            or secret != secret.strip()
+            or any(character.isspace() for character in label + secret)
+        ):
+            raise ValueError("API keys must use comma-separated label=secret entries")
+        keys.append(ApiKey(label, secret))
+    return keys
 
 
 class _StartLimiter:
@@ -704,6 +726,10 @@ class KeyPool:
         self.starts_per_second = starts_per_second
         self.concurrency_per_key = concurrency_per_key
 
+    @property
+    def keys(self) -> tuple[ApiKey, ...]:
+        return tuple(state.key for state in self._states)
+
     async def run(
         self, request: Callable[[ApiKey, StartRequest], Awaitable[T]]
     ) -> T:
@@ -871,6 +897,7 @@ _UNCLEAR_TRANSPORT_FAILURES = frozenset(
 # collector may hold up to 64: six per key, nine regular keys and the
 # interactive one. The rest is for player verification and operator commands.
 RELAY_COLLECTOR_CONNECTIONS = 64
+GROUP_CONNECTIONS = 4
 
 
 def collector_connections(arguments: Any, regular_keys: int) -> int:
@@ -937,6 +964,15 @@ class OfficialApiClient:
             raise ValueError("official API timeouts must be positive")
         self.origin = origin.rstrip("/")
         self.max_body_bytes = max_body_bytes
+        self._options = {
+            "origin": origin,
+            "proxy_url": proxy_url,
+            "allow_insecure_test_origin": allow_insecure_test_origin,
+            "max_body_bytes": max_body_bytes,
+            "connection_timeout_seconds": connection_timeout_seconds,
+            "response_timeout_seconds": response_timeout_seconds,
+            "total_timeout_seconds": total_timeout_seconds,
+        }
         self._connection_timeout_seconds = connection_timeout_seconds
         self._response_timeout_seconds = response_timeout_seconds
         self._total_timeout_seconds = total_timeout_seconds
@@ -967,6 +1003,15 @@ class OfficialApiClient:
             if proxy_url
             else _DeadlinePoolManager(**pool_options)
         )
+
+    def sibling(self, max_connections: int) -> OfficialApiClient:
+        """A client to the same API through the same relay, with its own
+        connections, threads and outage state: its failures never pause
+        this client's requests. Refused when, through the relay, the two
+        could hold more than the collector's share of its connections."""
+        if self._proxied and self.max_connections + max_connections > RELAY_COLLECTOR_CONNECTIONS:
+            raise ValueError("a second client would pass the collector's relay share")
+        return OfficialApiClient(**self._options, max_connections=max_connections)
 
     def metric_lines(self) -> list[str]:
         """Requests in flight, and the most connections this client keeps open.
@@ -1068,6 +1113,20 @@ class OfficialApiClient:
     async def fetch_locations(self, pool: KeyPool) -> FetchedResponse:
         return await self._fetch(pool, "locations", self.origin + "/v1/locations?limit=1000")
 
+    async def fetch_league_group(
+        self, pool: KeyPool, group_tag: str, week_start: datetime, player_tag: str
+    ) -> FetchedResponse:
+        """One Legend II or III group's week, named by its Monday Reset in
+        Unix seconds. The game answers anyone with the group's standings, but
+        lists battles only for an asking member, and they are that member's
+        own; the reader asks only with members and saves no read from an
+        answer that does not list its asker."""
+        url = (
+            f"{self.origin}/v1/leaguegroup/{quote(group_tag, safe='')}/"
+            f"{int(week_start.timestamp())}?playerTag={quote(player_tag, safe='')}"
+        )
+        return await self._fetch(pool, "league_group", url)
+
     async def _fetch(
         self,
         pool: KeyPool,
@@ -1114,6 +1173,8 @@ class OfficialApiClient:
                 )
             except BaseException as error:
                 slot.end(error)
+                if isinstance(error, ProviderFailure):
+                    error.sent = sending
                 if isinstance(error, _DetachedTimeout):
                     self._count_relay("timeout")
                 elif isinstance(error, ProviderFailure) and sending:

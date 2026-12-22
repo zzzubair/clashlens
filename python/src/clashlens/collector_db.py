@@ -708,6 +708,62 @@ class CollectorDatabase:
             return collector_reset.reset_ready(connection, sweep_id)
 
     @staticmethod
+    def save_upload(
+        connection: Any, handoff: ResponseHandoff
+    ) -> tuple[str | None, str | None]:
+        """Give spooled bytes their upload row, in the caller's transaction.
+
+        Returns where they are archived, or ``(None, None)`` until an upload
+        completes; bytes whose archived copy is being retired upload again."""
+        connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (handoff.response_hash,),
+        )
+        archive_reference, archive_catalogue_hash = CollectorDatabase._upsert_upload(
+            connection, handoff
+        )
+        if archive_reference is not None:
+            availability = connection.execute(
+                """
+                SELECT availability
+                FROM archive_catalogue
+                WHERE response_hash = %s AND archive_reference = %s
+                """,
+                (handoff.response_hash, archive_reference),
+            ).fetchone()
+            if availability is None:
+                raise RuntimeError(
+                    "upload references an unknown archive location"
+                )
+            if availability[0] != "verified":
+                # The old location is tombstoned. Re-observed bytes
+                # upload under a generation suffix so the tombstone
+                # stays final; what names them binds on completion.
+                connection.execute(
+                    """
+                    UPDATE collector_response_uploads
+                    SET state = 'pending', upload_generation = %s,
+                        lease_owner = NULL, lease_token = NULL,
+                        lease_expires_at = NULL, archive_reference = NULL,
+                        archive_instance_id = NULL, completed_at = NULL,
+                        settled_lease_token = NULL,
+                        last_error_retryable = NULL,
+                        next_attempt_at = clock_timestamp(),
+                        last_error_category = NULL,
+                        last_error_detail = NULL,
+                        local_deleted_at = NULL, created_at = clock_timestamp(),
+                        updated_at = clock_timestamp()
+                    WHERE response_hash = %s
+                      AND state = 'complete'
+                      AND archive_reference = %s
+                    """,
+                    (uuid4().hex, handoff.response_hash, archive_reference),
+                )
+                archive_reference = None
+                archive_catalogue_hash = None
+        return archive_reference, archive_catalogue_hash
+
+    @staticmethod
     def _upsert_upload(
         connection: Any, handoff: ResponseHandoff
     ) -> tuple[str | None, str | None]:
@@ -1139,52 +1195,9 @@ class CollectorDatabase:
                         False, None, None, handoff.response_hash, parser_version
                     )
 
-                connection.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                    (handoff.response_hash,),
-                )
-                archive_reference, archive_catalogue_hash = self._upsert_upload(
+                archive_reference, archive_catalogue_hash = self.save_upload(
                     connection, handoff
                 )
-                if archive_reference is not None:
-                    availability = connection.execute(
-                        """
-                        SELECT availability
-                        FROM archive_catalogue
-                        WHERE response_hash = %s AND archive_reference = %s
-                        """,
-                        (handoff.response_hash, archive_reference),
-                    ).fetchone()
-                    if availability is None:
-                        raise RuntimeError(
-                            "upload references an unknown archive location"
-                        )
-                    if availability[0] != "verified":
-                        # The old location is tombstoned. Re-observed bytes
-                        # upload under a generation suffix so the tombstone
-                        # stays final; the observation binds on completion.
-                        connection.execute(
-                            """
-                            UPDATE collector_response_uploads
-                            SET state = 'pending', upload_generation = %s,
-                                lease_owner = NULL, lease_token = NULL,
-                                lease_expires_at = NULL, archive_reference = NULL,
-                                archive_instance_id = NULL, completed_at = NULL,
-                                settled_lease_token = NULL,
-                                last_error_retryable = NULL,
-                                next_attempt_at = clock_timestamp(),
-                                last_error_category = NULL,
-                                last_error_detail = NULL,
-                                local_deleted_at = NULL, created_at = clock_timestamp(),
-                                updated_at = clock_timestamp()
-                            WHERE response_hash = %s
-                              AND state = 'complete'
-                              AND archive_reference = %s
-                            """,
-                            (uuid4().hex, handoff.response_hash, archive_reference),
-                        )
-                        archive_reference = None
-                        archive_catalogue_hash = None
                 observation_id = self._upsert_observation(
                     connection,
                     handoff,
