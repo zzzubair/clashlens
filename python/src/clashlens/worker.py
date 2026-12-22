@@ -891,11 +891,12 @@ class ObservationProcessor:
             # No pool connection came free in time, so this job's next write
             # never started.
             reason = "database_pool_timeout"
+        except Error:
+            # Losing the database still stops the worker for a restart.
+            raise
         except Exception as error:  # noqa: BLE001 - one job's fault stays in that job
-            # Any other error, such as a calculation's KeyError, fails only
-            # this job within its attempts: raised, it would stop every lane
-            # of the process, on each of its tries. Only its type is kept, as
-            # its message can carry the job's data.
+            # Raised, it would stop every lane on each of the job's tries. Keep
+            # only its type: its message can carry the job's data.
             return self._fail_within_attempts(claim, "calculation_error", type(error).__name__)
         finally:
             if claim.work_type in POPULATION_BUILD_WORK_TYPES:
@@ -1160,9 +1161,13 @@ class ObservationProcessor:
             *POOL_BUSY,
         ):
             pass
-        # Recording the failure was refused, conflicted or timed out too.
-        # Leave the lease to run out so queue maintenance retries the job
-        # or fails its last try.
+        except Error:
+            raise
+        except Exception:  # noqa: BLE001, S110 - saving the failure met the job's fault again
+            pass
+        # Saving the failure was refused, conflicted, timed out or met the
+        # job's fault again. Leave the lease to run out so queue maintenance
+        # retries the job or fails its last try.
         return ProcessResult(claim.job_id, "retrying", category)
 
     def _saved_result(self, claim: Claim, reason: str) -> ProcessResult | None:

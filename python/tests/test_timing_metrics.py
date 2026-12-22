@@ -172,8 +172,6 @@ def test_worker_records_retries_and_exceptions_without_losing_samples(
         return worker.ProcessResult(claim.job_id, "processed")
 
     monkeypatch.setattr(processor, "_process_claim_once", process)
-    # The worker records the unexpected failure on its job, as the
-    # database would take it.
     monkeypatch.setattr(worker.claimed_jobs, "fail_claim", lambda *_args, **_kwargs: "waiting_retry")
     claim = SimpleNamespace(job_id=1, work_type="build_snapshot")
     assert processor._process_claim(claim, lease_seconds=30).outcome == "processed"
