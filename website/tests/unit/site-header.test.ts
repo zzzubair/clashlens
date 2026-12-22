@@ -4,6 +4,7 @@ import {
   createStaticHandler,
   createStaticRouter,
   StaticRouterProvider,
+  UNSAFE_FrameworkContext,
 } from "react-router";
 import { expect, it, vi } from "vitest";
 
@@ -279,4 +280,60 @@ it("reads the connection when background page code would download", () => {
   preloadTabCode(manifest, false, { effectiveType: "4g" });
   expect(preloads.preloadModule).toHaveBeenCalledWith("/assets/dashboard.js");
   expect(preloads.preload).toHaveBeenCalledWith("/assets/d.css", { as: "style" });
+});
+
+it("skips site chrome and route code preloads on bare overlay routes", async () => {
+  preloads.preload.mockClear();
+  preloads.preloadModule.mockClear();
+  const manifest = {
+    routes: {
+      "routes/refresh": { module: "/assets/refresh.js" },
+      "routes/dashboard": { module: "/assets/dashboard.js", css: ["/assets/d.css"] },
+    },
+  };
+  const renderWithManifest = async (path: string) => {
+    const handler = createStaticHandler([
+      {
+        id: "root",
+        path: "/",
+        loader: () => ({ ...SIGNED_OUT, crewsEnabled: true }),
+        Component: App,
+        children: [
+          {
+            id: "overlay",
+            path: "o/:link",
+            handle: { bare: true },
+            Component: () => createElement("div", { className: "obs-overlay" }),
+          },
+          {
+            id: "normal",
+            path: "privacy",
+            Component: () => createElement("main", null, "Privacy"),
+          },
+        ],
+      },
+    ]);
+    const context = await handler.query(new Request(`https://clashlens.example${path}`));
+    if (context instanceof Response) throw new Error("unexpected response");
+    return renderToString(
+      createElement(
+        UNSAFE_FrameworkContext.Provider,
+        { value: { manifest } as never },
+        createElement(StaticRouterProvider, {
+          router: createStaticRouter(handler.dataRoutes, context),
+          context,
+          hydrate: false,
+        }),
+      ),
+    );
+  };
+
+  const bareHtml = await renderWithManifest("/o/AAAAAAAAAAAAAAAAAAAAAA");
+  expect(bareHtml).toBe('<div class="obs-overlay"></div>');
+  expect(preloads.preloadModule).not.toHaveBeenCalled();
+  expect(preloads.preload).not.toHaveBeenCalled();
+
+  const normalHtml = await renderWithManifest("/privacy");
+  expect(normalHtml).toContain('class="site-header"');
+  expect(preloads.preloadModule).toHaveBeenCalledWith("/assets/refresh.js");
 });
