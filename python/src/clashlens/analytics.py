@@ -92,10 +92,10 @@ WHERE side.player_id = ANY(%(player_ids)s::bigint[])
   AND ended.at < %(cutoff)s
 GROUP BY side.player_id
 """
-"""The battles are found by attacker and by defender apart, each through its
-own index keyed by the player, and kept once when both players are asked.
-In one OR, PostgreSQL whose statistics predated the day read all its
-battles: 92,193 pages in 90 ms for one call in December 2026."""
+"""The battles are found by attacker and by defender apart, so PostgreSQL can
+search each by the player, and kept once when both players are asked. In
+one OR, statistics that predate the day can make it read every battle of
+the day: one call read 92,193 pages in 90 ms on production in December 2026."""
 
 
 def latest_trophy_changes(

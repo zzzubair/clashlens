@@ -105,21 +105,19 @@ def test_day_calculations_boards_and_pass_look_up_battles_by_player_under_stale_
 
 
 def test_live_battle_logs_look_up_battles_by_player_under_stale_statistics(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
-    """The defender's log of the live day disagrees with the attacker's, so
-    both players' live days are recalculated; each is found through its own
-    battles, and the battle's players through the battle."""
-    with domain_database(database_url) as connection_info:
-        with psycopg.connect(connection_info) as connection:
-            now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
-        today = ranked_day_for(now).start
+    """The defender's log of the live day disagrees with the attacker's,
+    which queues a live recalculation of both players' days: each player's
+    battles are found by player, and the battle's players by the battle."""
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        today = ranked_day_for(fixed_clock.now()).start
         _seed_battle_anchor(connection_info, today)
         _other_players_battles(connection_info, [
             datetime(2026, 7, 1, 5, tzinfo=UTC) - timedelta(days=n)
             for n in range(1, OLDER_DAYS + 1)])
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            connection.execute("ANALYZE legend_battles")
+            _analyze_and_keep(connection)
         _other_players_battles(connection_info, [today])
         observed_at = today + timedelta(hours=2)
         attacker_log = json.loads(BATTLE_FIXTURE.read_bytes())
@@ -169,7 +167,18 @@ def _stale_statistics(connection_info: str) -> None:
             """,
             (OLDER_DAYS, day(4)),
         )
-        connection.execute("ANALYZE legend_battles")
+        _analyze_and_keep(connection)
+
+
+def _analyze_and_keep(connection: Any) -> None:
+    """Statistics of the battles saved so far, never refreshed by PostgreSQL
+    itself for the rest of the test, as production's went days between
+    refreshes: the battles a test saves next pass PostgreSQL's default
+    trigger of 10% of the table, which could otherwise refresh them mid-test.
+    Turning refreshes off waits for, or cancels, one already running, so
+    this ANALYZE is the last."""
+    connection.execute("ALTER TABLE legend_battles SET (autovacuum_enabled = off)")
+    connection.execute("ANALYZE legend_battles")
 
 
 def _other_players_battles(connection_info: str, days: list[datetime]) -> None:

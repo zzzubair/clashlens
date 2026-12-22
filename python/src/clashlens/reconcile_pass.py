@@ -149,11 +149,12 @@ WHERE evidence.battle_timestamp >= %(window_start)s
   AND source.outcome = 'valid_legend'
 GROUP BY battle.player_id
 """
-"""Attacks and defenses are looked up apart, each through its own index keyed
-by the player. In one OR, PostgreSQL whose statistics predate the days reads
-every battle of all 3; even with current statistics, a step of 500 players
-took 956 to 2,367 ms that way on production on 22 December 2026, against 460
-to 644 ms looked up apart."""
+"""Attacks and defenses are looked up apart, so PostgreSQL can search each by
+the player whatever its statistics know; in one OR, statistics that predate
+the days can make it read every battle of all 3. On production on 22
+December 2026, with statistics knowing days up to 20 December, a step of 500
+players took 956 to 2,367 ms in one OR, still searched by player there,
+against 460 to 644 ms looked up apart."""
 _COPIES = f"""
 WITH tracked AS ({_TRACKED}), reports AS (
     SELECT battle.id, battle.attacker_player_id AS attacker,
@@ -209,10 +210,10 @@ WHERE (attacker = ANY(%(players)s::bigint[])
        OR saved < 2 AND attacker IN (SELECT member FROM tracked)
                     AND defender IN (SELECT member FROM tracked))
 """
-"""The battles are found by attacker and by defender apart, each through its
-own index keyed by the player, and kept once when both players are asked, so
-each report is counted once. In one OR, PostgreSQL whose statistics predate
-the day reads every battle of it."""
+"""The battles are found by attacker and by defender apart, so PostgreSQL can
+search each by the player, and kept once when both players are asked, so
+each report is counted once. In one OR, statistics that predate the day can
+make it read every battle of the day."""
 _NEWEST_BOARD = """
 SELECT id FROM leaderboard_snapshots
 WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at = %(reset)s
