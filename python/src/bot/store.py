@@ -18,6 +18,7 @@ from clashlens import (
     api_leaderboard,
     api_player_lookup,
     api_players,
+    league_week,
     live_board,
 )
 from clashlens.api_db import ApiDatabase
@@ -46,6 +47,21 @@ def link_colours(connection: Any, account_id: int) -> dict[str, int]:
         (account_id,),
     ).fetchall()
     return replies.colours([str(row[0]) for row in rows])
+
+
+def _off_the_board(page: dict[str, Any], now: datetime) -> bool:
+    """Whether the player page, which can be newer than the Live board copy,
+    shows a player the Live board leaves out (`_live_candidates_sql`)."""
+    return (
+        not page["active"]
+        or page["profile_not_found_at"] is not None
+        or page["season_reset_pending"]
+        or any(
+            week["league"] == "below_legend_i"
+            and datetime.fromisoformat(week["week_start"]) == league_week.week_start(now)
+            for week in page["screen_ready"]["season_weeks"]
+        )
+    )
 
 
 class Store:
@@ -169,7 +185,7 @@ class Store:
                     "rank": None,
                 }
         position = None
-        if rank:
+        if rank and not _off_the_board(page, now):
             try:
                 board = self.live_board.current(
                     self.database, now,

@@ -171,7 +171,8 @@ class SharedCopy[Copy]:
         instead, or up to ``within`` seconds when the request has less left.
         A ``STALE`` copy is served once the read replacing it ends or
         ``stale_wait`` seconds pass, for a caller that asks too rarely to have
-        had it refreshed by the request before."""
+        had it refreshed by the request before; ``CopyBusy`` when it
+        expired in that wait."""
         key = self._key(now)
         with self._lock:
             state, served = self._state(key)
@@ -185,8 +186,9 @@ class SharedCopy[Copy]:
             if stale_wait > 0:
                 with self._lock:
                     self._read_ended.wait_for(lambda: not self._refreshing, stale_wait)
-                    _, newer = self._state(key)
-                served = served if newer is None else newer
+                    _, served = self._state(key)
+                if served is None:
+                    raise CopyBusy
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
             return self._await_read(
