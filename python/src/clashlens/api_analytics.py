@@ -634,17 +634,17 @@ def get_army_analytics(
                         shielded_player_days = int(version_row[0])
                         streak_version_digest = text_value(version_row[1])
                 else:
+                    low, high = (
+                        (1, int(population.removeprefix("top-")))
+                        if population.startswith("top-")
+                        else map(int, population.removeprefix("band-").split("-"))
+                    )
                     cached_cohort = (
                         database.cohort_get(cohort_cache_key)
                         if has_cohort_cache
                         else None
                     )
                     if cached_cohort is None:
-                        low, high = (
-                            (1, int(population.removeprefix("top-")))
-                            if population.startswith("top-")
-                            else map(int, population.removeprefix("band-").split("-"))
-                        )
                         counts = connection.execute(
                             """
                             SELECT count(DISTINCT player_id),

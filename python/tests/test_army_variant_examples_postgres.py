@@ -167,6 +167,14 @@ def test_variant_examples_from_saved_battles_to_the_armies_page(
                         variant_attacks(population)
                     )
                 army_types.refresh_army_types(database, now=NOON)
+            reusing = api_analytics.ArmyAnalyticsReader(api.pool)
+            assert api_analytics.get_army_analytics(
+                reusing, _selection(category="army-types", population="top-10")
+            ) is not None
+            assert api_analytics.get_army_analytics(
+                reusing, _selection(category="army-types", population="top-10"),
+                examples=(army_types.THROWER, 3),
+            )["groups"] == expected, "examples opened after the Armies page reuse its Top N counts"
             with database.pool.connection() as connection:
                 assert connection.execute(
                     "SELECT sum(attacks) FROM army_package_day_counts"
