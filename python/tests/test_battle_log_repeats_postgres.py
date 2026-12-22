@@ -51,9 +51,14 @@ def test_a_repeated_battle_log_looks_up_only_its_new_reports(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """Two players are read through their Legend day as the collector reads
-    them: a log every few hours, each repeating every earlier row, and once
-    the same log twice. The Reset sweep reads them again. Every log saves
-    the rows it shows, both days save Complete, and the board publishes.
+    them: a log every few hours, each repeating every earlier row, and the
+    02:10 and 02:15 logs showing the same rows, with no battle between. The
+    Reset sweep reads them again. Every log saves the rows it shows, both
+    days save Complete, and the board publishes.
+
+    Each player's log at the first Reset shows no battle yet, so the 10
+    saved logs list 98 rows. The 14 and 16 battles are each reported once,
+    by the player who fought them, and each army is saved once: 30 of each.
     Each report is looked up by its fingerprint only when it is new: at
     most twice, once to save it and once to list it."""
     wednesday, thursday = day(10), day(11)
@@ -65,7 +70,6 @@ def test_a_repeated_battle_log_looks_up_only_its_new_reports(
         )
         before = {STEADY: (5200, SEASON), CLIMBER: (5100, SEASON)}
         story.reset(wednesday, before)
-        # The 02:10 and 02:15 logs show the same rows: no battle between.
         for hours, minutes in ((2, 10), (2, 15), (6, 0), (12, 0)):
             for tag in story.players:
                 story.read(tag, wednesday + timedelta(hours=hours, minutes=minutes))
@@ -112,16 +116,10 @@ def test_a_repeated_battle_log_looks_up_only_its_new_reports(
         },
     }
     assert board == {STEADY: 5200, CLIMBER: 5180}
-    # Every saved log lists exactly the rows the game showed, in its order.
-    # Each player's log at the first Reset showed no battle yet.
     assert len(logs) == 2 * 5
     for tag, observed_at, rows in logs:
         shown = json.loads(story.players[text(tag)].log(observed_at))["items"]
         assert rows == shown, (tag, observed_at)
-    # 14 and 16 battles, each reported once, by the player who fought it,
-    # and each army saved once.
     assert saved == (30, 30, 30, 30, 30)
-    # The 10 logs list 98 rows. Each of the 30 reports is looked up at most
-    # twice, when first saved and listed; a repeated row is not looked up.
     assert sum(len(rows) for _, _, rows in logs) == 98
     assert lookups <= 2 * 30
