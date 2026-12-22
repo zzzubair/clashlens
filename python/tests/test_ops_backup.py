@@ -35,12 +35,14 @@ FAKE_SECRET_STORE = f"""#!{sys.executable}
 import os, shutil, sys
 from pathlib import Path
 args = sys.argv[1:]
-if args[:2] == ["secret", "create"]:
-    target = Path(os.environ["SECRET_STORE"]) / args[-2]
-    if args[-1] == "-":
-        target.write_bytes(sys.stdin.buffer.read())
-    else:
-        shutil.copyfile(args[-1], target)
+# A key value never rides in an argument, and the group key never comes from a file.
+if args[:2] != ["secret", "create"] or any("fixture-" in arg for arg in args):
+    sys.exit(1)
+target = Path(os.environ["SECRET_STORE"]) / args[-2]
+if args[-1] == "-":
+    target.write_bytes(sys.stdin.buffer.read())
+elif args[-2] != "clashlens-league-group-api-key":
+    shutil.copyfile(args[-1], target)
 else:
     sys.exit(1)
 """
@@ -370,6 +372,8 @@ def test_regular_and_group_keys_and_rates_reach_the_collector(tmp_path, mode_con
         ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "clashlens-normal-6"),
         ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=11", "0 to 10"),
         ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=2.5", "0 to 10"),
+        ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=5/s", "0 to 10"),
+        ("CLASHLENS_REGULAR_API_KEY_NAMES=" + ",".join([*REGULAR_KEYS, "normal-5", "extra-3", "extra-4"]) + "\nCLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "within 10 keys"),
         ("CLASHLENS_REGULAR_API_KEY_NAMES=normal-1,normal-2,normal-3,normal-6\nCLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "normal-6 is a regular key"),
     ],
 )
