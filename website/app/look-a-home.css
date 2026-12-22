@@ -1,0 +1,772 @@
+/* Home in the new look (HomeA.tsx): the painted highlands with the logo,
+   tagline, search and Legend League title, the Live top 10 rising over the
+   lake, then "Where will you finish?". Phones first; 560px, 720px and 950px
+   step everything up. */
+
+:root[data-look="a"] .home-a {
+  padding-bottom: 2rem;
+}
+:root[data-look="a"] .home-a > .saved-line {
+  position: relative;
+  z-index: 3;
+}
+
+/* ---------- The scene ---------- */
+
+:root[data-look="a"] .ha-hero {
+  position: relative;
+  isolation: isolate;
+  background: var(--la-sky);
+  --la-line: #17406885;
+}
+:root[data-look="a"][data-theme="dark"] .ha-hero {
+  --la-line: #9caaff96;
+}
+:root[data-look="a"] .ha-scene {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+:root[data-look="a"] .ha-lead {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  max-width: 35rem;
+  padding-bottom: 44px;
+}
+:root[data-look="a"] .ha-lead h1 {
+  margin: 0 auto;
+  line-height: 1;
+}
+:root[data-look="a"] .ha-logo {
+  display: block;
+  width: clamp(164px, 48vw, 212px);
+  height: auto;
+  margin: 0.25rem auto 0;
+  aspect-ratio: 660 / 404;
+}
+:root[data-look="a"] .ha-lead > p {
+  margin: 3px 0 11px;
+  color: var(--la-ink);
+  font-size: clamp(13px, 3.82vw, 17px);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+
+/* The search box: one white field with the gold Find button inside it. */
+:root[data-look="a"] .ha-lead .search-form {
+  position: relative;
+  text-align: left;
+}
+:root[data-look="a"] .ha-lead .search-form div.search-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 0;
+  padding: 4px 4px 4px 13px;
+  background: var(--la-sheet);
+  border: 1px solid var(--la-key);
+  border-radius: 7px;
+  box-shadow: 0 3px 0 #12254127;
+}
+:root[data-look="a"][data-theme="dark"] .ha-lead .search-form div.search-controls {
+  background: #0b0e19;
+  border-color: #4d5a7b;
+  box-shadow: 0 3px 0 #0007;
+}
+:root[data-look="a"] .ha-lead .search-controls:focus-within {
+  outline: 3px solid var(--la-violet);
+  outline-offset: 1px;
+}
+:root[data-look="a"] .ha-lead .search-controls input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  color: var(--la-ink);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 16px;
+  font-weight: 600;
+  outline: 0;
+}
+:root[data-look="a"] .ha-lead .search-controls input::placeholder {
+  color: var(--la-label);
+}
+:root[data-look="a"][data-theme="dark"] .ha-lead .search-controls input::placeholder {
+  color: #b8c1d9;
+}
+:root[data-look="a"] .ha-lead .search-controls svg {
+  flex: none;
+  width: 20px;
+  color: var(--la-label);
+}
+:root[data-look="a"] .ha-lead .search-controls button {
+  flex: none;
+  width: auto;
+  min-width: 0;
+  white-space: nowrap;
+  min-height: 44px;
+  padding: 0 21px;
+  color: var(--la-on-gold);
+  background: var(--la-gold);
+  border: 0;
+  border-radius: 4px;
+  box-shadow: var(--la-gold-lip);
+  font-size: 1rem;
+  font-weight: 800;
+}
+:root[data-look="a"] .ha-lead .search-controls button:is(:hover, :focus-visible) {
+  color: var(--la-on-gold);
+  background: var(--la-gold);
+  filter: brightness(1.07);
+}
+/* Suggestions hang over the board under the box. */
+:root[data-look="a"] .ha-lead .search-dropdown {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 7px);
+  right: 0;
+  left: 0;
+  text-align: left;
+  background: var(--la-sheet);
+  border: 1px solid var(--la-key);
+  border-radius: 6px;
+  box-shadow: 0 14px 23px #0814282b;
+}
+
+:root[data-look="a"] .ha-league {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  margin: 1px auto 4px;
+  color: var(--la-ink);
+  font-size: 19px;
+  font-weight: 700;
+}
+:root[data-look="a"] .ha-league img {
+  width: 27px;
+  height: auto;
+}
+:root[data-look="a"] .ha-league::before,
+:root[data-look="a"] .ha-league::after {
+  width: 22px;
+  height: 6px;
+  background: var(--la-line);
+  clip-path: polygon(0 33%, 76% 33%, 76% 0, 100% 0, 100% 100%, 76% 100%, 76% 67%, 0 67%);
+  content: "";
+}
+:root[data-look="a"] .ha-league::after {
+  transform: scaleX(-1);
+}
+/* The strip of shore and lake the board rises over. */
+:root[data-look="a"] .ha-shore {
+  height: 140px;
+}
+:root[data-look="a"] .ha-curb {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- Live top 10 ---------- */
+
+:root[data-look="a"] .ha-live {
+  --la-width: 50rem;
+  --row-pad: 12px;
+  --space: 8px;
+  --cols: 36px minmax(0, 1fr) 40px 48px 72px;
+  position: relative;
+  z-index: 2;
+  margin-top: -84px;
+  overflow: hidden;
+  background: var(--la-sheet);
+  border-radius: 12px;
+  box-shadow: var(--la-lift);
+}
+:root[data-look="a"] .ha-live-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 0 var(--row-pad);
+}
+:root[data-look="a"] .ha-live-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+:root[data-look="a"] .ha-pause {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 80px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--la-route);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 800;
+}
+:root[data-look="a"] .ha-pause::before {
+  box-sizing: border-box;
+  width: 10px;
+  height: 12px;
+  border-inline: 3px solid currentColor;
+  content: "";
+}
+:root[data-look="a"] .ha-pause[data-paused]::before {
+  background: currentColor;
+  border: 0;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+@media (hover: hover) {
+  :root[data-look="a"] .ha-pause:hover {
+    color: var(--la-ink);
+  }
+}
+
+:root[data-look="a"] .ha-board {
+  position: relative;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+:root[data-look="a"] .ha-board > li {
+  position: relative;
+}
+:root[data-look="a"] :is(.ha-guide, .ha-row) {
+  display: grid;
+  grid-template-columns: var(--cols);
+  gap: var(--space);
+  align-items: center;
+  padding-inline: var(--row-pad);
+}
+:root[data-look="a"] .ha-guide {
+  min-height: 36px;
+  color: var(--la-label);
+  background: var(--la-wash);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+:root[data-look="a"] .ha-guide span:first-child,
+:root[data-look="a"] .ha-guide span:nth-last-child(3) {
+  text-align: center;
+}
+:root[data-look="a"] .ha-guide span:nth-last-child(-n + 2) {
+  text-align: right;
+}
+:root[data-look="a"] .ha-row {
+  position: relative;
+  min-height: 48px;
+  color: var(--la-ink);
+  background: var(--la-sheet);
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.2;
+  text-decoration: none;
+  isolation: isolate;
+}
+:root[data-look="a"] .ha-board > li:not(:last-child) .ha-row::after {
+  position: absolute;
+  inset: auto var(--row-pad) 0;
+  height: 1px;
+  background: var(--la-key);
+  opacity: 0.6;
+  content: "";
+}
+:root[data-look="a"] .ha-row:is(:focus-visible, :active) {
+  background: var(--la-wash);
+}
+:root[data-look="a"] .ha-row:focus-visible {
+  outline-offset: -3px;
+}
+@media (hover: hover) {
+  :root[data-look="a"] .ha-row:hover {
+    color: var(--la-ink);
+    background: var(--la-wash);
+  }
+  :root[data-look="a"] .ha-row:hover .ha-player {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="a"] .ha-row {
+    transition: background-color 0.14s ease;
+  }
+}
+:root[data-look="a"] :is(.ha-player, .ha-row .ha-clan) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-look="a"] .ha-clan {
+  display: none;
+}
+:root[data-look="a"] .ha-row .ha-clan {
+  color: var(--la-label);
+  font-size: 15px;
+  font-weight: 550;
+}
+/* The rank plate: a slanted tile, gold, silver and bronze for the top 3. */
+:root[data-look="a"] .ha-plate {
+  color: var(--la-ink);
+  background: var(--la-high);
+  font: 800 18px/28px var(--la-num);
+  letter-spacing: -0.02em;
+  text-align: center;
+  clip-path: polygon(12% 0, 100% 0, 88% 100%, 0 100%);
+}
+:root[data-look="a"] [data-place] .ha-plate {
+  color: #17213b;
+  background: var(--plate);
+}
+:root[data-look="a"] [data-place="1"] {
+  --plate: #ffd35d;
+}
+:root[data-look="a"] [data-place="2"] {
+  --plate: #d1dfff;
+}
+:root[data-look="a"] [data-place="3"] {
+  --plate: #ffa76d;
+}
+:root[data-look="a"] .ha-move {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font: 750 15px/1.2 var(--la-num);
+}
+:root[data-look="a"] .ha-move svg {
+  width: 10px;
+  height: 12px;
+}
+:root[data-look="a"] .ha-move[data-tone="up"] {
+  color: var(--la-up);
+}
+:root[data-look="a"] .ha-move[data-tone="down"] {
+  color: var(--la-down);
+}
+:root[data-look="a"] .ha-move[data-tone="flat"] {
+  color: var(--la-label);
+}
+:root[data-look="a"] .ha-gap {
+  color: var(--la-label);
+  font: 600 15px/1.2 var(--la-num);
+  text-align: right;
+}
+:root[data-look="a"] .ha-trophies {
+  font: 800 21px/1.15 var(--la-num);
+  letter-spacing: -0.025em;
+  text-align: right;
+  white-space: nowrap;
+}
+:root[data-look="a"] [data-place="1"] .ha-trophies {
+  color: var(--la-prize-ink);
+}
+:root[data-look="a"] .ha-trophies [data-tone="up"] {
+  color: var(--la-up);
+}
+:root[data-look="a"] .ha-trophies [data-tone="down"] {
+  color: var(--la-down);
+}
+:root[data-look="a"] .ha-live-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+  margin: 0;
+  padding: 0 var(--row-pad) 4px;
+  color: var(--la-label);
+  font-size: 14px;
+  font-weight: 600;
+  border-top: 1px solid var(--la-key);
+}
+:root[data-look="a"] .ha-live-foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--la-route);
+  font-weight: 800;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+:root[data-look="a"] .ha-empty {
+  margin: 0;
+  padding: 12px var(--row-pad) 20px;
+  color: var(--la-label);
+}
+:root[data-look="a"] .ha-empty h3 {
+  margin: 0 0 4px;
+  color: var(--la-ink);
+  font-size: 17px;
+}
+:root[data-look="a"] .ha-empty p {
+  margin: 0;
+}
+
+/* ---------- Where will you finish? ---------- */
+
+:root[data-look="a"] .ha-join {
+  --la-width: 50rem;
+  --la-up: #08623f;
+  --la-down: #ab203f;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  margin-top: 32px;
+}
+:root[data-look="a"][data-theme="dark"] .ha-join {
+  --la-up: #69f2c0;
+  --la-down: #ffadba;
+}
+:root[data-look="a"] .ha-join h2 {
+  margin: 0;
+  font-size: 24px;
+  text-wrap: balance;
+}
+:root[data-look="a"] .ha-invite p {
+  max-width: 44ch;
+  margin: 8px 0 0;
+  color: var(--la-label);
+  font-size: 16px;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+:root[data-look="a"] .ha-example {
+  margin: 0;
+  padding: 16px;
+  background: var(--la-sheet);
+  border-radius: 12px;
+  box-shadow: var(--la-lift);
+}
+:root[data-look="a"] .ha-example figcaption,
+:root[data-look="a"] .ha-hit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--la-label);
+  font-size: 14px;
+  font-weight: 600;
+}
+:root[data-look="a"] .ha-example figcaption {
+  justify-content: space-between;
+}
+:root[data-look="a"] .ha-example figcaption strong {
+  color: var(--la-ink);
+  font-size: 16px;
+}
+:root[data-look="a"] .ha-sample-ranks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 16px;
+  color: var(--la-label);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+:root[data-look="a"] .ha-sample-ranks b {
+  display: block;
+  color: var(--la-ink);
+  font: 750 24px/1.2 var(--la-num);
+  letter-spacing: -0.025em;
+}
+:root[data-look="a"] .ha-sample-ranks span:last-child,
+:root[data-look="a"] .ha-sample-ranks span:last-child b {
+  color: var(--la-prize-ink);
+  text-align: right;
+}
+:root[data-look="a"] .ha-hit-head {
+  gap: 4px;
+  margin: 16px 0 4px;
+}
+:root[data-look="a"] .ha-hit-head svg {
+  width: 16px;
+  height: 16px;
+}
+:root[data-look="a"] .ha-hit-head strong {
+  margin-right: 4px;
+  color: var(--la-ink);
+  font-weight: 700;
+}
+:root[data-look="a"] .ha-hit-head b {
+  margin-left: auto;
+  font: 750 16px/1.25 var(--la-num);
+}
+:root[data-look="a"] .home-a [data-tone="up"] {
+  color: var(--la-up);
+}
+:root[data-look="a"] .home-a [data-tone="down"] {
+  color: var(--la-down);
+}
+:root[data-look="a"] .ha-hits {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  font: 750 14px/28px var(--la-num);
+  letter-spacing: -0.02em;
+  text-align: center;
+}
+:root[data-look="a"] .ha-hits span {
+  background: color-mix(in srgb, currentColor 14%, var(--la-sheet));
+  border-radius: 4px;
+}
+:root[data-look="a"] .ha-hits span:empty {
+  background: var(--la-wash);
+  box-shadow: inset 0 0 0 1px var(--la-key);
+}
+:root[data-look="a"] .ha-hits [data-held] {
+  color: var(--la-ink);
+  background: var(--la-high);
+}
+:root[data-look="a"] .ha-join .ha-primary {
+  width: 100%;
+}
+:root[data-look="a"] .ha-note {
+  margin: 0;
+  color: var(--la-label);
+}
+
+/* ---------- Narrow phones ---------- */
+
+@media (max-width: 365px) {
+  :root[data-look="a"] .ha-live {
+    --cols: 32px minmax(0, 1fr) 36px 44px 64px;
+    --space: 4px;
+    --row-pad: 8px;
+  }
+  :root[data-look="a"] .ha-trophies {
+    font-size: 18px;
+  }
+  :root[data-look="a"] .ha-guide {
+    font-size: 12px;
+  }
+  :root[data-look="a"] .ha-league::before,
+  :root[data-look="a"] .ha-league::after {
+    display: none;
+  }
+  :root[data-look="a"] .ha-lead .search-controls svg {
+    display: none;
+  }
+  :root[data-look="a"] .ha-lead .search-form div.search-controls {
+    gap: 4px;
+    padding-left: 11px;
+  }
+  :root[data-look="a"] .ha-example {
+    padding: 12px;
+  }
+  :root[data-look="a"] .ha-sample-ranks {
+    font-size: 13px;
+  }
+  :root[data-look="a"] .ha-sample-ranks b {
+    font-size: 21px;
+  }
+  :root[data-look="a"] .ha-hits {
+    font-size: 13px;
+  }
+  :root[data-look="a"] .ha-join h2 {
+    font-size: 22px;
+  }
+}
+
+/* ---------- Larger phones and tablets ---------- */
+
+@media (min-width: 560px) {
+  :root[data-look="a"] .ha-lead {
+    max-width: 508px;
+  }
+  :root[data-look="a"] .ha-logo {
+    width: 230px;
+  }
+  :root[data-look="a"] .ha-lead > p {
+    margin: 7px 0 14px;
+    font-size: 18px;
+  }
+  :root[data-look="a"] .ha-league {
+    gap: 10px;
+    height: 36px;
+    margin: 8px auto 10px;
+    font-size: 22px;
+  }
+  :root[data-look="a"] .ha-league img {
+    width: 32px;
+  }
+  :root[data-look="a"] .ha-league::before,
+  :root[data-look="a"] .ha-league::after {
+    width: 34px;
+  }
+  :root[data-look="a"] .ha-shore {
+    height: 176px;
+  }
+  :root[data-look="a"] .ha-live {
+    --space: 16px;
+    --row-pad: 20px;
+    --cols: 44px minmax(0, 1fr) 72px 72px 96px;
+    margin-top: -120px;
+  }
+  :root[data-look="a"] .ha-live-head h2 {
+    font-size: 22px;
+  }
+  :root[data-look="a"] .ha-pause {
+    font-size: 16px;
+  }
+  :root[data-look="a"] .ha-guide {
+    font-size: 14px;
+  }
+  :root[data-look="a"] .ha-row {
+    min-height: 52px;
+    font-size: 18px;
+  }
+  :root[data-look="a"] .ha-plate {
+    font-size: 20px;
+    line-height: 32px;
+  }
+  :root[data-look="a"] .ha-move {
+    font-size: 17px;
+  }
+  :root[data-look="a"] .ha-gap {
+    font-size: 16px;
+  }
+  :root[data-look="a"] .ha-trophies {
+    font-size: 24px;
+  }
+}
+
+@media (min-width: 560px) and (max-width: 739px) {
+  :root[data-look="a"] .ha-hits {
+    font-size: 16px;
+    line-height: 32px;
+  }
+  :root[data-look="a"] .ha-invite p {
+    max-width: none;
+  }
+}
+
+@media (min-width: 680px) {
+  :root[data-look="a"] .ha-live {
+    --row-pad: 24px;
+    --cols: 44px minmax(0, 1fr) minmax(0, 1fr) 80px 80px 104px;
+  }
+  :root[data-look="a"] .ha-clan {
+    display: block;
+  }
+}
+
+@media (min-width: 720px) {
+  :root[data-look="a"] .ha-lead {
+    max-width: min(61vw, 540px);
+  }
+}
+
+@media (min-width: 740px) {
+  :root[data-look="a"] .ha-join {
+    grid-template-columns: minmax(0, 1fr) 52%;
+    gap: 20px 32px;
+    margin-top: 40px;
+  }
+  :root[data-look="a"] .ha-join h2 {
+    font-size: 30px;
+    line-height: 1.12;
+  }
+  :root[data-look="a"] .ha-invite {
+    align-self: end;
+  }
+  :root[data-look="a"] .ha-invite p {
+    margin-top: 12px;
+  }
+  :root[data-look="a"] .ha-example {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    padding: 20px;
+  }
+  :root[data-look="a"] .ha-join .ha-primary {
+    width: auto;
+    align-self: start;
+    justify-self: start;
+  }
+  :root[data-look="a"] .ha-hits {
+    font-size: 15px;
+    line-height: 32px;
+  }
+  :root[data-look="a"] .ha-sample-ranks b {
+    font-size: 28px;
+  }
+}
+
+@media (min-width: 950px) {
+  :root[data-look="a"] .ha-lead {
+    padding-bottom: 46px;
+  }
+  :root[data-look="a"] .ha-logo {
+    width: clamp(254px, 20vw, 300px);
+  }
+  :root[data-look="a"] .ha-lead > p {
+    margin: 5px 0 16px;
+    font-size: 20px;
+  }
+  :root[data-look="a"] .ha-lead .search-form div.search-controls {
+    gap: 14px;
+    padding: 5px 5px 5px 17px;
+  }
+  :root[data-look="a"] .ha-lead .search-controls input {
+    font-size: 18px;
+  }
+  :root[data-look="a"] .ha-lead .search-controls button {
+    min-height: 48px;
+    padding-inline: 26px;
+    font-size: 17px;
+  }
+  :root[data-look="a"] .ha-league {
+    gap: 12px;
+    height: 38px;
+    margin: 10px auto;
+    font-size: 24px;
+  }
+  :root[data-look="a"] .ha-league img {
+    width: 34px;
+  }
+  :root[data-look="a"] .ha-league::before,
+  :root[data-look="a"] .ha-league::after {
+    width: 44px;
+  }
+  :root[data-look="a"] .ha-shore {
+    height: 189px;
+  }
+  :root[data-look="a"] .ha-live {
+    margin-top: -156px;
+  }
+}
+
+@media (min-width: 950px) and (max-height: 990px) {
+  :root[data-look="a"] .ha-logo {
+    width: clamp(234px, 18vw, 264px);
+  }
+  :root[data-look="a"] .ha-lead > p {
+    margin: 3px 0 13px;
+    font-size: 19px;
+  }
+  :root[data-look="a"] .ha-league {
+    margin: 4px auto;
+  }
+  :root[data-look="a"] .ha-shore {
+    height: 186px;
+  }
+}
