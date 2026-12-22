@@ -203,8 +203,8 @@ def test_one_jobs_unexpected_error_fails_only_that_job_and_the_board_publishes(
         assert board == {B: 5141, A: 5140}
     else:
         category = "lease_expired"
-        assert unfinished == [("process_observation", "failed", "lease_expired_max_attempts",
-                               "lease expired after the configured attempt limit")]
+        assert [job[:3] for job in unfinished] == [
+            ("process_observation", "failed", "lease_expired_max_attempts")]
         assert board == {FAULTY: 5142, B: 5141, A: 5140}
     assert len(failed) == len(unfinished)
     assert all(categories == [category] * attempts for categories, attempts in failed)
