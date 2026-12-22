@@ -29,6 +29,7 @@ _PUBLIC_OPERATIONS = frozenset(
         "user.read",
     }
 )
+_PUBLIC_OPERATIONS_WITH_ACCOUNT = frozenset({"crews.view", "refresh.submit"})
 ALLOWED_PROVIDERS = frozenset({"google", "discord"})
 _TYPESCRIPT_ACCOUNT_OPERATIONS = frozenset(
     {
@@ -83,6 +84,7 @@ def authorize(
     database: ApiDatabase | None,
     *,
     allow_unresolved_identity: bool = False,
+    resolve_account: bool = True,
 ) -> AuthorizationContext:
     proof: VerifiedProof = request.state.proof
     if operation in _PUBLIC_OPERATIONS:
@@ -94,7 +96,10 @@ def authorize(
             raise ApiError(403, "caller_operation_not_authorized")
         account = (
             api_accounts.resolve_account(database, proof.provider, proof.provider_subject)
-            if database is not None and proof.provider in ALLOWED_PROVIDERS
+            if resolve_account
+            and operation in _PUBLIC_OPERATIONS_WITH_ACCOUNT
+            and database is not None
+            and proof.provider in ALLOWED_PROVIDERS
             else None
         )
         return AuthorizationContext(proof, account)
@@ -109,6 +114,8 @@ def authorize(
         or not proof.provider_subject
     ):
         raise ApiError(403, "caller_operation_not_authorized")
+    if not resolve_account:
+        return AuthorizationContext(proof, None)
     account = api_accounts.resolve_account(database, proof.provider, proof.provider_subject)
     if account is None and not allow_unresolved_identity:
         raise ApiError(403, "account_not_found")

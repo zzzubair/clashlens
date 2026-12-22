@@ -10,6 +10,7 @@ import type {
 } from "../lib/contracts";
 import { normalizePlayerTag } from "../lib/player-tag";
 import { isCanonicalUuid, MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
+import { dedupRequestRead } from "../server/request-cache.server";
 import {
   mapHistoricalSeason,
   mapPlayerPage,
@@ -43,7 +44,7 @@ export async function searchPlayers(query: string, limit = 50): Promise<SearchRe
   return mapSearch(payload, query);
 }
 
-export async function getPlayer(
+async function fetchPlayer(
   tag: string,
   battles = true,
   dashboard = false,
@@ -53,10 +54,8 @@ export async function getPlayer(
   if (!battles) query.set("battles", "false");
   if (dashboard) query.set("dashboard", "true");
   if (goalRank !== undefined) query.set("goal_rank", String(goalRank));
-  const payload = await requestJson<unknown>(
-    `/v1/players/${encodeURIComponent(tag)}${query.size ? `?${query}` : ""}`,
-    { method: "GET" },
-  );
+  const target = `/v1/players/${encodeURIComponent(tag)}${query.size ? `?${query}` : ""}`;
+  const payload = await requestJson<unknown>(target, { method: "GET" });
   if (
     goalRank !== undefined &&
     (!isRecord(payload) ||
@@ -65,6 +64,16 @@ export async function getPlayer(
   )
     throw new PythonApiError(502, { error: "malformed" });
   return mapPlayerPage(payload, battles, dashboard);
+}
+
+export async function getPlayer(
+  tag: string,
+  battles = true,
+  dashboard = false,
+  goalRank?: number,
+): Promise<PlayerPage> {
+  const key = `player:${tag}:${battles ? 1 : 0}:${dashboard ? 1 : 0}:${goalRank ?? ""}`;
+  return dedupRequestRead(key, () => fetchPlayer(tag, battles, dashboard, goalRank));
 }
 
 export async function getPlayerSeasons(tag: string): Promise<SummarizedSeasonRef[]> {
@@ -121,7 +130,7 @@ export async function getRefreshStatus(
     throw new PythonApiError(409, { error: "conflict" });
   }
   if (status.state === "complete") {
-    return { ...status, player: await getPlayer(tag) };
+    return { ...status, player: await fetchPlayer(tag) };
   }
   return status;
 }

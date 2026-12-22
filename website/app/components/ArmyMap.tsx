@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useMemo, useState, type CSSProperties } from "react";
 
 import { UnitArt } from "./ArmyPortraits";
 import { starRate, type ArmyRow } from "../lib/army-stats";
@@ -268,47 +268,53 @@ export function ArmyMap({
     observer.observe(plot);
     return () => observer.disconnect();
   }, []);
-  const used = rows.filter((row) => row.usageRate > 0);
-  if (used.length < 2 || usageEnd <= 0) return null;
-  const {
-    low,
-    high,
-    step: bandStep,
-  } = rateBand(
-    used.map((row) => starRate(row, 3)),
-    threeStar,
-  );
-  // A little room at both ends so no icon sits on the edge.
-  const x = (usage: number) => 3 + Math.min(1, Math.max(0, usage / usageEnd)) * 94;
-  const y = (rate: number) => ((high - rate) / (high - low)) * 100;
-  const averageUse = used.reduce((sum, row) => sum + row.usageRate, 0) / used.length;
+  const computed = useMemo(() => {
+    const used = rows.filter((row) => row.usageRate > 0);
+    if (used.length < 2 || usageEnd <= 0) return null;
+    const {
+      low,
+      high,
+      step: bandStep,
+    } = rateBand(
+      used.map((row) => starRate(row, 3)),
+      threeStar,
+    );
+    // A little room at both ends so no icon sits on the edge.
+    const x = (usage: number) => 3 + Math.min(1, Math.max(0, usage / usageEnd)) * 94;
+    const y = (rate: number) => ((high - rate) / (high - low)) * 100;
+    const averageUse = used.reduce((sum, row) => sum + row.usageRate, 0) / used.length;
+    // 0, the round steps between, kept clear of the end's own label, and the end.
+    const useStep = STEPS.find((step) => usageEnd / step <= 6) ?? 0.5;
+    const steps: number[] = [];
+    for (let value = useStep; value < usageEnd - useStep / 2; value += useStep)
+      steps.push(value);
+    // At most five labels up the side.
+    const rateStep = (high - low) / bandStep > 4 ? bandStep * 2 : bandStep;
+    const rates: number[] = [];
+    for (let rate = Math.ceil(low / rateStep) * rateStep; rate <= high; rate += rateStep)
+      rates.push(rate);
+    const points = used.map((row) => ({
+      key: row.key,
+      name: row.label,
+      usage: row.usageRate,
+      x: x(row.usageRate),
+      y: y(starRate(row, 3) * 100),
+    }));
+    const guides = { x: x(averageUse), y: y(threeStar * 100) };
+    // Until it is measured, the plot is about 1,060 by 288 pixels.
+    const wide = layout(points, guides, {
+      width: size?.width ?? 1060,
+      height: size?.height ?? 288,
+      icon: 26,
+      char: 6.7,
+    });
+    return { used, low, high, x, y, averageUse, steps, rates, points, guides, wide };
+  }, [rows, usageEnd, threeStar, size?.width, size?.height]);
+  if (computed === null) return null;
+  const { used, low, high, x, y, averageUse, steps, rates, points, guides, wide } =
+    computed;
   const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
   const tick = (value: number) => `${Number((value * 100).toPrecision(2))}%`;
-  // 0, the round steps between, kept clear of the end's own label, and the end.
-  const useStep = STEPS.find((step) => usageEnd / step <= 6) ?? 0.5;
-  const steps: number[] = [];
-  for (let value = useStep; value < usageEnd - useStep / 2; value += useStep)
-    steps.push(value);
-  // At most five labels up the side.
-  const rateStep = (high - low) / bandStep > 4 ? bandStep * 2 : bandStep;
-  const rates: number[] = [];
-  for (let rate = Math.ceil(low / rateStep) * rateStep; rate <= high; rate += rateStep)
-    rates.push(rate);
-  const points = used.map((row) => ({
-    key: row.key,
-    name: row.label,
-    usage: row.usageRate,
-    x: x(row.usageRate),
-    y: y(starRate(row, 3) * 100),
-  }));
-  const guides = { x: x(averageUse), y: y(threeStar * 100) };
-  // Until it is measured, the plot is about 1,060 by 288 pixels.
-  const wide = layout(points, guides, {
-    width: size?.width ?? 1060,
-    height: size?.height ?? 288,
-    icon: 26,
-    char: 6.7,
-  });
   return (
     <figure className="army-map">
       <figcaption>

@@ -102,6 +102,10 @@ export const middleware: Route.MiddlewareFunction[] = [
     return refuseViewAsChanges(request) ?? next();
   },
   async ({ request }, next) => {
+    const { runWithRequestCache } = await import("./server/request-cache.server");
+    return runWithRequestCache(request, next);
+  },
+  async ({ request }, next) => {
     const { renewLoginCookie } = await import("./server/login-renewal.server");
     return renewLoginCookie(request, next);
   },
@@ -208,9 +212,9 @@ export function Layout({ children }: { children: ReactNode }) {
             .
           </p>
           <nav aria-label="Site information">
-            <a href="/blog">Blog</a>
+            <Link to="/blog">Blog</Link>
             <DiscordLink />
-            <a href="/privacy">Privacy</a>
+            <Link to="/privacy">Privacy</Link>
             <AnalyticsChoicesButton>Analytics choices</AnalyticsChoicesButton>
           </nav>
         </footer>

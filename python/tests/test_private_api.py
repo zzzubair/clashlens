@@ -971,3 +971,71 @@ def test_refresh_display_states_are_served_without_changing_raw_status(database_
         assert api_accounts.refresh_display_state(raw) == display
     with pytest.raises(KeyError):
         api_accounts.refresh_display_state("invented")
+
+
+def test_signed_in_session_check_and_public_read_skip_unused_account_lookup(
+    database_url: str,
+) -> None:
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        try:
+            app = create_app(
+                database,
+                keys={("typescript-website", "current"): TS_CURRENT},
+                clock=lambda: NOW_SECONDS,
+                now=lambda: NOW,
+            )
+            checkouts = 0
+            original_connection = database.pool.connection
+
+            def counting_connection(*args, **kwargs):
+                nonlocal checkouts
+                checkouts += 1
+                return original_connection(*args, **kwargs)
+
+            database.pool.connection = counting_connection
+            try:
+                with TestClient(app) as client:
+                    identity = {"provider": "google", "subject": "sub-perf-1"}
+                    body = json_body(
+                        {"session": "a" * 43, "issued_at_ms": NOW_SECONDS * 1000}
+                    )
+                    checkouts = 0
+                    session_res = client.post(
+                        "/v1/account/session/check",
+                        content=body,
+                        headers=signed_headers(
+                            "/v1/account/session/check",
+                            method="POST",
+                            body=body,
+                            **identity,
+                        ),
+                    )
+                    assert session_res.status_code == 200
+                    assert session_res.json() == {"revoked": False}
+                    assert checkouts == 1
+
+                    checkouts = 0
+                    status_res = client.get(
+                        "/v1/status",
+                        headers=signed_headers("/v1/status", **identity),
+                    )
+                    assert status_res.status_code == 200
+                    assert checkouts == 1
+
+                    missing_identity = client.post(
+                        "/v1/account/session/check",
+                        content=body,
+                        headers=signed_headers(
+                            "/v1/account/session/check",
+                            method="POST",
+                            body=body,
+                        ),
+                    )
+                    assert missing_identity.status_code == 403
+            finally:
+                database.pool.connection = original_connection
+        finally:
+            database.close()

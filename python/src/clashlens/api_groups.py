@@ -141,6 +141,12 @@ def get_group_comparison(
             if any(low <= start < high for low, high in ranges)
         }
         left = left_legend_i(connection, ids, now)
+        inactive_tags = [
+            player["tag"]
+            for player_id, player in players.items()
+            if not ((profile := profiles.get(player_id)) is not None and bool(profile[1]))
+        ]
+        inactive_lookups = api_player_lookup.read_lookups(connection, inactive_tags, now)
         results = []
         for player_id, player in players.items():
             profile = profiles.get(player_id)
@@ -148,7 +154,7 @@ def get_group_comparison(
             status = (
                 "tracking"
                 if active
-                else api_player_lookup.read_lookup(connection, player["tag"])["state"]
+                else inactive_lookups[player["tag"]]["state"]
             )
             results.append(
                 {
@@ -605,6 +611,15 @@ def list_groups(
             """,
             (season_opening_reset(now), season_opening_reset(now), account_id),
         ).fetchall()
+        inactive_lookups = api_player_lookup.read_lookups(
+            connection,
+            [
+                text_value(row[2])
+                for row in rows
+                if row[2] is not None and not row[3]
+            ],
+            now,
+        )
         groups: dict[str, dict[str, Any]] = {}
         for row in rows:
             public_id = str(row[0])
@@ -620,7 +635,13 @@ def list_groups(
                 },
             )
             if row[2] is not None:
-                player = group_player(connection, row[2:-1], now)
+                tag = text_value(row[2])
+                player = group_player(
+                    connection,
+                    row[2:-1],
+                    now,
+                    lookup_state=None if row[3] else inactive_lookups[tag]["state"],
+                )
                 group["tags"].append(player["tag"])
                 group["players"].append(player)
         return list(groups.values())
@@ -699,7 +720,18 @@ def _group_players(
         """,
         (season_opening_reset(now), season_opening_reset(now), group_id),
     ).fetchall()
-    return [group_player(connection, row, now) for row in rows]
+    inactive_lookups = api_player_lookup.read_lookups(
+        connection, [text_value(row[0]) for row in rows if not row[1]], now
+    )
+    return [
+        group_player(
+            connection,
+            row,
+            now,
+            lookup_state=None if row[1] else inactive_lookups[text_value(row[0])]["state"],
+        )
+        for row in rows
+    ]
 
 
 def group_limits() -> dict[str, Any]:

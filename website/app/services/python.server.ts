@@ -24,6 +24,7 @@ import {
 import { isCanonicalUuid } from "../lib/validation";
 import type { LoginIdentity } from "../server/auth.server";
 import { isProvider, isProviderSubject } from "../server/auth.server";
+import { dedupRequestRead } from "../server/request-cache.server";
 import { isRecord, isString, PythonApiError } from "./python-response.server";
 import {
   REQUEST_TIMEOUT_MS,
@@ -188,12 +189,19 @@ async function getAccount(
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<ClashLensAccount> {
   requireIdentity(identity);
-  const payload = await requestJson<unknown>("/v1/account", {
-    method: "GET",
-    identity: identity,
-    timeoutMs: timeoutMs,
-  });
-  return mappedOrMalformed(mapAccount(payload));
+  const key = `account:${identity.provider}\0${identity.providerSubject}`;
+  return dedupRequestRead(
+    key,
+    async (effectiveTimeoutMs) => {
+      const payload = await requestJson<unknown>("/v1/account", {
+        method: "GET",
+        identity: identity,
+        timeoutMs: effectiveTimeoutMs ?? REQUEST_TIMEOUT_MS,
+      });
+      return mappedOrMalformed(mapAccount(payload));
+    },
+    timeoutMs,
+  );
 }
 
 async function updateAccount(

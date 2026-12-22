@@ -295,9 +295,18 @@ def _players(
         (opening, opening, ranked_day_for(now).season_start, *params),
     ).fetchall()
     left = left_legend_i(connection, [int(row[9]) for row in rows], now)
+    inactive_lookups = api_player_lookup.read_lookups(
+        connection, [text_value(row[1]) for row in rows if not row[2]], now
+    )
     players = []
     for row in rows:
-        player = group_player(connection, row[1:8], now)
+        tag = text_value(row[1])
+        player = group_player(
+            connection,
+            row[1:8],
+            now,
+            lookup_state=None if row[2] else inactive_lookups[tag]["state"],
+        )
         if player["state"] != "tracking":
             status = "not_in_legend"
         else:

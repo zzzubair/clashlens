@@ -28,7 +28,7 @@ export function LinkedBattle({
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => {
-      if (revalidator.state !== "idle") return;
+      if (document.hidden || revalidator.state !== "idle") return;
       setChecksLeft((left) => left - 1);
       void revalidator.revalidate();
     }, CHECK_EVERY_MS);
