@@ -35,7 +35,7 @@ November, when almost every member's newest responses were not accepted.
 The two lookups gave the same profile for all 90,789 members of the 11 to
 17 November first boards.
 
-Migration 0148's index gives each response's sightings with their profile,
+Migration 0157's index gives each response's sightings with their profile,
 time and id, so the walk and the newest sighting read no sighting's table
 row, and the winning sighting carries its response. The lookups return no
 profile JSON: the freeze reads it for the profiles it pins.
