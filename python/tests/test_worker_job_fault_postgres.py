@@ -192,19 +192,19 @@ def test_one_jobs_unexpected_error_fails_only_that_job_and_the_board_publishes(
         unfinished = story.unfinished_jobs()
         failed = _failed_attempts(info)
         board = _ranked(story.served_board(end))
+        members = story.board_members(end)
 
     category = "calculation_error"
     if faulty == "reset battle log":
         assert unfinished == [("process_observation", "failed", "calculation_error", "KeyError")]
-        assert board == {FAULTY: 5142, B: 5141, A: 5140}
     elif faulty == "daily result":
         assert unfinished and set(unfinished) == {
             ("reconcile_ranked_day", "failed", "calculation_error", "ZeroDivisionError")}
-        assert board == {B: 5141, A: 5140}
+        assert members == {A: "complete", B: "complete", FAULTY: "failed"}
     else:
         category = "lease_expired"
         assert [job[:3] for job in unfinished] == [
             ("process_observation", "failed", "lease_expired_max_attempts")]
-        assert board == {FAULTY: 5142, B: 5141, A: 5140}
+    assert board == {FAULTY: 5142, B: 5141, A: 5140}
     assert len(failed) == len(unfinished)
     assert all(categories == [category] * attempts for categories, attempts in failed)
