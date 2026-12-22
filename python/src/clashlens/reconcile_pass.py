@@ -164,12 +164,15 @@ WITH tracked AS ({_TRACKED}), reports AS (
            CASE WHEN evidence.perspective = 'attacker' THEN evidence.opponent_trophies
                 ELSE evidence.reporter_trophies END AS defender_trophies,
            evidence.attacker_gain, evidence.defender_loss
-    FROM legend_battles AS battle
+    FROM (
+        SELECT id, attacker_player_id, defender_player_id FROM legend_battles
+        WHERE attacker_player_id = ANY(%(players)s::bigint[]) AND ranked_day_start = %(day)s
+        UNION
+        SELECT id, attacker_player_id, defender_player_id FROM legend_battles
+        WHERE defender_player_id = ANY(%(players)s::bigint[]) AND ranked_day_start = %(day)s
+    ) AS battle
     LEFT JOIN battle_perspectives AS shown ON shown.battle_id = battle.id
     LEFT JOIN battle_evidence AS evidence ON evidence.id = shown.evidence_id
-    WHERE battle.ranked_day_start = %(day)s
-      AND (battle.attacker_player_id = ANY(%(players)s::bigint[])
-           OR battle.defender_player_id = ANY(%(players)s::bigint[]))
 ), paired AS (
     SELECT id, attacker, defender, count(perspective) AS saved,
            array_remove(ARRAY[
@@ -206,6 +209,10 @@ WHERE (attacker = ANY(%(players)s::bigint[])
        OR saved < 2 AND attacker IN (SELECT member FROM tracked)
                     AND defender IN (SELECT member FROM tracked))
 """
+"""The battles are found by attacker and by defender apart, each through its
+own index keyed by the player, and kept once when both players are asked, so
+each report is counted once. In one OR, PostgreSQL whose statistics predate
+the day reads every battle of it."""
 _NEWEST_BOARD = """
 SELECT id FROM leaderboard_snapshots
 WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at = %(reset)s

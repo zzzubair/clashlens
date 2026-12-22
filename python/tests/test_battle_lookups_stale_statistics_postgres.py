@@ -61,6 +61,7 @@ WATCHED = {
     battle_ingestion._PERSPECTIVE_PLAYERS: "changed battles' players",
     reconciliation_db._LIVE_PROJECTION: "live day",
     reconcile_pass._RECOUNT: "recount",
+    reconcile_pass._COPIES: "copies",
     analytics._LATEST_CHANGE_SQL: "latest change",
 }
 
@@ -99,7 +100,7 @@ def test_day_calculations_boards_and_pass_look_up_battles_by_player_under_stale_
     assert {name: bool(plans[name]) for name in LOOKUPS} == dict.fromkeys(LOOKUPS, True)
     read = {name: max(_battles_read(plan) for plan in plans[name]) for name in LOOKUPS}
     assert all(count <= OWN_BATTLES for count in read.values()), read
-    assert {"recount", "latest change"} <= watched.keys(), watched.keys()
+    assert {"recount", "copies", "latest change"} <= watched.keys(), watched.keys()
     assert _over_bound(watched) == {}
 
 
@@ -264,6 +265,8 @@ def _bound(name: str, params: Any) -> int:
         return 2 * MAX_DAILY_DEFENSES
     if name == "recount":
         return len(params["players"]) * OWN_BATTLES
+    if name == "copies":
+        return len(params["players"]) * 2 * MAX_DAILY_DEFENSES
     return len(params["player_ids"]) * 2 * MAX_DAILY_DEFENSES
 
 
