@@ -159,9 +159,10 @@ def _stale_statistics(connection_info: str) -> None:
     PostgreSQL looks them up through an index, and other players' battles
     on those days, so the statistics know a thousand players, as
     production's knew over 20,000. Knowing only the story's few dozen
-    players, PostgreSQL found a day's attacks by searching the defenders'
-    index once for each defender it knew, reading the whole day, a path
-    that 20,000 known defenders would make far too costly to choose."""
+    players, PostgreSQL found 84 players' attacks of a day through the
+    defenders' index, read the whole day and discarded the other players'
+    1,000 battles, a path that 20,000 known defenders would make far too
+    costly to choose."""
     with psycopg.connect(connection_info, autocommit=True) as connection:
         connection.execute("SET session_replication_role = replica")
         connection.execute(
@@ -180,10 +181,9 @@ def _stale_statistics(connection_info: str) -> None:
 def _analyze_and_keep(connection: Any) -> None:
     """Statistics of the battles saved so far, never refreshed by PostgreSQL
     itself for the rest of the test, as production's went days between
-    refreshes: the battles a test saves next pass PostgreSQL's default
-    trigger of 10% of the table, which could otherwise refresh them mid-test.
-    Turning refreshes off waits for, or cancels, one already running, so
-    this ANALYZE is the last."""
+    refreshes, so what the lookups meet never depends on when PostgreSQL
+    refreshes them. Turning refreshes off waits for, or cancels, one already
+    running, so this ANALYZE is the last."""
     connection.execute("ALTER TABLE legend_battles SET (autovacuum_enabled = off)")
     connection.execute("ANALYZE legend_battles")
 
