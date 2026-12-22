@@ -34,7 +34,8 @@ class CopyState(StrEnum):
       as an earlier Legend day or Season). The request reads it itself.
     - ``FRESH``: younger than ``seconds``. Served as is.
     - ``STALE``: younger than ``longest``. Served at once while one
-      background read replaces it.
+      background read replaces it; a caller giving ``stale_wait`` waits up to
+      that long for the newer copy first.
     - ``EXPIRED``: ``longest`` or older, because background reads keep
       failing or running late. The request reads it itself.
 
@@ -160,10 +161,13 @@ class SharedCopy[Copy]:
         now: datetime,
         *,
         wait: float | None = SHARED_COPY_WAIT_SECONDS,
+        stale_wait: float = 0.0,
     ) -> Copy:
         """The copy for ``now``; with none to serve, waits up to ``wait``
         seconds (None: as long as it takes) for the read under way, then
-        raises ``CopyBusy``."""
+        raises ``CopyBusy``. A ``STALE`` copy is served once the read
+        replacing it ends or ``stale_wait`` seconds pass, for a caller that
+        asks too rarely to have had it refreshed by the request before."""
         key = self._key(now)
         with self._lock:
             state, served = self._state(key)
@@ -174,6 +178,11 @@ class SharedCopy[Copy]:
         if refresh:
             self._begin(database, now, key)
         if state is CopyState.STALE:
+            if stale_wait > 0:
+                with self._lock:
+                    self._read_ended.wait_for(lambda: not self._refreshing, stale_wait)
+                    _, newer = self._state(key)
+                served = served if newer is None else newer
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
             return self._await_read(
