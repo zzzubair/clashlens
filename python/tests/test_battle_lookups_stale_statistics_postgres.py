@@ -1,22 +1,36 @@
-"""A day's calculation finds the player's battles by player, however old the
-database's statistics about saved battles are.
+"""Day calculations, Daily boards, the reconcile pass and live battle logs
+find saved battles by player, or by battle, however old the database's
+statistics about saved battles are.
 
 At the 20 December 2026 Reset production's statistics about saved battles
 were 3 days old and knew no Legend day after 16 December. PostgreSQL then
 expected one battle in each newer day and read every battle of 2 to 3 days to
 find one player's: one load read 206,509 pages in 209 ms, each ended-day
 calculation took 1.65 s instead of 0.93 s, and the first Daily board left out
-1,835 players. Here the statistics know battles up to the Season's day 4,
-so days 5 to 7 are as new to them as 18 to 20 December were.
+1,835 players. The same day the live recalculation of a battle log read all
+94,182 battles of its day to return one player's 16, and finding the players
+of 3 changed battles read all 94,195. Here the statistics know battles up to
+the Season's day 4, so days 5 to 7 are as new to them as 18 to 20 December
+were, and they hold the battles of players no lookup asks for, as each day
+holds the rest of the League's.
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
+import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import psycopg
-from domain_test_support import domain_database
+from domain_test_support import (
+    BATTLE_FIXTURE,
+    _processor,
+    _seed_battle_anchor,
+    decide_leagues,
+    domain_database,
+    store_observation,
+)
+from reconcile_pass_postgres_support import _open, _run_pass
 from reset_scenarios_postgres_support import (
     SEASON,
     _even,
@@ -27,17 +41,31 @@ from reset_scenarios_postgres_support import (
     day,
 )
 
-from clashlens import ranked_day_inputs
-from clashlens.domain import MAX_DAILY_DEFENSES
+from clashlens import (
+    analytics,
+    battle_ingestion,
+    ranked_day_inputs,
+    reconcile_pass,
+    reconciliation_db,
+)
+from clashlens.domain import MAX_DAILY_DEFENSES, ranked_day_for
 
-PLAYERS, OLDER_DAYS = 40, 60
+PLAYERS, OLDER_DAYS, OTHER_BATTLES = 40, 60, 1000
 LOOKUPS = ("load_contributions", "load_unshown_reports", "load_first_reports")
 OWN_BATTLES = 3 * 2 * MAX_DAILY_DEFENSES
 """A lookup spans at most 3 Legend days, each with at most 8 attacks and 8
 defenses of the player's."""
+OTHERS = 10**12
+"""Player ids above every saved player's, for battles no lookup asks for."""
+WATCHED = {
+    battle_ingestion._PERSPECTIVE_PLAYERS: "changed battles' players",
+    reconciliation_db._LIVE_PROJECTION: "live day",
+    reconcile_pass._RECOUNT: "recount",
+    analytics._LATEST_CHANGE_SQL: "latest change",
+}
 
 
-def test_day_calculations_look_up_battles_by_player_under_stale_statistics(
+def test_day_calculations_boards_and_pass_look_up_battles_by_player_under_stale_statistics(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     friday, saturday, sunday = day(5), day(6), day(7)
@@ -51,20 +79,75 @@ def test_day_calculations_look_up_battles_by_player_under_stale_statistics(
         story.reset(day(4), dict.fromkeys(tags, (5300, SEASON)))
         story.reset(friday, dict.fromkeys(tags, (5300, SEASON)))
         _stale_statistics(connection_info)
+        _other_players_battles(connection_info, [friday, saturday, sunday])
         plans = _explain_lookups(monkeypatch, _player_ids(connection_info, tags))
+        watched = _explain_watched(monkeypatch)
         story.reset(saturday, dict.fromkeys(tags, (5300, SEASON)))
         story.reset(sunday, dict.fromkeys(tags, (5380, SEASON)))
+        _run_pass(story, monkeypatch, sunday + timedelta(hours=18))
         unfinished = story.unfinished_jobs()
         days = {tag: story.saved_day(tag, saturday) for tag in tags}
         board = story.served_board(sunday)
+        recount_findings = {found for found in _open(connection_info) if found[0] == "recount"}
     assert unfinished == []
     assert {tag: (saved["state"], saved["start"], saved["end"], saved["attacks"],
                   saved["defenses"]) for tag, saved in days.items()} == dict.fromkeys(
         tags, ("Complete", 5300, 5380, 8, 8))
     assert _ranked(board) == dict.fromkeys(tags, 5380)
+    # The pass counted each player's saved battles of each day as their saved day.
+    assert recount_findings == set()
     assert {name: bool(plans[name]) for name in LOOKUPS} == dict.fromkeys(LOOKUPS, True)
     read = {name: max(_battles_read(plan) for plan in plans[name]) for name in LOOKUPS}
     assert all(count <= OWN_BATTLES for count in read.values()), read
+    assert {"recount", "latest change"} <= watched.keys(), watched.keys()
+    assert _over_bound(watched) == {}
+
+
+def test_live_battle_logs_look_up_battles_by_player_under_stale_statistics(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The defender's log of the live day disagrees with the attacker's, so
+    both players' live days are recalculated; each is found through its own
+    battles, and the battle's players through the battle."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info) as connection:
+            now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
+        today = ranked_day_for(now).start
+        _seed_battle_anchor(connection_info, today)
+        _other_players_battles(connection_info, [
+            datetime(2026, 7, 1, 5, tzinfo=UTC) - timedelta(days=n)
+            for n in range(1, OLDER_DAYS + 1)])
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            connection.execute("ANALYZE legend_battles")
+        _other_players_battles(connection_info, [today])
+        observed_at = today + timedelta(hours=2)
+        attacker_log = json.loads(BATTLE_FIXTURE.read_bytes())
+        attacker_log["items"] = attacker_log["items"][:1]
+        attacker_log["items"][0]["battleTimestamp"] = (
+            today + timedelta(hours=1)).strftime("%Y%m%dT%H%M%S.000Z")
+        defender_log = json.loads(json.dumps(attacker_log))
+        defender_log["items"][0].update(
+            attack=False, armyShareCode="disagreed-share-code",
+            opponentPlayerTag="#2PP", opponentName="Synthetic Attacker")
+        watched = _explain_watched(monkeypatch)
+        database, processor = _processor(connection_info, archive_server)
+        try:
+            assert processor.process_job(_log_job(
+                connection_info, archive_server, "#2PP", attacker_log, observed_at),
+                owner="attacker") is not None
+            decide_leagues(database, observed_at)
+            for job in _pending_live(connection_info):
+                assert processor.process_job(job[0], owner="attacker-live").outcome == "processed"
+            assert processor.process_job(_log_job(
+                connection_info, archive_server, "#8PP", defender_log,
+                observed_at + timedelta(minutes=3)), owner="defender") is not None
+        finally:
+            database.close()
+        live = {player for _job, player in _pending_live(connection_info)}
+        players = _player_ids(connection_info, ["#2PP", "#8PP"])
+    assert live == players
+    assert {"changed battles' players", "live day"} <= watched.keys(), watched.keys()
+    assert _over_bound(watched) == {}
 
 
 def _stale_statistics(connection_info: str) -> None:
@@ -86,6 +169,41 @@ def _stale_statistics(connection_info: str) -> None:
             (OLDER_DAYS, day(4)),
         )
         connection.execute("ANALYZE legend_battles")
+
+
+def _other_players_battles(connection_info: str, days: list[datetime]) -> None:
+    """OTHER_BATTLES battles on each of ``days`` between players no lookup
+    asks for, saved bare: only a lookup reading whole days meets them."""
+    with psycopg.connect(connection_info, autocommit=True) as connection:
+        connection.execute("SET session_replication_role = replica")
+        connection.execute(
+            """
+            INSERT INTO legend_battles (ranked_day_start, attacker_player_id, defender_player_id)
+            SELECT day, %(others)s + n, %(others)s + n + 1
+            FROM unnest(%(days)s::timestamptz[]) AS day, generate_series(1, %(count)s) AS n
+            """,
+            {"others": OTHERS, "days": days, "count": OTHER_BATTLES},
+        )
+
+
+def _log_job(connection_info: str, archive_server, tag: str, log: dict,
+             observed_at: datetime) -> int:
+    return store_observation(
+        connection_info, archive_server, occurrence_key=f"{tag}-{observed_at.isoformat()}",
+        endpoint="battle_log", body=json.dumps(log).encode(), observed_at=observed_at,
+        normalized_tag=tag)[1]
+
+
+def _pending_live(connection_info: str) -> list[tuple[int, int]]:
+    """Each waiting live recalculation: its job and player."""
+    with psycopg.connect(connection_info) as connection:
+        return [(int(job), int(player)) for job, player in connection.execute(
+            """
+            SELECT id, (input_json ->> 'player_id')::bigint FROM python_processing_jobs
+            WHERE work_type = 'reconcile_ranked_day' AND status = 'pending'
+              AND input_json ->> 'trigger' = 'live_battle_projection'
+            ORDER BY id
+            """).fetchall()]
 
 
 def _player_ids(connection_info: str, tags: list[str]) -> set[int]:
@@ -118,6 +236,41 @@ def _explain_lookups(monkeypatch, players: set[int]) -> dict[str, list[dict]]:
         monkeypatch.setattr(ranked_day_inputs, name,
                             explained(name, getattr(ranked_day_inputs, name)))
     return plans
+
+
+def _explain_watched(monkeypatch) -> dict[str, list[tuple[int, int]]]:
+    """From now on, for each run of a WATCHED query, by its name: the saved
+    battles its executed plan read, and the most it may read, which is what
+    the asked players can have on the days it spans, or the asked battles."""
+    runs: dict[str, list[tuple[int, int]]] = {}
+    execute = psycopg.Connection.execute
+
+    def explained(connection, query, params=None, **kwargs):
+        name = WATCHED.get(query) if isinstance(query, str) else None
+        if name is not None:
+            plan = execute(connection, f"EXPLAIN (ANALYZE, FORMAT JSON) {query}",
+                           params).fetchone()[0][0]["Plan"]
+            runs.setdefault(name, []).append((_battles_read(plan), _bound(name, params)))
+        return execute(connection, query, params, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", explained)
+    return runs
+
+
+def _bound(name: str, params: Any) -> int:
+    if name == "changed battles' players":
+        return len(params[0])
+    if name == "live day":
+        return 2 * MAX_DAILY_DEFENSES
+    if name == "recount":
+        return len(params["players"]) * OWN_BATTLES
+    return len(params["player_ids"]) * 2 * MAX_DAILY_DEFENSES
+
+
+def _over_bound(runs: dict[str, list[tuple[int, int]]]) -> dict[str, list[tuple[int, int]]]:
+    """Each run that read more battles than it may, by query."""
+    over = {name: [run for run in each if run[0] > run[1]] for name, each in runs.items()}
+    return {name: each for name, each in over.items() if each}
 
 
 def _battles_read(plan: dict) -> int:

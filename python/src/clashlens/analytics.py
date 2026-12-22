@@ -61,7 +61,15 @@ _MEDIAN_ATTACK_LENGTH_SECONDS = 155
 
 _LATEST_CHANGE_SQL = f"""
 SELECT side.player_id, max(ended.at) AS latest_change_at
-FROM legend_battles AS battle
+FROM (
+    SELECT id, attacker_player_id, defender_player_id FROM legend_battles
+    WHERE attacker_player_id = ANY(%(player_ids)s::bigint[])
+      AND ranked_day_start = %(day_start)s
+    UNION
+    SELECT id, attacker_player_id, defender_player_id FROM legend_battles
+    WHERE defender_player_id = ANY(%(player_ids)s::bigint[])
+      AND ranked_day_start = %(day_start)s
+) AS battle
 LEFT JOIN battle_perspectives AS attacker_side
   ON attacker_side.battle_id = battle.id AND attacker_side.perspective = 'attacker'
 LEFT JOIN battle_evidence AS attacker ON attacker.id = attacker_side.evidence_id
@@ -79,14 +87,15 @@ CROSS JOIN LATERAL (VALUES
     (battle.defender_player_id,
      COALESCE(defender.defender_loss, attacker.defender_loss))
 ) AS side (player_id, change)
-WHERE battle.ranked_day_start = %(day_start)s
-  AND (battle.attacker_player_id = ANY(%(player_ids)s::bigint[])
-       OR battle.defender_player_id = ANY(%(player_ids)s::bigint[]))
-  AND side.player_id = ANY(%(player_ids)s::bigint[])
+WHERE side.player_id = ANY(%(player_ids)s::bigint[])
   AND side.change <> 0
   AND ended.at < %(cutoff)s
 GROUP BY side.player_id
 """
+"""The battles are found by attacker and by defender apart, each through its
+own index keyed by the player, and kept once when both players are asked.
+In one OR, PostgreSQL whose statistics predated the day read all its
+battles: 92,193 pages in 90 ms for one call in December 2026."""
 
 
 def latest_trophy_changes(
