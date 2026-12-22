@@ -138,7 +138,7 @@ def first_readings(
         for row in connection.execute(
             f"""
             SELECT member.player_id, earliest.id, earliest.observation_id, earliest.observed_at,
-                   earliest.profile_json, earliest.normalized_tag, earliest.name, earliest.trophies,
+                   earliest.normalized_tag, earliest.name, earliest.trophies,
                    earliest.eligibility_state, earliest.current_league_season_id
             FROM unnest(%(players)s::bigint[], %(versions)s::bigint[])
                 AS member (player_id, version_id)
@@ -147,7 +147,7 @@ def first_readings(
               ON ranked.id = member.version_id
              AND {_RANKS_LATE.format(ranked='ranked', tag='player.normalized_tag')}
             CROSS JOIN LATERAL (
-                SELECT id, observation_id, observed_at, profile_json, normalized_tag,
+                SELECT id, observation_id, observed_at, normalized_tag,
                        name, trophies, eligibility_state, current_league_season_id
                 FROM player_profile_versions AS version
                 WHERE version.normalized_tag = player.normalized_tag

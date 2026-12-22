@@ -18,23 +18,27 @@ compete as before.
 The query this replaced visited every one of the member's accepted profiles
 and each profile's newest sighting. On 4 November 2026 it ran past the
 worker's 15-minute limit, took 871 seconds when tried again, and held the
-Reset's lock throughout, so the Daily board published at 06:09:31 UTC.
+Reset's lock, so the Daily board published at 06:09:31 UTC.
 
-The walk reads each response's sighting and that sighting's profile, about
-ten pages a response. For about one member in ten it is long: their newest
-responses before the Reset are a profile that is not accepted (a promoted
-player still naming Season 0, a lower league) or "player not found". On the
-16 November 2026 board, 55 of a sample of 500 members walked 3,739 responses
-and the other 445 none past their first, so the 10 percent cost about 85
-percent of the reads. The accepted lookup therefore walks only the newest
-``NEAR`` responses. Past them, a member with at most ``FEW`` accepted
-profiles takes the newest sighting of each, one index entry a profile, by
-the same rule as the walk: an effect's time is its response's. Others walk
-on. For the whole first boards of 13, 15 and 16 November 2026 that read 41
-percent fewer pages (765,312 against 1,294,210 on 13 November), and 2.5
-percent more on 17 November, when almost every member's newest responses
-were not accepted. The two lookups gave the same profile for all 90,789
-members of the 11 to 17 November first boards.
+For about one member in ten the walk is long: their newest responses before
+the Reset are a profile that is not accepted (a promoted player still naming
+Season 0, a lower league) or "player not found". On the 16 November 2026
+board, 55 of a sample of 500 members walked 3,739 responses and the other
+445 none past their first, so the 10 percent cost about 85 percent of the
+reads. Both lookups therefore walk only the newest ``NEAR`` responses. Past
+them, a member with at most ``FEW`` matching profiles takes the newest
+sighting of each, one index entry a profile, by the same rule as the walk:
+an effect's time is its response's. Others walk on. For the whole first
+boards of 13, 15 and 16 November 2026 that read 41 percent fewer pages
+(765,312 against 1,294,210 on 13 November), and 2.5 percent more on 17
+November, when almost every member's newest responses were not accepted.
+The two lookups gave the same profile for all 90,789 members of the 11 to
+17 November first boards.
+
+Migration 0148's index gives each response's sightings with their profile,
+time and id, so the walk and the newest sighting read no sighting's table
+row, and the winning sighting carries its response. The lookups return no
+profile JSON: the freeze reads it for the profiles it pins.
 """
 
 from __future__ import annotations
@@ -72,10 +76,7 @@ _WALK = """
               OFFSET 0)
         ORDER BY response.response_completed_at DESC, response.id DESC
         LIMIT 1"""
-_ANY_SEEN = f"""
-    LEFT JOIN LATERAL ({_WALK.format(responses=_RESPONSES, versions="{versions}")}
-    ) AS seen ON true"""
-_ACCEPTED_SEEN = f"""
+_SEEN = f"""
     LEFT JOIN LATERAL ({_WALK.format(responses=_NEAR_RESPONSES, versions="{versions}")}
     ) AS near ON true
     CROSS JOIN LATERAL (
@@ -105,17 +106,16 @@ _ACCEPTED_SEEN = f"""
             AS observed_at
     ) AS seen"""
 
-_NEWEST_PROFILES_SQL = """
+_NEWEST_PROFILES_SQL = f"""
     SELECT member.player_id, profile.id,
-           COALESCE(effect.observation_id, profile.observation_id),
-           newest.observed_at, profile.profile_json,
+           COALESCE(newest.observation_id, profile.observation_id), newest.observed_at,
            profile.normalized_tag, profile.name, profile.trophies,
            profile.eligibility_state, profile.current_league_season_id
-    FROM unnest(%(players)s::bigint[]) AS member (player_id){seen}
+    FROM unnest(%(players)s::bigint[]) AS member (player_id){_SEEN}
     CROSS JOIN LATERAL (
         SELECT sighting.* FROM (
-            SELECT effect.profile_version_id AS profile_id,
-                   effect.id AS effect_id, effect.observed_at
+            SELECT effect.profile_version_id AS profile_id, effect.id AS effect_id,
+                   effect.observation_id, effect.observed_at
             FROM collector_observations AS response
             JOIN player_profile_effects AS effect
               ON effect.observation_id = response.id
@@ -125,11 +125,11 @@ _NEWEST_PROFILES_SQL = """
               AND response.endpoint = 'profile'
               AND response.response_completed_at = seen.observed_at
               AND effect.observed_at <= %(boundary)s
-              AND {versions}
+              AND {{versions}}
             UNION ALL
-            SELECT version.id, NULL, version.observed_at
+            SELECT version.id, NULL, NULL, version.observed_at
             FROM player_profile_versions AS version
-            WHERE {versions}
+            WHERE {{versions}}
               AND version.observed_at <= %(boundary)s
               AND version.observed_at >= COALESCE(seen.observed_at, '-infinity')
               AND NOT EXISTS (
@@ -141,10 +141,7 @@ _NEWEST_PROFILES_SQL = """
         LIMIT 1
     ) AS newest
     JOIN player_profile_versions AS profile ON profile.id = newest.profile_id
-    LEFT JOIN player_profile_effects AS effect ON effect.id = newest.effect_id
     """
 
-ACCEPTED_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{seen}", _ACCEPTED_SEEN).replace(
-    "{versions}", _ACCEPTED_VERSIONS)
-ANY_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{seen}", _ANY_SEEN).replace(
-    "{versions}", _ANY_VERSIONS)
+ACCEPTED_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{versions}", _ACCEPTED_VERSIONS)
+ANY_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{versions}", _ANY_VERSIONS)

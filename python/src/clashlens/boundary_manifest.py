@@ -597,10 +597,10 @@ def _snapshot_rows(
         [
             player_id for player_id in player_ids
             if player_id not in profiles
-            or text_value(profiles[player_id][7]) != "eligible"
-            or profiles[player_id][6] == SEASON_START_TROPHIES
+            or text_value(profiles[player_id][6]) != "eligible"
+            or profiles[player_id][5] == SEASON_START_TROPHIES
             or not season_is_current(
-                text_value(profiles[player_id][8]),
+                text_value(profiles[player_id][7]),
                 boundary_at - RANKED_DAY_DURATION,
             )
         ],
@@ -668,6 +668,10 @@ def _snapshot_rows(
     }
     leagues = boundary_members.leagues(connection, boundary_at, player_ids)
     parts.append(("identities", time.monotonic()))
+    profile_json = dict(connection.execute(
+        "SELECT id, profile_json FROM player_profile_versions WHERE id = ANY(%s::bigint[])",
+        ([int(profile[0]) for profile in profiles.values()],),
+    ).fetchall())
     manifest_rows: list[dict[str, Any]] = []
     for row in members:
         player_id, version_id, input_hash, status = _member(row, "snapshot")
@@ -712,27 +716,27 @@ def _snapshot_rows(
             identity["profile_version_id"] = int(profile[0])
             identity["profile_input_hash"] = hashlib.sha256(
                 json.dumps(
-                    profile[3], sort_keys=True, separators=(",", ":")
+                    profile_json[int(profile[0])], sort_keys=True, separators=(",", ":")
                 ).encode("utf-8")
             ).hexdigest()
             identity["profile_snapshot"] = {
                 "observation_id": int(profile[1]),
-                "tag": text_value(profile[4]),
-                "name": profile[5],
-                "trophies": int(profile[6]),
+                "tag": text_value(profile[3]),
+                "name": profile[4],
+                "trophies": int(profile[5]),
                 "observed_at": profile[2].astimezone(UTC).isoformat(),
-                "eligibility_state": text_value(profile[7]),
-                "profile_json": profile[3],
+                "eligibility_state": text_value(profile[6]),
+                "profile_json": profile_json[int(profile[0])],
             }
             if player_id in late:
                 identity["profile_snapshot"]["read_after_reset"] = True
             # Whether the player was in Legend I is the board's membership
             # (boundary_members); a lower-league profile's trophies still
             # rank on no Legend I board.
-            if text_value(profile[7]) != "eligible":
+            if text_value(profile[6]) != "eligible":
                 identity["snapshot_quality"] = "invalid"
             elif player_id not in unplayed and player_id not in late and not season_is_current(
-                text_value(profile[8]), generation[0] - RANKED_DAY_DURATION
+                text_value(profile[7]), generation[0] - RANKED_DAY_DURATION
             ):
                 # Trophies from before this player's Season reset never
                 # stand for the ended day's Season.
@@ -804,7 +808,7 @@ def unplayed_profiles(
             f"""
             SELECT newest.* FROM ({ANY_PROFILES_SQL})
                 AS newest (player_id, id, observation_id, observed_at,
-                           profile_json, normalized_tag, name, trophies,
+                           normalized_tag, name, trophies,
                            eligibility_state, current_league_season_id)
             JOIN player_profile_versions AS version ON version.id = newest.id
             WHERE {unplayed_sql("newest.player_id", "version", unplayed_since_sql(
@@ -834,7 +838,7 @@ def accepted_since(
         for row in connection.execute(
             ACCEPTED_PROFILES_SQL, {"players": player_ids, "boundary": boundary_at}
         ).fetchall()
-        if text_value(row[8]) == "eligible" and season_is_current(text_value(row[9]), day)
+        if text_value(row[7]) == "eligible" and season_is_current(text_value(row[8]), day)
     }
 
 
