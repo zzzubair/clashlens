@@ -310,6 +310,7 @@ def test_from_0530_reset_battle_logs_take_every_other_claim_again(
 
 @contextmanager
 def _worker_running(story: Story, *, owner: str = "worker", batch: int, lease_seconds: int = 60,
+                    idle_seconds: float = 0.05,
                     prepare: Callable = lambda _database, _processor: None) -> Iterator[None]:
     """A continuous worker of 2 response and 3 day-result threads, one of
     which also builds, with one connection each, and its publication checks
@@ -322,7 +323,7 @@ def _worker_running(story: Story, *, owner: str = "worker", batch: int, lease_se
     stop = threading.Event()
     worker = threading.Thread(target=process_until_stopped, args=(processor,), kwargs={
         "concurrency": 5, "response_lanes": 2, "owner": owner, "lease_seconds": lease_seconds,
-        "stop_requested": stop, "idle_seconds": 0.05, "claims_ready": lambda: True,
+        "stop_requested": stop, "idle_seconds": idle_seconds, "claims_ready": lambda: True,
         "maintain": lambda _turns: boundary_publication.reevaluate_boundary_publications(maintenance),
         "on_result": lambda _result: None})
     worker.start()
@@ -395,11 +396,11 @@ def _hold_a_batch(story: Story, lease_seconds: int) -> tuple:
 def test_busy_threads_pick_full_batches_until_the_board_publishes(
     database_url: str, archive_server, monkeypatch,
 ) -> None:
-    """At 05:10 the 16 waiting responses are picked in four batches of 4,
-    though only two threads run them, and the board publishes with every
-    player. Before, a busy worker picked one job at a time: on 22 Dec 2026
+    """At 05:10 responses are picked four at a time, though only two threads
+    run them, until the Reset's last one is picked: the board cannot publish
+    sooner. It publishes with every player and all 16 are finished. Before, a busy worker picked one job at a time: on 22 Dec 2026
     that took 14,711 seconds of its threads' time from 05:03:40 to 05:37."""
-    picked: list[int] = []
+    picked: list[list[int]] = []
 
     def count_picks(database, _processor) -> None:
         claim_jobs = database.claim_jobs
@@ -407,18 +408,24 @@ def test_busy_threads_pick_full_batches_until_the_board_publishes(
         def counted(**options):
             claims = claim_jobs(**options)
             if claims and options["work_types"] == RESPONSE_WORK_TYPES:
-                picked.append(len(claims))
+                picked.append([claim.job_id for claim in claims])
             return claims
 
         database.claim_jobs = counted
 
     with _reset_responses_wait(
             database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        reset = {row[0] for row in _query(
+            story, "SELECT id FROM python_processing_jobs WHERE status = 'pending'"
+                   " AND work_type = 'process_observation' AND priority = %s",
+            db.PYTHON_RESET_PRIORITY)}
         with _worker_running(story, batch=4, prepare=count_picks):
             assert _until(lambda: _published(story.connection_info))
             assert _until(lambda: sum(_responses_completed(story)) == 16)
         _assert_nothing_lost(story)
-    assert picked == [4, 4, 4, 4]
+    last = max(n for n, jobs in enumerate(picked) if reset.intersection(jobs))
+    assert len(reset) == 2 * len(TAGS)
+    assert [len(jobs) for jobs in picked[:last + 1]] == [4] * (last + 1)
 
 
 def test_a_killed_workers_batch_is_finished_once_after_a_restart(
@@ -526,13 +533,15 @@ def test_a_worker_drops_the_batch_another_worker_took_over(
                              " AND state::text = 'complete'", leased) == [("second",)]
 
 
+@pytest.mark.parametrize("idle_seconds", [0.05, 5])
 def test_jobs_leased_for_stuck_threads_are_given_back_with_no_try_used(
-    database_url: str, archive_server, monkeypatch,
+    database_url: str, archive_server, monkeypatch, idle_seconds: float,
 ) -> None:
     """All five threads are stuck in the database, each holding a connection,
     with more jobs leased for them. Half a lease later another worker can take
     every job no thread started, and none has used one of its 3 tries, as it
-    would have once its lease ran out."""
+    would have once its lease ran out, even when idle threads wait 5 seconds,
+    longer than the 4-second lease."""
     stuck, go_on = [], threading.Event()
 
     def stick(database, processor) -> None:
@@ -554,7 +563,8 @@ def test_jobs_leased_for_stuck_threads_are_given_back_with_no_try_used(
     with _reset_responses_wait(
             database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
         try:
-            with _worker_running(story, batch=8, lease_seconds=4, prepare=stick):
+            with _worker_running(story, batch=8, lease_seconds=4, idle_seconds=idle_seconds,
+                                 prepare=stick):
                 assert _until(lambda: len(stuck) == 5, 10)
                 assert len(leased()) > 5
                 assert _until(lambda: leased() == sorted(stuck), 3.5)

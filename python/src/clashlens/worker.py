@@ -511,8 +511,10 @@ def process_until_stopped(
     on_result: Callable[[ProcessResult], None],
     progress: Callable[[], None] = lambda: None,
     response_lanes: int | None = None,
-) -> None:
+) -> bool:
     """Keep ``concurrency`` lanes claiming until ``stop_requested`` is set.
+
+    Returns whether every claim no lane started is known to be given back.
 
     There is no batch: a lane that finds the queue empty, ``claims_ready``
     false, or no free database connection, waits ``idle_seconds`` and claims
@@ -533,6 +535,7 @@ def process_until_stopped(
     a job, but in the Reset-first window, when batches are full. Claims no
     lane started are given back after half their lease, and at once on a stop,
     by a thread of their own: every lane may be stuck, or finishing a long job.
+    It looks at least eight times a lease, however long ``idle_seconds`` is.
 
     Each lane and the timer call ``progress`` every time round their loops;
     the health check tracks each thread, so a stuck lane shows even while the
@@ -549,20 +552,24 @@ def process_until_stopped(
                             DERIVED_WITHOUT_BUILDS: concurrency - responses - 1})
 
     release = getattr(processor, "release_batched_claims", None)
-    lanes_done = Event()
+    lanes_done, all_returned = Event(), Event()
 
-    def give_back(waited_seconds: float | None = None) -> None:
+    def give_back(waited_seconds: float | None = None) -> bool:
         try:
             if callable(release):
                 release(waited_seconds)
+            return True
         except (Error, *POOL_BUSY) as error:
-            # Their leases run out and queue maintenance retries them.
+            # Tried again on the next call, unless their leases run out first.
             print(json.dumps({"event": "worker_claim", "status": "release_failed",
                               "error": type(error).__name__}), flush=True)
+            return False
 
     def give_back_timer() -> None:
-        while not lanes_done.wait(idle_seconds):
+        while not lanes_done.wait(min(idle_seconds, lease_seconds / 8)):
             give_back(0 if stop_requested.is_set() else lease_seconds / 2)
+        if give_back():
+            all_returned.set()
 
     def maintenance_timer() -> None:
         while not stop_requested.is_set():
@@ -645,7 +652,7 @@ def process_until_stopped(
         lanes_done.set()
         returns.join(MAINTENANCE_STOP_SECONDS)
         timer.join(MAINTENANCE_STOP_SECONDS)
-        give_back()
+    return all_returned.is_set()
 
 
 class ObservationProcessor:
@@ -660,6 +667,7 @@ class ObservationProcessor:
             raise ValueError("claim batch must be positive")
         self.database = database
         self.release_database = database
+        self._unreturned: list[Claim] = []
         self.tier_names = league_tiers.WorkerNames(database)
         self.archive = archive
         self.stage_metrics = stage_metrics
@@ -818,11 +826,15 @@ class ObservationProcessor:
         this long; each is claimable at once.
 
         ``release_database`` is the worker's maintenance connections: lanes
-        stuck in the database hold every connection of their own.
+        stuck in the database hold every connection of their own. Claims
+        whose return failed are given back again by the next call.
         """
-        claims = (self.claims.release() if waited_seconds is None
-                  else self.claims.give_back(waited_seconds))
-        return self.release_database.release_claims(claims) if claims else 0
+        self._unreturned += (self.claims.release() if waited_seconds is None
+                             else self.claims.give_back(waited_seconds))
+        returned = (self.release_database.release_claims(self._unreturned)
+                    if self._unreturned else 0)
+        self._unreturned = []
+        return returned
 
     def _next_planned_job(self) -> int | None:
         plan_source = getattr(self.database, "newest_job_plan", None)

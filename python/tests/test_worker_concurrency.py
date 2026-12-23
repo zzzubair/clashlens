@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -959,6 +960,62 @@ def test_a_stop_gives_back_waiting_jobs_before_long_jobs_end() -> None:
         finish.set()
         stop.set()
         worker.join(10)
+
+
+@pytest.mark.parametrize("refusals, blocked, code", [(1, False, 0), (1000, False, 1), (0, True, 1)])
+def test_the_worker_stops_cleanly_only_once_every_waiting_job_is_given_back(
+    monkeypatch, capsys, tmp_path, refusals: int, blocked: bool, code: int,
+) -> None:
+    """The worker command stops with six jobs waiting. The database refuses
+    their return once, refuses it every time, or never answers it."""
+    started, refused, answer, stops = [], [], Event(), []
+
+    class Queue(_BatchQueue):
+        pool = SimpleNamespace(conninfo="test")
+        reset_first = True
+
+        def release_claims(self, claims) -> int:
+            if len(refused) < refusals:
+                refused.append(len(claims))
+                raise PoolTimeout("no connection to return them with")
+            assert not blocked or answer.wait(30)
+            return super().release_claims(claims)
+
+        def close(self) -> None:
+            return None
+
+    def job(_processor, claim, **_options) -> ProcessResult:
+        started.append(claim.job_id)
+        if len(started) == 2:
+            stops[0].set()
+        deadline = time.monotonic() + 5
+        while len(refused) < min(refusals, 2) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return ProcessResult(claim.job_id, "processed")
+
+    queue = Queue(waiting=8, only=RESPONSE_WORK_TYPES)
+    monkeypatch.setattr(cli, "Database", lambda *_args, **_options: queue)
+    monkeypatch.setattr(cli, "open_archive", lambda *_args, **_options: SimpleNamespace(
+        check_ready=lambda: True, readiness=lambda: {"ready": True}, remote_attempts={}))
+    monkeypatch.setattr(cli, "progress_file", lambda _index: str(tmp_path / "progress"))
+    monkeypatch.setattr(cli, "_install_shutdown_handlers", stops.append)
+    monkeypatch.setattr(cli.TimedMaintenance, "run_due", lambda *_args: None)
+    monkeypatch.setattr(ObservationProcessor, "_process_claim", job)
+    monkeypatch.setattr("clashlens.worker.MAINTENANCE_STOP_SECONDS", 0.5)
+    try:
+        assert cli.main([
+            "worker", "--database-url", "postgresql://prototype@postgres/db", "--owner", "worker",
+            "--run-forever", "--spool-root", str(tmp_path), "--concurrency", "3",
+            "--response-lanes", "2", "--claim-batch-size", "8", "--poll-interval-seconds", "0.05",
+        ]) == code
+    finally:
+        answer.set()
+    stopped = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (stopped["status"], stopped["processed_count"]) == ("stopped", 2)
+    assert stopped.get("terminal_snapshot") == ("returns_unfinished" if code else None)
+    assert set(refused) <= {6}
+    if not code:
+        assert queue.released == [2, 3, 4, 5, 6, 7]
 
 
 def test_a_batched_claim_is_buffered_until_a_lane_runs_it_and_given_back_on_stop() -> None:
