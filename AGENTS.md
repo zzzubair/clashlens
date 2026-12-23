@@ -44,6 +44,8 @@ Use these exactly.
 - **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, copied from the last 7 days, and always falls inside the Next Reset range.
 - **Legends-wide average day**: what a finished Legend day this Season came to for an average Legend I player (attack trophies, defense trophies and net), leaving out days without a battle or not saved as Complete.
 - **Field meta movers**: the army types and troops whose share of the Top 10,000's attacks changed most between the newest 3 or 7 counted Legend days and the same number before them.
+- **Rank band**: players grouped by place on one Daily board, such as places 201 to 500, so a player can be compared with the group near them and no single player.
+- **Review queue**: a player's own finished attacks picked by plain filters, near triples, low stars or one army's misses, without saying why an attack missed.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
 
