@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from bot.__main__ import load_config
 from clashlens import cli
 from clashlens.worker import response_lane_count
 
@@ -30,6 +31,14 @@ MODE=$TEST_MODE
 if [[ "$MODE" == fixture ]]; then load_fixture_config; else load_production_config; fi
 """
 
+PUBLIC_SETTINGS = (
+    "CLASHLENS_PUBLIC_ORIGIN=https://clashlens.example\n"
+    "CLASHLENS_LOGIN_SECRET_FILE=/run/secrets/login\n"
+    "CLASHLENS_GOOGLE_CLIENT_ID=test-google-client\n"
+    "CLASHLENS_GOOGLE_CLIENT_SECRET_FILE=/run/secrets/google\n"
+    "CLASHLENS_DISCORD_CLIENT_ID=12345678901234567\n"
+    "CLASHLENS_DISCORD_CLIENT_SECRET_FILE=/run/secrets/discord\n"
+)
 REGULAR_KEYS = ["normal-1", "normal-2", "normal-3", "normal-4", "extra-1", "extra-2"]
 FAKE_SECRET_STORE = f"""#!{sys.executable}
 import os, shutil, sys
@@ -243,14 +252,7 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
         if proxy_ip is not None:
             config.write(f"CLASHLENS_TRUSTED_PROXY_IP={proxy_ip}\n")
         if login_enabled:
-            config.write(
-                "CLASHLENS_PUBLIC_ORIGIN=https://clashlens.example\n"
-                "CLASHLENS_LOGIN_SECRET_FILE=/run/secrets/login\n"
-                "CLASHLENS_GOOGLE_CLIENT_ID=test-google-client\n"
-                "CLASHLENS_GOOGLE_CLIENT_SECRET_FILE=/run/secrets/google\n"
-                "CLASHLENS_DISCORD_CLIENT_ID=12345678901234567\n"
-                "CLASHLENS_DISCORD_CLIENT_SECRET_FILE=/run/secrets/discord\n"
-            )
+            config.write(PUBLIC_SETTINGS)
     result = subprocess.run(
         [
             "bash",
@@ -1338,6 +1340,27 @@ def test_discord_bot_is_installed_but_started_only_when_turned_on(
     # Only the configured website address reaches the bot; with none set the bot refuses to start.
     origins = [v for v in bot["Container"]["Environment"] if v.startswith("CLASHLENS_PUBLIC_ORIGIN=")]
     assert origins == ["CLASHLENS_PUBLIC_ORIGIN="]
+
+
+@pytest.mark.parametrize(
+    ("value", "on"), [(None, False), ("false", False), ("true", True), ("yes", None)]
+)
+def test_alert_armies_are_on_only_for_true_and_only_in_the_bot(tmp_path, mode_config, value, on):
+    """./ops refuses any other value before it changes anything."""
+    name = "CLASHLENS_DISCORD_ALERT_ARMY_ENABLED"
+    with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
+        config.write(PUBLIC_SETTINGS + (f"{name}={value}\n" if value else ""))
+    if on is None:
+        with pytest.raises(AssertionError, match=f"{name} must be true or false"):
+            render_units(tmp_path, mode_config, "production")
+        return
+    containers = render_units(tmp_path, mode_config, "production") / "containers" / "systemd"
+    given = {
+        unit.stem: dict(v.split("=", 1) for v in _systemd_unit(unit)["Container"].get("Environment", []))
+        for unit in containers.glob("*.container")
+    }
+    assert [unit for unit, settings in given.items() if name in settings] == ["clashlens-discord-bot"]
+    assert load_config(given["clashlens-discord-bot"]).alert_armies is on
 
 
 def test_discord_bot_token_becomes_a_secret_only_when_the_bot_is_on(tmp_path, mode_config):

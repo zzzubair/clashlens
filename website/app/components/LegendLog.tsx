@@ -1,7 +1,7 @@
 import { legendDayDate, rankMoves } from "../lib/legend-log-data";
 import { formatCount, formatSigned, valueTone } from "../lib/number-format";
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import type { ArmyUnitNames } from "../lib/army";
 import type { PlayerPage, RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
@@ -432,9 +432,9 @@ export function DaySides({
   live?: boolean;
   confirmed?: boolean;
 }) {
-  // Phones show one side of an open day at a time: Attacks, unless only
-  // defenses are saved yet. A link to a defense opens on Defenses; the server
-  // never sees the #battle- part, so it is read after hydration.
+  // Phones show one side of an open day at a time: Attacks, unless only defenses are
+  // saved yet. A link to a defense opens on Defenses, read after hydration as servers
+  // never see #battle-. A link to an attack's army shows Attacks once it is saved.
   const [side, setSide] = useState<"attack" | "defense">(() =>
     day.offenseEvents.length === 0 && day.defenseEvents.length > 0 ? "defense" : "attack",
   );
@@ -444,6 +444,12 @@ export function DaySides({
     const linked = linkedBattleId(hash);
     if (linked && defenseIds.split(" ").includes(linked)) setSide("defense");
   }, [hash, defenseIds]);
+  const [search] = useSearchParams();
+  const armies = search.getAll("army");
+  const armyAttack = day.offenseEvents.some((event) => armies.includes(event.battleId));
+  useEffect(() => {
+    if (armyAttack) setSide("attack");
+  }, [armyAttack]);
   const dayLabel = legendDayDate(dayKey);
   return (
     <>
@@ -642,7 +648,10 @@ function BattleList({
   live?: boolean;
   confirmed?: boolean;
 }) {
-  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const [search] = useSearchParams();
+  const [shown, setShown] = useState<ReadonlySet<string>>(
+    () => new Set(search.getAll("army")),
+  );
   const toggle = (battleId: string) =>
     setShown((current) => {
       const next = new Set(current);

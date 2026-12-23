@@ -33,6 +33,9 @@ picture that cannot be drawn or added is left out; the alert stays. Pictures
 are added for at most 10 seconds a round, reading, drawing and editing
 included, and stop before the next try of a DM waiting to be tried again,
 which the loop wakes for; a picture cut off then is tried again next round.
+
+With CLASHLENS_DISCORD_ALERT_ARMY_ENABLED on, each alert also has buttons to
+copy the army that hit into the game and to see it on Clash Lens.
 """
 
 from __future__ import annotations
@@ -45,6 +48,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum, StrEnum
 from typing import Any, Protocol
+
+import psycopg
 
 from clashlens.api_db import ApiDatabase
 from clashlens.api_discord_alerts import MAY_SEND
@@ -81,6 +86,7 @@ _DUE_COLUMNS = (
     "saved_at",
     "ranked_day_start",
 )
+_ARMY_COLUMNS = ("army_share_code", "army_tag")
 _CONFIRM_COLUMNS = (
     "account_id",
     "discord_user_id",
@@ -279,23 +285,45 @@ class PictureStep(Enum):
 
 
 class AlertStore:
-    """The alert reads and the delivery log, the only table the bot writes."""
+    """The alert reads and the delivery log, the only table the bot writes.
+    `armies` is the CLASHLENS_DISCORD_ALERT_ARMY_ENABLED switch: whether each
+    alert gets the army that hit, for its buttons."""
 
-    def __init__(self, database: ApiDatabase, store: Store) -> None:
+    def __init__(self, database: ApiDatabase, store: Store, *, armies: bool = False) -> None:
         self.database = database
         self.store = store
+        self.armies = armies
 
     def due(self) -> list[dict[str, Any]]:
+        """The alerts due now (`_due`), with their armies when `armies` is
+        on; when that read fails they are read again without, so an army
+        never costs the alert."""
+        if self.armies:
+            try:
+                return self._due(armies=True)
+            except psycopg.Error:
+                log.exception("attack alerts go without their armies")
+        return self._due(armies=False)
+
+    def _due(self, *, armies: bool) -> list[dict[str, Any]]:
         """Alerts for battles saved within `WINDOW`, by the database's clock,
         the clock that stamps each battle as saved, each with the defending
-        player's colour and whether its account chose a dark picture."""
+        player's colour and whether its account chose a dark picture. With
+        `armies`, each also has the army that hit and the player whose report
+        it and the alert's numbers come from: one statement reads them all,
+        so a report saved meanwhile never lends an alert its army."""
+        due = "SELECT * FROM clashlens_discord_attack_alerts_due(clock_timestamp() - %s)"
+        columns = _DUE_COLUMNS
+        if armies:
+            due += (
+                " AS due LEFT JOIN LATERAL"
+                " clashlens_discord_attack_alert_army(due.battle_id) ON true"
+            )
+            columns += _ARMY_COLUMNS
         with self.database.pool.connection() as connection:
             rows = [
-                dict(zip(_DUE_COLUMNS, row, strict=True))
-                for row in connection.execute(
-                    "SELECT * FROM clashlens_discord_attack_alerts_due(clock_timestamp() - %s)",
-                    (WINDOW,),
-                ).fetchall()
+                dict(zip(columns, row, strict=True))
+                for row in connection.execute(due, (WINDOW,)).fetchall()
             ]
             if not rows:
                 return []

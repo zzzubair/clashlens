@@ -522,7 +522,10 @@ def test_the_discord_bot_role_reads_what_the_bot_shows_and_writes_only_its_deliv
             expected = (
                 BOT_READS | BOT_WRITES,
                 {(name, kind) for name in BOT_WRITES for kind in ("INSERT", "UPDATE", "DELETE")},
-                {"clashlens_discord_attack_alerts_due"},
+                {
+                    "clashlens_discord_attack_alerts_due",
+                    "clashlens_discord_attack_alert_army",
+                },
                 (False, False, False, False, False, False, False),
             )
             assert granted() == expected
