@@ -874,6 +874,7 @@ def _run_worker(arguments: argparse.Namespace) -> int:
         if maintenance_database is database and maintenance.leads():
             maintenance.reevaluate()
         processor.stage_metrics = database.stage_metrics = stage_metrics
+        processor.release_database = maintenance_database
         processor.claim_batch = getattr(arguments, "claim_batch_size", 1)
         if process_index:
             processor.plan_share = (process_index, arguments.processes)

@@ -4,7 +4,6 @@ import sys
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from datetime import UTC, datetime
 from threading import Event
 from types import SimpleNamespace
 
@@ -12,13 +11,7 @@ import pytest
 from psycopg.errors import DeadlockDetected, QueryCanceled, SerializationFailure
 from psycopg_pool import PoolTimeout
 
-from clashlens import (
-    background_pacing,
-    claimed_jobs,
-    cli,
-    reconciliation_db,
-    worker_claims,
-)
+from clashlens import claimed_jobs, cli, reconciliation_db, worker_claims
 from clashlens.db import LeaseLost
 from clashlens.job_contracts import (
     ANALYTICS_RULE_VERSION,
@@ -677,7 +670,8 @@ def test_a_requested_stop_reaches_every_worker_process() -> None:
 
 
 class _BatchQueue:
-    """Claims up to ``limit`` of the jobs waiting, and records what it is asked."""
+    """Claims up to ``limit`` of the jobs waiting, and ``ahead`` more while
+    ``reset_first``, and records how many."""
 
     def __init__(self, waiting: int, only: tuple[str, ...] | None = None) -> None:
         self.waiting = waiting
@@ -687,6 +681,7 @@ class _BatchQueue:
         self.next_id = 0
 
     builds = 0
+    reset_first = False
 
     def claim_job(self, **_options) -> SimpleNamespace | None:
         if not self.builds:
@@ -695,10 +690,11 @@ class _BatchQueue:
         return SimpleNamespace(job_id="build")
 
     def claim_jobs(
-        self, *, limit: int, work_types=None, **_options
+        self, *, limit: int, ahead: int = 0, work_types=None, **_options
     ) -> list[SimpleNamespace]:
         if self.only is not None and work_types != self.only:
             return []
+        limit += ahead if self.reset_first else 0
         self.limits.append(limit)
         count = min(limit, self.waiting)
         self.waiting -= count
@@ -874,12 +870,11 @@ def test_the_build_lane_takes_a_waiting_batched_claim_before_a_build() -> None:
     assert queue.builds == 1
 
 
-def test_a_build_does_not_wait_for_a_full_batch_leased_for_busy_lanes(monkeypatch) -> None:
+def test_a_build_does_not_wait_for_a_full_batch_leased_for_busy_lanes() -> None:
     """Until the Reset's board publishes, batches are full even with every
     lane busy, so claims always wait: the board's own build must not."""
-    monkeypatch.setattr(background_pacing, "_open_window", [datetime(2026, 12, 22, 5, tzinfo=UTC)])
     queue = _BatchQueue(waiting=100)
-    queue.builds = 1
+    queue.reset_first, queue.builds = True, 1
     processor = ObservationProcessor(queue, archive=None, claim_batch=8)
     processor.batch_lanes[DERIVED_WITHOUT_BUILDS] = 3
     finish = Event()
@@ -913,6 +908,59 @@ def test_a_build_does_not_wait_for_a_full_batch_leased_for_busy_lanes(monkeypatc
     assert [claim.job_id for claim in build if claim] == ["build"]
 
 
+def test_a_build_does_not_wait_when_its_lane_frees_up_during_a_pick() -> None:
+    """One lane of three is free when a pick of eight begins; the build lane
+    finishes its job before the pick does."""
+    ledger = ClaimLedger((DERIVED_WITHOUT_BUILDS,))
+    ledger.lanes[DERIVED_WITHOUT_BUILDS] = 3
+    assert ledger.start_alone(DERIVED_WITHOUT_BUILDS)
+    assert ledger.start_alone(DERIVED_WITHOUT_BUILDS)
+
+    def fill(free: int) -> list[SimpleNamespace]:
+        assert free == 1
+        ledger.finish(DERIVED_WITHOUT_BUILDS)
+        return [SimpleNamespace(job_id=job_id) for job_id in range(8)]
+
+    assert ledger.take(DERIVED_WITHOUT_BUILDS, lease_seconds=60, fill=fill,
+                       renew=lambda _claim: None).job_id == 0
+    assert ledger.held(DERIVED_WITHOUT_BUILDS)[ClaimStage.BUFFERED] == 7
+    assert ledger.start_alone(DERIVED_WITHOUT_BUILDS)
+
+
+def test_a_stop_gives_back_waiting_jobs_before_long_jobs_end() -> None:
+    queue = _BatchQueue(waiting=8, only=RESPONSE_WORK_TYPES)
+    queue.reset_first = True
+    processor = ObservationProcessor(queue, archive=None, claim_batch=8)
+    finish, stop = Event(), Event()
+
+    def long_job(claim, *, lease_seconds: int):
+        assert finish.wait(10)
+        return claim
+
+    processor._process_claim = long_job
+    worker = threading.Thread(target=process_until_stopped, args=(processor,), kwargs={
+        "concurrency": 3, "response_lanes": 2, "owner": "worker", "lease_seconds": 60,
+        "stop_requested": stop, "idle_seconds": 0.01, "claims_ready": lambda: True,
+        "maintain": lambda _turns: None, "on_result": lambda _result: None})
+
+    def reached(done) -> bool:
+        deadline = time.monotonic() + 5
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return done()
+
+    worker.start()
+    try:
+        assert reached(lambda: processor.claims.held(RESPONSE_WORK_TYPES)
+                       == {ClaimStage.BUFFERED: 6, ClaimStage.RUNNING: 2})
+        stop.set()
+        assert reached(lambda: queue.released == [2, 3, 4, 5, 6, 7])
+    finally:
+        finish.set()
+        stop.set()
+        worker.join(10)
+
+
 def test_a_batched_claim_is_buffered_until_a_lane_runs_it_and_given_back_on_stop() -> None:
     ledger = ClaimLedger((RESPONSE_WORK_TYPES,))
     ledger.lanes[RESPONSE_WORK_TYPES] = 3
@@ -923,7 +971,7 @@ def test_a_batched_claim_is_buffered_until_a_lane_runs_it_and_given_back_on_stop
 
     def take():
         return ledger.take(RESPONSE_WORK_TYPES, lease_seconds=60,
-                           fill=lambda: list(jobs), renew=no_renewal)
+                           fill=lambda _free: list(jobs), renew=no_renewal)
 
     def held() -> tuple[int, int]:
         stages = ledger.held(RESPONSE_WORK_TYPES)
@@ -958,7 +1006,7 @@ def test_a_buffered_claim_whose_lease_was_lost_is_dropped(monkeypatch) -> None:
 
     def take():
         return ledger.take(DERIVED_WITHOUT_BUILDS, lease_seconds=60, renew=renew,
-                           fill=lambda: [SimpleNamespace(job_id=job_id) for job_id in range(3)])
+                           fill=lambda _free: [SimpleNamespace(job_id=job_id) for job_id in range(3)])
 
     assert take().job_id == 0
     clock[0] = 30.0  # the others waited half their lease

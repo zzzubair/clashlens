@@ -70,7 +70,7 @@ the last finished at 05:34. Only the sweep's own responses are Reset work,
 so the 05:20 settlement checks and live updates share the fourth claim.
 Batches are full while the window is open, even with every lane busy: on
 22 Dec 2026 picking jobs one at a time took 14,711 of the lanes' seconds
-from 05:03:40 to 05:37 (``ObservationProcessor._claim_batch``).
+from 05:03:40 to 05:37 (``Database.claim_jobs``).
 """
 
 from __future__ import annotations
@@ -243,12 +243,6 @@ def reset_first_window(connection: Any) -> bool:
                      reason="cap" if now >= seen + RESET_FIRST_CAP else "published")
     print(json.dumps(event), flush=True)
     return is_open
-
-
-def reset_first_open() -> bool:
-    """Whether this process's latest claim found the Reset-first window open."""
-    with _window_lock:
-        return bool(_open_window)
 
 
 def background_floor(

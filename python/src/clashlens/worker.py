@@ -33,7 +33,6 @@ from . import (
     army_ingestion,
     army_rank_bands,
     army_types,
-    background_pacing,
     battle_ingestion,
     boundary_publication,
     claimed_jobs,
@@ -532,8 +531,8 @@ def process_until_stopped(
     claims, and ``maintain`` receives the same semaphore for its heavy work.
     A batch of claims is never larger than the lanes of its kind not running
     a job, but in the Reset-first window, when batches are full. Claims no
-    lane started are given back after half their lease, and once every lane
-    stops.
+    lane started are given back after half their lease, and at once on a stop,
+    by a thread of their own: every lane may be stuck, or finishing a long job.
 
     Each lane and the timer call ``progress`` every time round their loops;
     the health check tracks each thread, so a stuck lane shows even while the
@@ -550,6 +549,7 @@ def process_until_stopped(
                             DERIVED_WITHOUT_BUILDS: concurrency - responses - 1})
 
     release = getattr(processor, "release_batched_claims", None)
+    lanes_done = Event()
 
     def give_back(waited_seconds: float | None = None) -> None:
         try:
@@ -559,6 +559,10 @@ def process_until_stopped(
             # Their leases run out and queue maintenance retries them.
             print(json.dumps({"event": "worker_claim", "status": "release_failed",
                               "error": type(error).__name__}), flush=True)
+
+    def give_back_timer() -> None:
+        while not lanes_done.wait(idle_seconds):
+            give_back(0 if stop_requested.is_set() else lease_seconds / 2)
 
     def maintenance_timer() -> None:
         while not stop_requested.is_set():
@@ -588,7 +592,6 @@ def process_until_stopped(
         takes_turns = work_type_order not in (None, (RESPONSE_WORK_TYPES,))
         while not stopped():
             progress()
-            give_back(lease_seconds / 2)
             if takes_turns and not derived_turns.acquire(timeout=idle_seconds):
                 continue
             try:
@@ -631,10 +634,16 @@ def process_until_stopped(
         target=maintenance_timer, name="clashlens-worker-maintenance", daemon=True
     )
     timer.start()
+    returns = threading.Thread(
+        target=give_back_timer, name="clashlens-worker-give-back", daemon=True
+    )
+    returns.start()
     try:
         _run_lanes(concurrency, claim_loop)
     finally:
         stop_requested.set()
+        lanes_done.set()
+        returns.join(MAINTENANCE_STOP_SECONDS)
         timer.join(MAINTENANCE_STOP_SECONDS)
         give_back()
 
@@ -650,6 +659,7 @@ class ObservationProcessor:
         if claim_batch < 1:
             raise ValueError("claim batch must be positive")
         self.database = database
+        self.release_database = database
         self.tier_names = league_tiers.WorkerNames(database)
         self.archive = archive
         self.stage_metrics = stage_metrics
@@ -721,7 +731,7 @@ class ObservationProcessor:
             assert work_types is not None
             return self.claims.take(
                 work_types, lease_seconds=lease_seconds,
-                fill=lambda: self._claim_batch(owner, lease_seconds, work_types),
+                fill=lambda free: self._claim_batch(owner, lease_seconds, work_types, free),
                 renew=lambda claim: self.database.renew_claim(claim, lease_seconds=lease_seconds))
         # The newest-first plan holds only responses, so derived lanes skip it.
         limit = {} if work_types is None else {"work_types": work_types}
@@ -766,7 +776,7 @@ class ObservationProcessor:
         return claim
 
     def _claim_batch(
-        self, owner: str, lease_seconds: int, work_types: tuple[str, ...]
+        self, owner: str, lease_seconds: int, work_types: tuple[str, ...], free: int
     ) -> list[Claim]:
         """One batch of claims, taking turns like a lane's single claims do.
 
@@ -775,7 +785,7 @@ class ObservationProcessor:
         the Reset-first window, and three batches of responses in four start
         from the newest-first plan; see ``_claim_next``.
 
-        A batch leases no more jobs than its kind's free lanes, so none waits
+        A batch leases no more jobs than its kind's ``free`` lanes, so none waits
         out its lease behind a long job. In the Reset-first window it is full
         however busy the lanes are: no background job, the long kind, starts
         then, and busy lanes picking one job each queued behind one another.
@@ -783,18 +793,20 @@ class ObservationProcessor:
         turn = self._batch_turns[work_types]
         self._batch_turns[work_types] = turn + 1
         reset_turn = turn % RESET_FIRST_CLAIM_EVERY == 0
-        size = self.claim_batch if background_pacing.reset_first_open() else min(
-            self.claim_batch, self.claims.free_lanes(work_types))
+        size = min(self.claim_batch, free)
         limit = {"owner": owner, "lease_seconds": lease_seconds, "limit": size,
+                 "ahead": self.claim_batch - size,
                  "work_types": work_types, "reset_first": reset_turn,
                  "reset_rush": turn % RESET_RUSH_OTHER_EVERY != RESET_RUSH_OTHER_EVERY - 1}
         claims: list[Claim] = []
         if work_types == RESPONSE_WORK_TYPES and turn % OLDEST_FIRST_CLAIM_EVERY != 0:
             planned = self._next_planned_job()
             if planned is not None:
-                with self._plan_lock:
-                    job_ids = [planned, *(self._plan.popleft() for _ in range(
-                        min(size - 1, len(self._plan))))]
+                def job_ids(count: int) -> list[int]:
+                    with self._plan_lock:
+                        return [planned, *(self._plan.popleft() for _ in range(
+                            min(count - 1, len(self._plan))))]
+
                 # Only on a Reset turn do the newest live responses yield.
                 claims = self.database.claim_jobs(
                     job_ids=job_ids, planned=reset_turn, **limit
@@ -803,10 +815,14 @@ class ObservationProcessor:
 
     def release_batched_claims(self, waited_seconds: float | None = None) -> int:
         """Give back batched claims no lane started, or only those that waited
-        this long; each is claimable at once."""
+        this long; each is claimable at once.
+
+        ``release_database`` is the worker's maintenance connections: lanes
+        stuck in the database hold every connection of their own.
+        """
         claims = (self.claims.release() if waited_seconds is None
                   else self.claims.give_back(waited_seconds))
-        return self.database.release_claims(claims) if claims else 0
+        return self.release_database.release_claims(claims) if claims else 0
 
     def _next_planned_job(self) -> int | None:
         plan_source = getattr(self.database, "newest_job_plan", None)

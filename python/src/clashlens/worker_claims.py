@@ -43,7 +43,7 @@ class ClaimStage(StrEnum):
       claim. It is given back before the lease runs out, which would use up
       one of the job's tries although no lane started it.
     - ``release``: on stop, lanes finish what is ``RUNNING`` and claim nothing
-      more, then every ``BUFFERED`` claim is given back and is claimable at once.
+      more, and every ``BUFFERED`` claim is given back and is claimable at once.
 
     Nothing here survives a crash or restart: the database still shows the
     jobs leased, their leases run out and queue maintenance retries them.
@@ -99,16 +99,20 @@ class ClaimLedger:
         kind: Kind,
         *,
         lease_seconds: int,
-        fill: Callable[[], list[Claim]],
+        fill: Callable[[int], list[Claim]],
         renew: Callable[[Claim], Any],
     ) -> Claim | None:
-        """The oldest ``BUFFERED`` claim, now ``RUNNING``; None if none."""
+        """The oldest ``BUFFERED`` claim, now ``RUNNING``; None if none.
+
+        ``fill`` is told how many lanes are free. The same count says which
+        claims are leased ahead: another lane may free up during the fill.
+        """
         with self._locks[kind]:
             batch = self._buffered[kind]
             if not batch:
-                claimed_at = monotonic()
-                batch.extend((claimed_at, claim) for claim in fill())
-                self._ahead[kind] = max(0, len(batch) - self.free_lanes(kind))
+                claimed_at, free = monotonic(), self.free_lanes(kind)
+                batch.extend((claimed_at, claim) for claim in fill(free))
+                self._ahead[kind] = max(0, len(batch) - free)
             while batch:
                 claimed_at, claim = batch[0]
                 if monotonic() - claimed_at >= lease_seconds / 2:
