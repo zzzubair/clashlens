@@ -19,6 +19,7 @@ from . import (
 from .army_decoder import DECODER_VERSION
 from .battle import ParsedBattleLog, ParsedBattleRow
 from .battle_day_repair import refresh_disagreements
+from .catalog import CATALOG_VERSION
 from .db import (
     RESET_LOCK_WAIT,
     Claim,
@@ -210,7 +211,7 @@ def complete_battle_log(
             shared_state_changed_battle_ids: set[int] = set()
 
             discoveries: list[dict[str, int]] = []
-            repeated: dict[int, int] = {}
+            repeated: set[int] = set()
             if valid_rows:
                 battles = []
                 for row in valid_rows:
@@ -257,7 +258,7 @@ def complete_battle_log(
                     (Jsonb(discoveries), observation_id, battle_log.observed_at),
                 )
                 repeated = _confirm_repeats(
-                    connection, battles, battle_log.observed_at
+                    connection, reporter_id, battles, battle_log.observed_at
                 )
             new_rows = [
                 row
@@ -445,10 +446,7 @@ def complete_battle_log(
             army_ingestion._upsert_army_decodes(
                 database,
                 connection,
-                sorted(
-                    affected_battle_ids
-                    | _battles_without_armies(connection, set(repeated.values()))
-                ),
+                sorted(affected_battle_ids),
                 reset_baseline=_battle_log_reset_baseline(connection, claim),
                 reset_lock_wait=RESET_LOCK_WAIT,
                 skip_busy_battles=True,
@@ -539,20 +537,31 @@ def complete_battle_log(
 
 
 def _confirm_repeats(
-    connection: Any, battles: list[dict[str, Any]], observed_at: datetime
-) -> dict[int, int]:
-    """Each battle the log only repeats, as its report's id and its own id.
+    connection: Any,
+    reporter_id: int,
+    battles: list[dict[str, Any]],
+    observed_at: datetime,
+) -> set[int]:
+    """The reports in this log whose battles need nothing saved again.
 
     A battle is repeated when the report selected for the player's side of it
     is the very one this log shows. Its battle, report and agreement were
     saved with that report, so only when it was last confirmed changes: a
-    log read before this one but processed after it must not replace it.
+    log read before this one but processed after it must not replace it. A
+    log no newer than that confirmation repeats nothing here.
 
-    A log no newer than that confirmation repeats nothing here: it saves
-    each battle in full. So does one whose report another log of the player
-    replaces meanwhile, as the update rechecks the report after its wait.
+    A repeat whose armies may need saving is left out, so it is saved in full
+    under its battle's lock: the other player's correction then takes its turn
+    instead of finding the armies busy and leaving its own unsaved.
+
+    The player's logs take turns from here. Two of them could otherwise each
+    confirm a battle the other corrects, and wait for each other.
     """
-    return {
+    connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+        (f"battle-log-player:{reporter_id}",),
+    )
+    repeated = {
         int(row[0]): int(row[1])
         for row in connection.execute(
             """
@@ -576,12 +585,15 @@ def _confirm_repeats(
             (observed_at, Jsonb(battles), observed_at),
         ).fetchall()
     }
+    unsaved = _battles_to_decode(connection, set(repeated.values()))
+    return {report for report, battle in repeated.items() if battle not in unsaved}
 
 
-def _battles_without_armies(connection: Any, battle_ids: set[int]) -> set[int]:
-    """Which of these battles have a side whose selected report's army is not
-    the one saved by this decoder, as when another job held the battle
-    (``_upsert_army_decodes``).
+def _battles_to_decode(connection: Any, battle_ids: set[int]) -> set[int]:
+    """Which of these battles have a side whose saved army is missing, belongs
+    to another report, or was saved by another decoder or unit list. Only
+    ``decode_verdict`` can tell whether an army from an older unit list still
+    stands: some were saved as failures it now reads.
 
     Counting ``is_active`` instead of filtering on it lets PostgreSQL answer
     from ``battle_army_decodes_public_lookup`` alone, not the far larger table.
@@ -596,7 +608,10 @@ def _battles_without_armies(connection: Any, battle_ids: set[int]) -> set[int]:
             FROM battle_perspectives AS side
             CROSS JOIN LATERAL (
                 SELECT count(*) AS active,
-                       count(*) FILTER (WHERE army.decoder_version = %s) AS latest
+                       count(*) FILTER (
+                           WHERE army.decoder_version = %s
+                             AND army.catalog_version = %s
+                       ) AS latest
                 FROM battle_army_decodes AS army
                 WHERE army.battle_id = side.battle_id
                   AND army.perspective = side.perspective
@@ -609,7 +624,7 @@ def _battles_without_armies(connection: Any, battle_ids: set[int]) -> set[int]:
                   WHERE army.evidence_id = side.evidence_id
               ))
             """,
-            (DECODER_VERSION, sorted(battle_ids)),
+            (DECODER_VERSION, CATALOG_VERSION, sorted(battle_ids)),
         ).fetchall()
     }
 
