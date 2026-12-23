@@ -62,7 +62,9 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
     Thrower and loses 240, then sits Day 6 out under a shield. UNNAMED, whose
     army no rule names, gains 200 and loses 160; on Day 6 it gains 320 and
     loses 140, and its empty defense slot loses 20 more at the Reset, after
-    its reading there: that 20 is in net only.
+    its reading there: that 20 is in net only. The Day 1 board is first built
+    before the league record decides the players' week Legend I, so they join
+    at its hourly rebuild.
 
     The clock goes to half an hour after Day 6 ended, when its results are
     under an hour old and its armies uncounted, then to that noon, with both
@@ -98,6 +100,8 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
                 SHIELDED: (5000 + 52 * (number - 1), SEASON),
                 UNNAMED: (5000 + 40 * (number - 1), SEASON),
             })
+            if number == 2:
+                story.wait(timedelta(hours=1))
         story.wait(timedelta(hours=1))
         story.count_armies(day(6) + timedelta(hours=7))
         story.reset(day(7), {
@@ -288,7 +292,8 @@ def test_field_movers_show_no_change_beside_days_without_armies_to_compare(
     An unknown unit leaves an army without a type but keeps its troops, so
     beside that run Thrower the type would seem to come from nothing or to be
     gone, while the troops still compare. Beside a run with no army to read,
-    nothing does."""
+    nothing does, though all its days are counted: Day 1 at its board's hourly
+    rebuild, once the league record has decided the player's week."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, SWITCHER)
         api = ApiDatabase(as_api_role(info))
@@ -297,11 +302,12 @@ def test_field_movers_show_no_change_beside_days_without_armies_to_compare(
         try:
             for number in range(1, 17):
                 story.reset(day(number), {SWITCHER: (trophies, SEASON)})
-                if number in (7, 10, 13, 16):
+                if number in (2, 7, 10, 13, 16):
                     story.wait(timedelta(hours=1))
+                if number in (7, 10, 13, 16):
                     noon = day(number) + timedelta(hours=7)
                     story.count_armies(noon)
-                    answers[number - 1] = field.read(api, noon)["3"]
+                    answers[number - 1] = field.read(api, noon)
                 if number < 16:
                     count, army = runs[(number - 1) // 3]
                     story.players[SWITCHER].battles += (
@@ -311,6 +317,11 @@ def test_field_movers_show_no_change_beside_days_without_armies_to_compare(
                     trophies += 40 * count - 160
         finally:
             api.close()
+
+    assert answers[6]["7"]["now"] == {
+        "days": [1, 2, 3, 4, 5, 6], "attacks": 39, "readable_attacks": 24
+    }
+    answers = {last: answer["3"] for last, answer in answers.items()}
 
     def window(first: int, attacked: int) -> dict:
         return {"days": [first, first + 1, first + 2],
