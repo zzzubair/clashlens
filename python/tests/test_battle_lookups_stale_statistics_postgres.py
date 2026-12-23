@@ -93,14 +93,14 @@ def test_day_calculations_boards_and_pass_look_up_battles_by_player_under_stale_
         unfinished = story.unfinished_jobs()
         days = {tag: story.saved_day(tag, saturday) for tag in tags}
         board = story.served_board(sunday)
-        recount_findings = {found for found in _open(connection_info) if found[0] == "recount"}
+        recounts_unlike_saved_days = {
+            found for found in _open(connection_info) if found[0] == "recount"}
     assert unfinished == []
     assert {tag: (saved["state"], saved["start"], saved["end"], saved["attacks"],
                   saved["defenses"]) for tag, saved in days.items()} == dict.fromkeys(
         tags, ("Complete", 5300, 5380, 8, 8))
     assert _ranked(board) == dict.fromkeys(tags, 5380)
-    # The pass counted each player's saved battles of each day as their saved day.
-    assert recount_findings == set()
+    assert recounts_unlike_saved_days == set()
     assert {name: bool(plans[name]) for name in LOOKUPS} == dict.fromkeys(LOOKUPS, True)
     read = {name: max(_battles_read(plan) for plan in plans[name]) for name in LOOKUPS}
     assert all(count <= OWN_BATTLES for count in read.values()), read
