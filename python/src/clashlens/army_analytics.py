@@ -205,7 +205,7 @@ def _individual_items(fact: dict[str, Any], category: str) -> set[str]:
     return items
 
 
-def _relationships(fact: dict[str, Any], category: str) -> set[str]:
+def army_relationships(fact: dict[str, Any], category: str) -> set[str]:
     result: set[str] = set()
     if category == "cc-composition":
         composition = sorted(
@@ -249,7 +249,7 @@ def add_army_fact(
     fact = with_unnamed_ids(fact)
     totals["usable"] += 1
     values = (
-        _relationships(fact, category)
+        army_relationships(fact, category)
         if relationship_category
         else _individual_items(fact, category)
     )

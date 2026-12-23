@@ -11,15 +11,17 @@ groups get no averages, and nothing shows before the dashboard is on.
 
 from __future__ import annotations
 
-import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 
+import psycopg
 import pytest
 from api_security_support import KEY, _signed_headers
 from api_security_support import NOW as SIGNED_AT
 from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
 from reset_scenarios_postgres_support import (
+    PREVIOUS_SEASON,
     SEASON,
     Battle,
     _ranked,
@@ -30,6 +32,7 @@ from reset_scenarios_postgres_support import (
 )
 
 from clashlens import api_dashboard_setups as setups
+from clashlens import shared_copy
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
@@ -41,6 +44,7 @@ BOTH_VIAL = f"{VIAL}{WARDEN}{TROOPS}{CASTLE}-1x188"
 NO_CASTLE = f"{BOOTS}{TROOPS}-1x188"
 ONE_ITEM = f"h0e8{TROOPS}-1x51i1x9999"
 NO_SIEGE = f"{BOOTS}{TROOPS}{CASTLE}"
+BOTH_WRECKER = f"{BOOTS}{WARDEN}{TROOPS}-1x51{CASTLE}"
 
 GOLEMS = (("Ice Golem", 3), ("Inferno Dragon", 1))
 UNKNOWN = (("Unknown troop or siege #9999", 1),)
@@ -105,6 +109,61 @@ def _own(answer: dict) -> tuple:
     )
 
 
+def _client(api: ApiDatabase, now: list[datetime], enabled: bool = True) -> TestClient:
+    """The private API at the last time in ``now``."""
+    return TestClient(create_app(
+        api, keys={("typescript-website", "current"): KEY},
+        clock=lambda: SIGNED_AT, now=lambda: now[-1], dashboard_enabled=enabled,
+    ))
+
+
+def _served(client: TestClient, target: str) -> tuple:
+    response = client.get(target, headers=_signed_headers(target))
+    return response.status_code, response.json()
+
+
+def _armies(client: TestClient, tag: str, read: str) -> dict:
+    status, answer = _served(client, f"/v1/players/{tag.replace('#', '%23')}/armies/{read}")
+    assert status == 200, answer
+    return answer
+
+
+def _save_as_older_partial_armies(connection_info: str, tag: str, start: datetime) -> int:
+    """Rewrite the player's armies of the day as an early build saved those
+    whose Giant Gauntlet it could not name: kept apart, with no distinct army.
+    The other side reported the first of the attacks differently."""
+    with psycopg.connect(connection_info) as connection:
+        connection.execute(
+            """
+            CREATE TEMP TABLE older AS
+            SELECT id, decode_id FROM army_analytics_battle_facts
+            WHERE is_current AND lens = 'offense' AND ranked_day_start = %s
+              AND population_player_id = (
+                  SELECT id FROM players WHERE normalized_tag = %s)
+            """,
+            (start, tag),
+        )
+        connection.execute(
+            """
+            UPDATE battle_army_decodes
+            SET status = 'partial', exact_army_id = NULL, identity_hash = NULL,
+                heroes = jsonb_set(heroes, '{0,equipment}', '["equipment:10"]'),
+                unresolved_components = '[{"numeric_id": 8, "quantity": 1,
+                    "section": "h", "origin": "hero:0:equipment"}]'
+            WHERE id IN (SELECT decode_id FROM older)
+              AND heroes -> 0 ->> 'hero' = 'hero:0'
+            """
+        )
+        return connection.execute(
+            """
+            UPDATE army_analytics_battle_facts
+            SET army_state = 'partial',
+                perspective_disagreement = id = (SELECT min(id) FROM older)
+            WHERE id IN (SELECT id FROM older)
+            """
+        ).rowcount
+
+
 def test_pairs_and_setups_from_saved_battles_to_the_api(
     database_url: str, archive_server, monkeypatch
 ) -> None:
@@ -121,7 +180,12 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     leave the day out until its army records hold the attack, up to 6 hours
     later. The Day 1 board gains the players at its hourly rebuild.
 
-    The field is read two players at a time, so its totals span two reads."""
+    The field is read two players at a time, so its totals span two reads.
+    STEADY's six armies of Day 4 are as an older build saved them, and must
+    count like the rest. The first read is on Day 6: Days 3 to 5 then have
+    only Days 1 and 2 before them, too few to compare with."""
+    held = []
+    monkeypatch.setattr(shared_copy, "_start_thread", held.append)
     monkeypatch.setattr(setups, "_PLAYERS_READ_AT_ONCE", 2)
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, MOVER, STEADY, MIXED)
@@ -147,39 +211,31 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
         story.players[MOVER].battles.append(
             Battle(day(7) + timedelta(minutes=4, seconds=30), 40, True, army=BOTH_VIAL)
         )
-        for number in range(1, 8):
-            story.reset(day(number), {
-                MOVER: (5000 + 66 * (number - 1) if number < 7 else 5356, SEASON),
-                STEADY: (5000, SEASON),
-                MIXED: (5000 + 40 * (number - 1), SEASON),
-            })
-            if number in (2, 7):
-                story.wait(timedelta(hours=1))
-        now = [day(7) + timedelta(hours=7)]
+        now = [day(6) + timedelta(hours=7)]
         api = ApiDatabase(as_api_role(info))
         field = setups.SetupDays()
-        on, off = (
-            TestClient(create_app(
-                api, keys={("typescript-website", "current"): KEY},
-                clock=lambda: SIGNED_AT, now=lambda: now[-1], dashboard_enabled=enabled,
-            ))
-            for enabled in (True, False)
-        )
-
-        def served(client: TestClient, target: str) -> tuple:
-            response = client.get(target, headers=_signed_headers(target))
-            return response.status_code, response.json()
+        on, off = _client(api, now), _client(api, now, enabled=False)
 
         def own(tag: str, days: int | str = 3) -> dict:
-            status, answer = served(on, f"/v1/players/{tag.replace('#', '%23')}/armies"
-                                        f"/setups?days={days}")
-            assert status == 200, answer
-            return answer
+            return _armies(on, tag, f"setups?days={days}")
 
         try:
-            assert field.read(api, now[-1]) == {
-                size: {"pairs": None, "setups": None} for size in ("3", "7")
-            }
+            for number in range(1, 8):
+                story.reset(day(number), {
+                    MOVER: (5000 + 66 * (number - 1) if number < 7 else 5356, SEASON),
+                    STEADY: (5000, SEASON),
+                    MIXED: (5000 + 40 * (number - 1), SEASON),
+                })
+                if number == 6:
+                    assert _save_as_older_partial_armies(info, STEADY, day(4)) == 6
+                    assert field.read(api, now[-1]) == {
+                        size: {"pairs": None, "setups": None} for size in ("3", "7")
+                    }
+                    story.count_armies(now[-1])
+                    too_early = field.read(api, now[-1])["3"]["pairs"]
+                if number in (2, 7):
+                    story.wait(timedelta(hours=1))
+            now.append(day(7) + timedelta(hours=7))
             story.count_armies(now[-1])
             first = field.read(api, now[-1])
             own_first = {tag: own(tag) for tag in story.players}
@@ -197,13 +253,12 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
 
             targets = [f"/v1/dashboard/armies/{part}?days=3" for part in ("pairs", "setups")]
             for target in (*targets, "/v1/players/%232PP/armies/setups?days=3"):
-                assert served(off, target) == (404, {"error": "dashboard_disabled"})
-            assert [served(on, target)[1]["ready"] for target in targets] == [False, False]
-            for thread in threading.enumerate():
-                if thread.name == "clashlens-shared-copy":
-                    thread.join(30)
-            answers = [served(on, target)[1] for target in targets]
-            refused = [served(on, target)[0] for target in (
+                assert _served(off, target) == (404, {"error": "dashboard_disabled"})
+            assert [_served(on, target)[1]["ready"] for target in targets] == [False, False]
+            [read] = held
+            read()
+            answers = [_served(on, target)[1] for target in targets]
+            refused = [_served(on, target)[0] for target in (
                 "/v1/dashboard/armies/pairs?days=5", "/v1/players/%232PP/armies/setups?days=5",
                 "/v1/players/%23QQQ/armies/setups?days=3",
             )]
@@ -218,9 +273,15 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     assert unfinished == []
     assert board == {MOVER: 5356, MIXED: 5240, STEADY: 5000}
 
+    assert (too_early["now"]["days"], too_early["before"]) == ([3, 4, 5], None)
+    assert {(row["before"], row["change"], row["hero_change"])
+            for row in too_early["rows"]} == {(None, None, None)}
+
     watch = first["3"]["pairs"]
-    assert watch["now"] == {"days": [4, 5, 6], "readable_attacks": 49}
-    assert watch["before"] == {"days": [1, 2, 3], "readable_attacks": 57}
+    assert watch["now"] == {
+        "days": [4, 5, 6], "attacks": 50, "readable_attacks": 49, "disagreements": 1}
+    assert watch["before"] == {
+        "days": [1, 2, 3], "attacks": 57, "readable_attacks": 57, "disagreements": 0}
     assert _use(watch) == {
         TOMES: ((35, 35 / 49, 1.0), (42, 42 / 57, 1.0),
                 pytest.approx(35 / 49 - 42 / 57), 0.0),
@@ -239,7 +300,8 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
             for hero in watch["heroes"]] == [("Barbarian King", 49, 5), ("Grand Warden", 35, 0)]
 
     longest = first["7"]["pairs"]
-    assert longest["now"] == {"days": [1, 2, 3, 4, 5, 6], "readable_attacks": 106}
+    assert longest["now"] == {"days": [1, 2, 3, 4, 5, 6], "attacks": 107,
+                              "readable_attacks": 106, "disagreements": 1}
     assert longest["before"] is None
     assert [(row["attacks"], row["players"], row["before"], row["change"], row["hero_change"])
             for row in longest["rows"]] == [
@@ -247,6 +309,9 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
 
     carried = first["3"]["setups"]
     assert (carried["days"], _counts(carried)) == ([4, 5, 6], (50, 49, 5, 4))
+    assert carried["disagreements"] == 1
+    assert {tag: answer["setups"]["disagreements"] for tag, answer in own_first.items()} == {
+        MOVER: 0, STEADY: 1, MIXED: 0}
     assert _groups(carried["setups"]) == [
         (GOLEMS, WAGON, 35, (102 / 35, 3440 / 35)), (UNKNOWN, WRECKER, 5, None)]
     assert _groups(carried["castles"]) == [
@@ -282,3 +347,65 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     assert refused == [422, 422, 404]
     assert [row["castle"][0]["name"] for row in shortened["rows"]] == [UNKNOWN[0][0]]
     assert shortened["left_out"] == {"groups": 1, "attacks": 4}
+
+
+def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Agreed for the dashboard: a 7-day window stays inside the Season
+    (issue #736), and a corrected day waits until its army records are
+    rebuilt. MOVER attacks on Day 27 of last Season and on Day 1 of this one.
+    On Day 2 its log is read again unchanged, which changes nothing, then with
+    another siege machine in one of Day 1's attacks and the same result. That
+    day waits in both reads that promise it, this one and the comparison with
+    last Season, and returns with the new siege machine within 6 hours."""
+    day_27, day_28 = (day(number, PREVIOUS_SEASON) for number in (27, 28))
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, MOVER)
+        player = story.players[MOVER]
+        first_day = attacks(day(1), *[40] * 6, army=BOTH_BOOTS)
+        others = [*attacks(day_27, 40, 40, army=BOTH_BOOTS), *defenses(day_27, *[30] * 8),
+                  *defenses(day(1), *[30] * 8)]
+        player.battles = [*others, *first_day]
+        story.reset(day_27, {MOVER: (5400, PREVIOUS_SEASON)})
+        story.reset(day_28, {MOVER: (5240, PREVIOUS_SEASON)})
+        now = [day_28 + timedelta(hours=7)]
+        api = ApiDatabase(as_api_role(info))
+        client = _client(api, now)
+
+        def both() -> tuple:
+            answer = _armies(client, MOVER, "setups?days=7")
+            seasons = _armies(client, MOVER, "seasons")["this_season"]
+            return answer["days"], _own(answer), seasons["covered_days"]
+
+        try:
+            story.count_armies(now[-1])
+            last_season = both()
+            story.reset(day(1), {MOVER: (5000, SEASON)})
+            story.reset(day(2), {MOVER: (5000, SEASON)})
+            now.append(day(2) + timedelta(hours=7))
+            day_2 = both()
+            story.reads(day(2) + timedelta(minutes=20), {MOVER: 5000})
+            story.run_worker()
+            repeated = both()
+            player.battles = [*others, replace(first_day[0], army=BOTH_WRECKER), *first_day[1:]]
+            story.reads(day(2) + timedelta(minutes=40), {MOVER: 5000})
+            story.run_worker()
+            waiting = both()
+            story.wait(timedelta(hours=6))
+            rebuilt = both()
+            unfinished = story.unfinished_jobs()
+        finally:
+            api.close()
+
+    assert unfinished == []
+    assert last_season == (
+        7, ([day_27], ((2, 2, 0, 0), [(GOLEMS, WAGON, 2, None)])), [day_27.isoformat()])
+    this_season = [day(1).isoformat()]
+    assert day_2 == (
+        1, ([day(1)], ((6, 6, 0, 0), [(GOLEMS, WAGON, 6, None)])), this_season)
+    assert repeated == day_2
+    assert waiting == (1, ([], None), [])
+    assert rebuilt == (
+        1, ([day(1)], ((6, 6, 0, 0), [(GOLEMS, WAGON, 5, None), (GOLEMS, WRECKER, 1, None)])),
+        this_season)

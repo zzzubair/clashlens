@@ -18,7 +18,8 @@ code that lists no castle troops or no siege machine does not prove the castle
 or the slot was empty, so those attacks are counted apart and make no setup.
 
 A group of fewer than MINIMUM_ATTACKS attacks gives its counts without
-averages. An army that could not be read counts in ``attacks`` only.
+averages. An army that could not be read counts in ``attacks`` only, and
+``disagreements`` counts the attacks the other side reported differently.
 
 On 23 December 2026 one day of the Top 10,000's 64,000 to 74,000 attacks took
 7 to 9 seconds to read for the setups and the pairs' players, in statements of
@@ -45,6 +46,8 @@ from .api_dashboard_legends import (
 )
 from .api_db import ApiDatabase
 from .api_player_presentation import calendar_payload
+from .army_analytics import army_relationships
+from .army_decoder import with_unnamed_ids
 from .catalog import unit_label
 from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION, RankedDay, ranked_day_for
@@ -65,20 +68,16 @@ WHERE fact.is_current AND fact.lens = 'offense'
   AND fact.season_day_number = ANY((SELECT %s::integer[])::integer[])
   AND fact.population_player_id = ANY((SELECT %s::bigint[])::bigint[])
 """
-_SETUPS = """
-SELECT fact.army_state = 'decoded', fact.cc_troops, fact.siege, fact.stars,
-       count(*), sum(fact.destruction_percentage)
+_SETUPS = f"""
+SELECT fact.army_state, fact.unresolved_components, fact.cc_troops, fact.siege,
+       fact.stars, count(*), sum(fact.destruction_percentage),
+       count(*) FILTER (WHERE fact.perspective_disagreement)
+{_ATTACKS} GROUP BY 1, 2, 3, 4, 5
 """
 _PAIR_PLAYERS = f"""
-SELECT carried.hero ->> 'hero', carried.hero -> 'equipment',
-       array_agg(DISTINCT carried.player_id)
-FROM (
-    SELECT fact.population_player_id AS player_id,
-           jsonb_array_elements(fact.heroes) AS hero
-    {_ATTACKS} AND fact.army_state = 'decoded'
-) AS carried
-WHERE jsonb_array_length(carried.hero -> 'equipment') = 2
-GROUP BY 1, 2
+SELECT fact.army_state, fact.unresolved_components, fact.heroes,
+       array_agg(DISTINCT fact.population_player_id)
+{_ATTACKS} GROUP BY 1, 2, 3
 """
 
 _Castle = tuple[tuple[str, int], ...]
@@ -111,6 +110,8 @@ class _PairDay(NamedTuple):
     """One day of the worker's saved totals: each hero's readable attacks,
     and those with each full pair, by "hero|equipment,equipment"."""
 
+    attacks: int
+    disagreements: int
     readable: int
     heroes: dict[str, int]
     pairs: dict[str, _Results]
@@ -121,6 +122,7 @@ class _Carried(NamedTuple):
     an empty side was not listed."""
 
     attacks: int
+    disagreements: int
     setups: dict[tuple[_Castle, _Siege], _Results]
 
 
@@ -145,6 +147,8 @@ def _pair_day(
         return None
     heroes, pairs = (totals for totals, _digest in saved)
     return _PairDay(
+        attacks=heroes["facts"],
+        disagreements=heroes["disagreements"],
         readable=heroes["usable"],
         heroes={hero: row[0] for hero, row in heroes["rows"].items()},
         pairs={
@@ -165,38 +169,57 @@ def _carried_day(
         for first in range(0, len(board), _PLAYERS_READ_AT_ONCE)
     ]
     carried = _carried(connection, reads)
-    pair_players: dict[str, array[int]] = {}
+    players: dict[str, set[int]] = {}
     for read in reads:
-        for hero, equipment, players in connection.execute(
+        for state, unnamed, heroes, used_by in connection.execute(
             _PAIR_PLAYERS, read
         ).fetchall():
-            pair = f"{text_value(hero)}|{','.join(sorted(equipment))}"
-            pair_players.setdefault(pair, array("q")).extend(players)
-    return _CarriedDay(carried, pair_players)
+            army = _army(state, unnamed, heroes=heroes)
+            for pair in army_relationships(army, "hero-equipment") if army else ():
+                players.setdefault(pair, set()).update(used_by)
+    return _CarriedDay(
+        carried, {pair: array("q", used_by) for pair, used_by in players.items()}
+    )
+
+
+def _army(state: Any, unnamed: Any, **parts: Any) -> dict[str, Any] | None:
+    """These parts of an army as the worker counts them, older partial armies
+    with the units they kept apart; None for one that could not be read."""
+    state = text_value(state)
+    if state not in {"decoded", "partial"}:
+        return None
+    return with_unnamed_ids(
+        {"army_state": state, "unresolved_components": unnamed, **parts}
+    )
 
 
 def _carried(
     connection: Any, reads: list[tuple[str, list[int], list[int]]]
 ) -> _Carried:
-    total = 0
+    attacks = disagreements = 0
     setups: dict[tuple[_Castle, _Siege], _Results] = {}
-    for params in reads:
-        for readable, castle, siege, stars, count, destruction in connection.execute(
-            f"{_SETUPS}{_ATTACKS} GROUP BY 1, 2, 3, 4", params
-        ).fetchall():
-            total += count
-            if readable:
-                by_stars = [0, 0, 0, 0]
-                by_stars[stars] = count
-                _add(
-                    setups,
-                    (
-                        tuple(sorted((unit, quantity) for unit, quantity, *_ in castle)),
-                        tuple(sorted({unit for unit, *_ in siege})),
-                    ),
-                    _Results(tuple(by_stars), int(destruction)),
-                )
-    return _Carried(total, setups)
+    for read in reads:
+        for (
+            state, unnamed, castle, siege, stars, count, destruction, disagreed
+        ) in connection.execute(_SETUPS, read).fetchall():
+            attacks += count
+            disagreements += disagreed
+            army = _army(state, unnamed, cc_troops=castle, siege=siege)
+            if army is None:
+                continue
+            by_stars = [0, 0, 0, 0]
+            by_stars[stars] = count
+            _add(
+                setups,
+                (
+                    tuple(sorted(
+                        (unit, quantity) for unit, quantity, *_ in army["cc_troops"]
+                    )),
+                    tuple(sorted({unit for unit, *_ in army["siege"]})),
+                ),
+                _Results(tuple(by_stars), int(destruction)),
+            )
+    return _Carried(attacks, disagreements, setups)
 
 
 class SetupDays:
@@ -286,10 +309,8 @@ def _pair_watch(
                 row["hero_change"] = row["hero_share"] - then["hero_share"]
         rows.append((-results.attacks, key, row))
     return {
-        "now": {"days": list(now), "readable_attacks": readable},
-        "before": None if before is None else {
-            "days": list(before), "readable_attacks": earlier[2]
-        },
+        "now": _coverage(now),
+        "before": None if before is None else _coverage(before),
         "heroes": [
             {**_unit(hero), "attacks": attacks,
              "without_pair": attacks - paired.get(hero, 0)}
@@ -298,6 +319,15 @@ def _pair_watch(
             )
         ],
         "rows": [row for *_order, row in sorted(rows, key=lambda row: row[:2])],
+    }
+
+
+def _coverage(days: dict[int, _PairDay]) -> dict[str, Any]:
+    return {
+        "days": list(days),
+        "attacks": sum(day.attacks for day in days.values()),
+        "readable_attacks": sum(day.readable for day in days.values()),
+        "disagreements": sum(day.disagreements for day in days.values()),
     }
 
 
@@ -329,8 +359,11 @@ def _field_setups(
     for number in chosen:
         for key, results in days[number].carried.setups.items():
             _add(setups, key, results)
-    attacks = sum(days[number].carried.attacks for number in chosen)
-    return {"days": chosen, **_toolbox(_Carried(attacks, setups))}
+    return {"days": chosen, **_toolbox(_Carried(
+        sum(days[number].carried.attacks for number in chosen),
+        sum(days[number].carried.disagreements for number in chosen),
+        setups,
+    ))}
 
 
 def _toolbox(carried: _Carried) -> dict[str, Any]:
@@ -345,6 +378,7 @@ def _toolbox(carried: _Carried) -> dict[str, Any]:
     return {
         "attacks": carried.attacks,
         "readable_attacks": readable,
+        "disagreements": carried.disagreements,
         "castle_not_listed": castles.pop((), _NONE).attacks,
         "siege_not_listed": sieges.pop((), _NONE).attacks,
         "setups": _listed(
@@ -403,15 +437,17 @@ def field_payload(
 def get_player_setups(
     database: ApiDatabase, tag: str, *, days: int | Literal["season"], now: datetime
 ) -> dict[str, Any] | None:
-    """One player's own setups over the last ``days`` finished Legend days, or
-    with "season" this Season's; None for an unknown tag.
+    """One player's own setups over the last ``days`` finished Legend days of
+    this Season, or with "season" all of them; None for an unknown tag. The
+    answer's ``days`` is how many that is: fewer early in a Season (#736).
 
     Only the days in ``covered_days`` count: those whose newest saved daily
-    log is Complete and shows exactly the attacks in the army records, so a
-    corrected day waits until its records are rebuilt. Without one,
+    log is Complete and shows exactly the attacks and armies in the army
+    records, so a corrected day waits until its records are rebuilt. Without one,
     ``setups`` is None, never zeros."""
     ranked_day = ranked_day_for(now)
-    span = ranked_day.day_number - 1 if days == "season" else int(days)
+    finished = ranked_day.day_number - 1
+    span = finished if days == "season" else min(int(days), finished)
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         player = connection.execute(
@@ -425,12 +461,10 @@ def get_player_setups(
              for offset in range(span, 0, -1)],
             counted=False, matched=True,
         )
-        seasons: dict[str, list[int]] = {}
-        for day in covered:
-            seasons.setdefault(day.season_id, []).append(day.day_number)
-        carried = _carried(connection, [
-            (season, numbers, [int(player[0])]) for season, numbers in seasons.items()
-        ])
+        carried = _carried(connection, [(
+            ranked_day.official_season_id,
+            [day.day_number for day in covered], [int(player[0])],
+        )])
     return {
         "tag": tag,
         "calendar": calendar_payload(now),

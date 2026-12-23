@@ -1006,8 +1006,10 @@ def covered_army_days(
     """The Legend days of ``window``, oldest first, whose army records are
     complete, with ``counted`` also counted by the worker, and whose newest
     saved daily log for this player is Complete with complete coverage, with
-    ``matched`` also showing exactly the attacks in the army records; none
-    until every saved army has its type under the current rules."""
+    ``matched`` also showing exactly the attacks in the army records, each
+    with the army code its newest saved army has: a report repeated with the
+    same code changes nothing, one with another code waits for the rebuild.
+    None until every saved army has its type under the current rules."""
     if not army_types.rules_ready(connection):
         return []
     return [
@@ -1042,7 +1044,17 @@ def covered_army_days(
                                    AND fact.season_day_number = day.season_day_number
                                    AND fact.population_player_id = daily.player_id
                              ) AS saved USING (battle_id, stars, destruction_percentage)
+                             LEFT JOIN battle_army_decodes AS used
+                               ON used.id = saved.decode_id
                              WHERE logged.battle_id IS NULL OR saved.battle_id IS NULL
+                                OR (
+                                    SELECT newest.raw_code
+                                    FROM battle_army_decodes AS newest
+                                    WHERE newest.battle_id = saved.battle_id
+                                      AND newest.perspective = 'attacker'
+                                      AND newest.is_active
+                                    ORDER BY newest.id DESC LIMIT 1
+                                ) <> COALESCE(used.raw_code, '')
                          ))
                   FROM api_player_daily_logs AS daily
                   WHERE daily.player_id = %s
@@ -1212,7 +1224,7 @@ def get_player_army_seasons(
     rebuilt more than 7 days later, once a new Season has begun, is never
     counted again (8 of 28 days on 23 December 2026). And a corrected day waits
     until its army records are rebuilt: the attacks in them must be the ones in
-    the player's newest saved daily log.
+    the player's newest saved daily log, with their newest saved armies.
 
     ``days`` is how many days have finished and ``covered_days`` names those
     that count. A side without one has None, never zeros, for its total and in
