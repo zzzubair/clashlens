@@ -4,7 +4,9 @@ The Legends-wide average day is what a finished Legend day came to this
 Season for an average player, counted as a player's own Season averages are
 (api_dashboard_facts.rival_season): attack trophies over days with an
 attack, defense trophies over days with a defense, net over days with
-either. A shielded day, worth 0, is in none of them.
+either. A shielded day, worth 0, is in none of them. Unlike a player's own,
+which also counts a Partial day's known trophies, it counts Complete days
+only, so battles missing from other players' days cannot lower it.
 
 Field meta movers sets the army types and home troops the Top 10,000
 attacked with over the last 3 or 7 finished Legend days beside the same
@@ -12,24 +14,23 @@ number of days before, inside one Season. The Top 10,000 are each day's own,
 from its Daily board as the worker counted it, so players come and go
 between the two windows; the answer says so. Types and troops count the same
 attacks: a day counts only once both are saved from its current results. The
-worker counts nothing from 04:30 to 07:00 UTC, so the windows end at the
-newest counted day, not always yesterday. Without a full earlier window,
-every day of both counted, the answer is one window with no change.
+worker counts no army types from 04:30 to 07:00 UTC, so the windows end at
+the newest counted day, not always yesterday. Without a full earlier window,
+every day of both counted and an army read on each side, the answer is one
+window with no change.
 
-On 23 December 2026 one finished day took 0.8 seconds to read for the
-average, 2 seconds for army types and 0.05 for troops, and a Season's days
-27 times that. So each day is read by itself in the background and kept,
-and no request waits for one.
+On 23 December 2026 one finished day took up to 4.3 seconds to read for the
+average, 2 seconds for army types and 0.05 for troops. So each day is read
+by itself in the background and kept, and no request waits for one.
 """
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from threading import Lock, Thread
-from typing import Any, ClassVar, NamedTuple
+from threading import Lock
+from typing import Any, NamedTuple
 
 from . import army_rank_bands, army_types
 from .api_db import ApiDatabase
@@ -37,6 +38,7 @@ from .api_player_presentation import calendar_payload
 from .army_analytics import row_label
 from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION, RankedDay, ranked_day_for
+from .shared_copy import CopyBusy, SharedCopy
 
 REFRESH_SECONDS = 600
 MOVER_DAYS = (3, 7)
@@ -55,13 +57,19 @@ SELECT count(attack_gain) FILTER (WHERE attack_count > 0),
        COALESCE(sum(net_trophy_change)
                 FILTER (WHERE attack_count > 0 OR defense_count > 0), 0)
 FROM (
-    SELECT DISTINCT ON (player_id)
+    SELECT DISTINCT ON (player_id) player_id, ranked_day_start, version,
            attack_count, attack_gain, defense_count, defense_loss, net_trophy_change
     FROM api_player_daily_logs
     WHERE official_season_id = %s AND season_day_number = %s
       AND ranked_day_start = %s AND state = 'Complete' AND coverage = 'complete'
     ORDER BY player_id, version DESC
 ) AS day
+WHERE NOT EXISTS (
+    SELECT FROM api_player_daily_logs AS newer
+    WHERE newer.player_id = day.player_id
+      AND newer.ranked_day_start = day.ranked_day_start
+      AND newer.version > day.version
+)
 """
 
 _COUNTED_DAYS_SQL = """
@@ -74,74 +82,44 @@ WHERE day.official_season_id = %s
 """
 
 
-def _in_background(read: Callable[[], None]) -> None:
-    Thread(target=read, name="dashboard-legends", daemon=True).start()
+_ONE_READ = Lock()
 
 
-class SharedRead:
-    """The newest result of ``read``, which starts in the background when a
-    request asks and REFRESH_SECONDS have passed. None until a read of this
-    Season has finished; a failed one keeps the result before it, whose days
-    say how old it is. One read runs at a time, whichever it is, so they hold
-    one database connection between them. ``run`` starts a read; tests pass
-    one that holds it."""
-
-    _turn: ClassVar[Lock] = Lock()
+class SharedRead(SharedCopy[dict[str, Any] | None]):
+    """One answer for every visitor this Season: read again in the background
+    once REFRESH_SECONDS old, and still served for a day while those reads
+    fail or run late. No request waits: one with no answer to serve starts the
+    read and is told there is none yet. One read runs at a time, whichever it
+    is, so they hold one database connection between them."""
 
     def __init__(
         self,
-        event: str,
+        name: str,
         read: Callable[[ApiDatabase, datetime], dict[str, Any] | None],
         *,
-        run: Callable[[Callable[[], None]], None] = _in_background,
         clock: Callable[[], float] = time.monotonic,
+        start: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
-        self._event = event
-        self._read = read
-        self._run = run
-        self._clock = clock
-        self._lock = Lock()
-        self._reading = False
-        self._next_read = float("-inf")
-        self._tried: datetime | None = None
-        self._result: tuple[datetime, dict[str, Any]] | None = None
+        def in_turn(database: ApiDatabase, now: datetime) -> dict[str, Any] | None:
+            with _ONE_READ:
+                return read(database, now)
 
-    def current(self, database: ApiDatabase, now: datetime) -> dict[str, Any] | None:
-        season = ranked_day_for(now).season_start
-        with self._lock:
-            start = not self._reading and (
-                self._clock() >= self._next_read or self._tried != season
-            )
-            if start:
-                self._reading, self._tried = True, season
-        if start:
-            self._run(lambda: self._refresh(database, now, season))
-        with self._lock:
-            if self._result is None or self._result[0] != season:
-                return None
-            return self._result[1]
+        super().__init__(
+            in_turn,
+            key=lambda now: ranked_day_for(now).season_start,
+            seconds=REFRESH_SECONDS,
+            longest=RANKED_DAY_DURATION.total_seconds(),
+            name=name,
+            clock=clock,
+            start=start,
+            first_wait=0,
+        )
 
-    def _refresh(self, database: ApiDatabase, now: datetime, season: datetime) -> None:
-        result = None
+    def ready(self, database: ApiDatabase, now: datetime) -> dict[str, Any] | None:
         try:
-            with self._turn:
-                result = self._read(database, now)
-        except Exception as error:  # noqa: BLE001 - read again at the next turn
-            print(
-                json.dumps(
-                    {
-                        "event": self._event,
-                        "status": "failed",
-                        "error": type(error).__name__,
-                    }
-                ),
-                flush=True,
-            )
-        with self._lock:
-            if result is not None:
-                self._result = (season, result)
-            self._next_read = self._clock() + REFRESH_SECONDS
-            self._reading = False
+            return self.current(database, now)
+        except CopyBusy:
+            return None
 
 
 class AverageDays:
@@ -150,9 +128,8 @@ class AverageDays:
     rest, and corrections, come mostly within the next hours, so the newest
     day is read again every hour and the others every day.
 
-    A day sums each player's newest Complete result. Also checking that no
-    newer result took the day back to Partial makes a day take 5 seconds, for
-    13 of 14,195 players on 16 December 2026."""
+    A day sums the players whose newest result is Complete: a day saved as
+    Partial after it was Complete is out until it is Complete again."""
 
     def __init__(self) -> None:
         self._days: dict[int, tuple[datetime, tuple[int, ...]]] = {}
@@ -213,7 +190,9 @@ class _FieldDay(NamedTuple):
 
 class FieldDays:
     """The Top 10,000's attacks on each counted day the windows need, kept
-    until the worker counts that day again."""
+    until the worker counts that day again. One read sees one moment of the
+    database, so a day corrected meanwhile keeps the troops and army types of
+    the same attacks."""
 
     def __init__(self) -> None:
         self._days: dict[tuple[str, int], tuple[tuple[int, str], _FieldDay]] = {}
@@ -221,7 +200,10 @@ class FieldDays:
     def read(self, database: ApiDatabase, now: datetime) -> dict[str, Any] | None:
         today = ranked_day_for(now)
         season = today.official_season_id
-        with database.pool.connection() as connection:
+        with database.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
             if not army_types.rules_ready(connection):
                 return None
             boards = army_rank_bands.counted_boards(connection, season)
@@ -232,21 +214,20 @@ class FieldDays:
                 ).fetchall()
                 if boards.get(int(number), (None, None, None))[2] == text_value(marker)
             }
-        newest = max(counted, default=0)
-        kept = {}
-        for number in range(max(1, newest - 2 * max(MOVER_DAYS) + 1), newest + 1):
-            if number not in counted:
-                continue
-            source = counted[number]
-            day = self._days.get((season, number))
-            if day is None or day[0] != source:
-                with database.pool.connection() as connection:
-                    read = _field_day(connection, today, number, source[0])
-                if read is None:
+            newest = max(counted, default=0)
+            kept = {}
+            for number in range(max(1, newest - 2 * max(MOVER_DAYS) + 1), newest + 1):
+                if number not in counted:
                     continue
-                day = (source, read)
-            kept[(season, number)] = day
-            self._days[(season, number)] = day
+                source = counted[number]
+                day = self._days.get((season, number))
+                if day is None or day[0] != source:
+                    read = _field_day(connection, today, number, source[0])
+                    if read is None:
+                        continue
+                    day = (source, read)
+                kept[(season, number)] = day
+                self._days[(season, number)] = day
         self._days = kept
         days = {number: day for (_season, number), (_source, day) in kept.items()}
         return {str(size): _movers(days, size) for size in MOVER_DAYS}
@@ -293,21 +274,25 @@ def _field_day(
 
 
 def _movers(days: dict[int, _FieldDay], size: int) -> dict[str, Any] | None:
-    """The newest ``size`` counted days beside the ``size`` before them. Rows
-    come largest change first, or most used first without a change."""
+    """The newest ``size`` counted days beside the ``size`` before them, or
+    alone when either side has no readable army, which would show every army
+    as gained or lost. Rows come largest change first, or most used first
+    without a change."""
     if not days:
         return None
     last = max(days)
     first = max(1, last - size + 1)
     now = {number: days[number] for number in range(first, last + 1) if number in days}
     earlier = range(first - size, first)
-    before = (
-        {number: days[number] for number in earlier}
-        if earlier.start >= 1
-        and len(now) == size
-        and all(number in days for number in earlier)
-        else None
-    )
+    before = {number: days[number] for number in earlier if number in days}
+    if (
+        earlier.start < 1
+        or not len(now) == len(before) == size
+        or not all(
+            any(day.readable for day in window.values()) for window in (now, before)
+        )
+    ):
+        before = None
     armies = _rows(now, before, "armies", "attacks")
     unnamed = {
         f"army-type:{type_id}": name
@@ -387,7 +372,7 @@ def average_day_payload(
 ) -> dict[str, Any]:
     """``ready`` is false until this Season's first read has finished;
     ``average_day`` is None before the Season has a finished day."""
-    result = shared.current(database, now)
+    result = shared.ready(database, now)
     return {
         "calendar": calendar_payload(now),
         "ready": result is not None,
@@ -401,7 +386,7 @@ def field_movers_payload(
     """``ready`` as in ``average_day_payload``; ``movers`` is None before the
     Season has a counted day. ``membership`` says each day has its own Top
     10,000, so its players change from day to day."""
-    result = shared.current(database, now)
+    result = shared.ready(database, now)
     return {
         "calendar": calendar_payload(now),
         "ready": result is not None,
