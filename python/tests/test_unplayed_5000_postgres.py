@@ -14,6 +14,7 @@ import json
 from datetime import timedelta
 
 import psycopg
+import pytest
 from domain_test_support import (
     decide_leagues,
     domain_database,
@@ -30,7 +31,7 @@ from first_battle_log_postgres_support import (
     _log,
     _new_season_profile,
 )
-from frozen_board_locator_postgres_support import _rows_read
+from frozen_board_locator_postgres_support import PROFILE_PAGES_READ, _rows_read
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from reconciliation_postgres_support import _processor, _profile
 from snapshot_publication_postgres_support import _process_snapshot_and_analytics
@@ -318,26 +319,32 @@ def test_season_zero_after_a_higher_season_end_starts_at_5000(
 FAILED_RUN = 2_000
 
 
-def test_a_run_of_failed_profile_responses_cannot_slow_the_unplayed_lookup(
-    database_url: str, archive_server, monkeypatch
+@pytest.mark.parametrize(
+    ("status", "board"),
+    [(503, [(UNPLAYED, 5000), (ORDINARY, 5000)]), (404, [(ORDINARY, 5000)])],
+)
+def test_a_run_of_unanswered_profile_reads_cannot_slow_the_unplayed_lookup(
+    database_url: str, archive_server, monkeypatch, status: int, board: list
 ) -> None:
-    """2,000 profile responses that answered with a server error, as the
-    game's API does through a maintenance break, sit between a player's
-    reading and the Reset. Before the lookup took a short walk, the freeze's
-    not-played-yet lookup checked each one for a sighting; on 4 December
-    2026 that lookup took 24 seconds of the 138 the freeze spent on its
-    rows, which are to take under 20. The board still ranks the unplayed
-    player at 5,000 by their reading from the Reset before, ahead of the
-    ordinary player by tag hash, as
-    test_unplayed_players_rank_at_5000_until_their_first_battle orders
-    them."""
-    queries: list[tuple[str, dict]] = []
-    execute = psycopg.Connection.execute
+    """2,000 profile responses with no profile in them sit between a
+    player's reading and the Reset: a server error, as the game's API gives
+    through a maintenance break, or "player not found". Before the lookup
+    took a short walk, the freeze's not-played-yet lookup checked each one
+    for a sighting; on 4 December 2026 that lookup took 24 seconds of the
+    138 the freeze spent on its rows, which are to take under 20. After
+    server errors the board still ranks the unplayed player at 5,000 by
+    their reading from the Reset before, ahead of the ordinary player by
+    tag hash, as test_unplayed_players_rank_at_5000_until_their_first_battle
+    orders them; after "player not found" it leaves them off, as
+    boundary_manifest.profiles_not_found decides."""
+    lookup, pages = boundary_manifest.unplayed_profiles, []
 
-    def record(connection, query, params=None, **kwargs):
-        if "SELECT newest.* FROM (" in str(query):
-            queries.append((str(query), params))
-        return execute(connection, query, params, **kwargs)
+    def counted(connection, boundary_at, player_ids):
+        before = connection.execute(PROFILE_PAGES_READ).fetchone()[0]
+        found = lookup(connection, boundary_at, player_ids)
+        pages.append((boundary_at, len(player_ids),
+                      connection.execute(PROFILE_PAGES_READ).fetchone()[0] - before))
+        return found
 
     with domain_database(database_url) as connection_info:
         _run(connection_info, archive_server, _sweep(connection_info, archive_server, DAY_0, {
@@ -354,18 +361,19 @@ def test_a_run_of_failed_profile_responses_cannot_slow_the_unplayed_lookup(
                     archive_catalogue_hash, collector_version, key_label, evidence_headers,
                     request_method, request_path, request_query, paging_envelope_state,
                     source_adapter_version)
-                SELECT 'failed:' || n, player.id, player.normalized_tag, 'profile', at, at,
-                       503, repeat('a', 64), 'archive', repeat('a', 64), 'seed', 'seed', '{}',
-                       'GET', 'path', '', 'not_applicable', 'player-profile-v1'
+                SELECT 'unanswered:' || n, player.id, player.normalized_tag, 'profile', at, at,
+                       %(status)s, repeat('a', 64), 'archive', repeat('a', 64), 'seed', 'seed',
+                       '{}', 'GET', 'path', '', 'not_applicable', 'player-profile-v1'
                 FROM players AS player CROSS JOIN generate_series(1, %(count)s) AS n
                 CROSS JOIN LATERAL (
                     SELECT %(until)s - make_interval(secs => 20 * n) AS at) AS seen
                 WHERE player.normalized_tag = %(tag)s
                 """,
-                {"count": FAILED_RUN, "until": DAY_1 - timedelta(minutes=1), "tag": UNPLAYED},
+                {"count": FAILED_RUN, "status": status,
+                 "until": DAY_1 - timedelta(minutes=1), "tag": UNPLAYED},
             )
             connection.execute("ANALYZE")
-        monkeypatch.setattr(psycopg.Connection, "execute", record)
+        monkeypatch.setattr(boundary_manifest, "unplayed_profiles", counted)
         _run(connection_info, archive_server, _sweep(connection_info, archive_server, DAY_1, {
             UNPLAYED: (_season_zero(UNPLAYED), _log()),
             ORDINARY: (_new_season_profile(5000, ORDINARY), _log()),
@@ -392,15 +400,11 @@ def test_a_run_of_failed_profile_responses_cannot_slow_the_unplayed_lookup(
                 """,
                 (DAY_1, UNPLAYED),
             ).fetchall()
-            query, params = next(
-                (query, params) for query, params in queries if params["boundary"] == DAY_1)
-            plan = connection.execute(
-                "EXPLAIN (ANALYZE, FORMAT JSON) " + query, params).fetchone()[0]
-    plan = json.loads(plan) if isinstance(plan, str) else plan
 
-    assert boards[DAY_1] == [(UNPLAYED, 5000), (ORDINARY, 5000)]
+    assert boards[DAY_1] == board
     assert {row[0] for row in pinned} == {reading}
-    assert _rows_read(plan[0]["Plan"], "collector_observations") < FAILED_RUN / 10, plan
+    freezes = [read for boundary_at, players, read in pages if boundary_at == DAY_1 and players]
+    assert freezes and max(freezes) < FAILED_RUN / 10, pages
 
 
 def test_the_season_repair_brings_days_and_boards_saved_before_the_rule(

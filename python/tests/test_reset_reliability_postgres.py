@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from boundary_publication_manifests_postgres_support import _freeze_army_inputs
 from domain_test_support import as_api_role, domain_database, store_observation, text
+from frozen_board_locator_postgres_support import PROFILE_PAGES_READ
 from psycopg.types.json import Jsonb
 from reconciliation_postgres_support import (
     DAY_END,
@@ -1087,11 +1088,6 @@ def test_worker_sessions_compile_no_query_code(database_url: str) -> None:
 HISTORY_DEPTH = 40_000
 FREEZE_BUDGET = "250ms"
 PAGE_BUDGET = 1_000
-# Pages of saved profiles, sightings and responses, and their indexes, read
-# so far in this transaction.
-_PAGES_READ = """
-    SELECT sum(pg_stat_get_xact_blocks_fetched(oid)) FROM pg_class
-    WHERE relname LIKE ANY (ARRAY['player_profile_%', 'collector_observations%'])"""
 
 
 def _deep_history(connection_info: str, depth: int) -> int:
@@ -1171,9 +1167,9 @@ def test_deep_profile_history_cannot_hold_the_board_freeze_past_its_budget(
         # Without JIT, as production's database runs
         # (deploy/quadlet/clashlens-postgres.container).
         connection.execute(f"SET LOCAL statement_timeout = '{FREEZE_BUDGET}'; SET LOCAL jit = off")
-        before = connection.execute(_PAGES_READ).fetchone()[0]
+        before = connection.execute(PROFILE_PAGES_READ).fetchone()[0]
         frozen = freeze(connection, *args)
-        pages.append(connection.execute(_PAGES_READ).fetchone()[0] - before)
+        pages.append(connection.execute(PROFILE_PAGES_READ).fetchone()[0] - before)
         return frozen
 
     monkeypatch.setattr(boundary_manifest, "_freeze", budgeted)
@@ -1314,9 +1310,9 @@ def test_a_long_run_of_unaccepted_profiles_cannot_slow_the_board_freeze(
     freeze, pages = boundary_manifest._freeze, []
 
     def counted(connection, *args):
-        before = connection.execute(_PAGES_READ).fetchone()[0]
+        before = connection.execute(PROFILE_PAGES_READ).fetchone()[0]
         frozen = freeze(connection, *args)
-        pages.append(connection.execute(_PAGES_READ).fetchone()[0] - before)
+        pages.append(connection.execute(PROFILE_PAGES_READ).fetchone()[0] - before)
         return frozen
 
     monkeypatch.setattr(boundary_manifest, "_freeze", counted)

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+PROFILE_PAGES_READ = """
+    SELECT sum(pg_stat_get_xact_blocks_fetched(oid)) FROM pg_class
+    WHERE relname LIKE ANY (ARRAY['player_profile_%', 'collector_observations%'])"""
+
 
 def _rows_read(plan: dict, relation: str) -> int:
     read = 0
