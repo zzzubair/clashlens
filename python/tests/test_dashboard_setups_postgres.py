@@ -119,7 +119,10 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     MOVER's last attack of Day 6 ends 30 seconds after the Reset reads its
     battle log and shows at 05:21, so Day 6 is saved again: its own setups
     leave the day out until its army records hold the attack, up to 6 hours
-    later. The Day 1 board gains the players at its hourly rebuild."""
+    later. The Day 1 board gains the players at its hourly rebuild.
+
+    The field is read two players at a time, so its totals span two reads."""
+    monkeypatch.setattr(setups, "_PLAYERS_READ_AT_ONCE", 2)
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, MOVER, STEADY, MIXED)
         for number in range(1, 7):

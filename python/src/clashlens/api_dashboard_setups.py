@@ -20,9 +20,10 @@ or the slot was empty, so those attacks are counted apart and make no setup.
 A group of fewer than MINIMUM_ATTACKS attacks gives its counts without
 averages. An army that could not be read counts in ``attacks`` only.
 
-On 23 December 2026 one day of the Top 10,000's 74,000 attacks took up to 5
-seconds to read for the setups when its armies were not in memory. A day is
-read once in the background and kept, so no request waits for one.
+On 23 December 2026 one day of the Top 10,000's 64,000 to 74,000 attacks took
+7 to 9 seconds to read for the setups and the pairs' players, in statements of
+at most 3 seconds. A day is read once in the background and kept, so no
+request waits for one.
 """
 
 from __future__ import annotations
@@ -50,21 +51,19 @@ from .domain import RANKED_DAY_DURATION, RankedDay, ranked_day_for
 
 MINIMUM_ATTACKS = 30
 LONGEST_LIST = 50
+_PLAYERS_READ_AT_ONCE = 1000
 
-_FIELD_ATTACKS = """
-FROM army_analytics_battle_facts_with_armies AS fact
-WHERE fact.is_current AND fact.lens = 'offense' AND fact.ranked_day_start = %s
-  AND fact.population_player_id IN (
-      SELECT player_id FROM leaderboard_snapshot_entries
-      WHERE snapshot_id = %s AND position BETWEEN 1 AND 10000
-  )
+_BOARD = """
+SELECT player_id FROM leaderboard_snapshot_entries
+WHERE snapshot_id = %s AND position BETWEEN 1 AND 10000
+ORDER BY player_id
 """
-_OWN_ATTACKS = """
+_ATTACKS = """
 FROM army_analytics_battle_facts_with_armies AS fact
 WHERE fact.is_current AND fact.lens = 'offense'
   AND fact.official_season_id = (SELECT %s::text)
-  AND fact.season_day_number = ANY(%s::integer[])
-  AND fact.population_player_id = %s
+  AND fact.season_day_number = ANY((SELECT %s::integer[])::integer[])
+  AND fact.population_player_id = ANY((SELECT %s::bigint[])::bigint[])
 """
 _SETUPS = """
 SELECT fact.army_state = 'decoded', fact.cc_troops, fact.siege, fact.stars,
@@ -76,7 +75,7 @@ SELECT carried.hero ->> 'hero', carried.hero -> 'equipment',
 FROM (
     SELECT fact.population_player_id AS player_id,
            jsonb_array_elements(fact.heroes) AS hero
-    {_FIELD_ATTACKS} AND fact.army_state = 'decoded'
+    {_ATTACKS} AND fact.army_state = 'decoded'
 ) AS carried
 WHERE jsonb_array_length(carried.hero -> 'equipment') = 2
 GROUP BY 1, 2
@@ -158,24 +157,32 @@ def _pair_day(
 def _carried_day(
     connection: Any, today: RankedDay, number: int, snapshot_id: int
 ) -> _CarriedDay:
-    board = (today.season_start + (number - 1) * RANKED_DAY_DURATION, snapshot_id)
-    return _CarriedDay(
-        _carried(connection, _FIELD_ATTACKS, [board]),
-        {
-            f"{text_value(hero)}|{','.join(sorted(equipment))}": array("q", players)
-            for hero, equipment, players in connection.execute(
-                _PAIR_PLAYERS, board
-            ).fetchall()
-        },
-    )
+    """Read a slice of the board at a time: PostgreSQL then looks up those
+    players' attacks instead of scanning the day's, and no statement is long."""
+    board = [row[0] for row in connection.execute(_BOARD, (snapshot_id,)).fetchall()]
+    reads = [
+        (today.season_id, [number], board[first:first + _PLAYERS_READ_AT_ONCE])
+        for first in range(0, len(board), _PLAYERS_READ_AT_ONCE)
+    ]
+    carried = _carried(connection, reads)
+    pair_players: dict[str, array[int]] = {}
+    for read in reads:
+        for hero, equipment, players in connection.execute(
+            _PAIR_PLAYERS, read
+        ).fetchall():
+            pair = f"{text_value(hero)}|{','.join(sorted(equipment))}"
+            pair_players.setdefault(pair, array("q")).extend(players)
+    return _CarriedDay(carried, pair_players)
 
 
-def _carried(connection: Any, attacks: str, reads: list[tuple[Any, ...]]) -> _Carried:
+def _carried(
+    connection: Any, reads: list[tuple[str, list[int], list[int]]]
+) -> _Carried:
     total = 0
     setups: dict[tuple[_Castle, _Siege], _Results] = {}
     for params in reads:
         for readable, castle, siege, stars, count, destruction in connection.execute(
-            f"{_SETUPS}{attacks} GROUP BY 1, 2, 3, 4", params
+            f"{_SETUPS}{_ATTACKS} GROUP BY 1, 2, 3, 4", params
         ).fetchall():
             total += count
             if readable:
@@ -421,8 +428,8 @@ def get_player_setups(
         seasons: dict[str, list[int]] = {}
         for day in covered:
             seasons.setdefault(day.season_id, []).append(day.day_number)
-        carried = _carried(connection, _OWN_ATTACKS, [
-            (season, numbers, int(player[0])) for season, numbers in seasons.items()
+        carried = _carried(connection, [
+            (season, numbers, [int(player[0])]) for season, numbers in seasons.items()
         ])
     return {
         "tag": tag,
