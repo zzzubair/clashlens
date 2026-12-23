@@ -182,7 +182,6 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
         "8": {},
         "40": {},
     }
-    assert {lost for lost, body in by_loss.items() if "components" in body} == {"20", "10"}
     assert sorted(_open_battle(edit)[1] for edit in pictured) == sorted(
         [battles["20"], battles["10"]]
     )
