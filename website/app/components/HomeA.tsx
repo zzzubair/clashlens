@@ -222,11 +222,12 @@ function Leaders({
         <span>Trophies</span>
       </li>
       {entries.map((entry) => {
+        const clan = entry.clan && entry.clan !== "Unknown" ? entry.clan : null;
         const move = entry.resetRank === null ? null : entry.resetRank - entry.rank;
         const gap = leader ? leader.trophies - entry.trophies : 0;
         const label = [
           `${entry.name}`,
-          entry.clan || null,
+          clan,
           `rank ${entry.rank}`,
           move === null
             ? null
@@ -249,11 +250,15 @@ function Leaders({
               to={canonicalPlayerPath(entry.tag)}
               state={backState}
               aria-label={label}
-              title={entry.clan ? `${entry.name} / ${entry.clan}` : entry.name}
+              title={clan ? `${entry.name} / ${clan}` : entry.name}
             >
               <span className="ha-plate">{entry.rank}</span>
               <bdi className="ha-player">{entry.name}</bdi>
-              <bdi className="ha-clan">{entry.clan}</bdi>
+              {clan ? (
+                <bdi className="ha-clan">{clan}</bdi>
+              ) : (
+                <span className="ha-clan ha-no-clan">No clan</span>
+              )}
               <Movement move={move} />
               <span className="ha-gap">{gap > 0 ? `−${count(gap)}` : "0"}</span>
               <b className="ha-trophies">

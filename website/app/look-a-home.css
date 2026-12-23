@@ -323,6 +323,9 @@
   font-size: 15px;
   font-weight: 550;
 }
+:root[data-look="a"] .ha-row .ha-no-clan {
+  font-weight: 450;
+}
 /* The rank plate: a slanted tile, gold, silver and bronze for the top 3. */
 :root[data-look="a"] .ha-plate {
   color: var(--la-ink);
