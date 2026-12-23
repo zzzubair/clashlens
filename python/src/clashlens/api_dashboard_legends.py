@@ -42,15 +42,10 @@ REFRESH_SECONDS = 600
 MOVER_DAYS = (3, 7)
 FIELD = "top-10000"
 _FIELD_PLACES = (1, 10_000)
-# By an hour after a Reset nearly every player's day has a result; the rest,
-# and corrections, come mostly within the next hours.
 _DAY_SAVED = timedelta(hours=1)
 _REREAD_NEWEST_DAY = timedelta(hours=1)
 _REREAD_DAY = timedelta(days=1)
 
-# Each player's newest Complete result. Also checking that no newer result
-# took the day back to Partial makes a day take 5 seconds, for 13 of 14,195
-# players on 16 December 2026.
 _DAY_SUMS_SQL = """
 SELECT count(attack_gain) FILTER (WHERE attack_count > 0),
        COALESCE(sum(attack_gain) FILTER (WHERE attack_count > 0), 0),
@@ -150,8 +145,14 @@ class SharedRead:
 
 
 class AverageDays:
-    """This Season's finished days, each kept as its sums. The newest is read
-    again every hour and the others every day, as results are corrected."""
+    """This Season's finished days, each kept as its sums. By an hour after a
+    Reset nearly every player's day has a result, so a day joins then; the
+    rest, and corrections, come mostly within the next hours, so the newest
+    day is read again every hour and the others every day.
+
+    A day sums each player's newest Complete result. Also checking that no
+    newer result took the day back to Partial makes a day take 5 seconds, for
+    13 of 14,195 players on 16 December 2026."""
 
     def __init__(self) -> None:
         self._days: dict[int, tuple[datetime, tuple[int, ...]]] = {}
@@ -398,13 +399,13 @@ def field_movers_payload(
     shared: SharedRead, database: ApiDatabase, days: int, now: datetime
 ) -> dict[str, Any]:
     """``ready`` as in ``average_day_payload``; ``movers`` is None before the
-    Season has a counted day."""
+    Season has a counted day. ``membership`` says each day has its own Top
+    10,000, so its players change from day to day."""
     result = shared.current(database, now)
     return {
         "calendar": calendar_payload(now),
         "ready": result is not None,
         "days": days,
-        # Each day's own Top 10,000, so its players change from day to day.
         "population": FIELD,
         "membership": "each-day",
         "movers": None if result is None else result[str(days)],

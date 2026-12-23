@@ -32,8 +32,6 @@ from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
 HYDRA = "u8x8-6x65"
-# Moves from Thrower to Hydra after Day 3; stays on Thrower and takes a
-# shield on Day 6; attacks with an army no rule names.
 SWITCHER, SHIELDED, UNNAMED = "#2PP", "#8PP", "#9PP"
 
 
@@ -50,28 +48,33 @@ def _share(row: dict) -> tuple:
 def test_average_day_and_field_movers_from_saved_battles_to_the_api(
     database_url: str, archive_server, monkeypatch, capsys
 ) -> None:
+    """Days 1 to 6 of a Season. SWITCHER gains 320 and loses 240 each day and
+    moves from Thrower to Hydra after Day 3. SHIELDED gains 292 with Thrower
+    and loses 240, then sits Day 6 out under a shield. UNNAMED, whose army no
+    rule names, gains 200 and loses 160; on Day 6 it gains 320 and loses 140,
+    and its empty defense slot loses 20 more at the Reset, after its reading
+    there: that 20 is in net only.
+
+    The clock then goes to half an hour after Day 6 ended, when its results
+    are under an hour old and its armies uncounted; to that noon, with both
+    in; to a read the database refuses; and to the next Season."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, SWITCHER, SHIELDED, UNNAMED)
         for number in range(1, 7):
             start = day(number)
             later = start + timedelta(hours=8)
-            # +320 and -240 a day.
             story.players[SWITCHER].battles += (
                 attacks(later, *[40] * 8, army=THROWER if number < 4 else HYDRA)
                 + defenses(start, *[30] * 8)
             )
             if number < 6:
-                # 6 three-star and 2 two-star attacks: +292 and -240 a day.
                 story.players[SHIELDED].battles += (
                     attacks(later, *[40] * 6, 26, 26, army=THROWER)
                     + defenses(start, *[30] * 8)
                 )
-                # +200 and -160 a day.
                 story.players[UNNAMED].battles += (
                     attacks(later, *[40] * 5) + defenses(start, *[20] * 8)
                 )
-        # Day 6: +320 and -140, and the empty defense slot loses 20 more at
-        # the Reset, after its reading there.
         story.players[UNNAMED].battles += (
             attacks(day(6) + timedelta(hours=8), *[40] * 8)
             + defenses(day(6), *[20] * 7)
@@ -112,8 +115,6 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
             return answer["ready"], answer["movers"]
 
         try:
-            # Half an hour after the Reset. The first requests answer at once
-            # and start one read of each kind between them.
             early = day(7) + timedelta(minutes=30)
             for _request in range(2):
                 assert average_day(early) == (False, None)
@@ -121,7 +122,6 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
             assert len(held) == 2
             while held:
                 held.pop()()
-            # Day 6 ended under an hour ago and its armies are not counted yet.
             ready, five_days = average_day(early)
             assert ready
             assert five_days == {
@@ -138,13 +138,10 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
             noon = day(7) + timedelta(hours=7)
             story.count_armies(noon)
             ticks[0] += legends.REFRESH_SECONDS
-            # The last numbers stay up while the next read runs.
             assert average_day(noon) == (True, five_days)
             assert movers(3, noon) == (True, up_to_day_5)
             while held:
                 held.pop()()
-            # The shielded Day 6 is no one's average; the empty slot's 20 is
-            # in net only.
             _ready, six_days = average_day(noon)
             assert six_days == {
                 "days": [1, 2, 3, 4, 5, 6], "player_days": 17,
@@ -174,8 +171,6 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
                 ("Barbarian", *other), ("Archer", *other),
             ]
 
-            # Six finished days are no full 7, and the Season before never
-            # fills in: one window, most used first.
             _ready, seven = movers(7, noon)
             assert seven["now"] == {
                 "days": [1, 2, 3, 4, 5, 6], "attacks": 121, "readable_attacks": 121
@@ -186,7 +181,6 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
                 ("Hydra", 24, 24, 24 / 121, None, None),
             ]
 
-            # A read the database refuses keeps the last numbers.
             closed = ApiDatabase(as_api_role(info))
             closed.close()
             ticks[0] += legends.REFRESH_SECONDS
@@ -196,7 +190,6 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
             assert average_day(noon + timedelta(hours=2)) == (True, six_days)
             assert held == []
 
-            # A new Season starts with neither.
             next_season = SEASON + timedelta(days=28, hours=1)
             assert average_day(next_season) == (False, None)
             held.pop()()
