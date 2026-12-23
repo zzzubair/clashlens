@@ -14,7 +14,8 @@ searched for: on 23 December 2026 the search read about 90 pages a member
 and took 119 seconds. ``save_missing`` gives tracked players their first
 rows from the same search, and again after a correction emptied them. A
 player with a legacy profile among them stays searched for, because its
-first sighting would change days already saved.
+first sighting would change days already saved. A player whose saved
+profile is rejected between ``newest``'s two reads is searched for too.
 
 The search starts from the member's profile responses instead of their
 profiles. An effect's time is its response's time, and its response is the
@@ -210,22 +211,27 @@ def newest(
             {"players": player_ids, "boundary": boundary_at, "accepted": accepted},
         ).fetchall()
     }
+    readings = {player_id: row for player_id, row in saved.items() if row[0] is not None}
     profiles = {
         int(row[0]): row[1:]
         for row in connection.execute(
             """
             SELECT id, profile_json, normalized_tag, name, trophies,
                    eligibility_state, current_league_season_id
-            FROM player_profile_versions WHERE id = ANY(%s::bigint[])
+            FROM player_profile_versions
+            WHERE id = ANY(%s::bigint[]) AND (NOT %s OR source_contract_state = 'accepted')
             """,
-            ([reading[0] for reading in saved.values() if reading[0] is not None],),
+            ([reading[0] for reading in readings.values()], accepted),
         ).fetchall()
     }
     found = {
         player_id: (*reading, *profiles[int(reading[0])])
-        for player_id, reading in saved.items() if reading[0] is not None
+        for player_id, reading in readings.items() if int(reading[0]) in profiles
     }
-    searched = [player_id for player_id in player_ids if player_id not in saved]
+    searched = [
+        player_id for player_id in player_ids
+        if player_id not in saved or (player_id in readings and player_id not in found)
+    ]
     if searched:
         found.update(
             (int(row[0]), row[1:])
@@ -237,38 +243,49 @@ def newest(
     return found
 
 
-def _save(connection: Any, player_id: int) -> bool:
-    """Save a player's rows from their history; False when they have a legacy
-    profile among them. The lock is the one migration 0158's trigger takes: a
-    sighting being saved is either seen here or finds these rows."""
-    connection.execute("SELECT FROM players WHERE id = %s FOR NO KEY UPDATE", (player_id,))
-    for accepted, search in ((False, ANY_PROFILES_SQL), (True, ACCEPTED_PROFILES_SQL)):
-        until = datetime.max.replace(tzinfo=UTC)
-        for _ in range(DAYS):
-            reading = connection.execute(
-                search, {"players": [player_id], "boundary": until}
-            ).fetchone()
-            if reading is None:
-                break
-            row = connection.execute(
-                """
-                INSERT INTO player_newest_profiles (
-                    player_id, accepted, reset_at, observed_at, effect_id,
-                    profile_version_id, observation_id)
-                SELECT %s, %s, clashlens_reading_reset(effect.observed_at), effect.observed_at,
-                       effect.id, effect.profile_version_id, effect.observation_id
-                FROM player_profile_effects AS effect
-                WHERE effect.profile_version_id = %s AND effect.observation_id = %s
-                  AND effect.observed_at = %s
-                ORDER BY effect.id DESC LIMIT 1
-                RETURNING reset_at
-                """,
-                (player_id, accepted, *reading[1:4]),
-            ).fetchone()
-            if row is None:
-                return False
-            until = row[0] - RANKED_DAY_DURATION
-    return True
+def _save(connection: Any, player_id: int) -> str:
+    """Save a player's rows from their history: ``saved``, or none for a
+    player who is ``busy``, or ``unsavable`` with no sighting or with a legacy
+    profile among them. The lock is the one migration 0158's triggers take: a
+    sighting or correction under way makes the player busy, and a later one
+    finds these rows. It is not waited for, as the maintenance turn also holds
+    up publication and the queue."""
+    with connection.transaction() as saving:
+        if connection.execute(
+            "SELECT 1 FROM players WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED", (player_id,)
+        ).fetchone() is None:
+            return "busy"
+        saved = False
+        for accepted, search in ((False, ANY_PROFILES_SQL), (True, ACCEPTED_PROFILES_SQL)):
+            until = datetime.max.replace(tzinfo=UTC)
+            for _ in range(DAYS):
+                reading = connection.execute(
+                    search, {"players": [player_id], "boundary": until}
+                ).fetchone()
+                if reading is None:
+                    break
+                row = connection.execute(
+                    """
+                    INSERT INTO player_newest_profiles (
+                        player_id, accepted, reset_at, observed_at, effect_id,
+                        profile_version_id, observation_id)
+                    SELECT %s, %s, clashlens_reading_reset(effect.observed_at),
+                           effect.observed_at, effect.id, effect.profile_version_id,
+                           effect.observation_id
+                    FROM player_profile_effects AS effect
+                    WHERE effect.profile_version_id = %s AND effect.observation_id = %s
+                      AND effect.observed_at = %s
+                    ORDER BY effect.id DESC LIMIT 1
+                    RETURNING reset_at
+                    """,
+                    (player_id, accepted, *reading[1:4]),
+                ).fetchone()
+                if row is None:
+                    raise Rollback(saving)
+                saved, until = True, row[0] - RANKED_DAY_DURATION
+        if saved:
+            return "saved"
+    return "unsavable"
 
 
 _after_player = 0
@@ -277,34 +294,36 @@ _next_save_at = float("-inf")
 
 def save_missing(database: Any) -> None:
     """Save the rows of tracked players who have none, for ``SAVE_SECONDS`` a
-    turn, going on from the last player; once through, wait a while."""
+    turn, going on from the last player; once through, wait a while and try
+    those left again. The event names both: ``left_in_pass`` players this pass
+    has not reached, and all still ``without_rows``. The fill is done when a
+    pass ends with only ``unsavable`` players without rows."""
     global _after_player, _next_save_at
     started = time.monotonic()
     if started < _next_save_at:
         return
     with database.pool.connection() as connection:
-        waiting = [
+        without_rows = [
             int(row[0])
             for row in connection.execute(
                 """
                 SELECT player.id FROM players AS player
-                WHERE player.active AND player.id > %s AND NOT EXISTS (
+                WHERE player.active AND NOT EXISTS (
                     SELECT FROM player_newest_profiles AS saved
                     WHERE saved.player_id = player.id)
                 ORDER BY player.id
-                """,
-                (_after_player,),
+                """
             ).fetchall()
         ]
-    players = 0
+    waiting = [player_id for player_id in without_rows if player_id > _after_player]
+    outcomes = dict.fromkeys(("saved", "busy", "unsavable"), 0)
     while waiting and time.monotonic() - started < SAVE_SECONDS:
         _after_player = waiting.pop(0)
-        with database.pool.connection() as connection, connection.transaction() as saving:
-            if not _save(connection, _after_player):
-                raise Rollback(saving)
-        players += 1
+        with database.pool.connection() as connection:
+            outcomes[_save(connection, _after_player)] += 1
     if not waiting:
         _after_player, _next_save_at = 0, started + SAVE_WAIT_SECONDS
-    if players:
-        print(json.dumps({"event": "newest_profiles_saved", "players": players,
-                          "waiting": len(waiting)}), flush=True)
+    if any(outcomes.values()):
+        print(json.dumps({"event": "newest_profiles_saved", **outcomes,
+                          "left_in_pass": len(waiting),
+                          "without_rows": len(without_rows) - outcomes["saved"]}), flush=True)

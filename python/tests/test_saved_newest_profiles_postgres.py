@@ -49,6 +49,7 @@ from clashlens import boundary_manifest, newest_profiles
 
 DAY_5 = DAY_4 + timedelta(days=1)
 FAILED_RUN = 2_000
+TRACK = "UPDATE players SET active = true, next_due_at = now() WHERE NOT active"
 
 
 def _save_missing(connection_info: str, monkeypatch) -> None:
@@ -58,7 +59,7 @@ def _save_missing(connection_info: str, monkeypatch) -> None:
     monkeypatch.setattr(newest_profiles, "_next_save_at", float("-inf"))
     monkeypatch.setattr(newest_profiles, "SAVE_SECONDS", 60)
     with psycopg.connect(connection_info) as connection:
-        connection.execute("UPDATE players SET active = true, next_due_at = now()")
+        connection.execute(TRACK)
     database = _WorkerRoleDatabase(connection_info)
     try:
         newest_profiles.save_missing(database)
@@ -165,16 +166,20 @@ class _Readings:
     and what a board of each Reset would take as the newest: by name, the
     newest accepted one and the newest of any state."""
 
-    def __init__(self, connection_info: str, archive_server, monkeypatch) -> None:
+    def __init__(self, connection_info: str, archive_server, monkeypatch, tag=ORDINARY) -> None:
         self.connection_info, self.archive_server = connection_info, archive_server
-        self.monkeypatch = monkeypatch
+        self.monkeypatch, self.tag = monkeypatch, tag
         self.names: dict[int, str] = {}
 
-    def save(self, name: str, at, body: bytes) -> None:
+    def respond(self, name: str, at, body: bytes) -> int:
         response, job = store_observation(
             self.connection_info, self.archive_server, occurrence_key=name,
-            endpoint="profile", body=body, observed_at=at, normalized_tag=ORDINARY)
+            endpoint="profile", body=body, observed_at=at, normalized_tag=self.tag)
         self.names[response] = name
+        return job
+
+    def save(self, name: str, at, body: bytes) -> None:
+        job = self.respond(name, at, body)
         database, processor = _processor(
             self.connection_info, self.archive_server, database_factory=_WorkerRoleDatabase)
         try:
@@ -189,10 +194,14 @@ class _Readings:
     def refill(self) -> None:
         _save_missing(self.connection_info, self.monkeypatch)
 
-    def newest(self, *resets) -> list[tuple[str | None, str | None]]:
+    def id(self) -> int:
         with psycopg.connect(self.connection_info) as connection:
-            player = connection.execute(
-                "SELECT id FROM players WHERE normalized_tag = %s", (ORDINARY,)).fetchone()[0]
+            return connection.execute(
+                "SELECT id FROM players WHERE normalized_tag = %s", (self.tag,)).fetchone()[0]
+
+    def newest(self, *resets) -> list[tuple[str | None, str | None]]:
+        player = self.id()
+        with psycopg.connect(self.connection_info) as connection:
             return [
                 tuple(
                     self.names.get(newest_profiles.newest(
@@ -207,6 +216,7 @@ class _Readings:
         with psycopg.connect(self.connection_info) as connection:
             return connection.execute(
                 "SELECT count(*) FILTER (WHERE accepted) FROM player_newest_profiles"
+                " WHERE player_id = %s", (self.id(),),
             ).fetchone()[0]
 
 
@@ -219,8 +229,18 @@ REMOVE_READING = """
         SELECT id FROM collector_observations WHERE occurrence_key = %(name)s)"""
 
 
+def _passes(capsys) -> list[tuple[int, ...]]:
+    """What each pass since the last look said it did: players saved, busy
+    and unsavable, and players still without rows."""
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+              if '"newest_profiles_saved"' in line]
+    assert all(event["left_in_pass"] == 0 for event in events)
+    return [tuple(event[name] for name in ("saved", "busy", "unsavable", "without_rows"))
+            for event in events]
+
+
 def test_saved_newest_readings_stay_right_as_readings_come_and_change(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server, monkeypatch, capsys
 ) -> None:
     """In order: a reading at exactly 05:00:00 counts for the board of that
     Reset and one a second later for the next; two readings saved after a
@@ -266,58 +286,152 @@ def test_saved_newest_readings_stay_right_as_readings_come_and_change(
         player.change(REMOVE_READING, "seen again")
         assert player.newest(DAY_5) == [("day 5", "day 5")]
         player.change(REMOVE_READING, "day 5")
+        capsys.readouterr()
         player.refill()
+        assert _passes(capsys) == [(0, 0, 1, 1)]
         assert player.saved_days() == 0
         assert player.newest(DAY_4, DAY_5) == [("day 4", "day 4"), ("day 5", "day 5")]
 
 
-@pytest.mark.parametrize("reading_first", [True, False])
+SAVE_READING = """
+    INSERT INTO player_profile_effects (
+        profile_version_id, observation_id, effect_kind, observed_at,
+        source_http_status, endpoint_version, schema_version, parser_version)
+    SELECT version.id, response.id, 'current_profile', response.response_completed_at,
+           200, version.endpoint_version, version.schema_version, version.parser_version
+    FROM collector_observations AS response
+    JOIN player_profile_versions AS version ON version.observation_id = (
+        SELECT id FROM collector_observations WHERE occurrence_key = %(profile)s)
+    WHERE response.occurrence_key = %(name)s"""
+
+
+def _overlap(connection_info: str, first, second) -> None:
+    """Run ``first``, then ``second`` on another connection until it waits or
+    ends, and only then commit the first. The holder's own transaction block
+    keeps one ``first`` opens from committing as it ends."""
+    def follow() -> None:
+        with psycopg.connect(connection_info, application_name="follower") as connection:
+            second(connection)
+
+    follower = threading.Thread(target=follow)
+    with psycopg.connect(connection_info) as holder, holder.transaction():
+        first(holder)
+        follower.start()
+        with psycopg.connect(connection_info, autocommit=True) as watch:
+            while follower.is_alive() and not watch.execute(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity"
+                " WHERE application_name = 'follower' AND wait_event_type = 'Lock')"
+            ).fetchone()[0]:
+                follower.join(0.02)
+    follower.join()
+
+
 def test_a_reading_saved_while_a_players_first_rows_are_is_kept(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The reading waits for the rows, then finds them."""
+    with domain_database(database_url) as connection_info:
+        player = _Readings(connection_info, archive_server, monkeypatch)
+        body = _new_season_profile(5000, ORDINARY)
+        player.save("first", DAY_2 - timedelta(hours=2), body)
+        player.respond("second", DAY_2 - timedelta(hours=1), body)
+        outcomes, player_id = [], player.id()
+        _overlap(
+            connection_info,
+            lambda pass_: outcomes.append(newest_profiles._save(pass_, player_id)),
+            lambda reading: reading.execute(SAVE_READING, {"name": "second", "profile": "first"}),
+        )
+        assert outcomes == ["saved"]
+        assert player.newest(DAY_2) == [("second", "second")]
+
+
+def test_a_pass_skips_a_player_whose_reading_is_being_saved(
+    database_url: str, archive_server, monkeypatch, capsys
+) -> None:
+    """One maintenance turn also publishes boards and keeps the queue, so it
+    never waits for a player: the next one is saved, and the skipped one, with
+    that reading, by a later pass."""
+    hour = timedelta(hours=1)
+    with domain_database(database_url) as connection_info:
+        busy, other = (_Readings(connection_info, archive_server, monkeypatch, tag)
+                       for tag in (ORDINARY, STARTER))
+        busy.save("first", DAY_2 - 2 * hour, _new_season_profile(5000, ORDINARY))
+        other.save("other", DAY_2 - hour, _new_season_profile(5000, STARTER))
+        busy.respond("second", DAY_2 - hour, _new_season_profile(5000, ORDINARY))
+        assert busy.id() < other.id()
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(TRACK)
+        capsys.readouterr()
+        with psycopg.connect(connection_info) as reading:
+            reading.execute(SAVE_READING, {"name": "second", "profile": "first"})
+            turn = threading.Thread(target=other.refill)
+            turn.start()
+            turn.join(10)
+            waited = turn.is_alive()
+        turn.join()
+        assert not waited
+        busy.refill()
+        assert _passes(capsys) == [(1, 1, 0, 1), (1, 0, 0, 0)]
+        assert busy.newest(DAY_2) == [("second", "second")]
+
+
+@pytest.mark.parametrize("reading_first", [True, False])
+def test_a_profile_rejected_as_it_is_read_again_is_not_kept(
     reading_first: bool, database_url: str, archive_server, monkeypatch
 ) -> None:
-    """Whichever holds the player first, the other waits for it: the pass
-    then sees the reading, or the reading finds the pass's rows."""
+    """An older profile with no reading left, accepted by mistake, is read
+    again and rejected on two connections at once. Neither the freeze's
+    lookup nor a rebuild's may take it as accepted; both see a player who has
+    not played yet, as its new reading says."""
     hour = timedelta(hours=1)
     with domain_database(database_url) as connection_info:
         player = _Readings(connection_info, archive_server, monkeypatch)
-        player.save("first", DAY_2 - 2 * hour, _new_season_profile(5000, ORDINARY))
-        player.save("second", DAY_2 - hour, _new_season_profile(5000, ORDINARY))
-        with psycopg.connect(connection_info) as connection:
-            again = """
-                INSERT INTO player_profile_effects (
-                    profile_version_id, observation_id, effect_kind, observed_at,
-                    source_http_status, endpoint_version, schema_version, parser_version)
-                SELECT profile_version_id, observation_id, effect_kind, observed_at,
-                       source_http_status, endpoint_version, schema_version, parser_version
-                FROM reading"""
-            connection.execute("CREATE TABLE reading AS SELECT * FROM player_profile_effects"
-                               " ORDER BY observed_at DESC LIMIT 1")
-            connection.execute("DELETE FROM player_profile_effects"
-                               " WHERE id = (SELECT id FROM reading)")
-            player_id = connection.execute("SELECT id FROM players").fetchone()[0]
-        with psycopg.connect(connection_info) as holder:
-            def saves_reading(connection):
-                connection.execute(again)
+        player.save("mistake", DAY_2 - 3 * hour, _season_zero(ORDINARY))
+        player.change(SET_STATE.format(state="accepted"), "mistake")
+        player.change(REMOVE_READING, "mistake")
+        player.save("newer", DAY_2 - 2 * hour, _new_season_profile(5010, ORDINARY))
+        player.refill()
+        player.respond("again", DAY_2 - hour, _season_zero(ORDINARY))
+        order = [
+            lambda reading: reading.execute(SAVE_READING, {"name": "again", "profile": "mistake"}),
+            lambda reject: reject.execute(SET_STATE.format(state="conflict"), {"name": "mistake"}),
+        ]
+        _overlap(connection_info, *(order if reading_first else order[::-1]))
+        for _ in range(2):
+            assert player.newest(DAY_2) == [("newer", "again")]
+            with psycopg.connect(connection_info) as connection:
+                assert connection.execute(
+                    "SELECT count(*) FROM player_newest_profiles AS saved"
+                    " JOIN player_profile_versions AS version ON version.id = profile_version_id"
+                    " WHERE saved.accepted AND version.source_contract_state <> 'accepted'"
+                ).fetchone() == (0,)
+                assert boundary_manifest.accepted_since(
+                    connection, DAY_2, [player.id()]) == {player.id()}
+                assert set(boundary_manifest.unplayed_profiles(
+                    connection, DAY_2, [player.id()])) == {player.id()}
+            player.refill()
 
-            def saves_rows(connection):
-                assert newest_profiles._save(connection, player_id)
 
-            order = (saves_reading, saves_rows) if reading_first else (saves_rows, saves_reading)
-            order[0](holder)
+def test_a_profile_rejected_during_the_lookup_is_searched_for(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The freeze reads the saved rows, then their profiles; a rejection
+    saved between the two leaves the accepted profile before it."""
+    hour = timedelta(hours=1)
+    with domain_database(database_url) as connection_info:
+        player = _Readings(connection_info, archive_server, monkeypatch)
+        player.save("kept", DAY_2 - 2 * hour, _new_season_profile(5000, ORDINARY))
+        player.save("rejected", DAY_2 - hour, _new_season_profile(5010, ORDINARY))
+        player.refill()
+        player_id = player.id()
 
-            def follow() -> None:
-                with psycopg.connect(connection_info, application_name="follower") as follower:
-                    order[1](follower)
+        class Rejecting(psycopg.Connection):
+            def execute(self, query, *args, **kwargs):
+                result = super().execute(query, *args, **kwargs)
+                if query is newest_profiles._SAVED_SQL:
+                    player.change(SET_STATE.format(state="conflict"), "rejected")
+                return result
 
-            follower = threading.Thread(target=follow)
-            follower.start()
-            with psycopg.connect(connection_info, autocommit=True) as watch:
-                while follower.is_alive() and not watch.execute(
-                    "SELECT EXISTS (SELECT FROM pg_stat_activity"
-                    " WHERE application_name = 'follower' AND wait_event_type = 'Lock')"
-                ).fetchone()[0]:
-                    follower.join(0.02)
-            holder.commit()
-            follower.join()
-        assert player.saved_days() == 1
-        assert player.newest(DAY_2) == [("second", "second")]
+        with Rejecting.connect(connection_info) as connection:
+            found = newest_profiles.newest(connection, DAY_2, [player_id], accepted=True)
+        assert player.names[found[player_id][1]] == "kept"

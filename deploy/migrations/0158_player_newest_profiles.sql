@@ -11,8 +11,9 @@
 -- published for, and the one before, for its corrected boards. A player has
 -- either all their rows or none. The worker saves a player's first rows from
 -- their history in its maintenance turns, and only then do the triggers keep
--- them; a player with none is searched for as before. So this migration reads
--- no history and adds no wait, and deleting a player's rows is always safe.
+-- them; a player with none is searched for as before. So deleting a player's
+-- rows is always safe, and this migration reads no history: readings wait for
+-- it only while it creates the triggers, which locks the tables they are on.
 --
 -- About 104,000 rows and 25 MB for 17,415 tracked players, at most 257,000
 -- rows and 60 MB for all 42,845 players. It does not grow with days: made-up
@@ -79,6 +80,8 @@ END $$;
 -- empties the player's rows, and the worker saves them again. A new profile
 -- marked a conflict before its first reading is saved changes none. One with
 -- no reading that becomes accepted does: a legacy profile counts by itself.
+-- The player is locked before a profile's readings are looked for: one being
+-- saved is then either seen here or finds the profile's new state.
 CREATE FUNCTION clashlens_forget_newest_profiles() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
@@ -87,13 +90,18 @@ DECLARE
 BEGIN
     IF TG_TABLE_NAME = 'player_profile_effects' THEN
         profiles := ARRAY[OLD.profile_version_id, NEW.profile_version_id];
-    ELSIF NEW.source_contract_state = 'accepted' OR EXISTS (
-        SELECT FROM player_profile_effects WHERE profile_version_id = NEW.id) THEN
+    ELSE
         profiles := ARRAY[NEW.id];
     END IF;
     SELECT array_agg(player_id) INTO changed
     FROM player_profile_versions WHERE id = ANY(profiles);
     PERFORM FROM players WHERE id = ANY(changed) ORDER BY id FOR NO KEY UPDATE;
+    IF TG_TABLE_NAME = 'player_profile_versions' THEN
+        IF NEW.source_contract_state <> 'accepted' AND NOT EXISTS (
+            SELECT FROM player_profile_effects WHERE profile_version_id = NEW.id) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
     DELETE FROM player_newest_profiles WHERE player_id = ANY(changed);
     RETURN NULL;
 END $$;

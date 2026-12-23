@@ -1,8 +1,8 @@
 """Freeze a Reset generation's sorted inputs into its manifest.
 
-Each kind of input is read for the whole population in one query, in place of
-one or more queries per player, and every manifest row is written in one
-insert. A Reset's publication lock is held for the whole freeze, so this is
+Each kind of input is read for the whole population in one query or a few, in
+place of one or more queries per player, and every manifest row is written in
+one insert. A Reset's publication lock is held for the whole freeze, so this is
 what shortens how long other work waits for it. The rows and digest are the
 same as reading each player's inputs one at a time.
 
@@ -26,7 +26,12 @@ from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
 from . import boundary_members, reading_rule, reset_total
-from .analytics import latest_trophy_changes, unplayed_since_sql, unplayed_sql
+from .analytics import (
+    latest_trophy_changes,
+    unplayed_profile_sql,
+    unplayed_since_sql,
+    unplayed_sql,
+)
 from .army_decoder import CURRENT_DECODES, DECODER_VERSION
 from .boundary_battles import moved_decode_ids, moved_side_arrays
 from .db import DEFAULT_PARSER_VERSION
@@ -788,28 +793,52 @@ def unplayed_profiles(
     battle since the Season began or, if later, since the Monday Reset of
     their newest week up to the ended day the weekly league record says they
     entered Legend I. They have not played yet, whatever Season it names. On
-    11 October 2026, 1,374 such players' profiles named Season 0."""
+    11 October 2026, 1,374 such players' profiles named Season 0.
+
+    Everyone's saved days are first read in one request, in the table's own
+    order; only a player with a battle in one of the Season's then needs the
+    check of when they entered Legend I and of newer results. On the first
+    board of 23 December 2026 they were 65 of the 2,456 players at 5,000,
+    whose 17,000 pages took 3.6 seconds read player by player."""
     if not player_ids:
         return {}
     day = boundary_at - RANKED_DAY_DURATION
+    season_start = ranked_day_for(day).season_start
     profiles = newest(connection, boundary_at, player_ids, accepted=False)
-    return {
-        int(row[0]): profiles[int(row[0])]
+
+    def matching(players: set[int], condition: str) -> set[int]:
+        return {
+            int(row[0])
+            for row in connection.execute(
+                f"""
+                SELECT reading.player_id
+                FROM unnest(%(players)s::bigint[], %(profiles)s::bigint[])
+                    AS reading (player_id, profile_id)
+                JOIN player_profile_versions AS version ON version.id = reading.profile_id
+                WHERE {condition}
+                """,
+                {"players": list(players),
+                 "profiles": [int(profiles[player_id][0]) for player_id in players],
+                 "boundary": boundary_at, "day": day, "season_start": season_start},
+            ).fetchall()
+        }
+
+    starting = matching(set(profiles), unplayed_profile_sql("version"))
+    battled = {
+        int(row[0])
         for row in connection.execute(
-            f"""
-            SELECT reading.player_id
-            FROM unnest(%(players)s::bigint[], %(profiles)s::bigint[])
-                AS reading (player_id, profile_id)
-            JOIN player_profile_versions AS version ON version.id = reading.profile_id
-            WHERE {unplayed_sql("reading.player_id", "version", unplayed_since_sql(
-                "reading.player_id", "%(season_start)s", "%(day)s"), "%(boundary)s")}
+            """
+            SELECT DISTINCT player_id FROM api_player_daily_logs
+            WHERE player_id = ANY(%s::bigint[]) AND ranked_day_start >= %s
+              AND ranked_day_start < %s AND jsonb_array_length(battles) > 0
             """,
-            {"players": list(profiles),
-             "profiles": [int(profile[0]) for profile in profiles.values()],
-             "boundary": boundary_at, "day": day,
-             "season_start": ranked_day_for(day).season_start},
+            (list(starting), season_start, boundary_at),
         ).fetchall()
     }
+    unplayed = starting - battled | matching(battled, unplayed_sql(
+        "reading.player_id", "version",
+        unplayed_since_sql("reading.player_id", "%(season_start)s", "%(day)s"), "%(boundary)s"))
+    return {player_id: profiles[player_id] for player_id in unplayed}
 
 
 def accepted_since(
