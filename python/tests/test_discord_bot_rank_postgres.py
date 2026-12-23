@@ -58,10 +58,11 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
     Each player has 8 defenses on Day 2, so no automatic loss changes totals
     at Reset. The fixture names an opponent by its place in the log, so
     DEFENDER's 10th and 11th battles are against CLIMBER and LEADER. Only the
-    Live board reads the locked table, and a statement stops after 2 seconds,
-    before its wait for the lock does. Day 3 is queued by hand because the
-    worker queues the day under way by the real clock. A week taken out of
-    Legend I loses its days first, as in the worker."""
+    Live board reads the locked table. There a reply waits 0.5 seconds for the
+    shared read, which has 60 seconds, 50 of them for the lock; a rank read
+    inside the reply itself, as before, stops after 2 seconds. Day 3 is queued
+    by hand because the worker queues the day under way by the real clock. A
+    week taken out of Legend I loses its days first, as in the worker."""
     day_2, day_3 = day(2), day(3)
     now = day_3 + timedelta(hours=6)
     with domain_database(database_url) as connection_info:
