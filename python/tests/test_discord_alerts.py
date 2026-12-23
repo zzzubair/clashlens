@@ -151,7 +151,7 @@ def test_an_army_too_long_for_a_discord_button_loses_only_copy_army() -> None:
     units = "-".join(f"1x{unit}" for unit in range(1000, 1064))
     for army, labels, longest in (
         (f"u1000x9999-{units}", ["Copy army", "View army"], 512),
-        (f"u10000x9999-{units}", ["View army"], 70),
+        (f"u1000x99999-{units}", ["View army"], 70),
     ):
         client = FakeClient(None)
         reply = attack_alert(
@@ -160,7 +160,7 @@ def test_an_army_too_long_for_a_discord_button_loses_only_copy_army() -> None:
                 "defender_tag": "#2PP", "defender_name": "Wanderer", "attacker_name": "Drift",
                 "stars": 3, "destruction_percentage": 100, "trophies_lost": 40,
                 "battle_id": 41, "ranked_day_start": datetime(2026, 10, 12, 5, tzinfo=UTC),
-                "army_share_code": army,
+                "army_share_code": army, "army_tag": "#2PP",
             },
             {"clan": None, "rank": None, "start_trophies": None, "hit_rate": "not tracked yet"},
             PLAYER_COLOURS[0],

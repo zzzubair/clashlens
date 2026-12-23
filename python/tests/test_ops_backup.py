@@ -1363,26 +1363,20 @@ def test_discord_bot_is_installed_but_started_only_when_turned_on(
     assert origins == ["CLASHLENS_PUBLIC_ORIGIN="]
 
 
-@pytest.mark.parametrize(
-    ("value", "on"), [(None, False), ("false", False), ("true", True), ("yes", None)]
-)
+@pytest.mark.parametrize(("value", "on"), [(None, False), ("false", False), ("true", True), ("yes", None)])
 def test_alert_armies_are_on_only_for_true_and_only_in_the_bot(tmp_path, mode_config, value, on):
-    """./ops refuses any other value before it changes anything."""
     name = "CLASHLENS_DISCORD_ALERT_ARMY_ENABLED"
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
-        config.write("CLASHLENS_PUBLIC_ORIGIN=https://clashlens.example\n")
         config.write(f"{name}={value}\n" if value else "")
     if on is None:
         with pytest.raises(AssertionError, match=f"{name} must be true or false"):
             render_units(tmp_path, mode_config, "production")
         return
-    containers = render_units(tmp_path, mode_config, "production") / "containers" / "systemd"
-    given = {
-        unit.stem: dict(v.split("=", 1) for v in _systemd_unit(unit)["Container"]["Environment"])
-        for unit in containers.glob("*.container")
-    }
-    assert [unit for unit, settings in given.items() if name in settings] == ["clashlens-discord-bot"]
-    assert load_config(given["clashlens-discord-bot"]).alert_armies is on
+    units = render_units(tmp_path, mode_config, "production") / "containers" / "systemd"
+    [bot] = [unit for unit in units.glob("*.container") if name in unit.read_text()]
+    settings = dict(value.split("=", 1) for value in _systemd_unit(bot)["Container"]["Environment"])
+    assert bot.stem == "clashlens-discord-bot"
+    assert load_config(settings | {"CLASHLENS_PUBLIC_ORIGIN": "https://clashlens.example"}).alert_armies is on
 
 
 def test_discord_bot_token_becomes_a_secret_only_when_the_bot_is_on(tmp_path, mode_config):

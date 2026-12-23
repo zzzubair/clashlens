@@ -135,6 +135,7 @@ def test_test_dms_go_to_the_named_site_owner_alone_marked_test_and_logged_nowher
     assert mock.title.startswith("TEST (mock) ") and "40" in mock.title
     assert [link.label for link in alert.links] == ["Copy army", "View army"]
     assert alert.links[0].url.endswith(f"army={THROWER}")
+    assert alert.links[1].url.startswith("https://clashlens.test/players/%232PP?")
     assert mock.links == ()
     assert summary.notice.startswith("TEST ") and "Day 2" in summary.notice
     drawn, handed, summarised = sent

@@ -194,6 +194,7 @@ class OwnerDms:
             "battle_id": int(event["battle_id"]),
             "ranked_day_start": start,
             "army_share_code": event.get("army_share_code") if self.armies else None,
+            "army_tag": page["tag"],
         }
         attacker = self.alerts.attacker(event["opponent"]["tag"], start, now)
         with self.store.database.pool.connection() as connection:

@@ -68,14 +68,18 @@ def _loop(bot: ApiDatabase, client, *, armies: bool) -> AlertLoop:
     )
 
 
-def _armies(role: str, battles: list[int]) -> dict[int, str | None]:
-    """The armies the database gives that role for those battles."""
+def _armies(role: str, battles: list[int]) -> dict[int, tuple[str | None, str]]:
+    """What the alerts' army lookup gives that role for those battles: each
+    one's army and the player whose report it comes from."""
     with psycopg.connect(role) as connection:
-        return dict(
-            connection.execute(
-                "SELECT * FROM clashlens_discord_attack_alert_armies(%s::bigint[])", (battles,)
-            ).fetchall()
-        )
+        return {
+            battle: (army, tag)
+            for battle, army, tag in connection.execute(
+                "SELECT battle, army_share_code, army_tag FROM unnest(%s::bigint[]) AS battle,"
+                " clashlens_discord_attack_alert_army(battle)",
+                (battles,),
+            )
+        }
 
 
 def _buttons(message: dict) -> dict[str, str]:
@@ -101,10 +105,12 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
     and a View army to their own battle, and the picture's edit leaves the
     buttons alone. A defense with no army, one whose army cannot be read, and
     one alerted on while the database refuses the army read still send their
-    alert, with Open battle and no buttons. The bot can read armies only
-    while the defender's alerts are on, and the website's role never."""
+    alert, with Open battle and no buttons. The army lookup the alerts use
+    answers the bot only while the defender's alerts are on, and never the
+    website's role."""
     defender = "#2PP"
     edits: list[dict] = []
+    pictured: list[dict] = []
     with domain_database(database_url) as connection_info:
         story = Story(connection_info, archive_server, monkeypatch, {defender: Player(defender)})
         story.reset(DAY, {defender: (5000, SEASON)})
@@ -123,7 +129,7 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
             change = "GRANT EXECUTE ON FUNCTION {} TO" if allowed else "REVOKE EXECUTE ON FUNCTION {} FROM"
             with psycopg.connect(connection_info, autocommit=True) as connection:
                 connection.execute(
-                    change.format("clashlens_discord_attack_alert_armies(bigint[])")
+                    change.format("clashlens_discord_attack_alert_army(bigint)")
                     + " clashlens_discord_bot"
                 )
 
@@ -141,6 +147,7 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
                     await asyncio.to_thread(attacked, 3, (20, THROWER), (10, HEROES))
                     await on.tick()
                     await on.tick()
+                    pictured.extend(edits)
                     await asyncio.to_thread(attacked, 5, (16, ""), (8, "no army"))
                     await on.tick()
                     await asyncio.to_thread(allow_army_read, False)
@@ -176,24 +183,35 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
         "40": {},
     }
     assert {lost for lost, body in by_loss.items() if "components" in body} == {"20", "10"}
-    assert len(edits) == 2
-    assert all("components" not in edit and edit["embeds"][0]["image"] for edit in edits)
-    assert {lost: hit_by[battle] or "" for lost, battle in battles.items()} == {
-        "30": THROWER, "20": THROWER, "10": HEROES, "16": "", "8": "no army", "40": THROWER,
+    assert sorted(_open_battle(edit)[1] for edit in pictured) == sorted(
+        [battles["20"], battles["10"]]
+    )
+    assert all("components" not in edit and edit["embeds"][0]["image"] for edit in pictured)
+    assert {lost: (hit_by[battle][0] or "", hit_by[battle][1]) for lost, battle in battles.items()} == {
+        "30": (THROWER, defender), "20": (THROWER, defender), "10": (HEROES, defender),
+        "16": ("", defender), "8": ("no army", defender), "40": (THROWER, defender),
     }
     assert after_off == {}
 
 
-def test_an_army_only_the_attackers_own_log_shows_gets_its_buttons(
+def test_an_alert_from_the_attackers_report_keeps_that_reports_army(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """Clash Lens can read the attacker's log before the defender's; the
-    alert then goes out from the attacker's report, and so does its army. The
-    attacker's other battle, against a player with no alerts on, gives the
-    bot no army."""
+    """Clash Lens can read the attacker's log before the defender's. The
+    alert then shows the attacker's report, Copy army has its army, and View
+    army opens the attacker's page, the only one with that battle. The
+    defender's own report, with another result and army, saved right after the
+    bot reads its due alerts, changes none of that. The army lookup the
+    alerts use gives nothing for the attacker's other battle, against a
+    player with no alerts on."""
     attacker, defender = "#2PP", f"#{_tag(1)}"
     with domain_database(database_url) as connection_info:
-        story = Story(connection_info, archive_server, monkeypatch, {attacker: Player(attacker)})
+        story = Story(connection_info, archive_server, monkeypatch, {
+            attacker: Player(attacker),
+            defender: Player(defender, [
+                Battle(DAY + timedelta(hours=1), -16, False, army=THROWER, opponent_tag=attacker),
+            ]),
+        })
         story.reset(DAY, {attacker: (5000, SEASON)})
         story.reads(DAY + timedelta(minutes=20), {attacker: 5000})
         story.run_worker()
@@ -208,18 +226,39 @@ def test_an_army_only_the_attackers_own_log_shows_gets_its_buttons(
             ]
             story.read(attacker, DAY + timedelta(hours=3))
             story.run_worker()
+            with psycopg.connect(connection_info) as connection:
+                battles = [row[0] for row in connection.execute("SELECT id FROM legend_battles")]
+            before = _armies(as_bot_role(connection_info), battles)
+
+            late = [defender]
+            execute = psycopg.Connection.execute
+
+            def then_the_defenders_report(connection, query, *rest, **options):
+                answer = execute(connection, query, *rest, **options)
+                if late and "clashlens_discord_attack_alerts_due" in str(query):
+                    story.read(late.pop(), DAY + timedelta(hours=3))
+                    story.run_worker()
+                return answer
 
             async def scenario() -> list[dict]:
                 async with stand_in_discord(monkeypatch, delivered) as (client, sends):
-                    await _loop(bot, client, armies=True).tick()
+                    with monkeypatch.context() as patched:
+                        patched.setattr(psycopg.Connection, "execute", then_the_defenders_report)
+                        await _loop(bot, client, armies=True).tick()
                 return sends
 
             sends = asyncio.run(scenario())
-        with psycopg.connect(connection_info) as connection:
-            battles = [row[0] for row in connection.execute("SELECT id FROM legend_battles")]
-        readable = _armies(as_bot_role(connection_info), battles)
+            after = _armies(as_bot_role(connection_info), battles)
 
     [alert] = [body for body in sends if "Attacker stats" in json.dumps(body)]
-    assert _buttons(alert)["Copy army"] == COPY + HEROES
+    page, battle = _open_battle(alert)
+    query = f"?day={DAY.date().isoformat()}"
     assert len(battles) == 2
-    assert readable == {_open_battle(alert)[1]: HEROES}
+    assert before == {battle: (HEROES, attacker)}
+    assert after == {battle: (THROWER, defender)}
+    assert alert["embeds"][0]["title"].endswith("−40")
+    assert page == SITE.player(defender) + query
+    assert _buttons(alert) == {
+        "Copy army": COPY + HEROES,
+        "View army": f"{SITE.player(attacker)}{query}&army={battle}#battle-{battle}",
+    }

@@ -597,15 +597,16 @@ def stats_reply(
 
 def _army_links(site: Site, alert: Mapping[str, Any]) -> tuple[Link, ...]:
     """Copy army, which opens the game with the army that hit, as the
-    website's Copy army does, and View army, which shows it on Clash Lens.
-    Neither when the alert has no army Clash Lens can read, and no Copy army
-    for one whose address is over 512 characters, as Discord refuses a whole
-    message with such a button."""
+    website's Copy army does, and View army, which shows it on the page of
+    the player whose report it comes from, as only that page is sure to have
+    the battle. Neither when the alert has no army Clash Lens can read, and
+    no Copy army for one whose address is over 512 characters, as Discord
+    refuses a whole message with such a button."""
     code = alert.get("army_share_code")
     if not isinstance(decode_army_share_code(code), DecodedArmy):
         return ()
     copy = f"https://link.clashofclans.com/en?action=CopyArmy&army={quote(code, safe='')}"
-    view = site.army(alert["defender_tag"], alert["ranked_day_start"], alert["battle_id"])
+    view = site.army(alert["army_tag"], alert["ranked_day_start"], alert["battle_id"])
     return (
         *([Link("Copy army", copy)] if len(copy) <= _MAX_BUTTON_URL else []),
         Link("View army", view),
