@@ -46,6 +46,8 @@ Use these exactly.
 - **Field meta movers**: the army types and troops whose share of the Top 10,000's attacks changed most between the newest 3 or 7 counted Legend days and the same number before them.
 - **Rank band**: players grouped by place on one Daily board, such as places 201 to 500, so a player can be compared with the group near them and no single player.
 - **Review queue**: a player's own finished attacks picked by plain filters, near triples, low stars or one army's misses, without saying why an attack missed.
+- **Equipment-pair watch**: how often the Top 10,000's heroes attacked with each two pieces of equipment over the newest 3 or 7 counted Legend days, with those attacks' results and the change in use from the same number of days before.
+- **Castle-and-siege toolbox**: the attackers' own Clan Castle troops together with the siege machine of the same attack, with how often the Top 10,000 or one player carried each and those attacks' results.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
 

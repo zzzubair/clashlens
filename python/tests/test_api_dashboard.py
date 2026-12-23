@@ -16,7 +16,12 @@ from api_security_support import NOW as SIGNED_AT
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from clashlens import api_dashboard, api_dashboard_peers, api_dashboard_review
+from clashlens import (
+    api_dashboard,
+    api_dashboard_peers,
+    api_dashboard_review,
+    api_dashboard_setups,
+)
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.domain import ranked_day_for
@@ -120,7 +125,8 @@ def read_board() -> api_dashboard.DashboardBoard:
 
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("read", [
-    "today", "armies?lens=defense&days=7", "armies/seasons", "bases?day=3",
+    "today", "armies?lens=defense&days=7", "armies/seasons",
+    "armies/setups?days=season", "bases?day=3",
     "attacks/review?days=3", "peers?days=3",
 ])
 def test_dashboard_reads_refuse_while_the_dashboard_is_off(
@@ -134,6 +140,9 @@ def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     )
     monkeypatch.setattr(
         api_dashboard, "get_player_army_seasons", lambda _db, tag, **_: {"tag": tag}
+    )
+    monkeypatch.setattr(
+        api_dashboard_setups, "get_player_setups", lambda _db, tag, **_: {"tag": tag}
     )
     monkeypatch.setattr(
         api_dashboard, "get_player_bases", lambda _db, _board, tag, **_: {"tag": tag}

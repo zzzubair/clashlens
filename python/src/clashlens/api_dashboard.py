@@ -995,7 +995,7 @@ class _ArmyDay(NamedTuple):
     marker: str
 
 
-def _covered_army_days(
+def covered_army_days(
     connection: Any,
     player_id: int,
     window: list[datetime],
@@ -1149,7 +1149,7 @@ def get_player_armies(
         if player is None:
             return None
         player_id = int(player[0])
-        covered = _covered_army_days(
+        covered = covered_army_days(
             connection, player_id, window, counted=lens == "offense"
         )
         mine = _own_totals(connection, player_id, covered, lens)
@@ -1233,7 +1233,7 @@ def get_player_army_seasons(
         if player is None:
             return None
         for side, (start, days) in finished.items():
-            covered[side] = _covered_army_days(
+            covered[side] = covered_army_days(
                 connection, int(player[0]),
                 [start + offset * RANKED_DAY_DURATION for offset in range(days)],
                 counted=False, matched=True,
