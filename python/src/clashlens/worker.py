@@ -154,10 +154,10 @@ SESSION_ENDED = (IdleInTransactionSessionTimeout, TransactionTimeout)
 # Connections for the maintenance timer, kept apart from the lanes' pool so a
 # slow round never holds a connection a lane is waiting for.
 MAINTENANCE_POOL_SIZE = 2
-# How long a stopping worker waits for the maintenance timer's, then the
-# league week thread's, current step. One still running is abandoned: the
-# process exits and the database rolls back its open transaction. On 24 Oct
-# 2026 waiting for one held a stop until systemd killed the worker at 70 s.
+# A stopping worker's longest wait for each, in turn: the claims' return, the
+# timer's step, the league week thread's step. One still running is abandoned:
+# the process exits and its transaction rolls back. On 24 Oct 2026 waiting for
+# one held a stop until systemd killed the worker at 70 s.
 MAINTENANCE_STOP_SECONDS = 5.0
 MAX_WORKER_POOL_SIZE = 16
 # Connections all worker processes together may open: each process's lane
@@ -524,8 +524,9 @@ def process_until_stopped(
     lane and no lane waits for it. A maintenance failure is reported by type
     only, never its message, and a later tick tries again. Each result goes to
     ``on_result`` as its job finishes, one at a time. Lane failures are
-    isolated as in ``_run_lanes``, and the call returns once every lane has
-    stopped and the timer has too, or ``MAINTENANCE_STOP_SECONDS`` later.
+    isolated as in ``_run_lanes``. The call returns once every lane has
+    stopped, then waiting claims are given back, then the timer has stopped;
+    it waits at most ``MAINTENANCE_STOP_SECONDS`` for each of the last two.
 
     With two or more lanes, ``lane_work_types`` reserves ``response_lanes``
     for responses so long derived work can never hold them all. Each derived
@@ -560,7 +561,7 @@ def process_until_stopped(
                 release(waited_seconds)
             return True
         except (Error, *POOL_BUSY) as error:
-            # Tried again on the next call, unless their leases run out first.
+            # The next call tries again: see ``release_batched_claims``.
             print(json.dumps({"event": "worker_claim", "status": "release_failed",
                               "error": type(error).__name__}), flush=True)
             return False
@@ -827,7 +828,8 @@ class ObservationProcessor:
 
         ``release_database`` is the worker's maintenance connections: lanes
         stuck in the database hold every connection of their own. Claims
-        whose return failed are given back again by the next call.
+        whose return failed are given back again by the next call, even past
+        their lease: a job another worker has taken since stays theirs.
         """
         self._unreturned += (self.claims.release() if waited_seconds is None
                              else self.claims.give_back(waited_seconds))

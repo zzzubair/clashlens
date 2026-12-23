@@ -47,7 +47,8 @@ class ClaimStage(StrEnum):
 
     Nothing here survives a crash or restart: the database still shows the
     jobs leased, their leases run out and queue maintenance retries them.
-    The same happens to ``BUFFERED`` claims whose release fails.
+    A ``BUFFERED`` claim whose return failed is given back again until the
+    database takes it, but its lease may run out first.
     """
 
     BUFFERED = "buffered"
