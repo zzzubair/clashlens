@@ -21,10 +21,10 @@ A group of fewer than MINIMUM_ATTACKS attacks gives its counts without
 averages. An army that could not be read counts in ``attacks`` only, and
 ``disagreements`` counts the attacks the other side reported differently.
 
-On 23 December 2026 one day of the Top 10,000's 64,000 to 74,000 attacks took
-7 to 9 seconds to read for the setups and the pairs' players, in statements of
-at most 3 seconds. A day is read once in the background and kept, so no
-request waits for one.
+On 23 December 2026 the first 2,500 players of a day not in memory took 6
+seconds to read for the setups and the pairs' players, in statements of at most
+2 seconds, so a whole day can take about 25. A day is read once in the
+background and kept, so no request waits for one.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ from .domain import RANKED_DAY_DURATION, RankedDay, ranked_day_for
 
 MINIMUM_ATTACKS = 30
 LONGEST_LIST = 50
-_PLAYERS_READ_AT_ONCE = 1000
+_PLAYERS_READ_AT_ONCE = 500
 
 _BOARD = """
 SELECT player_id FROM leaderboard_snapshot_entries
