@@ -26,16 +26,22 @@ class ClaimStage(StrEnum):
     Events, all owned by ``ClaimLedger`` (one per worker process):
 
     - ``fill``: a lane finds its kind's batch empty and leases a new one,
-      every claim ``BUFFERED``.
+      every claim ``BUFFERED``. Those beyond the free lanes are leased ahead:
+      they wait for busy lanes.
     - ``take``: a lane takes the oldest ``BUFFERED`` claim, now ``RUNNING``.
       One that waited half its lease is renewed first; if the lease was lost
       meanwhile it is dropped, as another worker or queue maintenance owns
       the job. A failed renewal for any other reason leaves it ``BUFFERED``.
     - ``start_alone``: a claim made on its own, unbatched, is ``RUNNING`` from
-      before it is made; it is refused while its kind has ``BUFFERED`` claims,
-      so those start first.
+      before it is made; it is refused while its kind has ``BUFFERED`` claims
+      not leased ahead, so those start first. Claims leased ahead never hold
+      it up, or a full batch would keep the board's build waiting for as long
+      as day results do.
     - ``finish``: the job's outcome, retry or failure is now in the database;
       the process no longer holds it.
+    - ``give_back``: every lane was busy for half the lease of a ``BUFFERED``
+      claim. It is given back before the lease runs out, which would use up
+      one of the job's tries although no lane started it.
     - ``release``: on stop, lanes finish what is ``RUNNING`` and claim nothing
       more, then every ``BUFFERED`` claim is given back and is claimable at once.
 
@@ -54,8 +60,7 @@ Kind = tuple[str, ...]
 class ClaimLedger:
     """Each kind's ``BUFFERED`` claims, oldest first, and ``RUNNING`` count.
 
-    ``lanes`` is how many lanes of each kind may run a job; a batch never
-    leases more than those not ``RUNNING`` one.
+    ``lanes`` is how many lanes of each kind may run a job.
     """
 
     def __init__(self, kinds: Collection[Kind]) -> None:
@@ -64,6 +69,7 @@ class ClaimLedger:
         }
         self._locks = {kind: Lock() for kind in kinds}
         self._running = dict.fromkeys(kinds, 0)
+        self._ahead = dict.fromkeys(kinds, 0)
         self._count_lock = Lock()
         self.lanes = dict.fromkeys(kinds, 1)
 
@@ -76,12 +82,14 @@ class ClaimLedger:
         return {ClaimStage.BUFFERED: len(self._buffered[kind]), ClaimStage.RUNNING: running}
 
     def free_lanes(self, kind: Kind) -> int:
-        return self.lanes[kind] - self.held(kind)[ClaimStage.RUNNING]
+        """Lanes not ``RUNNING`` a job, counting at least the one that asks."""
+        return max(1, self.lanes[kind] - self.held(kind)[ClaimStage.RUNNING])
 
     def start_alone(self, kind: Kind) -> bool:
-        """Count an unbatched claim ``RUNNING``, unless buffered ones wait."""
+        """Count an unbatched claim ``RUNNING``, unless claims wait that were
+        not leased ahead."""
         with self._locks[kind]:
-            if self.held(kind)[ClaimStage.BUFFERED]:
+            if self.held(kind)[ClaimStage.BUFFERED] > self._ahead[kind]:
                 return False
             self._count(kind, 1)
             return True
@@ -100,6 +108,7 @@ class ClaimLedger:
             if not batch:
                 claimed_at = monotonic()
                 batch.extend((claimed_at, claim) for claim in fill())
+                self._ahead[kind] = max(0, len(batch) - self.free_lanes(kind))
             while batch:
                 claimed_at, claim = batch[0]
                 if monotonic() - claimed_at >= lease_seconds / 2:
@@ -118,6 +127,20 @@ class ClaimLedger:
 
     def finish(self, kind: Kind) -> None:
         self._count(kind, -1)
+
+    def give_back(self, waited_seconds: float) -> list[Claim]:
+        """Each ``BUFFERED`` claim that waited this long, no longer held. A kind
+        a lane is taking from or filling now is skipped, not waited for."""
+        claims: list[Claim] = []
+        for kind, batch in self._buffered.items():
+            if not self._locks[kind].acquire(blocking=False):
+                continue
+            try:
+                while batch and monotonic() - batch[0][0] >= waited_seconds:
+                    claims.append(batch.popleft()[1])
+            finally:
+                self._locks[kind].release()
+        return claims
 
     def release(self) -> list[Claim]:
         """Every ``BUFFERED`` claim, no longer held, to give back."""

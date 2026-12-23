@@ -4,6 +4,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 from threading import Event
 from types import SimpleNamespace
 
@@ -11,7 +12,13 @@ import pytest
 from psycopg.errors import DeadlockDetected, QueryCanceled, SerializationFailure
 from psycopg_pool import PoolTimeout
 
-from clashlens import claimed_jobs, cli, reconciliation_db, worker_claims
+from clashlens import (
+    background_pacing,
+    claimed_jobs,
+    cli,
+    reconciliation_db,
+    worker_claims,
+)
 from clashlens.db import LeaseLost
 from clashlens.job_contracts import (
     ANALYTICS_RULE_VERSION,
@@ -865,6 +872,45 @@ def test_the_build_lane_takes_a_waiting_batched_claim_before_a_build() -> None:
                 thread.join(10)
     assert running == [0, 1, 2]
     assert queue.builds == 1
+
+
+def test_a_build_does_not_wait_for_a_full_batch_leased_for_busy_lanes(monkeypatch) -> None:
+    """Until the Reset's board publishes, batches are full even with every
+    lane busy, so claims always wait: the board's own build must not."""
+    monkeypatch.setattr(background_pacing, "_open_window", [datetime(2026, 12, 22, 5, tzinfo=UTC)])
+    queue = _BatchQueue(waiting=100)
+    queue.builds = 1
+    processor = ObservationProcessor(queue, archive=None, claim_batch=8)
+    processor.batch_lanes[DERIVED_WITHOUT_BUILDS] = 3
+    finish = Event()
+
+    def job(claim, *, lease_seconds: int):
+        assert finish.wait(10)
+        return claim
+
+    processor._process_claim = job
+    lanes = [threading.Thread(target=processor.process_once, kwargs={
+        "owner": f"lane-{lane}", "lease_seconds": 60, "work_types": DERIVED_WITHOUT_BUILDS})
+        for lane in range(3)]
+    build = []
+    build_lane = threading.Thread(target=lambda: build.append(processor.process_once(
+        owner="build-lane", lease_seconds=60, work_types=POPULATION_BUILD_WORK_TYPES)))
+    try:
+        for lane in lanes:
+            lane.start()
+        deadline = time.monotonic() + 5
+        while (processor.claims.held(DERIVED_WITHOUT_BUILDS)[ClaimStage.RUNNING] < 3
+               and time.monotonic() < deadline):
+            time.sleep(0.01)
+        waiting = processor.claims.held(DERIVED_WITHOUT_BUILDS)[ClaimStage.BUFFERED]
+        build_lane.start()
+    finally:
+        finish.set()
+        for thread in [*lanes, build_lane]:
+            thread.join(10)
+    assert queue.limits == [8]
+    assert waiting == 5
+    assert [claim.job_id for claim in build if claim] == ["build"]
 
 
 def test_a_batched_claim_is_buffered_until_a_lane_runs_it_and_given_back_on_stop() -> None:
