@@ -973,6 +973,45 @@ def test_refresh_display_states_are_served_without_changing_raw_status(database_
         api_accounts.refresh_display_state("invented")
 
 
+def test_refresh_and_lookup_requests_record_the_account_that_signed_them(
+    database_url: str,
+) -> None:
+    """A Refresh or first lookup signed with an account's sign-in is saved
+    with that account. The website sends both without one: anonymous."""
+    from api_db_organization_support import create_owner
+
+    with migrated_production_database(database_url, include_compact_collector=True) as info:
+        database = ApiDatabase(info)
+        try:
+            seed_profile(database, "#2PP", 5300)
+            owner = create_owner(database)
+            app = create_app(database, keys={("typescript-website", "current"): TS_CURRENT},
+                             clock=lambda: NOW_SECONDS, now=lambda: NOW)
+            signers = {
+                "owner": ({"provider": "google", "subject": "group-owner-subject"}, owner),
+                "no account yet": ({"provider": "google", "subject": "new-subject"}, None),
+                "anonymous": ({}, None),
+            }
+            saved = {}
+            with TestClient(app) as client:
+                for action, answer in (("refresh", 202), ("lookup", 200)):
+                    target = f"/v1/players/%232PP/{action}"
+                    for signer, (identity, _account) in signers.items():
+                        request_id = str(uuid4())
+                        response = client.post(target, headers=signed_headers(
+                            target, method="POST", request_id=request_id, **identity))
+                        assert response.status_code == answer, response.text
+                        with database.pool.connection() as connection:
+                            saved[action, signer] = connection.execute(
+                                "SELECT account_id FROM private_api_requests"
+                                " WHERE request_id = %s", (request_id,)).fetchone()[0]
+        finally:
+            database.close()
+    assert saved == {(action, signer): account
+                     for action in ("refresh", "lookup")
+                     for signer, (_identity, account) in signers.items()}
+
+
 def test_signed_in_session_check_and_public_read_skip_unused_account_lookup(
     database_url: str,
 ) -> None:

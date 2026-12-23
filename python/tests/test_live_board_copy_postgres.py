@@ -219,6 +219,69 @@ def test_live_board_copy_follows_the_reset_and_refreshes_in_the_background(
     assert set(limits) == {"1min"} and page_limit == "10s"
 
 
+def test_a_rebuilt_reset_board_moves_places_from_the_next_copy(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """On the Legend day ending 7 October 2026 each player attacks once for
+    40, so FIRST ends at 5,340, THIRD at 5,240 and SECOND at 5,140. The Reset
+    did not sweep THIRD, so its first board ranks the other two. THIRD's day
+    is saved after it, and an hour later the worker rebuilds that board with
+    THIRD second. The copy read before the rebuild keeps its places; the next
+    one, 20 seconds later, moves THIRD and SECOND on the Live board and on a
+    public profile alike, on the same Legend day."""
+    start, end = day(2), day(3)
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, FIRST, SECOND, THIRD)
+        for player in story.players.values():
+            player.battles = attacks(start, 40)
+        story.reset(start, {FIRST: (5300, SEASON), SECOND: (5100, SEASON)})
+        story.reads(end - timedelta(minutes=10), {FIRST: 5340, SECOND: 5140})
+        story.reset(end, {FIRST: (5340, SEASON), SECOND: (5140, SEASON)})
+        story.reads(end - timedelta(minutes=10), {THIRD: 5240})
+        story.run_worker()
+        first_board = story.served_board(end)
+
+        owner = ApiDatabase(connection_info)
+        try:
+            account_id = create_owner(owner)
+            for tag in (SECOND, THIRD):
+                link_player(owner, account_id, tag)
+        finally:
+            owner.close()
+        api = ApiDatabase(as_api_role(connection_info))
+        clock = [0.0]
+        cache = api_leaderboard.LiveBoardCache(
+            clock=lambda: clock[0], start=lambda work: work())
+
+        def places(now):
+            board = api_leaderboard.get_live_leaderboard(api, limit=100, now=now, cache=cache)
+            profile = api_accounts.get_public_user_days(
+                api, "groupowner", now=now, live_board=cache)
+            return tuple({row["tag"]: row["reset_position"] for row in rows}
+                         for rows in (board["entries"], profile["players"]))
+
+        try:
+            before = places(end + timedelta(minutes=50))
+            story.wait(timedelta(hours=1))
+            rebuilt_board = story.served_board(end)
+            later = end + timedelta(hours=2)
+            clock[0] = 19
+            same_copy = places(later)
+            clock[0] = 21
+            places(later)
+            next_copy = places(later)
+        finally:
+            api.close()
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert _ranked(first_board) == {FIRST: 5340, SECOND: 5140}
+    assert _ranked(rebuilt_board) == {FIRST: 5340, THIRD: 5240, SECOND: 5140}
+    assert before == same_copy == (
+        {FIRST: 1, SECOND: 2, THIRD: None}, {SECOND: 2, THIRD: None})
+    assert next_copy == ({FIRST: 1, THIRD: 2, SECOND: 3}, {THIRD: 2, SECOND: 3})
+
+
 def test_a_slow_live_read_leaves_the_health_checks_answering(
     database_url: str, archive_server, monkeypatch
 ) -> None:

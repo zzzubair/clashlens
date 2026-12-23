@@ -29,7 +29,7 @@ import {
   RouterContextProvider,
   StaticRouterProvider,
 } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createPythonClient: vi.fn(),
@@ -135,6 +135,29 @@ describe("the player page header", () => {
     mocks.getPlayerLookup.mockReset().mockResolvedValue({ tag: TAG, state: "tracking" });
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // The private API names another clan as the player's right now, as a page
+  // that asks for it would be told.
+  const liveClanAnswers = () => {
+    vi.stubEnv("CLASHLENS_PYTHON_API_URL", "http://python-fixture.test/");
+    vi.stubEnv(
+      "CLASHLENS_PYTHON_HMAC_SECRET_B64",
+      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    );
+    const asked = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        tag: TAG,
+        live: true,
+        clan: { name: "Titans3.0", tag: "#2CLAN" },
+      }),
+    );
+    vi.stubGlobal("fetch", asked);
+    return asked;
+  };
+
   const tracked = (player: PlayerPage) =>
     mocks.createPythonClient.mockReset().mockReturnValue({
       getPlayer: vi.fn().mockResolvedValue(player),
@@ -167,6 +190,7 @@ describe("the player page header", () => {
   });
 
   it("shows the newest profile's saved clan as plain text for a player off the board", async () => {
+    liveClanAnswers();
     mocks.createPythonClient.mockReset().mockReturnValue({
       getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
       getPlayerSeasons: vi.fn().mockResolvedValue([]),
@@ -188,23 +212,13 @@ describe("the player page header", () => {
   });
 
   it("reads neither a live rank nor a live clan, as only trophies and battles are live (issue #739)", async () => {
-    vi.stubEnv("CLASHLENS_PYTHON_API_URL", "http://python-fixture.test/");
-    vi.stubEnv(
-      "CLASHLENS_PYTHON_HMAC_SECRET_B64",
-      "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-    );
-    const asked = vi.fn<typeof fetch>(async () => Response.json({}));
-    vi.stubGlobal("fetch", asked);
+    const asked = liveClanAnswers();
     const client = tracked(page("Titans2.0", "#2CLAN"));
-    try {
-      const html = await renderPlayer(true, { address: "203.0.113.9" });
-      expect(header(html)).toContain(`${CLAN}<bdi>Titans2.0</bdi></span>`);
-      expect(html).not.toContain("Live rank");
-      expect(client().getTrackedLeaderboard).not.toHaveBeenCalled();
-      const urls = asked.mock.calls.map(([input]) => String(input));
-      expect(urls.some((url) => url.endsWith("/clan"))).toBe(false);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const html = await renderPlayer(true, { address: "203.0.113.9" });
+    expect(header(html)).toContain(`${CLAN}<bdi>Titans2.0</bdi></span>`);
+    expect(html).not.toContain("Live rank");
+    expect(client().getTrackedLeaderboard).not.toHaveBeenCalled();
+    const urls = asked.mock.calls.map(([input]) => String(input));
+    expect(urls.some((url) => url.endsWith("/clan"))).toBe(false);
   });
 });
