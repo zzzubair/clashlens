@@ -1150,3 +1150,165 @@ def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_
             "clan_tag": "#2CLAN", "trophies": 4922, "league": "Legend II",
         },
     }
+
+
+def _searched(connection) -> tuple[int, int, int]:
+    """How often this transaction so far searched saved sightings and saved
+    Legend day logs, and how many saved profile rows it examined."""
+    counts = dict(connection.execute(
+        """
+        SELECT relname, CASE WHEN relname = 'player_profile_versions'
+                             THEN seq_tup_read + COALESCE(idx_tup_fetch, 0)
+                             ELSE seq_scan + COALESCE(idx_scan, 0) END
+        FROM pg_stat_xact_user_tables
+        WHERE relname IN ('player_profile_effects', 'api_player_daily_logs',
+                          'player_profile_versions')
+        """
+    ).fetchall())
+    return tuple(
+        counts.get(table, 0)
+        for table in ("player_profile_effects", "api_player_daily_logs",
+                      "player_profile_versions")
+    )
+
+
+def test_a_long_tracked_history_searches_the_sightings_of_two_profiles(
+    database_url, archive_server
+):
+    """Production's lookups searched the sightings of every profile a player
+    ever had, up to 1,080 for one player, to find the newest. A tracked
+    player whose current profile was sighted after every rejected one is
+    tracked as usual whichever accepted profile is newest. Of this player's
+    60 readings, one rejected, the one-player lookup and a page of lookups
+    each still examine every profile row, and the current one again, but
+    search the sightings of only the current and the rejected profile, and
+    no saved Legend day log. Read by index, as production reads."""
+    readings = 60
+    body = json.loads(
+        (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
+    )
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        api = ApiDatabase(as_api_role(info))
+        worker, processor = _processor(info, archive_server)
+        try:
+            assert submit(database)["state"] == "checking"
+            for reading in range(readings):
+                rejected = {"currentLeagueSeasonId": ""} if reading == readings // 2 else {}
+                _, job = store_observation(
+                    info, archive_server, occurrence_key=f"reading-{reading}",
+                    endpoint="profile",
+                    body=json.dumps({**body, "trophies": 5000 + 10 * reading, **rejected}).encode(),
+                    observed_at=NOW - timedelta(minutes=readings - reading),
+                    normalized_tag="#2PP", parser_version=PROFILE_PARSER_VERSION,
+                )
+                result = processor.process_job(job, owner="lookup-test")
+                assert result is not None and result.outcome == "processed"
+            decide_leagues(processor.database, NOW)
+            with psycopg.connect(info, autocommit=True) as connection:
+                connection.execute("ANALYZE")
+            with api.pool.connection() as connection:
+                connection.execute("SET LOCAL enable_seqscan = off")
+                before = _searched(connection)
+                one = api_player_lookup.read_lookup(connection, "#2PP", NOW)
+                between = _searched(connection)
+                many = api_player_lookup.read_lookups(connection, ["#2PP"], NOW)
+                after = _searched(connection)
+        finally:
+            worker.close()
+            api.close()
+            database.close()
+
+    assert one == many["#2PP"] == {"tag": "#2PP", "state": "tracking"}
+    for start, end in ((before, between), (between, after)):
+        sightings, logs, profile_rows = (b - a for a, b in zip(start, end, strict=True))
+        assert (sightings, logs) == (2, 0)
+        assert profile_rows <= readings + 1
+
+
+def test_a_tracked_players_rejected_reading_is_newest_until_an_accepted_one_is_processed(
+    database_url, archive_server
+):
+    """A tracked player is read at 5,000, rejected at 5,010, then read at
+    5,020. A check repeating the 5,000 answer confirms that profile before the
+    5,020 reading is processed, so 5,020 never becomes current. The
+    confirmation is not a sighting: the rejected reading is newest until the
+    5,020 one is processed, then the player is tracked as usual, for one
+    player's lookup and a page of lookups alike, read with the website's
+    database account."""
+    first, rejected, raised, back = (NOW - timedelta(minutes=minutes) for minutes in (20, 15, 10, 5))
+    body = json.loads(
+        (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
+    )
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        api = ApiDatabase(as_api_role(info))
+        worker, processor = _processor(info, archive_server)
+        collector = CollectorDatabase(info)
+
+        def reading(key: str, at: datetime, **changes) -> int:
+            _, job = store_observation(
+                info, archive_server, occurrence_key=key, endpoint="profile",
+                body=json.dumps({**body, **changes}).encode(), observed_at=at,
+                normalized_tag="#2PP", parser_version=PROFILE_PARSER_VERSION,
+            )
+            return job
+
+        def process(job: int) -> None:
+            result = processor.process_job(job, owner="lookup-test")
+            assert result is not None and result.outcome == "processed"
+            decide_leagues(processor.database, NOW)
+
+        def lookups() -> tuple[dict, dict]:
+            with api.pool.connection() as connection:
+                return (
+                    api_player_lookup.read_lookup(connection, "#2PP", NOW),
+                    api_player_lookup.read_lookups(connection, ["#2PP"], NOW)["#2PP"],
+                )
+
+        try:
+            assert submit(database)["state"] == "checking"
+            process(reading("first", first, trophies=5000))
+            process(reading("rejected", rejected, trophies=5010, currentLeagueSeasonId=""))
+            late = reading("raised", raised, trophies=5020)
+            unchanged = json.dumps({**body, "trophies": 5000}).encode()
+            digest = hashlib.sha256(unchanged).hexdigest()
+            with psycopg.connect(info) as connection:
+                player_id = connection.execute(
+                    "SELECT id FROM players WHERE normalized_tag = '#2PP'"
+                ).fetchone()[0]
+            collector.record_response(_handoff(
+                occurrence_key="back", response_hash=digest, player_id=player_id,
+                tag="#2PP", completed_at=back,
+                content_fingerprint=content_fingerprint(
+                    "profile", unchanged, http_status=200, response_hash=digest
+                ),
+            ))
+            confirmed = lookups()
+            process(late)
+            with psycopg.connect(info) as connection:
+                current = connection.execute(
+                    """
+                    SELECT profile.trophies, player.current_profile_confirmed_at
+                    FROM players AS player JOIN player_profile_versions AS profile
+                      ON profile.id = player.current_profile_version_id
+                    WHERE player.id = %s
+                    """,
+                    (player_id,),
+                ).fetchone()
+            processed = lookups()
+        finally:
+            api.close()
+            collector.close()
+            worker.close()
+            database.close()
+
+    assert current == (5000, back)
+    assert confirmed == (
+        {"tag": "#2PP", "state": "tracking", "reason": "profile_rejected"},
+    ) * 2
+    assert processed == ({"tag": "#2PP", "state": "tracking"},) * 2

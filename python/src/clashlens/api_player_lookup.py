@@ -110,7 +110,34 @@ _CHECKS_SQL = """
     ) AS processing ON true
 """
 
-_NEWEST_PROFILE_SQL = """
+_SIGHTED_SQL = """
+    CROSS JOIN LATERAL (
+        SELECT max(observed_at) AS observed_at FROM player_profile_effects
+        WHERE profile_version_id = {profile}.id
+    ) AS {sighting}
+"""
+
+_NOT_ACCEPTED_SQL = """
+    ({profile}.eligibility_state = 'uncertain'
+     OR {profile}.source_contract_state = 'conflict')
+"""
+
+_NEWEST_PROFILE_SQL = f"""
+    LEFT JOIN LATERAL (
+        SELECT NOT EXISTS (
+            SELECT FROM player_profile_versions AS other
+            {_SIGHTED_SQL.format(profile="other", sighting="other_seen")}
+            WHERE other.player_id = player.id
+              AND {_NOT_ACCEPTED_SQL.format(profile="other")}
+              AND (COALESCE(other_seen.observed_at, other.observed_at), other.id)
+                  > (COALESCE(current_seen.observed_at, current.observed_at), current.id)
+        ) AS settled
+        FROM player_profile_versions AS current
+        {_SIGHTED_SQL.format(profile="current", sighting="current_seen")}
+        WHERE current.id = player.current_profile_version_id
+          AND player.id = ANY(%(settle)s)
+          AND {_NOT_ACCEPTED_SQL.format(profile="current")} IS NOT TRUE
+    ) AS accepted ON true
     CROSS JOIN LATERAL (
         SELECT profile.current_league_season_id,
                profile.eligibility_reason, profile.eligibility_state,
@@ -119,11 +146,8 @@ _NEWEST_PROFILE_SQL = """
                profile.trophies, profile.league_tier_name,
                profile.profile_json->'clan'->>'tag' AS clan_tag
         FROM player_profile_versions AS profile
-        CROSS JOIN LATERAL (
-            SELECT max(observed_at) AS observed_at FROM player_profile_effects
-            WHERE profile_version_id = profile.id
-        ) AS effect
-        WHERE profile.player_id = player.id
+        {_SIGHTED_SQL.format(profile="profile", sighting="effect")}
+        WHERE profile.player_id = player.id AND accepted.settled IS NOT TRUE
         ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
                  profile.id DESC
         LIMIT 1
@@ -190,7 +214,11 @@ def read_lookup(
         {_NEWEST_PROFILE_SQL}
         WHERE player.id = %(player)s
         """,
-        {"player": int(row[0]), "season_start": ranked_day_for(now).season_start},
+        {
+            "player": int(row[0]),
+            "season_start": ranked_day_for(now).season_start,
+            "settle": _settle([row]),
+        },
     ).fetchone()
     profile = None if newest is None else (*newest[:7], *newest[8:])
     if kind == "tracked":
@@ -235,7 +263,9 @@ def read_lookups(
         else:
             unsaved[tag] = int(row[0])
     newest = _newest_profiles(
-        connection, [int(row[0]) for row in [*tracked.values(), *off_board.values()]]
+        connection,
+        [int(row[0]) for row in [*tracked.values(), *off_board.values()]],
+        _settle(tracked.values()),
     )
     played = _played_this_season(
         connection,
@@ -272,13 +302,27 @@ def read_lookups(
     return results
 
 
-def _newest_profiles(connection: Any, player_ids: list[int]) -> dict[int, Any]:
+def _settle(tracked: Any) -> list[int]:
+    """The tracked ``_PLAYERS_SQL`` rows' players with a current profile,
+    whose newest profile need not be found when that profile settles them."""
+    return [int(row[0]) for row in tracked if not row[4]]
+
+
+def _newest_profiles(
+    connection: Any, player_ids: list[int], settle: list[int]
+) -> dict[int, Any]:
     """Each player's newest processed profile, read without accepting it:
     the one sighted last, then the highest profile number, as the one-player
-    lookup reads it. Every saved profile of the player is compared: an old
-    profile can be sighted again, and the faster search by profile response
-    reads collector records the website's and the Discord bot's database
-    accounts may not read."""
+    lookup reads it, and none for a player in ``settle`` whose current
+    profile is accepted and sighted after every profile that is not.
+
+    That player is tracked as usual whichever accepted profile is newest, so
+    only the profiles not accepted have their sightings searched. Otherwise
+    every saved profile of the player is compared: an old profile can be
+    sighted again, an accepted reading processed late can be newer than the
+    current profile, and a check confirming the current profile is not a
+    sighting. The faster search by profile response reads collector records
+    the website's and the Discord bot's database accounts may not read."""
     if not player_ids:
         return {}
     return {
@@ -289,9 +333,9 @@ def _newest_profiles(connection: Any, player_ids: list[int]) -> dict[int, Any]:
                    profile.league_tier_name, profile.clan_tag
             FROM players AS player
             {_NEWEST_PROFILE_SQL}
-            WHERE player.id = ANY(%s)
+            WHERE player.id = ANY(%(players)s)
             """,
-            (player_ids,),
+            {"players": player_ids, "settle": settle},
         ).fetchall()
     }
 
