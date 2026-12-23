@@ -14,8 +14,9 @@
 -- them; a player with none is searched for as before. So this migration reads
 -- no history and adds no wait, and deleting a player's rows is always safe.
 --
--- About 104,000 rows for 17,415 tracked players, at most 257,000 for all
--- 42,845 players: SIZE. It does not grow with days.
+-- About 104,000 rows and 25 MB for 17,415 tracked players, at most 257,000
+-- rows and 60 MB for all 42,845 players. It does not grow with days: made-up
+-- data with 10,779 players stayed at 15 MB through a week of readings.
 BEGIN;
 
 CREATE TABLE player_newest_profiles (
@@ -66,17 +67,18 @@ BEGIN
         observation_id = excluded.observation_id
     WHERE (excluded.observed_at, excluded.effect_id) > (saved.observed_at, saved.effect_id);
     -- newest_profiles.DAYS is the same three.
-    DELETE FROM player_newest_profiles AS old
-    WHERE old.player_id = player AND old.reset_at < (
+    DELETE FROM player_newest_profiles AS kept
+    WHERE kept.player_id = player AND kept.reset_at < (
         SELECT day.reset_at FROM player_newest_profiles AS day
-        WHERE day.player_id = player AND day.accepted = old.accepted
+        WHERE day.player_id = player AND day.accepted = kept.accepted
         ORDER BY day.reset_at DESC OFFSET 2 LIMIT 1);
     RETURN NULL;
 END $$;
 
 -- A reading corrected or removed, or a profile whose accepted state changed,
 -- empties the player's rows, and the worker saves them again. A new profile
--- marked a conflict before its first reading is saved changes none.
+-- marked a conflict before its first reading is saved changes none. One with
+-- no reading that becomes accepted does: a legacy profile counts by itself.
 CREATE FUNCTION clashlens_forget_newest_profiles() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
@@ -85,7 +87,8 @@ DECLARE
 BEGIN
     IF TG_TABLE_NAME = 'player_profile_effects' THEN
         profiles := ARRAY[OLD.profile_version_id, NEW.profile_version_id];
-    ELSIF EXISTS (SELECT FROM player_profile_effects WHERE profile_version_id = NEW.id) THEN
+    ELSIF NEW.source_contract_state = 'accepted' OR EXISTS (
+        SELECT FROM player_profile_effects WHERE profile_version_id = NEW.id) THEN
         profiles := ARRAY[NEW.id];
     END IF;
     SELECT array_agg(player_id) INTO changed

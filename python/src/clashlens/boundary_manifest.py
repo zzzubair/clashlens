@@ -844,8 +844,9 @@ def profiles_not_found(
     server error changes nothing. A response that changes the answer is
     always saved, so saved responses show when the player went missing. The
     collector also saves when each player was last not found, so only the
-    responses of players not found since their reading are read: 15 of 16,988
-    on 23 December 2026, when reading everyone's took the freeze 6 seconds.
+    responses of players not found since their reading are read: 442 of the
+    14,731 on the first board of 23 December 2026, where reading everyone's
+    took 6 seconds.
     """
     if not readings:
         return set()

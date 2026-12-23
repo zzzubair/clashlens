@@ -7,14 +7,14 @@ ordered by time and then id, exactly as one player's lookup orders them.
 ``newest`` reads it from ``player_newest_profiles``: the newest sighting of
 each of a player's last ``DAYS`` Legend days with one, which the database
 keeps as sightings are saved (migration 0158, whose trigger counts the same
-three days). A player's rows hold all
-their sighted days when there are fewer than ``DAYS`` of them, so then no row
-up to the Reset means no profile. A Reset before all of ``DAYS`` rows, or a
-player with no rows, is searched for: on 23 December 2026 the search read
-about 90 pages a member and took 119 seconds. ``save_missing`` gives tracked
-players their first rows from the same search, and again after a correction
-emptied them. A player with a legacy profile among them stays searched for,
-because its first sighting would change days already saved.
+three days). A player's rows hold all their sighted days when there are
+fewer than ``DAYS`` of them, so then no row up to the Reset means no
+profile. A Reset before all of ``DAYS`` rows, or a player with no rows, is
+searched for: on 23 December 2026 the search read about 90 pages a member
+and took 119 seconds. ``save_missing`` gives tracked players their first
+rows from the same search, and again after a correction emptied them. A
+player with a legacy profile among them stays searched for, because its
+first sighting would change days already saved.
 
 The search starts from the member's profile responses instead of their
 profiles. An effect's time is its response's time, and its response is the

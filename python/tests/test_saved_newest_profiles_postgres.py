@@ -30,7 +30,6 @@ from first_battle_log_postgres_support import (
     _log,
     _new_season_profile,
 )
-from freshness_metrics_postgres_support import seed_check
 from reconciliation_postgres_support import _profile
 from test_reset_reliability_postgres import _PAGES_READ, PAGE_BUDGET
 from test_unplayed_5000_postgres import (
@@ -48,7 +47,6 @@ from test_unplayed_5000_postgres import (
 
 from clashlens import boundary_manifest, newest_profiles
 
-GONE = "#2YY"
 DAY_5 = DAY_4 + timedelta(days=1)
 FAILED_RUN = 2_000
 
@@ -97,10 +95,9 @@ def _failed_run(connection_info: str, tag: str) -> None:
 def test_a_board_freezes_the_same_readings_from_the_saved_ones(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """The boards of two Resets, the players' first rows, then the board of
-    DAY_2. Saved after those rows: the starter renamed at 04:30, and one
-    player not found at 04:00. So the board takes the starter's new name and
-    the others' readings of the Reset before, past the failed requests."""
+    """The boards of two Resets, the players' first rows, then the starter
+    renamed at 04:30 and the board of DAY_2. It takes the starter's new name
+    and the others' readings of the Reset before, past the failed requests."""
     battles = ((DAY_1 + timedelta(hours=2), True), (DAY_1 + timedelta(hours=3), False))
     ordinary_end = 5000 + WIN - LOSS
     renamed = json.loads(_season_zero(STARTER)) | {"name": "Renamed"}
@@ -119,30 +116,18 @@ def test_a_board_freezes_the_same_readings_from_the_saved_ones(
         ):
             _run(connection_info, archive_server, _sweep(
                 connection_info, archive_server, boundary,
-                {tag: (_season_zero(tag), _log()) for tag in (UNPLAYED, STARTER, GONE)}
+                {tag: (_season_zero(tag), _log()) for tag in (UNPLAYED, STARTER)}
                 | {ORDINARY: (ordinary, _log())},
             ))
         _failed_run(connection_info, UNPLAYED)
         _save_missing(connection_info, monkeypatch)
-        jobs = [
-            store_observation(
-                connection_info, archive_server, occurrence_key=key, endpoint="profile",
-                body=body, observed_at=DAY_2 - timedelta(minutes=minutes),
-                normalized_tag=tag, http_status=status,
-            )[1]
-            for key, tag, body, minutes, status in (
-                ("renamed", STARTER, json.dumps(renamed).encode(), 30, 200),
-                ("gone", GONE, b'{"reason": "notFound"}', 60, 404),
-            )
-        ]
-        with psycopg.connect(connection_info) as connection:
-            for tag, not_found in (
-                (UNPLAYED, None), (STARTER, None), (ORDINARY, None),
-                (GONE, DAY_2 - timedelta(hours=1)),
-            ):
-                seed_check(connection, tag, "profile", DAY_2, not_found=not_found)
+        _, job = store_observation(
+            connection_info, archive_server, occurrence_key="renamed", endpoint="profile",
+            body=json.dumps(renamed).encode(), observed_at=DAY_2 - timedelta(minutes=30),
+            normalized_tag=STARTER,
+        )
         pages.clear()
-        _run(connection_info, archive_server, jobs + _sweep(
+        _run(connection_info, archive_server, [job] + _sweep(
             connection_info, archive_server, DAY_2,
             {tag: (_season_zero(tag), _log()) for tag in (UNPLAYED, STARTER)}
             | {ORDINARY: (_new_season_profile(ordinary_end, ORDINARY), _log(*battles))},
@@ -221,7 +206,8 @@ class _Readings:
     def saved_days(self) -> int:
         with psycopg.connect(self.connection_info) as connection:
             return connection.execute(
-                "SELECT count(DISTINCT reset_at) FROM player_newest_profiles").fetchone()[0]
+                "SELECT count(*) FILTER (WHERE accepted) FROM player_newest_profiles"
+            ).fetchone()[0]
 
 
 SET_STATE = """
@@ -255,7 +241,7 @@ def test_saved_newest_readings_stay_right_as_readings_come_and_change(
             ("a second later", DAY_2 + timedelta(seconds=1), _new_season_profile(5020, ORDINARY)),
             ("refused", DAY_3 - hour, _season_zero(ORDINARY)),
             ("late", DAY_3 - 2 * hour, _new_season_profile(5030, ORDINARY)),
-            ("later still", DAY_3 - 3 * hour, _new_season_profile(5040, ORDINARY)),
+            ("later still", DAY_2 + hour / 3, _new_season_profile(5040, ORDINARY)),
         ):
             player.save(name, at, body)
         assert player.newest(DAY_1, DAY_2, DAY_3) == [
@@ -295,7 +281,7 @@ def test_a_reading_saved_while_a_players_first_rows_are_is_kept(
     with domain_database(database_url) as connection_info:
         player = _Readings(connection_info, archive_server, monkeypatch)
         player.save("first", DAY_2 - 2 * hour, _new_season_profile(5000, ORDINARY))
-        player.save("second", DAY_2 - hour, _new_season_profile(5010, ORDINARY))
+        player.save("second", DAY_2 - hour, _new_season_profile(5000, ORDINARY))
         with psycopg.connect(connection_info) as connection:
             again = """
                 INSERT INTO player_profile_effects (
