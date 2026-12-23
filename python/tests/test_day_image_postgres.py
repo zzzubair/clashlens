@@ -111,29 +111,33 @@ def test_the_image_is_the_players_legend_day_now(
     ]
 
 
-@pytest.mark.parametrize(("given", "trophies", "net", "attacks", "defences"), [
-    ({}, "5,352", "+40", ["2/8", "+80"], ["1/8", "−40"]),
+@pytest.mark.parametrize(("given", "shown"), [
+    ({}, ["5,352", "+40", "2/8", "+80", "1/8", "−40"]),
     ({"trophies": 5842, "net": -25, "attack_head": (3, 80), "defense_head": (1, -39)},
-     "5,842", "−25", ["3/8", "+80"], ["1/8", "−39"]),
+     ["5,842", "−25", "3/8", "+80", "1/8", "−39"]),
     ({"trophies": None, "net": None, "attack_head": (2, None), "defense_head": (None, -40)},
-     "pending", "pending", ["2/8"], ["–/8", "−40"]),
+     ["pending", "pending", "2/8", "", "–/8", "−40"]),
 ])
-def test_the_picture_writes_the_numbers_it_is_given(
-    monkeypatch, given, trophies, net, attacks, defences
+def test_the_picture_shows_each_number_it_is_given_in_its_place(
+    monkeypatch, given, shown
 ) -> None:
     """A day that started on 5,312 with 2 attacks for +40 each and a new
     defense for -40 shows what those come to, unless it is given its own
-    numbers. Of those not known, trophies and net read pending, a count is a
-    dash and a total is left out; none reads 0."""
-    written: list[str] = []
+    numbers: trophies left and net right in the sky, then each side's count
+    and total along the top of its tray, attacks left and defences right. Of
+    those not known, trophies and net read pending, a count is a dash and a
+    total is left out; none reads 0."""
+    written: list[tuple[float, float, str]] = []
     for owner, name in ((picture._Canvas, "centred"), (picture, "_score")):
         real = getattr(owner, name)
-        monkeypatch.setattr(owner, name, lambda *a, real=real, **k: written.append(a[3]) or real(*a, **k))
+        monkeypatch.setattr(owner, name, lambda *a, real=real, **k: written.append(a[1:4]) or real(*a, **k))
     picture.draw({**a_day(), **given}, False)
-    assert written == [
-        "Day 12", "Trophies", trophies, "Rank", "#1,187", "Net", net,
-        "Attacks", *attacks, "100%", "+40", "100%", "+40",
-        "Defences", *defences, "New", "100%", "−40", "Start", "5,312", "clashlens.net",
+    sky, trays = (250, 400), (850, 950)
+    places = [(300, 600, *sky), (1000, 1300, *sky), (200, 400, *trays), (600, 800, *trays),
+              (1000, 1200, *trays), (1400, 1600, *trays)]
+    assert shown == [
+        "".join(text for x, y, text in written if left < x < right and top < y < bottom)
+        for left, right, top, bottom in places
     ]
 
 
