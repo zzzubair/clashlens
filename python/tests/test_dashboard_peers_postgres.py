@@ -54,10 +54,13 @@ def _side(
     }
 
 
-def _band(players: int, player_days: int, complete_days: int, side: dict) -> dict:
+def _band(
+    players: int, player_days: int, complete_days: int, side: dict, uncertain: int = 0
+) -> dict:
     return {
         "first_place": 1, "last_place": 100, "players": players,
-        "player_days": player_days, "complete_days": complete_days, **side,
+        "uncertain_places": uncertain, "player_days": player_days,
+        "complete_days": complete_days, **side,
     }
 
 
@@ -113,12 +116,13 @@ def test_peers_from_saved_battles_to_the_api(
             assert answer is not None
             return {key: value for key, value in answer.items() if key not in ("tag", "calendar")}
 
+        mine = _side(1, 120, 8, 320, 8, 8, 200, 0)
         try:
             early = day(3) + timedelta(minutes=30)
             for _request in range(2):
                 assert read(ME, early) == {
-                    "ready": False, "days": [], "counted_days": [], "place": None,
-                    "board_day": None, "you": None, "peers": None,
+                    "ready": False, "days": [1], "counted_days": [1], "place": None,
+                    "place_confidence": None, "board_day": None, "you": mine, "peers": None,
                 }
             assert len(held) == 1
             held.pop()()
@@ -127,11 +131,10 @@ def test_peers_from_saved_battles_to_the_api(
             ticks[0] += peers.REFRESH_SECONDS
             read(ME)
             held.pop()()
-            mine = _side(1, 120, 8, 320, 8, 8, 200, 0)
             first_day = _side(100, 11280, 800, 28880, 488, 800, 17600, 60)
             assert read(ME) == {
                 "ready": True, "days": [1, 2], "counted_days": [1], "place": 61,
-                "board_day": 2, "you": mine, "peers": _band(100, 100, 100, first_day),
+                "place_confidence": "confirmed", "board_day": 2, "you": mine, "peers": _band(100, 100, 100, first_day),
             }
             both_days = _side(199, 22410, 1591, 57410, 968, 1592, 35000, 120)
             late = read(LATE, days=7)
@@ -160,6 +163,14 @@ def test_peers_from_saved_battles_to_the_api(
             corrected = _band(100, 200, 199, _side(198, 22400, 1584, 57200, 968, 1584, 34800, 120))
             assert read(MIDDLE[0])["peers"] == corrected
 
+            next_season = SEASON + timedelta(days=28, hours=7)
+            assert read(ME, next_season)["ready"] is False
+            held.pop()()
+            first = read(ME, next_season)
+            assert (first["ready"], first["days"], first["peers"]) == (True, [], None)
+            second = read(ME, next_season + timedelta(days=1))
+            assert (second["ready"], second["days"], second["board_day"]) == (True, [1], None)
+
             with TestClient(create_app(
                 api, keys={("typescript-website", "current"): KEY},
                 clock=lambda: SIGNED_AT, now=lambda: noon, dashboard_enabled=True,
@@ -176,11 +187,71 @@ def test_peers_from_saved_battles_to_the_api(
                 status, answer = served("days=3")
                 assert (status, answer["peers"]) == (200, corrected)
                 assert served("days=5") == (422, {"error": "invalid_request"})
+        finally:
+            api.close()
 
-            next_season = SEASON + timedelta(days=28, hours=7)
-            assert read(ME, next_season)["ready"] is False
+
+def test_a_band_stands_on_the_players_who_fought(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """60 players all fight on Day 1. On Day 2 50 fight, 9 sit the day out
+    under a shield, and UNPROVEN attacks once at 04:55, with a last reading
+    from 04:50 and a Reset profile that never answers, so the board marks
+    UNPROVEN's place uncertain. On Day 3 only 49 fight, though 50 or more
+    have a Complete day, so that day stands for nobody."""
+    fighters, sitter = TAGS[:49], TAGS[49]
+    shielded, unproven = TAGS[50:59], TAGS[59]
+    everyone = TAGS[:60]
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, *everyone)
+        for number, tags in ((1, everyone), (2, [*fighters, sitter]), (3, fighters)):
+            for tag in tags:
+                story.players[tag].battles += (
+                    attacks(day(number), *[40] * 8) + defenses(day(number), *[25] * 8)
+                )
+        story.players[unproven].battles.append(
+            Battle(day(3) - timedelta(minutes=5), 30, True)
+        )
+        story.reset(day(1), dict.fromkeys(everyone, (5000, SEASON)))
+        story.reset(day(2), dict.fromkeys(everyone, (5120, SEASON)))
+        story.reads(day(3) - timedelta(minutes=10), {unproven: 5120})
+        story.reset(day(3), {
+            **dict.fromkeys([*fighters, sitter], (5240, SEASON)),
+            **dict.fromkeys(shielded, (5120, SEASON)), unproven: (None, SEASON),
+        })
+        story.wait(timedelta(hours=1))
+        api = ApiDatabase(as_api_role(info))
+        held, ticks = [], [0.0]
+        shared = peers.PeerBands(start=held.append, clock=lambda: ticks[0])
+
+        def read(tag: str, now: datetime) -> dict:
+            answer = peers.peers_payload(shared, api, tag, days=3, now=now)
+            assert answer is not None
+            return answer
+
+        try:
+            noon = day(3) + timedelta(hours=7)
+            read(sitter, noon)
             held.pop()()
-            first = read(ME, next_season)
-            assert (first["ready"], first["days"], first["peers"]) == (True, [], None)
+            fought = read(sitter, noon)
+            assert (fought["counted_days"], fought["place_confidence"]) == ([1, 2], "confirmed")
+            both_days = _side(110, 13200, 880, 35200, 880, 880, 22000, 0)
+            assert fought["peers"] == _band(60, 120, 119, both_days, uncertain=1)
+            assert read(unproven, noon)["place_confidence"] == "uncertain"
+
+            story.reset(day(4), {
+                **dict.fromkeys(fighters, (5360, SEASON)), sitter: (5240, SEASON),
+                **dict.fromkeys(shielded, (5120, SEASON)), unproven: (5150, SEASON),
+            })
+            story.wait(timedelta(hours=1))
+            ticks[0] += peers.REFRESH_SECONDS
+            noon = day(4) + timedelta(hours=7)
+            read(sitter, noon)
+            held.pop()()
+            fighter = read(fighters[0], noon)
+            assert fighter["counted_days"] == [1, 2, 3]
+            assert fighter["you"] == _side(3, 360, 24, 960, 24, 24, 600, 0)
+            assert (fighter["board_day"], fighter["place"] is None) == (3, False)
+            assert fighter["peers"] is None
         finally:
             api.close()

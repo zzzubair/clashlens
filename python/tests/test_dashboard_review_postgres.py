@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import psycopg
 from api_security_support import KEY, _signed_headers
 from api_security_support import NOW as SIGNED_AT
 from domain_test_support import as_api_role, domain_database
@@ -32,7 +33,7 @@ from clashlens.api_db import ApiDatabase
 ME, NEW = "#2PP", "#8PP"
 HYDRA = "u8x8-6x65"
 FIREBALL_THROWER = THROWER + "h2e22"
-THROWER_TYPE = 3
+THROWER_TYPE, HYDRA_TYPE = 3, 4
 
 
 def _picked(answer: dict) -> dict[str, list[tuple[int, int]] | None]:
@@ -61,10 +62,12 @@ def test_review_queue_from_saved_battles_to_the_api(
     """ME attacks 8 times on Day 1 with three armies, 7 times on Day 2, not at
     all on Day 3 under a shield, and wins 8 triples on Day 4. A 0-star attack
     on Day 5 is today's. ME's eighth attack of Day 2, a 2-star with 98%, is in
-    no log until Day 5. NEW is first read at Day 4's Reset, so NEW's Days 1 to
+    no log until Day 5; a multiplayer battle holds its row, so every battle
+    after it keeps its opponent. NEW is first read at Day 4's Reset, so NEW's Days 1 to
     3 have no saved log or no proven one."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, ME, NEW)
+        unseen = Battle(day(2) + timedelta(hours=20), 0, True, legend=False)
         story.players[ME].battles = [
             *attacks(day(1), 40, 40, 32, 31, army=THROWER),
             *attacks(day(1) + timedelta(hours=4), 11, 30, 4),
@@ -73,6 +76,7 @@ def test_review_queue_from_saved_battles_to_the_api(
             *attacks(day(2), *[40] * 5, army=HYDRA),
             *attacks(day(2) + timedelta(hours=5), 31, 15, army=FIREBALL_THROWER),
             *defenses(day(2), *[20] * 8),
+            unseen,
             *attacks(day(4), *[40] * 8, army=THROWER),
             *defenses(day(4), *[20] * 8),
         ]
@@ -123,6 +127,14 @@ def test_review_queue_from_saved_battles_to_the_api(
                 "type_id": THROWER_TYPE, "name": "Thrower", "variant": "Fireball Thrower",
             }
             assert _armies(week) == [("Thrower", 14, 4), ("Hydra", 6, 1), ("Other", 3, 3)]
+            assert week["attacks_without_army"] == 0
+
+            _status, hydra = served(f"days=7&army={HYDRA_TYPE}")
+            assert _picked(hydra) == {
+                "close": [(1, 32), (2, 31), (1, 31)],
+                "low": [(1, 4), (1, 11), (2, 15)],
+                "army": [(1, 29)],
+            }
 
             _status, three_days = served("days=3")
             assert [each["day"] for each in three_days["days"]] == [2, 3, 4]
@@ -135,19 +147,36 @@ def test_review_queue_from_saved_battles_to_the_api(
             assert new["days"][2]["attacks"] == 1
             assert _picked(new)["low"] == [(4, 5)]
 
-            story.players[ME].battles.append(
-                Battle(day(2) + timedelta(hours=20), 32, True, army=HYDRA)
-            )
+            battles = story.players[ME].battles
+            battles[battles.index(unseen)] = Battle(unseen.at, 32, True, army=HYDRA)
             story.read(ME, day(5) + timedelta(hours=3))
             story.run_worker()
             _status, corrected = served(f"days=7&army={THROWER_TYPE}")
-            assert _days(corrected)[1] == (2, "partial", 8)
+            assert _days(corrected) == [
+                (1, "complete", 8), (2, "partial", 8),
+                (3, "complete", 0), (4, "complete", 8),
+            ]
             assert _picked(corrected) == {
                 "close": [(2, 32), (1, 32), (2, 31), (1, 31)],
                 "low": [(1, 4), (1, 11), (2, 15)],
                 "army": [(2, 15), (2, 31), (1, 31), (1, 32)],
             }
-            assert _armies(corrected)[1] == ("Hydra", 7, 2)
+            assert _armies(corrected) == [
+                ("Thrower", 14, 4), ("Hydra", 7, 2), ("Other", 3, 3),
+            ]
+
+            with psycopg.connect(info) as connection:
+                connection.execute(
+                    "UPDATE army_package_types SET rules_version = 'older'"
+                    " WHERE type_id = %s", (HYDRA_TYPE,),
+                )
+            _status, unlabelled = served(f"days=7&army={HYDRA_TYPE}")
+            assert _picked(unlabelled) == {**_picked(corrected), "army": []}
+            assert _armies(unlabelled) == [("Thrower", 14, 4), ("Other", 3, 3)]
+            assert unlabelled["attacks_without_army"] == 7
+            late = next(each for each in unlabelled["attacks"] if each["trophy_change"] == 32
+                        and each["day"] == 2)
+            assert (late["army"], late["army_share_code"]) == (None, HYDRA)
 
             assert served("days=7", enabled=False) == (404, {"error": "dashboard_disabled"})
             assert served("days=7", "#9PP") == (404, {"error": "player_not_found"})

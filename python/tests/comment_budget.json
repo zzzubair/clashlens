@@ -240,7 +240,7 @@
   "python/tests/test_known_player_names_postgres.py": 7,
   "python/tests/test_late_battle_postgres.py": 5,
   "python/tests/test_late_battle_sweep_postgres.py": 51,
-  "python/tests/test_leaderboard_search.py": 52,
+  "python/tests/test_leaderboard_search.py": 50,
   "python/tests/test_league_history.py": 3,
   "python/tests/test_league_history_refresh_postgres.py": 5,
   "python/tests/test_league_week.py": 17,

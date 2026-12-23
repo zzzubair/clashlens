@@ -9,12 +9,15 @@ Both sides use the same days and the same rule: the days the player finished
 with a battle, and on them each player's newest result, only when it is
 Complete with complete coverage. A shielded day has no battle, so it counts
 in neither side's averages. The band includes the player, at most 1 in
-FEWEST_PLAYERS of it.
+FEWEST_PLAYERS of those who attacked, and of those who defended, on each day.
+
+A place is ``uncertain`` when the board could not prove that player's trophies
+at the Reset, so it, and the band it picks, can still change.
 
 The band's numbers are the same for all of its players, so all bands are
 counted together in the background, at most once an hour, and no request waits.
 On 23 December 2026 the 7 days of the 14,275 players on production's newest
-board took 5.6 seconds to count.
+board took 7 seconds to count.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from typing import Any, NamedTuple
 from .api_db import ApiDatabase
 from .api_leaderboard import _frozen_publications
 from .api_player_presentation import calendar_payload
+from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION, RankedDay, ranked_day_for
 from .shared_copy import CopyBusy, SharedCopy
 
@@ -35,10 +39,10 @@ BAND_FIRSTS = (1, 101, 201, 501, 1001, 2001, 5001, 10001)
 FEWEST_PLAYERS = 50
 REFRESH_SECONDS = 3600
 _DAY_SAVED = timedelta(hours=1)
-_STATEMENT_TIMEOUT = "30s"
 
 _SUMS = (
     "battle_days", "net", "attacks", "gained", "triples", "defenses", "lost", "tripled_on",
+    "attackers", "defenders",
 )
 _BATTLE_DAY = "attack_count > 0 OR defense_count > 0"
 _SUMS_SQL = f"""
@@ -47,7 +51,9 @@ _SUMS_SQL = f"""
        COALESCE(sum(attack_count), 0), COALESCE(sum(attack_gain), 0),
        COALESCE(sum(attack_three_star_count), 0),
        COALESCE(sum(defense_count), 0), COALESCE(sum(defense_loss), 0),
-       COALESCE(sum(defense_three_star_count), 0)
+       COALESCE(sum(defense_three_star_count), 0),
+       count(*) FILTER (WHERE attack_count > 0),
+       count(*) FILTER (WHERE defense_count > 0)
 """
 
 _BOARD_SQL = f"""
@@ -62,7 +68,8 @@ LIMIT 1
 
 _BAND_DAY_SQL = f"""
 SELECT width_bucket(member.position::integer, %s::integer[]),
-       count(*), count(day.player_id), {_SUMS_SQL}
+       count(*), count(*) FILTER (WHERE member.confidence <> 'confirmed'),
+       count(day.player_id), {_SUMS_SQL}
 FROM leaderboard_snapshot_entries AS member
 LEFT JOIN LATERAL (
     SELECT newest.* FROM (
@@ -91,7 +98,8 @@ GROUP BY 1
 
 
 class _BandDay(NamedTuple):
-    """``complete`` counts the band's players whose day is Complete."""
+    """``complete`` counts the band's players whose day is Complete, a
+    shielded one's too; ``sums`` has the ones who attacked and defended."""
 
     complete: int
     sums: Counter[str]
@@ -99,12 +107,14 @@ class _BandDay(NamedTuple):
 
 class _Bands(NamedTuple):
     """Every band over the finished days up to ``last_day``, whose Daily
-    board, ``snapshot_id``, decides who is in each. Bands are numbered from 1
-    in the order of BAND_FIRSTS."""
+    board, ``snapshot_id``, decides who is in each. ``uncertain`` counts the
+    players whose place is uncertain. Bands are numbered from 1 in the order
+    of BAND_FIRSTS."""
 
     snapshot_id: int
     last_day: int
     players: dict[int, int]
+    uncertain: dict[int, int]
     days: dict[int, dict[int, _BandDay]]
 
 
@@ -129,19 +139,21 @@ def _day_start(today: RankedDay, number: int) -> datetime:
     return today.season_start + (number - 1) * RANKED_DAY_DURATION
 
 
+def _last_finished(today: RankedDay, now: datetime) -> int:
+    """The Season's newest day to count, 0 before its first. By an hour after
+    a Reset nearly every player's day has a result, so a day joins then."""
+    return max(0, today.day_number - 1 - (now - today.start < _DAY_SAVED))
+
+
 def _read_bands(database: ApiDatabase, now: datetime) -> _Bands | None:
-    """By an hour after a Reset nearly every player's day has a result, so a
-    day joins then. Its board can be late, so the day before may still be the
-    last."""
+    """The last finished day's board can be late, so the day before may still
+    be the last."""
     today = ranked_day_for(now)
-    finished = today.day_number - 1 - (now - today.start < _DAY_SAVED)
+    finished = _last_finished(today, now)
     if finished < 1:
         return None
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        connection.execute(
-            "SELECT set_config('statement_timeout', %s, true)", (_STATEMENT_TIMEOUT,)
-        )
         board = connection.execute(
             _BOARD_SQL,
             (
@@ -154,16 +166,17 @@ def _read_bands(database: ApiDatabase, now: datetime) -> _Bands | None:
             return None
         snapshot_id, last = int(board[0]), int(board[1])
         players: dict[int, int] = {}
+        uncertain: dict[int, int] = {}
         days: dict[int, dict[int, _BandDay]] = {}
         for number in range(max(1, last - max(PEER_DAYS) + 1), last + 1):
             days[number] = {}
-            for band, members, complete, *sums in connection.execute(
+            for band, members, unproven, complete, *sums in connection.execute(
                 _BAND_DAY_SQL,
                 (list(BAND_FIRSTS), _day_start(today, number), snapshot_id),
             ).fetchall():
-                players[band] = members
+                players[band], uncertain[band] = members, unproven
                 days[number][band] = _BandDay(complete, _sums(sums))
-    return _Bands(snapshot_id, last, players, days)
+    return _Bands(snapshot_id, last, players, uncertain, days)
 
 
 def _sums(values: Iterable[Any]) -> Counter[str]:
@@ -208,29 +221,32 @@ def peers_payload(
     None for an unknown tag.
 
     ``ready`` is false until this Season's first count has finished. ``days``
-    are the window's days and ``counted_days`` the ones both sides use; any
-    other was shielded, without a battle, or is not Complete for this player.
-    ``you`` is None without a counted day. ``peers`` is None for a player off
-    the board, or when any counted day has fewer than FEWEST_PLAYERS Complete
-    results in the band. ``player_days`` is how many days the band's players
-    could have, and ``complete_days`` how many of them were Complete.
+    are the window's days, up to the band's last one, or to the last finished
+    day while there are no bands, so ``you`` never waits for them.
+    ``counted_days`` are the ones both sides use; any other was shielded,
+    without a battle, or is not Complete for this player. ``you`` is None
+    without a counted day. ``peers`` is None for a player off the board, or
+    when on any counted day fewer than FEWEST_PLAYERS of the band attacked, or
+    defended, with a Complete result. ``player_days`` is how many days the
+    band's players could have, ``complete_days`` how many of them were
+    Complete, and ``uncertain_places`` how many of its players have an
+    uncertain place.
     """
     try:
         bands, ready = shared.current(database, now), True
     except CopyBusy:
         bands, ready = None, False
-    window = [] if bands is None else [
-        number for number in bands.days if number > bands.last_day - days
-    ]
     today = ranked_day_for(now)
+    last = _last_finished(today, now) if bands is None else bands.last_day
+    window = list(range(max(1, last - days + 1), last + 1))
     with database.pool.connection() as connection:
         player = connection.execute(
             """
-            SELECT player.id, (
-                SELECT position FROM leaderboard_snapshot_entries
-                WHERE snapshot_id = %s AND player_id = player.id
-            )
-            FROM players AS player WHERE player.normalized_tag = %s
+            SELECT player.id, member.position, member.confidence
+            FROM players AS player
+            LEFT JOIN leaderboard_snapshot_entries AS member
+              ON member.snapshot_id = %s AND member.player_id = player.id
+            WHERE player.normalized_tag = %s
             """,
             (None if bands is None else bands.snapshot_id, tag),
         ).fetchone()
@@ -252,6 +268,7 @@ def peers_payload(
         "days": window,
         "counted_days": counted,
         "place": place,
+        "place_confidence": None if place is None else text_value(player[2]),
         "board_day": None if bands is None else bands.last_day,
         "you": _sample(_total(own.values())) if own else None,
         "peers": None if bands is None or place is None else _peers(
@@ -264,7 +281,9 @@ def _peers(bands: _Bands, place: int, counted: list[int]) -> dict[str, Any] | No
     band = sum(first <= place for first in BAND_FIRSTS)
     days = [bands.days[number].get(band) for number in counted]
     if not days or any(
-        day is None or day.complete < FEWEST_PLAYERS for day in days
+        day is None
+        or min(day.sums["attackers"], day.sums["defenders"]) < FEWEST_PLAYERS
+        for day in days
     ):
         return None
     return {
@@ -272,6 +291,7 @@ def _peers(bands: _Bands, place: int, counted: list[int]) -> dict[str, Any] | No
         "last_place": BAND_FIRSTS[band] - 1 if band < len(BAND_FIRSTS) else None,
         "players": bands.players[band],
         "player_days": bands.players[band] * len(days),
+        "uncertain_places": bands.uncertain[band],
         "complete_days": sum(day.complete for day in days),
         **_sample(_total(day.sums for day in days)),
     }

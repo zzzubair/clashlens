@@ -13,7 +13,7 @@ missed: the saved result does not show that.
 
 Equal results come newest first. The attacks are the ones the player page
 lists, from each day's newest saved log, so a corrected day shows its
-corrected attacks at once.
+corrected attacks at once. Army types are the ones the worker saved.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from .api_player_presentation import (
     screen_daily_log,
     screen_events,
 )
-from .army_decoder import DecodedArmy, decode_army_share_code
+from .army_decoder import CURRENT_DECODES, DECODER_VERSION
 from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION, ranked_day_for
 
@@ -45,6 +45,14 @@ WHERE player_id = %s AND ranked_day_start >= %s AND ranked_day_start < %s
 ORDER BY ranked_day_start, version DESC
 """
 
+_LABELS_SQL = f"""
+SELECT decode.battle_id, decode.raw_code, decode.status, label.type_id, label.variant_id
+FROM {CURRENT_DECODES} AS decode
+LEFT JOIN army_package_types AS label
+  ON label.exact_army_id = decode.exact_army_id AND label.rules_version = %s
+WHERE decode.perspective = 'attacker'
+"""
+
 
 def get_review_queue(
     database: ApiDatabase, tag: str, *, days: int, army: int | None, now: datetime
@@ -55,7 +63,9 @@ def get_review_queue(
     ``days`` names each day as ``complete``, ``partial`` when a battle or
     reading may be missing or wrong, or ``missing`` without a saved log.
     ``armies`` counts every attack in the window by army type, to choose
-    ``army`` from. ``lists`` holds battle ids in review order and
+    ``army`` from. An attack whose army has no saved type yet has ``army``
+    None and its share code; ``attacks_without_army`` counts them, which
+    ``armies`` and the ``army`` list leave out. ``lists`` holds battle ids in review order and
     ``attacks`` each listed attack once, newest first; one whose two sides
     report different results has ``perspective_disagreement`` true.
     """
@@ -78,17 +88,20 @@ def get_review_queue(
                 (player[0], starts.get(numbers.start, today.start), today.start),
             ).fetchall()
         }
+        saved = {number: _day(logs.get(start)) for number, start in starts.items()}
+        labels = _labels(connection, [
+            event for _state, events in saved.values() for event in events
+        ])
     window, attacks = [], []
-    for number, start in starts.items():
-        state, events = _day(logs.get(start))
+    for number, (state, events) in saved.items():
         window.append({
             "day": number,
-            "ranked_day_start": start.isoformat(),
+            "ranked_day_start": starts[number].isoformat(),
             "state": state,
             "attacks": len(events),
         })
         attacks += [
-            {**event, "day": number, "army": _army(event.get("army_share_code"))}
+            {**event, "day": number, "army": _army(labels.get(event["battle_id"]))}
             for event in events
         ]
     lists = review_lists(attacks, army)
@@ -106,6 +119,7 @@ def get_review_queue(
             attack for attack in _newest_first(attacks) if attack["battle_id"] in listed
         ],
         "armies": _armies(attacks),
+        "attacks_without_army": sum(attack["army"] is None for attack in attacks),
     }
 
 
@@ -129,26 +143,38 @@ def _day(log: Any) -> tuple[str, list[dict[str, Any]]]:
     return "complete" if proven else "partial", events
 
 
-def _army(code: str | None) -> dict[str, Any]:
-    """An attack's army type, with its variant's name for a type that has
-    variants."""
-    army = decode_army_share_code(code)
-    type_id, variant = army_types.UNREADABLE, None
-    if isinstance(army, DecodedArmy):
-        type_id = army_types.classify(
-            (troop.typed_id, troop.quantity) for troop in army.home_troops
+def _labels(connection: Any, events: list[dict[str, Any]]) -> dict[str, tuple[int, int]]:
+    """Each attack's saved army type and variant by battle id, without the
+    attacks whose army has no label under the current rules yet or was saved
+    from another share code than the one the attack shows."""
+    codes = {int(event["battle_id"]): event.get("army_share_code") for event in events}
+    rows = connection.execute(
+        _LABELS_SQL, (DECODER_VERSION, list(codes), army_types.RULES_VERSION)
+    ).fetchall()
+    return {
+        str(battle_id): (
+            (army_types.UNREADABLE, army_types.OTHER_VARIANT)
+            if text_value(status) == "failed" else (type_id, variant_id)
         )
-        variant_id = army_types.variant(type_id, (
-            {"hero": hero.hero_typed_id, "equipment": hero.equipment_typed_ids}
-            for hero in army.heroes
-        ))
-        variant = next(
+        for battle_id, code, status, type_id, variant_id in rows
+        if text_value(code) == codes[battle_id]
+        and (type_id is not None or text_value(status) == "failed")
+    }
+
+
+def _army(label: tuple[int, int] | None) -> dict[str, Any] | None:
+    """A saved label's names, the variant's only for a type that has them."""
+    if label is None:
+        return None
+    type_id, variant_id = label
+    return {
+        "type_id": type_id,
+        "name": army_types.TYPE_NAMES[type_id],
+        "variant": next(
             (name for listed, name, _items in army_types.VARIANTS.get(type_id, ())
              if listed == variant_id),
             None,
-        )
-    return {
-        "type_id": type_id, "name": army_types.TYPE_NAMES[type_id], "variant": variant,
+        ),
     }
 
 
@@ -179,7 +205,7 @@ def review_lists(
         "low": [attack["battle_id"] for attack in worst_first if attack["stars"] < 2],
         "army": None if army is None else [
             attack["battle_id"] for attack in worst_first
-            if attack["army"]["type_id"] == army
+            if attack["army"] is not None and attack["army"]["type_id"] == army
         ],
     }
 
@@ -188,6 +214,8 @@ def _armies(attacks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each army type's attacks and misses, most used first."""
     rows: dict[int, dict[str, Any]] = {}
     for attack in attacks:
+        if attack["army"] is None:
+            continue
         type_id = attack["army"]["type_id"]
         row = rows.setdefault(type_id, {
             "type_id": type_id, "name": attack["army"]["name"],
