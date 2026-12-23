@@ -520,7 +520,7 @@ it("negotiates precompressed br, gzip and identity with q-values, exact Content-
   expect(headPlain.headers["content-length"]).toBe(String(Buffer.byteLength(appAsset)));
 });
 
-it("returns 304 Not Modified before encoding selection without Content-Encoding", async () => {
+it("returns 304 Not Modified without Content-Encoding", async () => {
   const fresh = await getResponse("/assets/app.js", "br, gzip");
   const etag = fresh.headers.etag!;
   const strong = etag.replace(/^W\//, "");
