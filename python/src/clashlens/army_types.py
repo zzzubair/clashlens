@@ -947,6 +947,11 @@ def read_type_outcomes(
     army. Rows are (lens, type id, stars, destruction, battles).
     """
     totals: Counter[tuple[str, int, int, int]] = Counter()
+    # The Season id sits in a subquery to hide it from the query planner. The
+    # table's statistics can be older than the Season; the planner then takes
+    # a Season it does not know for an almost empty one and reads every
+    # player's battles in it (over 5 s on production on 23 December 2026)
+    # instead of finding this player's (0.2 s).
     for fact_lens, type_id, troops, unnamed, stars, destruction, battles in connection.execute(
         f"""
         SELECT fact.lens,
@@ -961,7 +966,7 @@ def read_type_outcomes(
         LEFT JOIN battle_army_decodes AS decode ON decode.id = fact.decode_id
         LEFT JOIN army_package_types AS label
           ON label.exact_army_id = decode.exact_army_id
-        WHERE fact.is_current AND fact.official_season_id = %s
+        WHERE fact.is_current AND fact.official_season_id = (SELECT %s::text)
           AND fact.season_day_number = ANY(%s::integer[])
           AND fact.lens = %s AND fact.population_player_id = %s
         GROUP BY 1, 2, 3, 4, 5, 6

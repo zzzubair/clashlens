@@ -119,7 +119,9 @@ def read_board() -> api_dashboard.DashboardBoard:
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize("read", ["today", "armies?lens=defense&days=7", "bases?day=3"])
+@pytest.mark.parametrize(
+    "read", ["today", "armies?lens=defense&days=7", "armies/seasons", "bases?day=3"]
+)
 def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     monkeypatch, enabled: bool, read: str
 ) -> None:
@@ -128,6 +130,9 @@ def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     )
     monkeypatch.setattr(
         api_dashboard, "get_player_armies", lambda _db, _days, tag, **_: {"tag": tag}
+    )
+    monkeypatch.setattr(
+        api_dashboard, "get_player_army_seasons", lambda _db, tag, **_: {"tag": tag}
     )
     monkeypatch.setattr(
         api_dashboard, "get_player_bases", lambda _db, _board, tag, **_: {"tag": tag}

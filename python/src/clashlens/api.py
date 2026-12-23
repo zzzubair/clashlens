@@ -476,6 +476,18 @@ def create_app(
             raise ApiError(404, "player_not_found")
         return JSONResponse(content=json_safe(result))
 
+    @app.get("/v1/players/{tag}/armies/seasons")
+    def player_army_seasons(tag: str, request: Request) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        result = api_dashboard.get_player_army_seasons(
+            production_database, safe_tag(tag), now=current_time()
+        )
+        if result is None:
+            raise ApiError(404, "player_not_found")
+        return JSONResponse(content=json_safe(result))
+
     @app.get("/v1/players/{tag}/lookup")
     def player_lookup(tag: str, request: Request) -> JSONResponse:
         authorize(request, "player.read", production_database)
