@@ -37,8 +37,6 @@ from clashlens import api_db, api_leaderboard, league_days, reconciliation_db
 from clashlens.api_db import ApiDatabase
 
 DEFENDER = "#2PP"
-# The fixture names a log row's opponent by its place in the log: DEFENDER's
-# 10th and 11th battles are against these two.
 CLIMBER, LEADER = f"#{_tag(10)}", f"#{_tag(11)}"
 PLAYERS = [DEFENDER, CLIMBER, LEADER]
 
@@ -55,13 +53,20 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
     picture DEFENDER 3rd. While the board cannot be read again, the bot shows
     the ranks it last read, but none once that copy turns 10 minutes old,
     even while a reply waits for a newer one. A player who leaves the board
-    after the copy was read shows no rank."""
+    after the copy was read shows no rank.
+
+    Each player has 8 defenses on Day 2, so no automatic loss changes totals
+    at Reset. The fixture names an opponent by its place in the log, so
+    DEFENDER's 10th and 11th battles are against CLIMBER and LEADER. Only the
+    Live board reads the locked table, and a statement stops after 2 seconds,
+    before its wait for the lock does. Day 3 is queued by hand because the
+    worker queues the day under way by the real clock. A week taken out of
+    Legend I loses its days first, as in the worker."""
     day_2, day_3 = day(2), day(3)
     now = day_3 + timedelta(hours=6)
     with domain_database(database_url) as connection_info:
         story = Story(connection_info, archive_server, monkeypatch,
                       {tag: Player(tag) for tag in PLAYERS})
-        # 8 defenses each, so no automatic loss changes the totals at Reset.
         for player in story.players.values():
             player.battles = attacks(day_2, 40) + defenses(day_2, *[10] * 8)
         ends = {DEFENDER: 4960, CLIMBER: 5060, LEADER: 5160}
@@ -74,8 +79,6 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
         story.run_worker()
         story.wait(timedelta(hours=1))
 
-        # A statement stops after 2 seconds, not 10, and before its wait for
-        # a lock does, so a locked table is a read that runs past its limit.
         monkeypatch.setattr(api_db, "API_STATEMENT_TIMEOUT", "2s")
         monkeypatch.setattr(api_db, "API_LOCK_TIMEOUT", "50s")
         monkeypatch.setattr(api_leaderboard, "LIVE_BOARD_FIRST_WAIT_SECONDS", 0.5)
@@ -109,12 +112,10 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
             story.players[DEFENDER].battles.append(
                 Battle(day_3 + timedelta(hours=1), -30, False))
             story.read(DEFENDER, day_3 + timedelta(hours=2))
-            # The worker queues the day under way by the real clock, long past Day 3.
             reconciliation_db.enqueue_reconciliation(
                 owner, player_tag=DEFENDER, day_start=day_3, now=now, request_key="day-3")
             story.run_worker()
 
-            # Only the Live board reads this table.
             slow.execute("LOCK TABLE live_attack_tallies IN ACCESS EXCLUSIVE MODE")
             summarised = asyncio.run(
                 SummaryLoop(Summaries(bot, store, SITE, now=lambda: now), summaries).tick())
@@ -152,8 +153,6 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
             slow.rollback()
             store.live_board.current(bot, now, stale_wait=30)
 
-            # The copy from 50 is 599 seconds old when the reply starts to
-            # wait and 603 when it stops.
             slow.execute("LOCK TABLE live_attack_tallies IN ACCESS EXCLUSIVE MODE")
             clock[0], passes[0] = 649, 4
             expired_while_waiting = store.player_page(LEADER, now)["rank"]
@@ -169,7 +168,6 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
                 assert changed > 0
                 return store.player_page(tag, now)["rank"]
 
-            # As the worker takes a week out of Legend I: its days first.
             with owner.pool.connection() as connection:
                 leader_id = connection.execute(
                     "SELECT id FROM players WHERE normalized_tag = %s", (LEADER,)).fetchone()[0]

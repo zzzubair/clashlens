@@ -95,8 +95,8 @@ def _database_url(config: Config) -> str:
 
 
 def _commands(config: Config) -> Commands:
-    # Beside the commands' reads: the alert loop, the summary loop and the Live
-    # board copy's background read, which can hold its connection for a minute.
+    """The pool holds, beside the commands' reads, the alert loop, the summary
+    loop and the Live board copy's background read, which can take a minute."""
     database = ApiDatabase(_database_url(config), min_size=1, max_size=READ_SLOTS + 3)
     return Commands(Store(database), Site(config.origin))
 
