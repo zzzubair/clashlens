@@ -37,7 +37,7 @@ from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
 PLAYER, LEADER, IDLE = "#2PP", "#8PP", "#9PP"
-NAME = "Synthetic Clasher"
+NAME = "Synthetic Legend I"
 
 
 def image(client: TestClient, tag: str = PLAYER, theme: str = "light"):
