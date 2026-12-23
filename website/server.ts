@@ -323,12 +323,12 @@ export async function createWebsiteServer(
       const etag = indexable ? LIVE_ROBOTS_ETAG : CLOSED_ROBOTS_ETAG;
       response.setHeader("Cache-Control", "public, max-age=3600");
       response.setHeader("ETag", etag);
-      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
-        response.writeHead(304).end();
-        return;
-      }
       if (!selectEncoding(request.headers["accept-encoding"], {})) {
         refuseEncodings(response);
+        return;
+      }
+      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+        response.writeHead(304).end();
         return;
       }
       response.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -354,13 +354,13 @@ export async function createWebsiteServer(
       response.setHeader("Cache-Control", file.cacheControl);
       response.setHeader("ETag", file.etag);
       if (file.br || file.gzip) response.setHeader("Vary", "Accept-Encoding");
-      if (matchesIfNoneMatch(request.headers["if-none-match"], file.etag)) {
-        response.writeHead(304).end();
-        return;
-      }
       const encoding = selectEncoding(request.headers["accept-encoding"], file);
       if (!encoding) {
         refuseEncodings(response);
+        return;
+      }
+      if (matchesIfNoneMatch(request.headers["if-none-match"], file.etag)) {
+        response.writeHead(304).end();
         return;
       }
       response.setHeader("Content-Type", file.contentType);

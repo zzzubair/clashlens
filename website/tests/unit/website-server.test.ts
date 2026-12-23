@@ -551,8 +551,13 @@ it.each([
   ["/robots.txt", "identity;q=0"],
   ["/robots.txt", "*;q=0"],
 ])("refuses %s when %s rules out every version it has", async (path, accept) => {
-  for (const method of ["GET", "HEAD"]) {
-    const refused = await getResponse(path, accept, method);
+  for (const [method, conditions] of [
+    ["GET", {}],
+    ["HEAD", {}],
+    ["GET", { "If-None-Match": "*" }],
+    ["HEAD", { "If-None-Match": "*" }],
+  ] as const) {
+    const refused = await getResponse(path, accept, method, undefined, conditions);
     expect(refused.status).toBe(406);
     expect(refused.body.byteLength).toBe(0);
     expect(refused.headers["content-encoding"]).toBeUndefined();
