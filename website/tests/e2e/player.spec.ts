@@ -785,6 +785,40 @@ for (const [device, size] of [
         });
       }
 
+      if (device === "phone")
+        test("View army switches to a late first attack once", async ({ page }) => {
+          const now = Date.parse("2026-10-10T12:00:00Z");
+          const player = worstCasePlayer("#2PP", now);
+          const attacked = player.currentDay!;
+          const [battle] = attacked.offenseEvents;
+          battle.armyShareCode = "h0p9e14_32d1x53u2x58-1x97s2x2";
+          const currentDay = { ...attacked, offenseEvents: [] };
+          const historyDays = player.historyDays.map((day) =>
+            day.start === currentDay.start ? currentDay : day,
+          );
+          const id = encodeURIComponent(battle.battleId);
+          await openBattleLink(
+            page,
+            `/players/%232PP?day=2026-10-10&army=${id}#battle-${id}`,
+            now,
+            (saved) =>
+              Object.assign(saved, {
+                player: { ...player, currentDay, historyDays },
+                seasons: WORST_SEASONS,
+              }),
+            (saved) => Object.assign(saved, { player, seasons: WORST_SEASONS }),
+          );
+          const day = page.locator("#legend-day-2026-10-10");
+          await expect(day.getByRole("radio", { name: /^Defenses/ })).toBeChecked();
+          const row = page.locator(`[id="battle-${battle.battleId}"]`);
+          await expect(row).toHaveClass(/battle-arrival/, { timeout: 10_000 });
+          await expect(row.locator(".army-portraits")).toBeInViewport();
+          await expectUsableLayout(page);
+          await day.locator(".battle-switch label", { hasText: "Defenses" }).click();
+          await expect(day.getByRole("region", { name: "Defenses" })).toBeVisible();
+          await expect(row).toBeHidden();
+        });
+
       test("a battle the page never gets is named, not silently missed", async ({
         page,
       }) => {
