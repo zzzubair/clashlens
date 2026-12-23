@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Callable, Hashable
 from datetime import datetime
@@ -160,10 +161,12 @@ class SharedCopy[Copy]:
         now: datetime,
         *,
         wait: float | None = SHARED_COPY_WAIT_SECONDS,
+        within: float = math.inf,
     ) -> Copy:
         """The copy for ``now``; with none to serve, waits up to ``wait``
         seconds (None: as long as it takes) for the read under way, then
-        raises ``CopyBusy``."""
+        raises ``CopyBusy``. A copy made with ``first_wait`` waits up to that
+        instead, or up to ``within`` seconds when the request has less left."""
         key = self._key(now)
         with self._lock:
             state, served = self._state(key)
@@ -177,7 +180,7 @@ class SharedCopy[Copy]:
             return served  # type: ignore[return-value]
         if self._first_wait is not None:
             return self._await_read(
-                database, now, None if wait is None else self._first_wait
+                database, now, None if wait is None else min(self._first_wait, within)
             )
         if not self._reading.acquire(timeout=-1 if wait is None else wait):
             raise CopyBusy

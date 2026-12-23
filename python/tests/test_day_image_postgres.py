@@ -1,21 +1,26 @@
 """The Legend day card as an image a Clasher can copy and paste anywhere
 (issue #742): saved game data through the real worker to the picture the
-private API answers with, and how few pictures it draws at once, as one costs
-far more than a page read."""
+private API answers with, showing the card's own numbers, and how little one
+request can cost, as a picture costs far more than a page read."""
 
 from __future__ import annotations
 
+import io
 import threading
+import time
+from contextlib import ExitStack
 from datetime import timedelta
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from api_security_support import KEY, FakeDatabase, _signed_headers
 from api_security_support import NOW as SIGNED_AT
 from discord_alerts_support import DARK, LIGHT, a_day, theme
-from discord_bot_support import NOW, page
+from discord_bot_support import NOW, battle, page
 from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
+from PIL import Image, ImageChops
 from reset_scenarios_postgres_support import (
     RESULTS,
     SEASON,
@@ -44,11 +49,13 @@ def test_the_image_is_the_players_legend_day_now(
     database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
     """Day 2 ends with LEADER 1st on 5,160 and PLAYER 2nd on 4,960. On Day 3
-    PLAYER attacks for 40 and loses 20: the image shows 4,980, up 20, both
-    battles and 2nd now as at the Reset, light or dark as asked. IDLE, last
-    read on Day 2, has no Day 3 to show, and an unknown player none at all;
-    neither is drawn. The worker and the database share the story's clock, as
-    a day under way is saved only while it lasts."""
+    PLAYER attacks for 40 and loses 20, and the profile, last read before
+    both, still says 4,960: like the card, the image shows those 4,960, up
+    20, one battle a side with its total, and 2nd now as at the Reset, light
+    or dark as asked. IDLE, last read on Day 2, has no Day 3 to show, and an
+    unknown player none at all; neither is drawn. The worker and the database
+    share the story's clock, as a day under way is saved only while it
+    lasts."""
     day_2, day_3 = day(2), day(3)
     now = day_3 + timedelta(hours=3)
     with domain_database(database_url, clock=fixed_clock) as connection_info:
@@ -90,8 +97,9 @@ def test_the_image_is_the_players_legend_day_now(
     }
     shown = {
         "name": NAME, "day_number": 3, "date": day_3, "complete": True,
-        "start_trophies": 4960, "trophies": 4980, "start_rank": 2, "rank": 2,
-        "attacks": [battles[40]], "defenses": [battles[-20]],
+        "start_trophies": 4960, "trophies": 4960, "net": 20, "start_rank": 2, "rank": 2,
+        "attacks": [battles[40]], "attack_head": (1, 40),
+        "defenses": [battles[-20]], "defense_head": (1, -20),
     }
     assert [(answer.status_code, answer.headers["content-type"]) for answer in (light, dark)] == [
         (200, "image/png")
@@ -103,6 +111,35 @@ def test_the_image_is_the_players_legend_day_now(
     ]
 
 
+def test_the_picture_shows_the_net_counts_and_totals_it_is_given() -> None:
+    """A day whose picture works out +40 net, 2 attacks for +80 and 1 defense
+    for -40 is the same picture when given those, and another net, count or
+    total changes only its own place: the net right of the middle in the sky,
+    a side's heading its half's tray, below the sky and above its battles. A
+    side whose battles may be missing gives its count or a dash, no total."""
+    day = a_day()
+
+    def drawn(**given) -> Image.Image:
+        with Image.open(io.BytesIO(picture.draw({**day, **given}, False))) as png:
+            return png.convert("RGB")
+
+    worked_out = drawn()
+    assert drawn(net=40, attack_head=(2, 80), defense_head=(1, -40)) == worked_out
+    middle, end = picture.WIDTH / 2, picture.WIDTH
+    for given, left, right, top, bottom in (
+        ({"net": 41}, middle, end, 0, 400),
+        ({"net": None}, middle, end, 0, 400),
+        ({"attack_head": (3, 80)}, 0, middle, 850, 950),
+        ({"attack_head": (2, None)}, 0, middle, 850, 950),
+        ({"defense_head": (None, None)}, middle, end, 850, 950),
+        ({"defense_head": (1, -39)}, middle, end, 850, 950),
+    ):
+        changed = ImageChops.difference(worked_out, drawn(**given)).getbbox()
+        assert changed is not None, given
+        assert left <= changed[0] and changed[2] <= right, (given, changed)
+        assert top <= changed[1] and changed[3] <= bottom, (given, changed)
+
+
 @pytest.fixture
 def client(monkeypatch, request):
     """The private API, its dashboard on unless a test says False, reading
@@ -110,7 +147,7 @@ def client(monkeypatch, request):
     monkeypatch.setattr(api_players, "read_player_page",
                         lambda _connection, tag, **_: page(tag, "Drift", []))
     monkeypatch.setattr(api_leaderboard.LiveBoardCache, "current",
-                        lambda *_: SimpleNamespace(positions=lambda _tags: {}))
+                        lambda *_, **__: SimpleNamespace(positions=lambda _tags: {}))
     app = create_app(FakeDatabase(), keys={("typescript-website", "current"): KEY},
                      clock=lambda: SIGNED_AT, now=lambda: NOW,
                      dashboard_enabled=getattr(request, "param", True))
@@ -118,34 +155,124 @@ def client(monkeypatch, request):
         yield opened
 
 
-def test_a_full_drawing_line_refuses_at_once_and_never_draws_a_late_picture(
-    client, monkeypatch
+@pytest.fixture
+def drawn(monkeypatch) -> list[dict]:
+    """The days drawn, from an idle drawing thread on, each as an empty picture."""
+    settle_drawings()
+    days: list[dict] = []
+    monkeypatch.setattr(picture, "draw", lambda day, _dark: days.append(day) or b"")
+    return days
+
+
+def settle_drawings() -> None:
+    """Wait for every picture sent to the drawing thread so far."""
+    picture._DRAWER.submit(lambda: None).result(20)
+
+
+def test_a_day_that_may_miss_battles_shows_the_cards_numbers(
+    client, drawn, monkeypatch
 ) -> None:
-    """With 4 pictures drawn or waiting, a request is told the API is busy
-    without waiting its turn. One whose turn does not come in time is told
-    the same, and its picture is not drawn afterwards."""
-    drawn, go = [], threading.Event()
-    picture._DRAWER.submit(lambda: None).result(5)
+    """The day has 3 attacks and 1 defense saved but lists 2 and 1: like the
+    card, the image gives the profile's 5,842 trophies, those saved counts,
+    and neither a net nor a side's total, as the third attack's is not known.
+    Until the player's first battle of a new Season the profile still has the
+    last one's trophies, so the image gives none."""
+    battles = [battle("offense", 5, 3, 40, "Kestrel"), battle("offense", 9, 2, 20, "Wren"),
+               battle("defense", 7, 3, -40, "Heron")]
+    saved = page(PLAYER, "Drift", battles, ["battle_log_overlap_gap"])
+    saved["screen_ready"]["days"][0]["attack_count"] = 3
+    monkeypatch.setattr(api_players, "read_player_page", lambda *_, **__: saved)
+    assert image(client).status_code == 200
+    saved["season_reset_pending"] = True
+    assert image(client).status_code == 200
+    shown = [(day["trophies"], day["net"], day["attack_head"], day["defense_head"])
+             for day in drawn]
+    assert shown == [(5842, None, (3, None), (1, None)), (None, None, (3, None), (1, None))]
 
-    def draw(day: dict, _dark: bool) -> bytes:
-        go.wait(10)
-        drawn.append(day["name"])
-        return b"png"
 
-    monkeypatch.setattr(picture, "draw", draw)
-    held = [picture.drawing(a_day(), False) for _ in range(4)]
-    refused = image(client)
-    assert not any(future.done() for future in held)
-    assert (refused.status_code, refused.json()) == (503, {"error": "busy"})
+def test_a_full_drawing_line_refuses_before_it_reads_a_player(
+    client, drawn, monkeypatch
+) -> None:
+    """With 4 pictures drawn or waiting, a request with 30 seconds left is
+    told the API is busy and reads nothing. One that gets the last place but
+    not its turn in time is told the same, while the others still wait, and
+    gives its place back at once; neither it nor a picture whose time is up
+    is ever drawn."""
+    monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 30)
+    read, reads = api_players.read_player_page, []
+    monkeypatch.setattr(api_players, "read_player_page",
+                        lambda *given, **more: reads.append(given[1]) or read(*given, **more))
+    go = threading.Event()
+    picture._DRAWER.submit(go.wait, 20)
+    try:
+        held = [picture.drawing(a_day(), False) for _ in range(4)]
+        refused = image(client)
+        assert (refused.status_code, refused.json(), reads) == (503, {"error": "busy"}, [])
 
-    held.pop().cancel()
-    monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 0.2)
+        held.pop().cancel()
+        monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 0.3)
+        late = image(client)
+        assert (late.status_code, late.json(), reads) == (503, {"error": "busy"}, [PLAYER])
+        assert not any(future.done() for future in held)
+        expired = picture.drawing(a_day(), False, until=time.monotonic())
+    finally:
+        go.set()
+    settle_drawings()
+    assert [day["name"] for day in drawn] == ["Wanderer"] * 3
+    assert isinstance(expired.exception(5), picture.Busy)
+
+
+def test_a_request_out_of_time_or_with_nothing_to_draw_leaves_no_drawing(
+    client, drawn, monkeypatch
+) -> None:
+    """A request whose reads use up its time is told the API is busy and its
+    picture is never drawn. Five in a row for a player nobody knows are each
+    told so, not that the API is busy: each gives its place of the 4 back."""
+    def slow(*_, **__) -> SimpleNamespace:
+        time.sleep(0.4)
+        return SimpleNamespace(positions=lambda _tags: {})
+
+    monkeypatch.setattr(api_leaderboard.LiveBoardCache, "current", slow)
+    monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 0.3)
     late = image(client)
-    assert (late.status_code, late.json()) == (503, {"error": "busy"})
-    go.set()
-    assert [future.result(5) for future in held] == [b"png"] * 3
-    picture._DRAWER.submit(lambda: None).result(5)
-    assert drawn == ["Wanderer"] * 3
+    settle_drawings()
+    assert (late.status_code, late.json(), drawn) == (503, {"error": "busy"}, [])
+    monkeypatch.setattr(api_players, "read_player_page", lambda *_, **__: None)
+    assert [image(client).json() for _ in range(5)] == [{"error": "player_not_found"}] * 5
+
+
+@pytest.mark.parametrize("slow", ["connections", "player", "board"])
+def test_a_slow_database_is_busy_inside_the_requests_own_time(
+    database_url: str, monkeypatch, slow: str
+) -> None:
+    """The website stops waiting after 5 seconds, so a request gives up
+    inside that: with 0.5 seconds of its own it is told the API is busy well
+    before the pool's 5-second wait, the 2-second lock wait and the Live
+    board's 4-second first wait are over."""
+    monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 0.5)
+    board_read = threading.Event()
+    if slow == "board":
+        monkeypatch.setattr(api_players, "read_player_page",
+                            lambda _connection, tag, **_: page(tag, "Drift", []))
+        monkeypatch.setattr(api_leaderboard, "_read_shared_live_board",
+                            lambda *_: board_read.wait(20))
+    with domain_database(database_url) as connection_info, ExitStack() as held:
+        held.callback(board_read.set)
+        database = ApiDatabase(as_api_role(connection_info))
+        app = create_app(database, keys={("typescript-website", "current"): KEY},
+                         clock=lambda: SIGNED_AT, now=lambda: NOW, dashboard_enabled=True)
+        client = held.enter_context(TestClient(app))
+        if slow == "connections":
+            for _ in range(database.pool.max_size):
+                held.enter_context(database.pool.connection())
+        if slow == "player":
+            blocker = held.enter_context(psycopg.connect(connection_info))
+            blocker.execute("LOCK TABLE players IN ACCESS EXCLUSIVE MODE")
+        began = time.monotonic()
+        refused = image(client)
+        waited = time.monotonic() - began
+    assert (refused.status_code, refused.json()) == (503, {"error": "busy"})
+    assert 0.4 < waited < 1.5
 
 
 @pytest.mark.parametrize("client", [False], indirect=True)
