@@ -1180,9 +1180,10 @@ def test_a_long_tracked_history_searches_the_sightings_of_two_profiles(
     player whose current profile was sighted after every rejected one is
     tracked as usual whichever accepted profile is newest. Of this player's
     60 readings, one rejected, the one-player lookup and a page of lookups
-    each still examine every profile row, and the current one again, but
-    search the sightings of only the current and the rejected profile, and
-    no saved Legend day log. Read by index, as production reads."""
+    each still examine every profile row, the current one again and one to
+    see that any is saved, but search the sightings of only the current and
+    the rejected profile, and no saved Legend day log. Read by index, as
+    production reads."""
     readings = 60
     body = json.loads(
         (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
@@ -1225,7 +1226,7 @@ def test_a_long_tracked_history_searches_the_sightings_of_two_profiles(
     for start, end in ((before, between), (between, after)):
         sightings, logs, profile_rows = (b - a for a, b in zip(start, end, strict=True))
         assert (sightings, logs) == (2, 0)
-        assert profile_rows <= readings + 1
+        assert profile_rows <= readings + 2
 
 
 def test_a_tracked_players_rejected_reading_is_newest_until_an_accepted_one_is_processed(
