@@ -125,9 +125,18 @@
 .compare-table thead .compare-groups + tr > th {
   padding-top: 0.45rem;
 }
-@media (max-width: 52rem) {
+@media (max-width: 63rem) {
   .compare-table thead .compare-groups {
     display: none;
+  }
+}
+/* Narrower than its widest, the table wraps its longest heading and sits closer. */
+@media (min-width: 63.01rem) and (max-width: 72rem) {
+  .compare-table th.compare-extra small {
+    white-space: normal;
+  }
+  .compare-table tr > :not(:first-child) {
+    padding-inline: 0.7rem;
   }
 }
 /* A phone's stand-in for the heading row; see the phone rules below. */
@@ -500,6 +509,9 @@
   font-size: 0.8125rem;
   font-weight: 500;
   white-space: nowrap;
+}
+.compare-wide {
+  white-space: normal;
 }
 
 /* Change sorts by trophies a day, so that line stands out when it leads. */
@@ -954,11 +966,7 @@
    chevron. Sorting moves to the Sort menu; attack, defense, Today's battles
    and the average stars wait in the details, except the attack or defense
    the list is sorted by, which shows as a third line. */
-@media (max-width: 52rem) {
-  .compare-board {
-    --bars-h: 1.5rem;
-  }
-
+@media (max-width: 63rem) {
   .compare-table,
   .compare-table :is(thead, tbody) {
     display: block;
@@ -1133,9 +1141,6 @@
   .compare-table thead th a {
     padding-block: 0;
   }
-  .compare-table thead .compare-wide {
-    display: inline;
-  }
   /* Today's result, small beside trophies, in place of the Today column. */
   .compare-today-short {
     display: block;
@@ -1189,7 +1194,7 @@
 
 /* A tablet has room for the name beside the figures, one line per player,
    so the headings sit over every column again. */
-@media (min-width: 34rem) and (max-width: 52rem) {
+@media (min-width: 34rem) and (max-width: 63rem) {
   .compare-table tbody tr.compare-row,
   .compare-table thead tr {
     grid-template-columns:
@@ -1290,10 +1295,7 @@
      over its bars, its daily average quiet beside it. */
   .compare-table tbody tr.compare-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) 2.75rem;
-    column-gap: 0.5rem;
-  }
-  .compare-table tbody tr.compare-row {
-    row-gap: 0.2rem;
+    gap: 0.2rem 0.5rem;
     padding-block: 0.4rem 0.45rem;
   }
   .compare-table tbody td[data-label$="-day gain"] {

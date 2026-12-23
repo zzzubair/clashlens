@@ -314,8 +314,13 @@
   position: relative;
   z-index: 2;
 }
-.group-card .group-more[open] {
+.group-card :is(.group-more, .last-days-info)[open] {
   z-index: 4;
+}
+/* The bars' ⓘ sits near the card's right edge, so its note opens leftwards. */
+.group-card .last-days-body {
+  right: -1.75rem;
+  left: auto;
 }
 
 /* "⋯": the card's quiet menu, holding Add player and Edit. */

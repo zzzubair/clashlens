@@ -1,0 +1,165 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import type { GroupsLoaderData } from "../../app/routes/account.groups";
+import type { GroupCompareLoaderData } from "../../app/routes/account.groups.$groupId";
+import { blogFixtureOrigin } from "../fixtures/test-values";
+import { worstComparison } from "../fixtures/worst-case-accounts";
+import { worstCasePlayers } from "../fixtures/worst-case-players";
+import { encodePageData } from "./helpers/player-page";
+
+test.use({ baseURL: blogFixtureOrigin });
+
+const comparison = worstComparison(14);
+
+const root = {
+  loggedIn: false,
+  accountLabel: null,
+  accountUsername: null,
+  logoutIdempotencyKey: null,
+  updateStatus: null,
+};
+
+async function open(page: Page, path: string, route: string, data: unknown) {
+  await page.route(`**${path.split("?")[0]}.data*`, (request) =>
+    request.fulfill({
+      contentType: "text/x-script",
+      body: encodePageData({ root: { data: root }, [route]: { data } }),
+    }),
+  );
+  await page.goto("/blog", { waitUntil: "networkidle" });
+  await page.clock.install({ time: new Date(comparison.generatedAt) });
+  await page.evaluate((path) => {
+    history.pushState(null, "", path);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+}
+
+async function openCompare(page: Page) {
+  const data: GroupCompareLoaderData = {
+    comparison,
+    days: 14,
+    sort: "net",
+    notFound: false,
+    tooLarge: null,
+    error: null,
+  };
+  await open(
+    page,
+    `/account/watchlists/${comparison.groupId}`,
+    "routes/account.groups.$groupId",
+    data,
+  );
+  await expect(page.locator(".compare-row")).toHaveCount(20);
+}
+
+async function edges(page: Page, selector: string) {
+  const box = (await page.locator(selector).first().boundingBox())!;
+  return { left: Math.round(box.x), right: Math.round(box.x + box.width) };
+}
+
+test("Compare fits its page from a tablet to a desktop", async ({ page }) => {
+  await openCompare(page);
+  for (const width of [768, 834, 1008, 1009, 1024, 1152, 1153, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const over = await page
+      .locator("html, .compare-board")
+      .evaluateAll((boxes) => boxes.map((box) => box.scrollWidth - box.clientWidth));
+    expect(over, `at ${width}px`).toEqual([0, 0]);
+  }
+});
+
+test("the Last 7 days note opens inside the screen", async ({ page }) => {
+  const key = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
+  const id = comparison.groupId;
+  const data: GroupsLoaderData = {
+    limits: comparison.limits,
+    season: comparison.season,
+    seasonEnd: comparison.calendar.season_end,
+    groups: [
+      {
+        groupId: id,
+        name: comparison.name,
+        tags: comparison.players.map(({ tag }) => tag),
+        players: comparison.players.map((player) => ({ ...player, state: "tracking" })),
+      },
+    ],
+    previews: {
+      [id]: comparison.players.map((player) => ({
+        ...player,
+        state: "tracking",
+        today: player.today?.net ?? null,
+        days: player.days.slice(-7).map(({ net }) => net),
+      })),
+    },
+    previewDays: "30 Jul–5 Aug",
+    createIdempotencyKey: key,
+    updateIdempotencyKeys: { [id]: key },
+    deleteIdempotencyKeys: { [id]: key },
+    addIdempotencyKeys: { [id]: key },
+    removeIdempotencyKeys: {
+      [id]: Object.fromEntries(comparison.players.map(({ tag }) => [tag, key])),
+    },
+    error: null,
+  };
+  await open(page, "/account/watchlists", "routes/account.groups", data);
+  await page.locator(".last-days-info > summary").click();
+  for (const width of [320, 390, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const note = await edges(page, ".last-days-body");
+    expect(note.left, `at ${width}px`).toBeGreaterThanOrEqual(0);
+    expect(note.right, `at ${width}px`).toBeLessThanOrEqual(width);
+  }
+});
+
+test.describe("on a touch phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("Compare's Earlier and Later sit clear of the bars", async ({ page }) => {
+    await openCompare(page);
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      const gaps = await page.locator(".compare-row").evaluateAll((rows) =>
+        rows.map((row) => {
+          const bars = row.querySelector(".trend")!.getBoundingClientRect();
+          const steps = row.querySelector(".graph-steps")!.getBoundingClientRect();
+          return steps.height ? steps.top - bars.bottom : null;
+        }),
+      );
+      expect(gaps, `at ${width}px`).toHaveLength(20);
+      for (const gap of gaps) expect(gap, `at ${width}px`).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  test("Rankings matches take the whole row under the search and You", async ({
+    page,
+  }) => {
+    const data = {
+      leaderboard: null,
+      error: null,
+      pageUnavailableUrl: null,
+      latestDailyUrl: null,
+      view: "live",
+      query: "clasher",
+      search: {
+        exactTag: null,
+        hasMore: false,
+        results: worstCasePlayers,
+      },
+      focusTag: null,
+      focusRank: null,
+      me: { tag: "#Q0002", rank: 2_967 },
+    };
+    await open(
+      page,
+      "/leaderboards/tracked?view=live&page=1&q=clasher",
+      "routes/tracked-leaderboard",
+      data,
+    );
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await edges(page, ".rank-search-results"), `at ${width}px`).toEqual(
+        await edges(page, ".rankings-controls"),
+      );
+    }
+  });
+});
