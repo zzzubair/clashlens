@@ -229,8 +229,9 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
     checks answer within the 3 seconds production allows them. Meanwhile a
     public profile's days, and an unknown profile, answer at once, the days
     with the same places on the Daily board saved at the last Reset as once
-    the board is read: THIRD, at 5,220 the lowest total there, is third. Once the read ends, the next visitor gets its board.
-    Day 3 as above."""
+    the board is read: FIRST and THIRD, tied at 5,340, are first and second.
+    Once the read ends, the next visitor gets its board. Day 3 as above, read
+    50 minutes into Day 4."""
     day_3, day_4 = day(3), day(4)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, FIRST, SECOND, THIRD)
@@ -241,6 +242,8 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
         story.reset(day_3, {FIRST: (5300, SEASON), SECOND: (5300, SEASON),
                             THIRD: (5220, SEASON)})
         story.reads(day_4 - timedelta(minutes=10), {FIRST: 5340, SECOND: 5100, THIRD: 5340})
+        story.reset(day_4, {FIRST: (5340, SEASON), SECOND: (5100, SEASON),
+                            THIRD: (5340, SEASON)})
         story.run_worker()
 
         # The real read, held until the test lets it finish.
@@ -263,7 +266,7 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
             owner.close()
         api = ApiDatabase(as_api_role(connection_info))
         app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
-                         clock=lambda: NOW_SECONDS, now=lambda: day_4 - timedelta(minutes=2))
+                         clock=lambda: NOW_SECONDS, now=lambda: day_4 + timedelta(minutes=50))
 
         def get(target):
             started = time.monotonic()
@@ -304,6 +307,6 @@ def test_a_slow_live_read_leaves_the_health_checks_answering(
     assert nobody_meanwhile[:2] == (404, {"error": "user_not_found"})
     assert nobody_meanwhile[2] < 3
     assert {player["tag"]: player["reset_position"]
-            for player in days_after[1]["players"]}[THIRD] == 3
+            for player in days_after[1]["players"]} == {FIRST: 1, THIRD: 2}
     assert {e["tag"]: e["trophies"] for e in after[1]["entries"]} == {
         FIRST: 5340, THIRD: 5340, SECOND: 5100}
