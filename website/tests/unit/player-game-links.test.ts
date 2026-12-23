@@ -139,9 +139,7 @@ describe("the player page header", () => {
     vi.unstubAllGlobals();
   });
 
-  // The private API names another clan as the player's right now, as a page
-  // that asks for it would be told.
-  const liveClanAnswers = () => {
+  const answerLiveClanRequestsWithAnotherClan = () => {
     vi.stubEnv("CLASHLENS_PYTHON_API_URL", "http://python-fixture.test/");
     vi.stubEnv(
       "CLASHLENS_PYTHON_HMAC_SECRET_B64",
@@ -190,7 +188,7 @@ describe("the player page header", () => {
   });
 
   it("shows the newest profile's saved clan as plain text for a player off the board", async () => {
-    liveClanAnswers();
+    answerLiveClanRequestsWithAnotherClan();
     mocks.createPythonClient.mockReset().mockReturnValue({
       getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
       getPlayerSeasons: vi.fn().mockResolvedValue([]),
@@ -212,7 +210,7 @@ describe("the player page header", () => {
   });
 
   it("reads neither a live rank nor a live clan, as only trophies and battles are live (issue #739)", async () => {
-    const asked = liveClanAnswers();
+    const asked = answerLiveClanRequestsWithAnotherClan();
     const client = tracked(page("Titans2.0", "#2CLAN"));
     const html = await renderPlayer(true, { address: "203.0.113.9" });
     expect(header(html)).toContain(`${CLAN}<bdi>Titans2.0</bdi></span>`);
