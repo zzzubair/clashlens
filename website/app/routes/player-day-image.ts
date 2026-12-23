@@ -3,13 +3,6 @@ import type { Route } from "./+types/player-day-image";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/**
- * GET /resources/players/:tag/day-image?theme= — today's Legend day card as a
- * PNG, the one picture type every browser can copy. Signed-in users only;
- * while CLASHLENS_DAY_IMAGE_ENABLED is off it does not exist. Each picture is
- * drawn anew, so a user gets only a few a minute, counted by their login: one
- * address can be a whole household or phone network.
- */
 export async function loader({ params, request }: Route.LoaderArgs) {
   const refuse = (status: number) => new Response(null, { status, headers: NO_STORE });
   const { getWebsiteConfig, isDayImageEnabled } =

@@ -91,10 +91,10 @@ def test_the_image_is_the_players_legend_day_now(
         "start_trophies": 4960, "trophies": 4980, "start_rank": 2, "rank": 2,
         "attacks": [battles[40]], "defenses": [battles[-20]],
     }
-    assert drawn == [(shown, False), (shown, True)]
     assert [(answer.status_code, answer.headers["content-type"]) for answer in (light, dark)] == [
         (200, "image/png")
-    ] * 2
+    ] * 2, light.text[:200]
+    assert drawn == [(shown, False), (shown, True)]
     assert [theme(light.content), theme(dark.content)] == [LIGHT, DARK]
     assert [(answer.status_code, answer.json()["error"]) for answer in missing] == [
         (404, "day_not_found"), (404, "player_not_found"),

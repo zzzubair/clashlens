@@ -69,7 +69,6 @@ export function isCrewsEnabled(
   return env.CLASHLENS_CREWS_ENABLED === "true";
 }
 
-/** Copying the Legend day card as an image stays off until this is "true". */
 export function isDayImageEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {

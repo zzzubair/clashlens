@@ -4,9 +4,6 @@ import { loader } from "../../app/routes/player-day-image";
 import { clearPublicRefreshLimits } from "../../app/server/abuse.server";
 import { loginConfig } from "../fixtures/login-config";
 
-// Intent (issue #742): copy the Legend day card as an image, behind a switch that is off, with the drawing
-// one person can cause kept small.
-
 const ORIGIN = "https://clashlens.example";
 const PNG = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff);
 const mocks = vi.hoisted(() => ({
@@ -58,7 +55,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("gives a signed-in user the picture's own bytes, in the theme asked for", async () => {
+it("gives a signed-in user the day card to paste anywhere (issue #742)", async () => {
   const image = await get("#2pp", "?theme=dark");
   expect(image.status).toBe(200);
   expect(new Uint8Array(await image.arrayBuffer())).toEqual(PNG);
@@ -69,7 +66,7 @@ it("gives a signed-in user the picture's own bytes, in the theme asked for", asy
   ]);
 });
 
-it("does not exist while its switch is off, even with the dashboard on", async () => {
+it("does not exist while its own switch is off (issue #742)", async () => {
   vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "true");
   vi.stubEnv("CLASHLENS_DAY_IMAGE_ENABLED", "");
   expect((await get()).status).toBe(404);
