@@ -31,7 +31,7 @@ from reset_scenarios_postgres_support import (
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
-ME, NEW = "#2PP", "#8PP"
+ME, NEW, UNREAD = "#2PP", "#8PP", "#9QQ"
 HYDRA = "u8x8-6x65"
 FIREBALL_THROWER = THROWER + "h2e22"
 THROWER_TYPE, HYDRA_TYPE = 3, 4
@@ -83,8 +83,9 @@ def test_review_queue_from_saved_battles_to_the_api(
     all on Day 3 under a shield, and wins 8 triples on Day 4. A 0-star attack
     on Day 5 is today's. ME's eighth attack of Day 2, a 2-star with 98%, is in
     no log until Day 5; a multiplayer battle holds its row, so every battle
-    after it keeps its opponent. NEW is first read at Day 4's Reset, so NEW's Days 1 to
-    3 have no saved log or no proven one."""
+    after it keeps its opponent. NEW is first read at Day 4's Reset, and that
+    battle log is shorter than 50 rows, the whole log, which proves NEW's Days
+    2 and 3 had no battle. UNREAD is known but was never read."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, ME, NEW)
         unseen = Battle(day(2) + timedelta(hours=20), 0, True, legend=False)
@@ -163,9 +164,16 @@ def test_review_queue_from_saved_battles_to_the_api(
             }
 
             _status, new = served("days=3", NEW)
-            assert new["days"][0]["state"] == "missing"
-            assert new["days"][2]["attacks"] == 1
+            assert _days(new) == [(2, "complete", 0), (3, "complete", 0), (4, "complete", 1)]
             assert _picked(new)["low"] == [(4, 5)]
+
+            with psycopg.connect(info) as connection:
+                connection.execute(
+                    "INSERT INTO players (normalized_tag) VALUES (%s)", (UNREAD,)
+                )
+            _status, unread = served("days=3", UNREAD)
+            assert _days(unread) == [(2, "missing", 0), (3, "missing", 0), (4, "missing", 0)]
+            assert (unread["attacks"], unread["armies"]) == ([], [])
 
             battles = story.players[ME].battles
             battles[battles.index(unseen)] = Battle(unseen.at, 32, True, army=HYDRA)
