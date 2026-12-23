@@ -16,6 +16,7 @@ from . import (
     reset_baselines,
     source_storage,
 )
+from .army_decoder import DECODER_VERSION
 from .battle import ParsedBattleLog, ParsedBattleRow
 from .battle_day_repair import refresh_disagreements
 from .db import (
@@ -209,6 +210,7 @@ def complete_battle_log(
             shared_state_changed_battle_ids: set[int] = set()
 
             discoveries: list[dict[str, int]] = []
+            repeated: dict[int, int] = {}
             if valid_rows:
                 battles = []
                 for row in valid_rows:
@@ -221,6 +223,8 @@ def complete_battle_log(
                             "ranked_day_start": battle.ranked_day_start.isoformat(),
                             "attacker_player_id": attacker_id,
                             "defender_player_id": defender_id,
+                            "perspective": battle.perspective,
+                            "source_row_id": source_row_ids[row.source_row_index],
                         }
                     )
                     discoveries.append(
@@ -252,9 +256,25 @@ def complete_battle_log(
                     """,
                     (Jsonb(discoveries), observation_id, battle_log.observed_at),
                 )
-                canonical_ids = _save_battles(connection, battles)
+                repeated = _confirm_repeats(
+                    connection, battles, battle_log.observed_at
+                )
+            new_rows = [
+                row
+                for row in valid_rows
+                if source_row_ids[row.source_row_index] not in repeated
+            ]
+            if new_rows:
+                canonical_ids = _save_battles(
+                    connection,
+                    [
+                        battle
+                        for battle in battles
+                        if battle["source_row_id"] not in repeated
+                    ],
+                )
                 evidence_input = []
-                for row in valid_rows:
+                for row in new_rows:
                     battle = row.battle
                     assert battle is not None
                     attacker_id = player_ids[battle.attacker_tag]
@@ -341,7 +361,7 @@ def complete_battle_log(
                     """,
                     (
                         battle_log.observed_at,
-                        [source_row_ids[row.source_row_index] for row in valid_rows],
+                        [source_row_ids[row.source_row_index] for row in new_rows],
                         observation_id,
                     ),
                 ).fetchall()
@@ -425,7 +445,10 @@ def complete_battle_log(
             army_ingestion._upsert_army_decodes(
                 database,
                 connection,
-                sorted(affected_battle_ids),
+                sorted(
+                    affected_battle_ids
+                    | _battles_without_armies(connection, set(repeated.values()))
+                ),
                 reset_baseline=_battle_log_reset_baseline(connection, claim),
                 reset_lock_wait=RESET_LOCK_WAIT,
                 skip_busy_battles=True,
@@ -513,6 +536,82 @@ def complete_battle_log(
             claimed_jobs.finish_claim(
                 connection, claim, job, state="complete", outcome=outcome
             )
+
+
+def _confirm_repeats(
+    connection: Any, battles: list[dict[str, Any]], observed_at: datetime
+) -> dict[int, int]:
+    """Each battle the log only repeats, as its report's id and its own id.
+
+    A battle is repeated when the report selected for the player's side of it
+    is the very one this log shows. Its battle, report and agreement were
+    saved with that report, so only when it was last confirmed changes: a
+    log read before this one but processed after it must not replace it.
+
+    A log no newer than that confirmation repeats nothing here: it saves
+    each battle in full. So does one whose report another log of the player
+    replaces meanwhile, as the update rechecks the report after its wait.
+    """
+    return {
+        int(row[0]): int(row[1])
+        for row in connection.execute(
+            """
+            UPDATE battle_perspectives AS side
+            SET source_observed_at = %s, updated_at = clock_timestamp()
+            FROM jsonb_to_recordset(%s::jsonb) AS input (
+                ranked_day_start timestamptz, attacker_player_id bigint,
+                defender_player_id bigint, perspective text, source_row_id bigint
+            )
+            JOIN legend_battles AS battle
+              USING (ranked_day_start, attacker_player_id, defender_player_id)
+            JOIN battle_evidence AS report
+              ON report.source_row_id = input.source_row_id
+             AND report.observation_row_id IS NULL
+            WHERE side.battle_id = battle.id
+              AND side.perspective = input.perspective
+              AND side.evidence_id = report.id
+              AND side.source_observed_at < %s
+            RETURNING report.source_row_id, side.battle_id
+            """,
+            (observed_at, Jsonb(battles), observed_at),
+        ).fetchall()
+    }
+
+
+def _battles_without_armies(connection: Any, battle_ids: set[int]) -> set[int]:
+    """Which of these battles have a side whose selected report's army is not
+    the one saved by this decoder, as when another job held the battle
+    (``_upsert_army_decodes``).
+
+    Counting ``is_active`` instead of filtering on it lets PostgreSQL answer
+    from ``battle_army_decodes_public_lookup`` alone, not the far larger table.
+    """
+    if not battle_ids:
+        return set()
+    return {
+        int(row[0])
+        for row in connection.execute(
+            """
+            SELECT side.battle_id
+            FROM battle_perspectives AS side
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS active,
+                       count(*) FILTER (WHERE army.decoder_version = %s) AS latest
+                FROM battle_army_decodes AS army
+                WHERE army.battle_id = side.battle_id
+                  AND army.perspective = side.perspective
+                  AND army.is_active
+            ) AS saved
+            WHERE side.battle_id = ANY(%s::bigint[])
+              AND (saved.latest = 0 OR saved.active <> (
+                  SELECT count(*) FILTER (WHERE army.is_active)
+                  FROM battle_army_decodes AS army
+                  WHERE army.evidence_id = side.evidence_id
+              ))
+            """,
+            (DECODER_VERSION, sorted(battle_ids)),
+        ).fetchall()
+    }
 
 
 def _save_battles(

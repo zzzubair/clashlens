@@ -1,23 +1,29 @@
 """A battle log repeats most of its rows from the last one. Saving it must
 look up by fingerprint only the reports the player's newest other saved
-log does not list, and save exactly what a full lookup would: the same
-battles, reports, day results and board.
+log does not list, write only the battles that are new or reported
+differently, and save exactly what a full save would: the same battles,
+reports, armies, day results and board.
 
 From 05:00 to 05:45 on 12 and 13 November 2026, saving a battle log's
 battles took 41% of each log's time on production, and looking up every
-row's report by its fingerprint was its largest cost.
+row's report by its fingerprint was its largest cost. At the 22 December
+2026 Reset, saving every repeated battle and rereading its armies was still
+over half of each log's time.
 """
 
 from __future__ import annotations
 
 import json
 import time
-from datetime import timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import psycopg
 from domain_test_support import domain_database, text
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from reset_scenarios_postgres_support import (
     SEASON,
+    THROWER,
     _even,
     _ranked,
     _story,
@@ -125,3 +131,107 @@ def test_a_repeated_battle_log_looks_up_only_its_new_reports(
     assert saved == (30, 30, 30, 30, 30)
     assert sum(len(rows) for _, _, rows in logs) == 98
     assert lookups <= 2 * 30
+
+
+def test_a_battle_log_leaves_the_battles_it_repeats_alone(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The 02:10 log saves two attacks and two defenses. While another job
+    holds those four battles, the 06:00 log, which repeats them and shows
+    seven more, saves its seven without waiting for them. The day then saves
+    Complete and the board publishes."""
+    wednesday, thursday = day(10), day(11)
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, STEADY)
+        story.players[STEADY].battles = _even(wednesday)
+        story.reset(wednesday, {STEADY: (5200, SEASON)})
+        story.read(STEADY, wednesday + timedelta(hours=2, minutes=10))
+        story.run_worker()
+        options = conninfo_to_dict(connection_info)["options"]
+        story.connection_info = make_conninfo(
+            connection_info, options=f"{options} -c lock_timeout=2s")
+        with psycopg.connect(connection_info) as another_job:
+            held = another_job.execute("SELECT id FROM legend_battles FOR UPDATE").fetchall()
+            log = story.read(STEADY, wednesday + timedelta(hours=6))
+            outcome = story.run_jobs(log)
+            saved = another_job.execute("SELECT count(*) FROM legend_battles").fetchone()[0]
+        story.connection_info = connection_info
+        story.reset(thursday, {STEADY: (5200, SEASON)})
+        unfinished = story.unfinished_jobs()
+        result = story.saved_day(STEADY, wednesday)
+        board = _ranked(story.served_board())
+
+    assert len(held) == 2 + 2
+    assert outcome == [("processed", None)]
+    assert saved == 5 + 6
+    assert unfinished == []
+    assert (result["state"], result["end"], result["attacks"], result["defenses"]) == (
+        "Complete", 5200, 6, 8)
+    assert board == {STEADY: 5200}
+
+
+def _first_attack(connection_info: str, start: datetime) -> tuple[int, str | None]:
+    """The trophies and saved army of the report selected for the attack
+    made an hour after ``start``."""
+    with psycopg.connect(connection_info) as connection:
+        gain, army = connection.execute(
+            """
+            SELECT report.attacker_gain, army.raw_code
+            FROM battle_perspectives AS side
+            JOIN battle_evidence AS report ON report.id = side.evidence_id
+            LEFT JOIN battle_army_decodes AS army
+              ON army.evidence_id = report.id AND army.is_active
+            WHERE side.perspective = 'attacker' AND report.battle_timestamp = %s
+            """,
+            (start + timedelta(hours=1),),
+        ).fetchone()
+    return gain, text(army)
+
+
+def test_a_repeated_battle_still_takes_its_army_and_its_corrections(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Another job holds the first attack while the 02:10 log saves it, so its
+    army waits; the 06:00 log repeats the attack and saves the army. A log
+    read at 04:00 but processed after it shows the attack worth 32 trophies
+    with another army: older than the 06:00 log, it changes nothing. The
+    12:00 log shows that same report: now the newest, it replaces the first.
+    The day and the board count 32."""
+    wednesday, thursday = day(10), day(11)
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, STEADY)
+        steady = story.players[STEADY]
+        first = attacks(wednesday, 40, army="u8x58")
+        others = attacks(wednesday + timedelta(hours=1), *[40] * 5) + defenses(
+            wednesday, *[30] * 8)
+        corrected = [replace(first[0], trophies=32, army=THROWER)]
+        steady.battles = first + others
+        story.reset(wednesday, {STEADY: (5200, SEASON)})
+        with psycopg.connect(connection_info) as another_job:
+            another_job.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended("
+                "'army-redecode-battle:' || id, 0)) FROM generate_series(1, 20) AS id")
+            story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=2, minutes=10)))
+            waiting = _first_attack(connection_info, wednesday)
+        story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=6)))
+        repeated = _first_attack(connection_info, wednesday)
+        steady.battles = corrected + others
+        older = story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=4)))
+        after_older = _first_attack(connection_info, wednesday)
+        story.read(STEADY, wednesday + timedelta(hours=12))
+        story.run_worker()
+        after_newer = _first_attack(connection_info, wednesday)
+        story.reset(thursday, {STEADY: (5192, SEASON)})
+        unfinished = story.unfinished_jobs()
+        result = story.saved_day(STEADY, wednesday)
+        board = _ranked(story.served_board())
+
+    assert waiting == (40, None)
+    assert repeated == (40, "u8x58")
+    assert older == [("processed", None)]
+    assert after_older == (40, "u8x58")
+    assert after_newer == (32, THROWER)
+    assert unfinished == []
+    assert (result["state"], result["end"], result["attacks"], result["defenses"]) == (
+        "Complete", 5192, 6, 8)
+    assert board == {STEADY: 5192}
