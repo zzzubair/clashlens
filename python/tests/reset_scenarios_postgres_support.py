@@ -69,7 +69,8 @@ class Battle:
     it takes a row of the log's 50. A Legend row with no opponent is the
     game's "no opponent, no battle" row: a used slot that is no battle.
     ``army`` is the attacker's army share code, None for the fixture's and
-    empty when the report shows none."""
+    empty when the report shows none. ``opponent_tag`` names the opponent of
+    a battle both players' logs show, None for one by its place in the log."""
 
     at: datetime
     trophies: int
@@ -79,6 +80,7 @@ class Battle:
     army: str | None = None
     # The opponent's name as the game shows it, which they can change.
     opponent_name: str = "Opponent"
+    opponent_tag: str | None = None
 
 
 def attacks(start: datetime, *amounts: int, army: str | None = None) -> list[Battle]:
@@ -142,7 +144,7 @@ class Player:
                 "battleType": "legend" if battle.legend else "homeVillage",
                 "battleTimestamp": battle.at.strftime("%Y%m%dT%H%M%S.000Z"),
                 "stars": stars, "destructionPercentage": destruction,
-                "opponentPlayerTag": f"#{_tag(index + 1)}",
+                "opponentPlayerTag": battle.opponent_tag or f"#{_tag(index + 1)}",
                 "opponentName": battle.opponent_name,
             })
             if not battle.opponent:

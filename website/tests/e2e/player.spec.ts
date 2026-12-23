@@ -746,41 +746,44 @@ for (const [device, size] of [
         await expect(slot).toHaveClass(/battle-arrival/);
       });
 
-      test("the Discord alert's View army opens that defense with its army showing", async ({
-        page,
-      }) => {
-        const now = Date.parse("2026-10-10T12:00:00Z");
-        const player = worstCasePlayer("#2PP", now);
-        const data = (saved: Record<string, unknown>) =>
-          Object.assign(saved, { player, seasons: WORST_SEASONS });
-        const [battle] = player.currentDay!.defenseEvents;
-        battle.armyShareCode = "h0p9e14_32d1x53u2x58-1x97s2x2";
-        const id = encodeURIComponent(battle.battleId);
-        const row = page.locator(`[id="battle-${battle.battleId}"]`);
-        await openBattleLink(
+      for (const side of ["defense", "attack"] as const) {
+        test(`the Discord alert's View army opens that ${side} with its army showing`, async ({
           page,
-          `/players/%232PP?day=2026-10-10&army=${id}#battle-${id}`,
-          now,
-          data,
-          data,
-        );
-        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        await expect(row).toHaveClass(/battle-arrival/);
-        await expect(row.locator(".army-portraits")).toBeInViewport();
-        await expect(row.getByRole("link", { name: /^Copy army/ })).toHaveAttribute(
-          "href",
-          new RegExp(`army=${battle.armyShareCode}$`),
-        );
-        await expect(page.locator(".army-portraits")).toHaveCount(1);
-        await expectUsableLayout(page);
-        await row.getByRole("button", { name: "Hide army" }).click();
-        await expect(page.locator(".army-portraits")).toHaveCount(0);
+        }) => {
+          const now = Date.parse("2026-10-10T12:00:00Z");
+          const player = worstCasePlayer("#2PP", now);
+          const data = (saved: Record<string, unknown>) =>
+            Object.assign(saved, { player, seasons: WORST_SEASONS });
+          const { defenseEvents, offenseEvents } = player.currentDay!;
+          const [battle] = side === "defense" ? defenseEvents : offenseEvents;
+          battle.armyShareCode = "h0p9e14_32d1x53u2x58-1x97s2x2";
+          const id = encodeURIComponent(battle.battleId);
+          const row = page.locator(`[id="battle-${battle.battleId}"]`);
+          await openBattleLink(
+            page,
+            `/players/%232PP?day=2026-10-10&army=${id}#battle-${id}`,
+            now,
+            data,
+            data,
+          );
+          await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+          await expect(row).toHaveClass(/battle-arrival/);
+          await expect(row.locator(".army-portraits")).toBeInViewport();
+          await expect(row.getByRole("link", { name: /^Copy army/ })).toHaveAttribute(
+            "href",
+            new RegExp(`army=${battle.armyShareCode}$`),
+          );
+          await expect(page.locator(".army-portraits")).toHaveCount(1);
+          await expectUsableLayout(page);
+          await row.getByRole("button", { name: "Hide army" }).click();
+          await expect(page.locator(".army-portraits")).toHaveCount(0);
 
-        await page.goto(`/players/%232PP?day=2026-10-10#battle-${id}`);
-        await expect(row).toHaveClass(/battle-arrival/);
-        await expect(row.getByRole("button", { name: "Show army" })).toBeVisible();
-        await expect(page.locator(".army-portraits")).toHaveCount(0);
-      });
+          await page.goto(`/players/%232PP?day=2026-10-10#battle-${id}`);
+          await expect(row).toHaveClass(/battle-arrival/);
+          await expect(row.getByRole("button", { name: "Show army" })).toBeVisible();
+          await expect(page.locator(".army-portraits")).toHaveCount(0);
+        });
+      }
 
       test("a battle the page never gets is named, not silently missed", async ({
         page,

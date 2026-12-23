@@ -86,6 +86,7 @@ _DUE_COLUMNS = (
     "saved_at",
     "ranked_day_start",
 )
+_ARMY_COLUMNS = ("army_share_code", "army_tag")
 _CONFIRM_COLUMNS = (
     "account_id",
     "discord_user_id",
@@ -294,36 +295,35 @@ class AlertStore:
         self.armies = armies
 
     def due(self) -> list[dict[str, Any]]:
-        """The alerts due now (`_due`), each with its "army_share_code" when
-        `armies` is on and the army can be read; one that cannot is left out,
-        never the alert."""
-        rows = self._due()
-        if not self.armies or not rows:
-            return rows
-        try:
-            with self.database.pool.connection() as connection:
-                armies = dict(
-                    connection.execute(
-                        "SELECT * FROM clashlens_discord_attack_alert_armies(%s::bigint[])",
-                        ([row["battle_id"] for row in rows],),
-                    ).fetchall()
-                )
-        except psycopg.Error:
-            log.exception("attack alerts go without their armies")
-            return rows
-        return [{**row, "army_share_code": armies.get(row["battle_id"])} for row in rows]
+        """The alerts due now (`_due`), with their armies when `armies` is
+        on; when that read fails they are read again without, so an army
+        never costs the alert."""
+        if self.armies:
+            try:
+                return self._due(armies=True)
+            except psycopg.Error:
+                log.exception("attack alerts go without their armies")
+        return self._due(armies=False)
 
-    def _due(self) -> list[dict[str, Any]]:
+    def _due(self, *, armies: bool) -> list[dict[str, Any]]:
         """Alerts for battles saved within `WINDOW`, by the database's clock,
         the clock that stamps each battle as saved, each with the defending
-        player's colour and whether its account chose a dark picture."""
+        player's colour and whether its account chose a dark picture. With
+        `armies`, each also has the army that hit and the player whose report
+        it and the alert's numbers come from: one statement reads them all,
+        so a report saved meanwhile never lends an alert its army."""
+        due = "SELECT * FROM clashlens_discord_attack_alerts_due(clock_timestamp() - %s)"
+        columns = _DUE_COLUMNS
+        if armies:
+            due += (
+                " AS due LEFT JOIN LATERAL"
+                " clashlens_discord_attack_alert_army(due.battle_id) ON true"
+            )
+            columns += _ARMY_COLUMNS
         with self.database.pool.connection() as connection:
             rows = [
-                dict(zip(_DUE_COLUMNS, row, strict=True))
-                for row in connection.execute(
-                    "SELECT * FROM clashlens_discord_attack_alerts_due(clock_timestamp() - %s)",
-                    (WINDOW,),
-                ).fetchall()
+                dict(zip(columns, row, strict=True))
+                for row in connection.execute(due, (WINDOW,)).fetchall()
             ]
             if not rows:
                 return []
