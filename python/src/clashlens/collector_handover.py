@@ -80,8 +80,9 @@ class PairProof(Enum):
     `pair_proof` from the observations its work row points at.
 
     PROFILE_OWED: no usable profile yet (none, or not a 2xx or 404 answer);
-    the profile is fetched, and the battle log with it outside the Reset
-    pair's profile pass (``collector_reset.profile_pass``). LOG_OWED: a usable
+    the profile is fetched, alone for a Reset pair
+    (``collector_reset.profile_pass``) and with the battle log for a
+    settlement check. LOG_OWED: a usable
     profile but no usable battle log after it: for a Reset pair, a log that
     completed before its profile did; for a settlement check, one requested
     before its profile arrived. Only the battle log is fetched. PROVEN: a
@@ -140,7 +141,9 @@ def required_endpoints(
 ) -> tuple[bool, bool, bool]:
     """Whether one pending work row fetches its profile, battle log and
     league history now."""
-    profile_pass = collector_reset.profile_pass(kind, boundary_at, now)
+    profile_pass = collector_reset.profile_pass(
+        kind, boundary_at, now, answered(profile_status)
+    )
     if kind in {"reset_baseline", "reset_settlement"}:
         proof = pair_proof(
             kind,

@@ -911,14 +911,19 @@ def test_reset_pair_reads_every_profile_before_the_new_day_then_its_battle_log(
         assert [endpoint for endpoint, _at in _Provider.requests] == ["profile"]
         assert [intent.player_id for intent in due(SEASON_RESET + timedelta(minutes=7, seconds=19))] == [second]
 
-        # From 05:07:20 a profile still owed goes first, with its log after it;
-        # a saved profile's log and the Season's league history follow.
+        # From 05:07:20 a profile still owed goes first and alone; every log and
+        # the Season's league history follow in the sweep's order.
         owed, saved = due(SEASON_RESET + collector_reset.BATTLE_LOG_PASS_FROM)
         assert [needs(owed), needs(saved)] == [
-            (second, True, True, True), (first, False, True, True)
+            (second, True, False, False), (first, False, True, True)
         ]
         _Provider.requests.clear()
-        for intent in (owed, saved):
+        assert asyncio.run(collector.intents.collect(owed)) == "profile_saved"
+        logs = due(SEASON_RESET + collector_reset.BATTLE_LOG_PASS_FROM)
+        assert [needs(intent) for intent in logs] == [
+            (first, False, True, True), (second, False, True, True)
+        ]
+        for intent in logs:
             assert asyncio.run(collector.intents.collect(intent)) == "complete"
         assert [endpoint for endpoint, _at in _Provider.requests] == [
             "profile", "battlelog", "leaguehistory", "battlelog", "leaguehistory"
@@ -1014,10 +1019,10 @@ def test_reset_pair_fetches_what_its_proof_still_needs(database_url: str) -> Non
                 )
             )
 
-        assert needs() == (True, True)
+        assert needs() == (True, False)
         # A failed profile request leaves the profile owed.
         save("failed-profile", "profile", 4, status=503)
-        assert needs() == (True, True)
+        assert needs() == (True, False)
         save("profile", "profile", 4.5)
         assert needs() == (False, True)
         # A log that finished before its profile does not cover it.
