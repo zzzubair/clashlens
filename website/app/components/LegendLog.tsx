@@ -1,7 +1,7 @@
 import { legendDayDate, rankMoves } from "../lib/legend-log-data";
 import { formatCount, formatSigned, valueTone } from "../lib/number-format";
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import type { ArmyUnitNames } from "../lib/army";
 import type { PlayerPage, RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
@@ -642,7 +642,10 @@ function BattleList({
   live?: boolean;
   confirmed?: boolean;
 }) {
-  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const [search] = useSearchParams();
+  const [shown, setShown] = useState<ReadonlySet<string>>(
+    () => new Set(search.getAll("army")),
+  );
   const toggle = (battleId: string) =>
     setShown((current) => {
       const next = new Set(current);

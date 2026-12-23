@@ -92,7 +92,12 @@ def lay_out_notice(reply: Reply) -> dict[str, Any]:
     from leaving a gap, and the last ending in `footer` as small print, then
     any buttons. A `boxed` reply is one box with nothing above it: `title` in
     bold and the card's first part, the text the notification shows, then
-    each later part as a section headed by its first line."""
+    each later part as a section headed by its first line, with any `links`
+    as buttons under the box."""
+    view = discord.ui.View(timeout=None)
+    for link in (*(card.button for card in reply.cards if card.button), *reply.links):
+        view.add_item(_button(link))
+    buttons = {"view": view} if view.children else {}
     if reply.boxed:
         [card] = reply.cards
         text, *sections = card.parts
@@ -100,7 +105,7 @@ def lay_out_notice(reply: Reply) -> dict[str, Any]:
         for section in sections:
             name, _, value = section.partition("\n")
             box.add_field(name=name, value=value, inline=False)
-        return {"embeds": [box]}
+        return {"embeds": [box], **buttons}
     embeds = []
     for card in reply.cards:
         embeds.append(discord.Embed(description="\n\n".join(card.parts), colour=card.colour))
@@ -110,10 +115,7 @@ def lay_out_notice(reply: Reply) -> dict[str, Any]:
         embeds[0].set_author(name=reply.title)
     if reply.footer:
         embeds[-1].description += f"\n-# {reply.footer}"
-    view = discord.ui.View(timeout=None)
-    for link in (*(card.button for card in reply.cards if card.button), *reply.links):
-        view.add_item(_button(link))
-    return {"content": reply.notice, "embeds": embeds, **({"view": view} if view.children else {})}
+    return {"content": reply.notice, "embeds": embeds, **buttons}
 
 
 def _button(link: replies.Link) -> discord.ui.Button[Any]:

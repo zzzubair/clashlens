@@ -144,6 +144,34 @@ def test_an_alert_is_one_box_whose_top_the_phone_notification_shows() -> None:
     assert box.colour.value == PLAYER_COLOURS[1]
 
 
+def test_an_army_too_long_for_a_discord_button_loses_only_copy_army() -> None:
+    """Discord refuses a whole message with a button whose address is over
+    512 characters, so an army that makes a longer one leaves out Copy army,
+    never the alert or View army."""
+    units = "-".join(f"1x{unit}" for unit in range(1000, 1064))
+    for army, labels, longest in (
+        (f"u1000x9999-{units}", ["Copy army", "View army"], 512),
+        (f"u10000x9999-{units}", ["View army"], 70),
+    ):
+        client = FakeClient(None)
+        reply = attack_alert(
+            SITE,
+            {
+                "defender_tag": "#2PP", "defender_name": "Wanderer", "attacker_name": "Drift",
+                "stars": 3, "destruction_percentage": 100, "trophies_lost": 40,
+                "battle_id": 41, "ranked_day_start": datetime(2026, 10, 12, 5, tzinfo=UTC),
+                "army_share_code": army,
+            },
+            {"clan": None, "rank": None, "start_trophies": None, "hit_rate": "not tracked yet"},
+            PLAYER_COLOURS[0],
+        )
+        asyncio.run(DiscordMessenger(client).send_dm("1", reply, 1, 60.0))  # type: ignore[arg-type]
+        [message] = client.sent
+        buttons = message["view"].children
+        assert [button.label for button in buttons] == labels
+        assert max(len(button.url) for button in buttons) == longest
+
+
 def test_an_alert_leaves_out_what_is_not_known_about_the_attacker() -> None:
     """An attacker off the leaderboard shows no rank, and one Clash Lens has
     not tracked shows that in place of their stats; neither shows a clan

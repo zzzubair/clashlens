@@ -10,6 +10,9 @@ Settings come from the environment:
     CLASHLENS_DISCORD_BOT_TOKEN_FILE  file holding the bot token
     CLASHLENS_DATABASE_URL_FILE       file holding the database address
     CLASHLENS_PUBLIC_ORIGIN           the website, for links in replies
+    CLASHLENS_DISCORD_ALERT_ARMY_ENABLED
+                                      "true" adds Copy army and View army to
+                                      attack alerts; off when left out
 
 While it runs it also sends the attack alert and Legend day summary DMs
 Clashers turned on.
@@ -50,6 +53,7 @@ class Config:
     token_file: str
     database_url_file: str
     origin: str
+    alert_armies: bool
 
 
 def load_config(environ: Mapping[str, str]) -> Config:
@@ -72,6 +76,7 @@ def load_config(environ: Mapping[str, str]) -> Config:
         values["CLASHLENS_DISCORD_BOT_TOKEN_FILE"],
         values["CLASHLENS_DATABASE_URL_FILE"],
         origin.rstrip("/"),
+        environ.get("CLASHLENS_DISCORD_ALERT_ARMY_ENABLED", "").strip() == "true",
     )
 
 
@@ -113,7 +118,9 @@ def run(config: Config) -> None:
     store = commands.store
     assert isinstance(store, Store)
     messenger = DiscordMessenger(client)
-    loop = AlertLoop(AlertStore(store.database, store), messenger, commands.site)
+    loop = AlertLoop(
+        AlertStore(store.database, store, armies=config.alert_armies), messenger, commands.site
+    )
     summaries = SummaryLoop(Summaries(store.database, store, commands.site), messenger)
 
     running: list[asyncio.Task[None]] = []
@@ -163,7 +170,10 @@ def main(argv: list[str] | None = None) -> int:
         if arguments.action == "test-dm":
             token = read_token(config.token_file)
             return asyncio.run(
-                test_dm.run(token, _database_url(config), config.origin, arguments)
+                test_dm.run(
+                    token, _database_url(config), config.origin, arguments,
+                    armies=config.alert_armies,
+                )
             )
         run(config)
     except ConfigError as error:
