@@ -36,9 +36,11 @@ The two lookups gave the same profile for all 90,789 members of the 11 to
 17 November first boards.
 
 Migration 0157's index gives each response's sightings with their profile,
-time and id, so the walk and the newest sighting read no sighting's table
-row, and the winning sighting carries its response. The lookups return no
-profile JSON: the freeze reads it for the profiles it pins.
+time and id, so the walk and the newest sighting can skip a sighting's table
+row on pages marked visible to every transaction; a page changed since the
+table's last vacuum is still read to check that. The winning sighting
+carries its response. The lookups return no profile JSON: the freeze reads
+it for the profiles it pins.
 """
 
 from __future__ import annotations
