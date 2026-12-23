@@ -15,9 +15,11 @@ from its Daily board as the worker counted it, so players come and go
 between the two windows; the answer says so. Types and troops count the same
 attacks: a day counts only once both are saved from its current results. The
 worker counts no army types from 04:30 to 07:00 UTC, so the windows end at
-the newest counted day, not always yesterday. Without a full earlier window,
-every day of both counted and an army read on each side, the answer is one
-window with no change.
+the newest counted day, not always yesterday. Without a full earlier window
+and every day of both counted, the answer is one window with no change. Types
+and troops also show no change when either window has none of theirs to
+compare: no army given a type, or no army read. An army with a unit this
+code does not know has troops but no type.
 
 On 23 December 2026 one finished day took up to 4.3 seconds to read for the
 average, 2 seconds for army types and 0.05 for troops. So each day is read
@@ -274,8 +276,9 @@ def _field_day(
 
 
 def _movers(days: dict[int, _FieldDay], size: int) -> dict[str, Any] | None:
-    """The newest ``size`` counted days beside the ``size`` before them, or
-    alone when either side has no readable army, which would show every army
+    """The newest ``size`` counted days beside the ``size`` before them. A
+    side with no readable army leaves them alone, and a side with no type but
+    Unreadable leaves the army rows without a change, or every one would show
     as gained or lost. Rows come largest change first, or most used first
     without a change."""
     if not days:
@@ -293,13 +296,13 @@ def _movers(days: dict[int, _FieldDay], size: int) -> dict[str, Any] | None:
         )
     ):
         before = None
-    armies = _rows(now, before, "armies", "attacks")
-    unnamed = {
-        f"army-type:{type_id}": name
-        for type_id, name in (
-            (army_types.OTHER, "other"), (army_types.UNREADABLE, "unreadable"),
-        )
-    }
+    unreadable = f"army-type:{army_types.UNREADABLE}"
+    typed = before is not None and all(
+        any(day.armies.keys() - {unreadable} for day in window.values())
+        for window in (now, before)
+    )
+    armies = _rows(now, before if typed else None, "armies", "attacks")
+    unnamed = {f"army-type:{army_types.OTHER}": "other", unreadable: "unreadable"}
     return {
         "now": _window(now),
         "before": None if before is None else _window(before),

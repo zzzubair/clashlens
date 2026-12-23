@@ -4,7 +4,7 @@ profiles and battle logs, through the real worker, to the private API.
 Intent (issue #737): the Shield card sets a player's own Season averages and
 a shielded day worth 0 beside what an average player's day comes to, and
 Field meta movers shows which armies gained or lost use between two equal
-runs of finished days, as one dated window when either run has nothing to
+runs of finished days, without a change when either run has nothing to
 compare. Both count only what the worker's newest results still say. No page
 may wait for either, and neither shows before the dashboard is on.
 """
@@ -35,6 +35,7 @@ from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
 HYDRA = "u8x8-6x65"
+NEW_UNIT = THROWER + "-1x9999"
 SWITCHER, SHIELDED, UNNAMED = "#2PP", "#8PP", "#9PP"
 
 
@@ -278,47 +279,58 @@ def test_average_day_and_field_movers_from_saved_battles_to_the_api(
             api.close()
 
 
-def test_field_movers_show_no_change_beside_days_without_readable_armies(
+def test_field_movers_show_no_change_beside_days_without_armies_to_compare(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """One player's Days 1 to 9, 8 defenses of 20 each: 5 attacks a day whose
-    reports show no army, then 8 Thrower attacks a day, then no attacks.
-    Beside either run of 3 days with no army to read, Thrower would seem to
-    come from nothing or to be gone."""
+    """One player's Days 1 to 15, 8 defenses of 20 each, in runs of 3: 5
+    attacks a day whose reports show no army, 8 a day with Thrower, 8 with a
+    unit this code does not know added to it, 8 with Thrower again, then none.
+    An unknown unit leaves an army without a type but keeps its troops, so
+    beside that run Thrower the type would seem to come from nothing or to be
+    gone, while the troops still compare. Beside a run with no army to read,
+    nothing does."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, SWITCHER)
         api = ApiDatabase(as_api_role(info))
-        field, trophies, answers = legends.FieldDays(), 5000, []
+        field, trophies, answers = legends.FieldDays(), 5000, {}
+        runs = [(5, ""), (8, THROWER), (8, NEW_UNIT), (8, THROWER), (0, None)]
         try:
-            for number in range(1, 11):
+            for number in range(1, 17):
                 story.reset(day(number), {SWITCHER: (trophies, SEASON)})
-                if number in (7, 10):
+                if number in (7, 10, 13, 16):
                     story.wait(timedelta(hours=1))
                     noon = day(number) + timedelta(hours=7)
                     story.count_armies(noon)
-                    answers.append(field.read(api, noon)["3"])
-                fought = (
-                    attacks(day(number), *[40] * 5, army="") if number < 4
-                    else attacks(day(number), *[40] * 8, army=THROWER) if number < 7
-                    else []
-                )
-                story.players[SWITCHER].battles += (
-                    fought + defenses(day(number), *[20] * 8)
-                )
-                trophies += 40 * len(fought) - 160
+                    answers[number - 1] = field.read(api, noon)["3"]
+                if number < 16:
+                    count, army = runs[(number - 1) // 3]
+                    story.players[SWITCHER].battles += (
+                        attacks(day(number), *[40] * count, army=army)
+                        + defenses(day(number), *[20] * 8)
+                    )
+                    trophies += 40 * count - 160
         finally:
             api.close()
-    after_day_6, after_day_9 = answers
-    assert after_day_6["now"] == {
-        "days": [4, 5, 6], "attacks": 24, "readable_attacks": 24
+
+    def window(first: int, attacked: int) -> dict:
+        return {"days": [first, first + 1, first + 2],
+                "attacks": attacked, "readable_attacks": attacked}
+
+    unknown = "Unknown troop or siege #9999"
+    assert {last: (answer["now"], answer["before"]) for last, answer in answers.items()} == {
+        6: (window(4, 24), None),
+        9: (window(7, 24), window(4, 24)),
+        12: (window(10, 24), window(7, 24)),
+        15: (window(13, 0), None),
     }
-    assert after_day_6["before"] is None
-    assert _names(after_day_6["armies"]) == [("Thrower", 24, None)]
-    assert _names(after_day_6["troops"]) == [
-        ("Thrower", 24, None), ("Healer", 24, None)
-    ]
-    assert after_day_9["now"] == {
-        "days": [7, 8, 9], "attacks": 0, "readable_attacks": 0
+    assert {last: _names(answer["armies"]) for last, answer in answers.items()} == {
+        6: [("Thrower", 24, None)], 9: [], 12: [("Thrower", 24, None)], 15: [],
     }
-    assert after_day_9["before"] is None
-    assert after_day_9["armies"] == after_day_9["troops"] == []
+    assert _names([answers[9]["unreadable"]]) == [("Unreadable", 24, None)]
+    assert answers[12]["unreadable"] is None
+    assert {last: _names(answer["troops"]) for last, answer in answers.items()} == {
+        6: [("Thrower", 24, None), ("Healer", 24, None)],
+        9: [(unknown, 24, 1.0), ("Thrower", 24, 0.0), ("Healer", 24, 0.0)],
+        12: [(unknown, 0, -1.0), ("Thrower", 24, 0.0), ("Healer", 24, 0.0)],
+        15: [],
+    }
