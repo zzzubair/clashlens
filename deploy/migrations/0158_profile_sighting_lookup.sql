@@ -1,4 +1,4 @@
--- Clash Lens deployment migration 0157.
+-- Clash Lens deployment migration 0158.
 -- Freezing a Reset's Daily board finds each member's newest profile at the
 -- Reset by walking their newest profile responses and checking each one's
 -- sightings. Through the (response, parser, kind) index each check read the
@@ -28,5 +28,5 @@ DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('pl
 CREATE INDEX CONCURRENTLY IF NOT EXISTS player_profile_effects_response_sighting
     ON player_profile_effects (observation_id) INCLUDE (profile_version_id, observed_at, id);
 
-INSERT INTO clash_lens_schema_migrations(version) VALUES (157)
+INSERT INTO clash_lens_schema_migrations(version) VALUES (158)
 ON CONFLICT (version) DO NOTHING;

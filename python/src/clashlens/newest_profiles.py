@@ -35,7 +35,7 @@ November, when almost every member's newest responses were not accepted.
 The two lookups gave the same profile for all 90,789 members of the 11 to
 17 November first boards.
 
-Migration 0157's index gives each response's sightings with their profile,
+Migration 0158's index gives each response's sightings with their profile,
 time and id, so the walk and the newest sighting can skip a sighting's table
 row on pages marked visible to every transaction; a page changed since the
 table's last vacuum is still read to check that. The winning sighting
