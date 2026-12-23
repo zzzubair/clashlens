@@ -161,6 +161,119 @@ def test_one_pass_shows_every_players_newest_profile_and_skips_older_copies(
             database.close()
 
 
+def test_the_newest_profile_is_applied_without_reading_the_players_saved_profiles(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """In December 2026 each profile's check for a newer one read every saved
+    profile of the player, 192 ms on average, though nearly all were the
+    newest. The player's own row answers those; only a profile older than the
+    player's newest reads the saved ones. The 5,150 reading arrives after the
+    collector saw the 5,140 profile again: nothing saved is newer, so it is
+    saved, and the board shows the profile seen last. The 5,130 reading, newer
+    than that profile's first sighting but older than the 5,150 one, is skipped."""
+    read: list[int] = []
+    execute = psycopg.Connection.execute
+
+    def explained(connection, query, params=None, **kwargs):
+        if isinstance(query, str) and "player_profile_effects" in query and (
+                query.lstrip().startswith("SELECT EXISTS")):
+            plan = execute(connection, f"EXPLAIN (ANALYZE, FORMAT JSON) {query}",
+                           params).fetchone()[0][0]["Plan"]
+            read.append(_profile_reads(plan))
+        return execute(connection, query, params, **kwargs)
+
+    with domain_database(database_url) as connection_info:
+        observed = [DAY.start + timedelta(minutes=m) for m in (60, 70, 80, 105, 100, 110)]
+        queued = [_profile(connection_info, archive_server, tag="#2PP",
+                           trophies=5100 + 10 * n, observed_at=at)
+                  for n, at in enumerate(observed)]
+        database, processor = _processor(connection_info, archive_server)
+        api = ApiDatabase(as_api_role(connection_info))
+        monkeypatch.setattr(psycopg.Connection, "execute", explained)
+        try:
+            in_order = [processor.process_job(queued[n][1], owner="in-order").outcome
+                        for n in (0, 1, 2, 4)]
+            reads_in_order = list(read)
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE players SET current_profile_confirmed_at = %s"
+                    " WHERE normalized_tag = '#2PP'", (observed[5] + timedelta(minutes=5),))
+            confirmed_later = processor.process_job(queued[5][1], owner="confirmed").outcome
+            older = processor.process_job(queued[3][1], owner="older").outcome
+            decide_leagues(database, observed[5])
+            board = api_leaderboard.get_live_leaderboard(
+                api, limit=10, now=observed[5] + timedelta(minutes=1))
+        finally:
+            api.close()
+            database.close()
+    assert in_order == ["processed"] * 4
+    assert reads_in_order == [0] * 4
+    assert (confirmed_later, older) == ("processed", "superseded")
+    assert [(entry["tag"], entry["trophies"]) for entry in board["entries"]] == [("#2PP", 5140)]
+
+
+def test_a_profile_is_skipped_only_when_a_newer_reading_was_saved(
+    database_url: str, archive_server
+) -> None:
+    """The oldest saved profiles have no saved reading, so the time on the
+    player's row alone proves no newer one: an earlier reading of that day is
+    applied, as it always was, though it leaves the newer profile current."""
+    with domain_database(database_url) as connection_info:
+        _first, first_job = _profile(
+            connection_info, archive_server, tag="#2PP", trophies=5100,
+            observed_at=DAY.start + timedelta(hours=1))
+        earlier, earlier_job = _profile(
+            connection_info, archive_server, tag="#2PP", trophies=5110,
+            observed_at=DAY.start + timedelta(hours=2))
+        database, processor = _processor(connection_info, archive_server)
+        try:
+            assert processor.process_job(first_job, owner="first").outcome == "processed"
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    """
+                    WITH legacy AS (
+                        INSERT INTO player_profile_versions (
+                            player_id, observation_id, normalized_tag, endpoint_version,
+                            schema_version, parser_version, observed_at,
+                            source_http_status, name, trophies, league_tier_id,
+                            league_tier_name, eligibility_state,
+                            current_league_season_id, source_contract_state, profile_json)
+                        SELECT player_id, observation_id, normalized_tag, endpoint_version,
+                               schema_version, 'profile-parser-v1', %s,
+                               source_http_status, name, 5120, league_tier_id,
+                               league_tier_name, eligibility_state,
+                               current_league_season_id, source_contract_state, profile_json
+                        FROM player_profile_versions
+                        RETURNING id, player_id, observed_at
+                    )
+                    UPDATE players SET current_profile_version_id = legacy.id,
+                                       current_observed_at = legacy.observed_at
+                    FROM legacy WHERE players.id = legacy.player_id
+                    """,
+                    (DAY.start + timedelta(hours=3),))
+            outcome = processor.process_job(earlier_job, owner="earlier").outcome
+            with psycopg.connect(connection_info) as connection:
+                saved, current = connection.execute(
+                    """
+                    SELECT (SELECT count(*) FROM player_profile_effects
+                            WHERE observation_id = %s),
+                           (SELECT version.trophies FROM players AS player
+                            JOIN player_profile_versions AS version
+                              ON version.id = player.current_profile_version_id)
+                    """,
+                    (earlier,)).fetchone()
+        finally:
+            database.close()
+    assert (outcome, saved, current) == ("processed", 1, 5120)
+
+
+def _profile_reads(plan: dict) -> int:
+    """How many times the executed plan looked in the saved profiles."""
+    own = plan["Actual Loops"] if plan.get("Relation Name") in (
+        "player_profile_versions", "player_profile_effects") else 0
+    return own + sum(_profile_reads(child) for child in plan.get("Plans", []))
+
+
 def test_profiles_are_skipped_only_within_their_own_legend_day(
     database_url: str,
     archive_server,
