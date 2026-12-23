@@ -41,18 +41,20 @@ def image(client: TestClient, tag: str = PLAYER, theme: str = "light"):
 
 
 def test_the_image_is_the_players_legend_day_now(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
     """Day 2 ends with LEADER 1st on 5,160 and PLAYER 2nd on 4,960. On Day 3
     PLAYER attacks for 40 and loses 20: the image shows 4,980, up 20, both
     battles and 2nd now as at the Reset, light or dark as asked. IDLE, last
     read on Day 2, has no Day 3 to show, and an unknown player none at all;
-    neither is drawn."""
+    neither is drawn. The worker and the database share the story's clock, as
+    a day under way is saved only while it lasts."""
     day_2, day_3 = day(2), day(3)
-    now = day_3 + timedelta(hours=6)
-    with domain_database(database_url) as connection_info:
+    now = day_3 + timedelta(hours=3)
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
         story = Story(connection_info, archive_server, monkeypatch,
-                      {tag: Player(tag) for tag in (PLAYER, LEADER, IDLE)})
+                      {tag: Player(tag) for tag in (PLAYER, LEADER, IDLE)},
+                      wall_clock=fixed_clock)
         ends = {PLAYER: 4960, LEADER: 5160}
         for tag in ends:
             story.players[tag].battles = attacks(day_2, 40) + defenses(day_2, *[10] * 8)
