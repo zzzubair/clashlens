@@ -642,7 +642,9 @@ class Collector:
         players are due. Once a claim leaves no player due, or while requests
         wait for a key and under a quarter of the slots are free, one claim a
         second gathers the freed slots; the key queue is rechecked every 50 ms,
-        so slots refill as soon as it drains. Due players wait under a second,
+        so slots refill as soon as it drains. A claim that skipped a due player
+        another update held is not caught up, so it is retried after
+        `idle_seconds`. Due players wait under a second,
         so quiet players keep their 90 s checks. Claims ran 9.8 times a second
         before, nearly all for one or two players or none (Dec 2026 audit)."""
         pending: dict[asyncio.Task[list[str]], CollectorWork] = {}
@@ -751,7 +753,7 @@ class Collector:
                             limit=available,
                             now=claim_time,
                         )
-                        caught_up = len(claimed) < available
+                        caught_up = len(claimed) < available and not getattr(claimed, "held", False)
                         admit(claimed)
                 if work:
                     continue

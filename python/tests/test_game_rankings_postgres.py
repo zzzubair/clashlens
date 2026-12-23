@@ -1274,7 +1274,7 @@ def test_missing_profiles_leave_the_sweep_but_quiet_players_still_rank(
     between worker passes. An unchanged successful profile keeps its schedule.
     A single successful daily check restores tracking. A claim for one player
     still reaches a quiet player queued behind a missing one, so a short claim
-    means none are left (the collector waits a second after one)."""
+    with no held row means none are left."""
     gone, quiet, other = "#8PP", TRACKED, "#2QQ"
     totals = {quiet: 5100, other: 5090}
     now = RESET - timedelta(minutes=30)

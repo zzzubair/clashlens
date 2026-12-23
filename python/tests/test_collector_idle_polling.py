@@ -14,7 +14,7 @@ import pytest
 from collector_support import _Client, _collector, _Spool, _Store
 
 from clashlens import collector_reset
-from clashlens.collector_db import CollectorIntent, CollectorWork
+from clashlens.collector_db import CollectorIntent, CollectorWork, DueClaim
 
 collector_module = importlib.import_module("clashlens.collector")
 
@@ -320,3 +320,51 @@ def test_one_freed_slot_is_claimed_at_once_when_the_key_queue_drains() -> None:
 
     assert held == (16, 15)
     assert started_after < 0.1
+
+
+class _LockedPlayerStore(_Store):
+    """One quiet player is due, but another update holds its row until
+    `released_at`; claims meanwhile skip it and say so."""
+
+    def __init__(self, spool: _Spool) -> None:
+        super().__init__(spool)
+        self.released_at = float("inf")
+        self.claimed = False
+
+    def claim_due_players(self, limit: int, now: datetime | None = None, **_kwargs: object) -> DueClaim:
+        claim = DueClaim()
+        if self.claimed:
+            return claim
+        if time.monotonic() < self.released_at:
+            claim.held = True
+            return claim
+        self.claimed = True
+        claim.append(CollectorWork(1, "#QUIET", now))
+        return claim
+
+
+def test_a_quiet_player_another_update_held_starts_soon_after_release() -> None:
+    """Never slow quiet players: a claim that skipped a held due player is
+    retried within 0.1 s, so the check starts soon after the row is released,
+    not at the next once-a-second round."""
+    store = _LockedPlayerStore(_Spool())
+    collector = _collector(store.spool, store, _Client(store.spool))
+    checks = _HeldChecks(collector)
+
+    async def run() -> float:
+        stop = asyncio.Event()
+        store.released_at = time.monotonic() + 0.3
+        task = asyncio.create_task(collector._regular_loop(stop, 0.001))
+        try:
+            async with asyncio.timeout(2):
+                while not checks.starts:
+                    await asyncio.sleep(0.001)
+            return checks.starts[0] - store.released_at
+        finally:
+            stop.set()
+            checks.close()
+            await task
+
+    started_after = asyncio.run(run())
+
+    assert 0 <= started_after < 0.1

@@ -65,6 +65,13 @@ class CollectorWork:
     collect_before: datetime | None = None
 
 
+class DueClaim(list[CollectorWork]):
+    """Claimed players. `held` is true when a due player was skipped because
+    another transaction was changing its row, so more are due than came back."""
+
+    held = False
+
+
 @dataclass(frozen=True, slots=True)
 class CollectorIntent:
     kind: str
@@ -440,10 +447,11 @@ class CollectorDatabase:
         first_battle_pending: bool | None = None,
         only: list[int] | None = None,
         due_by: datetime | None = None,
-    ) -> list[CollectorWork]:
+    ) -> DueClaim:
         """Due players, or with `only` those of them due by `due_by`. Missing
         players it sets aside are replaced from the queue, so fewer than
-        `limit` means no more are due."""
+        `limit` means no more are due unless `held` says one was skipped. Claimed
+        rows stop being due, so a row still due after a short claim was locked."""
         if limit < 1:
             raise ValueError("player claim limit must be positive")
         claim_time = now or datetime.now(UTC)
@@ -455,9 +463,9 @@ class CollectorDatabase:
         priority_order = "first_battle_pending DESC, next_due_at, id" if first_battle_pending is None else "next_due_at, id"
         with self.connection() as connection:
             with connection.transaction():
+                claimed = DueClaim()
                 if not self._regular_admission_open(connection, claim_time):
-                    return []
-                claimed: list[CollectorWork] = []
+                    return claimed
                 while True:
                     asked = limit - len(claimed)
                     rows = connection.execute(
@@ -526,7 +534,22 @@ class CollectorDatabase:
                         for row in rows
                         if not row[5]
                     ]
-                    if len(rows) < asked or len(claimed) == limit:
+                    if len(claimed) == limit:
+                        return claimed
+                    if len(rows) < asked:
+                        claimed.held = connection.execute(
+                            f"""
+                            SELECT EXISTS (
+                                SELECT 1 FROM players
+                                WHERE active = true
+                                  AND next_due_at IS NOT NULL
+                                  AND next_due_at <= %s
+                                  {priority_filter}
+                            )
+                            """,
+                            (due_by or claim_time, *priority_params),
+                            prepare=False,
+                        ).fetchone()[0]
                         return claimed
 
     def defer_regular_check(self, player_id: int, until: datetime) -> None:
