@@ -177,9 +177,8 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     without a siege machine and once without an army code.
 
     MOVER's last attack of Day 6 ends 30 seconds after the Reset reads its
-    battle log and shows at 05:21, so Day 6 is saved again: its own setups
-    leave the day out until its army records hold the attack, up to 6 hours
-    later. The Day 1 board gains the players at its hourly rebuild.
+    battle log and shows at 05:21, so Day 6 is saved and counted again. The
+    Day 1 board gains the players at its hourly rebuild.
 
     The field is read two players at a time, so its totals span two reads.
     STEADY's six armies of Day 4 are as an older build saved them, and must
@@ -244,8 +243,6 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
             own_season = own(MOVER, "season")
 
             story.reads(day(7) + timedelta(minutes=20), {MOVER: 5396})
-            story.run_worker()
-            own_waiting = own(MOVER)
             story.wait(timedelta(hours=6))
             story.count_armies(now[-1])
             board = _ranked(story.served_board(day(7)))
@@ -332,8 +329,6 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
         [day(number) for number in range(1, 7)],
         ((47, 47, 0, 0), [(GOLEMS, WAGON, 47, (135 / 47, 4580 / 47))]),
     )
-    assert _own(own_waiting) == (
-        late_days[:2], ((16, 16, 0, 0), [(GOLEMS, WAGON, 16, None)]))
     assert _own(own_corrected) == (
         late_days, ((24, 24, 0, 0), [(GOLEMS, WAGON, 24, None)]))
     assert _own(next_season) == ([], None)
@@ -357,60 +352,63 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
 ) -> None:
     """Agreed for the dashboard: a 7-day window stays inside the Season
     (issue #736), and a corrected day waits until its army records are
-    rebuilt. MOVER attacks on Day 27 of last Season and on Day 1 of this one.
-    On Day 2 its log is read again unchanged, which changes nothing, then with
-    another siege machine in one of Day 1's attacks and the same result. That
-    day waits in both reads that promise it, this one and the comparison with
-    last Season, and returns with the new siege machine within 6 hours. It
-    waits again when another of its attacks is reported without its army code,
-    and returns with that army counted as unreadable.
+    rebuilt. MOVER attacks on Day 27 of last Season and on Day 1 of this one,
+    MIXED on Day 1. STEADY only defends on Day 1 as the Reset reads it: a
+    covered day of no attacks is zeros, never a missing answer.
 
-    STEADY only defends on Day 1: a covered day of no attacks is zeros, never
-    a missing answer."""
+    On Day 2 MOVER's log is read again unchanged, which changes nothing. Then
+    three corrections of Day 1 come before its hourly rebuild: another siege
+    machine in one of MOVER's attacks, one of MIXED's reported without its
+    army code, both with the same result, and STEADY's only attack, which
+    ended 30 seconds after the Reset read its log. Each player's day waits in
+    both reads that promise it, this one and the comparison with last Season,
+    and returns with the new army, one unreadable army or the late attack."""
     day_27, day_28 = (day(number, PREVIOUS_SEASON) for number in (27, 28))
     with domain_database(database_url) as info:
-        story = _story(info, archive_server, monkeypatch, MOVER, STEADY)
-        story.players[STEADY].battles = defenses(day(1), *[30] * 8)
-        player = story.players[MOVER]
+        story = _story(info, archive_server, monkeypatch, MOVER, MIXED, STEADY)
         first_day = attacks(day(1), *[40] * 6, army=BOTH_BOOTS)
+        defended = defenses(day(1), *[30] * 8)
         others = [*attacks(day_27, 40, 40, army=BOTH_BOOTS), *defenses(day_27, *[30] * 8),
-                  *defenses(day(1), *[30] * 8)]
-        player.battles = [*others, *first_day]
+                  *defended]
+        story.players[MOVER].battles = [*others, *first_day]
+        story.players[MIXED].battles = [*defended, *first_day]
+        story.players[STEADY].battles = [
+            *defended,
+            Battle(day(2) + timedelta(minutes=4, seconds=30), 40, True, army=BOTH_BOOTS),
+        ]
         story.reset(day_27, {MOVER: (5400, PREVIOUS_SEASON)})
         story.reset(day_28, {MOVER: (5240, PREVIOUS_SEASON)})
         now = [day_28 + timedelta(hours=7)]
         api = ApiDatabase(as_api_role(info))
         client = _client(api, now)
 
-        def both() -> tuple:
-            answer = _armies(client, MOVER, "setups?days=7")
-            seasons = _armies(client, MOVER, "seasons")["this_season"]
+        def both(tag: str) -> tuple:
+            answer = _armies(client, tag, "setups?days=7")
+            seasons = _armies(client, tag, "seasons")["this_season"]
             return answer["days"], _own(answer), seasons["covered_days"]
 
         try:
             story.count_armies(now[-1])
-            last_season = both()
-            story.reset(day(1), {MOVER: (5000, SEASON), STEADY: (5000, SEASON)})
-            story.reset(day(2), {MOVER: (5000, SEASON), STEADY: (4760, SEASON)})
+            last_season = both(MOVER)
+            for number, defended_to in ((1, 5000), (2, 4760)):
+                story.reset(day(number), {
+                    MOVER: (5000, SEASON), MIXED: (5000, SEASON),
+                    STEADY: (defended_to, SEASON),
+                })
             now.append(day(2) + timedelta(hours=7))
-            day_2 = both()
-            only_defended = _armies(client, STEADY, "setups?days=7")
-            story.reads(day(2) + timedelta(minutes=20), {MOVER: 5000})
+            day_2 = {tag: both(tag) for tag in story.players}
+            only_defended = _armies(client, STEADY, "setups?days=7")["setups"]
+            story.reads(day(2) + timedelta(minutes=10), {MOVER: 5000})
             story.run_worker()
-            repeated = both()
-            player.battles = [*others, replace(first_day[0], army=BOTH_WRECKER), *first_day[1:]]
-            story.reads(day(2) + timedelta(minutes=40), {MOVER: 5000})
+            repeated = both(MOVER)
+            story.players[MOVER].battles = [
+                *others, replace(first_day[0], army=BOTH_WRECKER), *first_day[1:]]
+            story.players[MIXED].battles[-1] = replace(first_day[-1], army="")
+            story.reads(day(2) + timedelta(minutes=20), {MOVER: 5000, MIXED: 5000, STEADY: 4800})
             story.run_worker()
-            waiting = both()
+            waiting = {tag: both(tag) for tag in story.players}
             story.wait(timedelta(hours=6))
-            rebuilt = both()
-            player.battles[-1] = replace(first_day[-1], army="")
-            now.append(day(2) + timedelta(hours=8))
-            story.reads(day(2) + timedelta(hours=7), {MOVER: 5000})
-            story.run_worker()
-            waiting_without_code = both()
-            story.wait(timedelta(hours=6))
-            without_code = both()
+            rebuilt = {tag: both(tag) for tag in story.players}
             unfinished = story.unfinished_jobs()
         finally:
             api.close()
@@ -418,22 +416,22 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
     assert unfinished == []
     assert last_season == (
         7, ([day_27], ((2, 2, 0, 0), [(GOLEMS, WAGON, 2, None)])), [day_27.isoformat()])
-    this_season = [day(1).isoformat()]
-    assert day_2 == (
-        1, ([day(1)], ((6, 6, 0, 0), [(GOLEMS, WAGON, 6, None)])), this_season)
+
+    def covered(counts: tuple, *rows: tuple) -> tuple:
+        return 1, ([day(1)], (counts, list(rows))), [day(1).isoformat()]
+
+    six = covered((6, 6, 0, 0), (GOLEMS, WAGON, 6, None))
+    assert day_2 == {MOVER: six, MIXED: six, STEADY: covered((0, 0, 0, 0))}
     nothing = {"rows": [], "left_out": {"groups": 0, "attacks": 0}}
-    assert (only_defended["days"], only_defended["covered_days"]) == (1, this_season)
-    assert only_defended["setups"] == {
+    assert only_defended == {
         "attacks": 0, "readable_attacks": 0, "disagreements": 0,
         "castle_not_listed": 0, "siege_not_listed": 0,
         "setups": nothing, "castles": nothing, "sieges": nothing,
     }
-    assert repeated == day_2
-    assert waiting == (1, ([], None), [])
-    assert rebuilt == (
-        1, ([day(1)], ((6, 6, 0, 0), [(GOLEMS, WAGON, 5, None), (GOLEMS, WRECKER, 1, None)])),
-        this_season)
-    assert waiting_without_code == waiting
-    assert without_code == (
-        1, ([day(1)], ((6, 5, 0, 0), [(GOLEMS, WAGON, 4, None), (GOLEMS, WRECKER, 1, None)])),
-        this_season)
+    assert repeated == six
+    assert waiting == dict.fromkeys((MOVER, MIXED, STEADY), (1, ([], None), []))
+    assert rebuilt == {
+        MOVER: covered((6, 6, 0, 0), (GOLEMS, WAGON, 5, None), (GOLEMS, WRECKER, 1, None)),
+        MIXED: covered((6, 5, 0, 0), (GOLEMS, WAGON, 5, None)),
+        STEADY: covered((1, 1, 0, 0), (GOLEMS, WAGON, 1, None)),
+    }
