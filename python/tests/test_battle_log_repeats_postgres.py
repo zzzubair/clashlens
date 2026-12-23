@@ -200,11 +200,12 @@ def test_a_repeated_battle_still_takes_its_army_and_its_corrections(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """Another job holds the first attack while the 02:10 log saves it, so its
-    army waits; the 06:00 log repeats the attack and saves the army. A log
-    read at 04:00 but processed after it shows the attack worth 32 trophies
-    with another army: older than the 06:00 log, it changes nothing. The
-    12:00 log shows that same report: now the newest, it replaces the first.
-    The day and the board count 32."""
+    army waits; the 06:00 log repeats the attack and saves the army. The
+    08:00 log repeats it with nothing left to save. A log read at 07:00 but
+    processed after that one shows the attack worth 32 trophies with another
+    army: older than the 08:00 log, it changes nothing. The 12:00 log shows
+    that same report: now the newest, it replaces the first. The day and the
+    board count 32."""
     wednesday, thursday = day(10), day(11)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, STEADY)
@@ -223,8 +224,9 @@ def test_a_repeated_battle_still_takes_its_army_and_its_corrections(
             waiting = _first_attack(connection_info, wednesday)
         story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=6)))
         repeated = _first_attack(connection_info, wednesday)
+        story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=8)))
         steady.battles = corrected + others
-        older = story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=4)))
+        older = story.run_jobs(story.read(STEADY, wednesday + timedelta(hours=7)))
         after_older = _first_attack(connection_info, wednesday)
         story.read(STEADY, wednesday + timedelta(hours=12))
         story.run_worker()
