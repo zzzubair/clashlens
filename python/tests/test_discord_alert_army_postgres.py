@@ -39,7 +39,6 @@ from clashlens.api_db import ApiDatabase
 DAY = day(1)
 HEROES = "h0p9e14_32d1x53u2x58-1x97s2x2"
 COPY = "https://link.clashofclans.com/en?action=CopyArmy&army="
-ARMIES = "SELECT * FROM clashlens_discord_attack_alert_armies(%s::bigint[])"
 
 
 @contextmanager
@@ -67,6 +66,16 @@ def _loop(bot: ApiDatabase, client, *, armies: bool) -> AlertLoop:
         AlertStore(bot, Store(bot), armies=armies), DiscordMessenger(client), SITE,
         now=lambda: DAY + timedelta(hours=12),
     )
+
+
+def _armies(role: str, battles: list[int]) -> dict[int, str | None]:
+    """The armies the database gives that role for those battles."""
+    with psycopg.connect(role) as connection:
+        return dict(
+            connection.execute(
+                "SELECT * FROM clashlens_discord_attack_alert_armies(%s::bigint[])", (battles,)
+            ).fetchall()
+        )
 
 
 def _buttons(message: dict) -> dict[str, str]:
@@ -118,10 +127,6 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
                     + " clashlens_discord_bot"
                 )
 
-        def armies(role: str, battles: list[int]) -> dict[int, str | None]:
-            with psycopg.connect(role) as connection:
-                return dict(connection.execute(ARMIES, (battles,)).fetchall())
-
         with _alerts_for(connection_info, defender) as (api, bot, mine):
 
             async def scenario() -> list[dict]:
@@ -147,11 +152,11 @@ def test_an_alert_opens_the_army_that_hit_only_with_the_switch_on(
             allow_army_read(True)
             by_loss = {body["embeds"][0]["title"].split("−")[1]: body for body in alerts}
             battles = {lost: _open_battle(body)[1] for lost, body in by_loss.items()}
-            hit_by = armies(as_bot_role(connection_info), list(battles.values()))
+            hit_by = _armies(as_bot_role(connection_info), list(battles.values()))
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                armies(as_api_role(connection_info), list(battles.values()))
+                _armies(as_api_role(connection_info), list(battles.values()))
             assert _switch(api, mine, defender, False) == 200
-            after_off = armies(as_bot_role(connection_info), list(battles.values()))
+            after_off = _armies(as_bot_role(connection_info), list(battles.values()))
 
     assert len(alerts) == len(by_loss) == len(set(battles.values())) == 6
     page = f"https://clashlens.test/players/%232PP?day={DAY.date().isoformat()}"
@@ -183,7 +188,9 @@ def test_an_army_only_the_attackers_own_log_shows_gets_its_buttons(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """Clash Lens can read the attacker's log before the defender's; the
-    alert then goes out from the attacker's report, and so does its army."""
+    alert then goes out from the attacker's report, and so does its army. The
+    attacker's other battle, against a player with no alerts on, gives the
+    bot no army."""
     attacker, defender = "#2PP", f"#{_tag(1)}"
     with domain_database(database_url) as connection_info:
         story = Story(connection_info, archive_server, monkeypatch, {attacker: Player(attacker)})
@@ -196,9 +203,10 @@ def test_an_army_only_the_attackers_own_log_shows_gets_its_buttons(
             )
         with _alerts_for(connection_info, defender) as (_api, bot, _mine):
             story.players[attacker].battles = [
-                Battle(DAY + timedelta(hours=1), 40, True, army=HEROES)
+                Battle(DAY + timedelta(hours=1), 40, True, army=HEROES),
+                Battle(DAY + timedelta(hours=2), 30, True, army=THROWER),
             ]
-            story.read(attacker, DAY + timedelta(hours=2))
+            story.read(attacker, DAY + timedelta(hours=3))
             story.run_worker()
 
             async def scenario() -> list[dict]:
@@ -207,6 +215,11 @@ def test_an_army_only_the_attackers_own_log_shows_gets_its_buttons(
                 return sends
 
             sends = asyncio.run(scenario())
+        with psycopg.connect(connection_info) as connection:
+            battles = [row[0] for row in connection.execute("SELECT id FROM legend_battles")]
+        readable = _armies(as_bot_role(connection_info), battles)
 
     [alert] = [body for body in sends if "Attacker stats" in json.dumps(body)]
     assert _buttons(alert)["Copy army"] == COPY + HEROES
+    assert len(battles) == 2
+    assert readable == {_open_battle(alert)[1]: HEROES}
