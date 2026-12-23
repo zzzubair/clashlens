@@ -494,6 +494,7 @@ def _frozen_publications() -> str:
           ON source_day.id = snapshot.source_ranked_day_version_id
         LEFT JOIN boundary_publication_generations AS generation
           ON generation.snapshot_id = snapshot.id
+         AND generation.boundary_at = snapshot.boundary_at
         LEFT JOIN LATERAL (
             -- A proof frozen since 0081 records its newest ranked day;
             -- an older one stores all its rows, so they give it.
