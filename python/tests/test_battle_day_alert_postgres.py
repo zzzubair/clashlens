@@ -152,7 +152,8 @@ def test_monitor_alerts_without_reading_battle_history(
     battles or reports. Count both table rows and index entries read. The
     battle-day check, which ran past the alert's 25-second limit in
     production in December 2026 while it read every recent saved day and
-    report, must read fewer rows than one Legend day's 48 battles."""
+    report, must read fewer than 48 rows, one Legend day's battles, from
+    each table and its indexes, counted per table."""
     reads = {}
     connect = psycopg.connect
 

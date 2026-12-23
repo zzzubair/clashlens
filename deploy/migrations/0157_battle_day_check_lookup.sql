@@ -8,11 +8,13 @@
 -- 5.6 GB table, and 525,000 reports. Over 186 runs after 21 December it
 -- averaged 31.6 seconds, longest 90, against the alert's 25-second limit.
 --
--- These indexes hold only the rows the check counts. On 22 December the
--- table's statistics put the saved day versions at about 140, and 3 of the
--- 844,579 reports saved after their day had ended were stamped in that window
--- (reports saved on time were not counted). Each grows only when the game
--- breaks its 8-battle or Reset rules, or a day is saved wrongly.
+-- These indexes list only rows matching the check's conditions, from every
+-- day kept: the check then fetches those rows from their tables and counts
+-- the ones of its own days. On 22 December the table's statistics put the
+-- matching saved day versions at about 140, and 3 of the 844,579 reports
+-- saved after their day had ended were stamped in that window (reports saved
+-- on time were not counted). Each grows only when the game breaks its
+-- 8-battle or Reset rules, or a day is saved wrongly.
 --
 -- The query repeats both conditions exactly, so PostgreSQL can use them.
 -- The indexes are built without blocking writes, so this file runs outside a
