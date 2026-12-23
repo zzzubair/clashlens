@@ -580,7 +580,8 @@ def battle_day_probe() -> None:
     means that window moved.
 
     Both conditions repeat the predicates of migration 0157's indexes
-    exactly, so PostgreSQL reads only those indexes' few rows. A plan that
+    exactly, so PostgreSQL starts from those indexes and fetches only the few
+    rows they list, of any day, then keeps those of these days. A plan that
     starts from the recent battles or saved days instead read about 164,000
     day versions and 525,000 reports a run in production in December 2026,
     past the alert's 25-second limit.
