@@ -352,9 +352,10 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
 ) -> None:
     """Agreed for the dashboard: a 7-day window stays inside the Season
     (issue #736), and a corrected day waits until its army records are
-    rebuilt. MOVER attacks on Day 27 of last Season and on Day 1 of this one,
-    MIXED on Day 1. STEADY only defends on Day 1 as the Reset reads it: a
-    covered day of no attacks is zeros, never a missing answer.
+    rebuilt. All three players attack twice on Day 27 of last Season, so the
+    first Day 1 board already knows their league. MOVER and MIXED attack 6
+    times on Day 1. STEADY only defends then, as the Reset reads it: a covered
+    day of no attacks is zeros, never a missing answer.
 
     On Day 2 MOVER's log is read again unchanged, which changes nothing. Then
     three corrections of Day 1 come before its hourly rebuild: another siege
@@ -367,17 +368,16 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, MOVER, MIXED, STEADY)
         first_day = attacks(day(1), *[40] * 6, army=BOTH_BOOTS)
-        defended = defenses(day(1), *[30] * 8)
         others = [*attacks(day_27, 40, 40, army=BOTH_BOOTS), *defenses(day_27, *[30] * 8),
-                  *defended]
+                  *defenses(day(1), *[30] * 8)]
         story.players[MOVER].battles = [*others, *first_day]
-        story.players[MIXED].battles = [*defended, *first_day]
+        story.players[MIXED].battles = [*others, *first_day]
         story.players[STEADY].battles = [
-            *defended,
+            *others,
             Battle(day(2) + timedelta(minutes=4, seconds=30), 40, True, army=BOTH_BOOTS),
         ]
-        story.reset(day_27, {MOVER: (5400, PREVIOUS_SEASON)})
-        story.reset(day_28, {MOVER: (5240, PREVIOUS_SEASON)})
+        story.reset(day_27, dict.fromkeys(story.players, (5400, PREVIOUS_SEASON)))
+        story.reset(day_28, dict.fromkeys(story.players, (5240, PREVIOUS_SEASON)))
         now = [day_28 + timedelta(hours=7)]
         api = ApiDatabase(as_api_role(info))
         client = _client(api, now)
@@ -389,7 +389,7 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
 
         try:
             story.count_armies(now[-1])
-            last_season = both(MOVER)
+            last_season = {tag: both(tag) for tag in story.players}
             for number, defended_to in ((1, 5000), (2, 4760)):
                 story.reset(day(number), {
                     MOVER: (5000, SEASON), MIXED: (5000, SEASON),
@@ -414,8 +414,8 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
             api.close()
 
     assert unfinished == []
-    assert last_season == (
-        7, ([day_27], ((2, 2, 0, 0), [(GOLEMS, WAGON, 2, None)])), [day_27.isoformat()])
+    assert last_season == dict.fromkeys((MOVER, MIXED, STEADY), (
+        7, ([day_27], ((2, 2, 0, 0), [(GOLEMS, WAGON, 2, None)])), [day_27.isoformat()]))
 
     def covered(counts: tuple, *rows: tuple) -> tuple:
         return 1, ([day(1)], (counts, list(rows))), [day(1).isoformat()]
