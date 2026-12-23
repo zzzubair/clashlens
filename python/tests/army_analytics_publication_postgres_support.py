@@ -8,8 +8,6 @@ from datetime import UTC, datetime, timedelta
 
 from domain_test_support import (
     enable_direct_army_fixture,
-    store_observation,
-    text,
 )
 
 from clashlens import boundary_publication
@@ -18,7 +16,6 @@ from clashlens.army_analytics import (
     ArmyAnalyticsSelection,
 )
 from clashlens.db import Database
-from clashlens.domain import ranked_day_for
 from clashlens.worker import ObservationProcessor
 
 DAY_START = datetime(2026, 8, 4, 5, tzinfo=UTC)
@@ -91,7 +88,6 @@ def _publish_day(
     start_trophies: int | None = 6000,
     day_start: datetime = DAY_START,
     day_number: int = DAY_NUMBER,
-    season_id: str = SEASON_ID,
 ) -> None:
     with database.pool.connection() as connection:
         player_id = connection.execute(
@@ -115,7 +111,7 @@ def _publish_day(
                 player_id,
                 day_start,
                 day_start + timedelta(days=1),
-                season_id,
+                SEASON_ID,
                 day_number,
                 start_trophies,
             ),
@@ -132,7 +128,7 @@ def _publish_day(
                 day_start,
                 json.dumps(events),
                 day_start + timedelta(days=1),
-                season_id,
+                SEASON_ID,
                 day_number,
             ),
         )
@@ -150,64 +146,6 @@ def _army_job(database: Database) -> int:
                 """
             ).fetchone()[0]
         )
-
-
-def _play_days(
-    ci: str,
-    archive_server,
-    database: Database,
-    processor: ObservationProcessor,
-    battles: list[tuple[str, str, str, datetime, int, int]],
-    published: dict[datetime, tuple[str, ...]],
-) -> dict[tuple[str, str, datetime], int]:
-    """Send both players' battle logs of each battle (attacker, defender, army
-    code, time, stars, destruction) through the worker, then publish each
-    Legend day of ``published`` for its players and have the worker build that
-    day's army records. Returns battle ids by attacker, defender and day."""
-    for attacker, defender, code, at, stars, destruction in battles:
-        for attack, tag, opponent in ((True, attacker, defender), (False, defender, attacker)):
-            key = f"{tag}-{opponent}-{at.isoformat()}"
-            job = store_observation(
-                ci, archive_server, occurrence_key=key, endpoint="battle_log",
-                body=json.dumps(
-                    {"items": [_row(attack, opponent, code, at, stars, destruction)]}
-                ).encode(),
-                observed_at=at + timedelta(minutes=1), normalized_tag=tag,
-            )[1]
-            assert processor.process_job(job, owner=key).outcome in (
-                "processed", "processed_with_gaps",
-            )
-    with database.pool.connection() as connection:
-        ids = {
-            (text(attacker), text(defender), day): int(battle_id)
-            for attacker, defender, day, battle_id in connection.execute(
-                """
-                SELECT atk.normalized_tag, def.normalized_tag, b.ranked_day_start, b.id
-                FROM legend_battles b
-                JOIN players atk ON atk.id = b.attacker_player_id
-                JOIN players def ON def.id = b.defender_player_id
-                """
-            ).fetchall()
-        }
-    for day, tags in published.items():
-        ranked_day = ranked_day_for(day)
-        for tag in tags:
-            _publish_day(
-                database, tag,
-                [
-                    _event(ids[(attacker, defender, day)], lens, at, stars, destruction, 0)
-                    for attacker, defender, _code, at, stars, destruction in battles
-                    if ranked_day_for(at).start == day
-                    for lens, owner in (("offense", attacker), ("defense", defender))
-                    if owner == tag
-                ],
-                day_start=day, day_number=ranked_day.day_number,
-                season_id=ranked_day.official_season_id,
-            )
-        assert processor.process_job(
-            _army_job(database), owner=f"army-{day.isoformat()}"
-        ).outcome == "processed"
-    return ids
 
 
 def _selection(**changes) -> ArmyAnalyticsSelection:

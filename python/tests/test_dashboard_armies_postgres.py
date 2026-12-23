@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 from api_security_support import KEY, _signed_headers
 from api_security_support import NOW as SIGNED_AT
 from army_analytics_publication_postgres_support import (
+    DAY_NUMBER,
     DAY_START,
-    _play_days,
+    _army_job,
+    _event,
     _processor,
+    _publish_day,
+    _row,
 )
-from domain_test_support import as_api_role, domain_database
+from domain_test_support import as_api_role, domain_database, store_observation, text
 from fastapi.testclient import TestClient
 
 from clashlens import army_types
@@ -63,19 +68,63 @@ def test_army_cards_from_saved_battles_to_the_api(
         }
         ts["e"] = NEXT_DAY + timedelta(hours=1)
         battles_seen = [
-            ("#8PP", "#2PP", THROWER, ts["a"], 3, 100),
-            ("#9PP", "#2PP", HYDRA, ts["b"], 2, 80),
-            ("#2PP", "#8PP", THROWER, ts["c"], 3, 100),
-            ("#9PP", "#8PP", THROWER, ts["d"], 1, 50),
-            ("#8PP", "#2PP", THROWER, ts["e"], 2, 90),
+            ("e1", "#8PP", "#2PP", THROWER, ts["a"], 3, 100),
+            ("e2", "#9PP", "#2PP", HYDRA, ts["b"], 2, 80),
+            ("e3", "#2PP", "#8PP", THROWER, ts["c"], 3, 100),
+            ("e4", "#9PP", "#8PP", THROWER, ts["d"], 1, 50),
+            ("e5", "#8PP", "#2PP", THROWER, ts["e"], 2, 90),
         ]
+        jobs = []
+        for key, attacker, defender, code, at, stars, destruction in battles_seen:
+            # Both players' battle logs report each battle.
+            for side, tag, opponent in (("a", attacker, defender), ("d", defender, attacker)):
+                jobs.append(store_observation(
+                    ci, archive_server, occurrence_key=f"{key}{side}",
+                    endpoint="battle_log",
+                    body=json.dumps({"items": [
+                        _row(side == "a", opponent, code, at, stars, destruction)
+                    ]}).encode(),
+                    observed_at=at + timedelta(minutes=1), normalized_tag=tag,
+                )[1])
         database, processor = _processor(ci, archive_server, monkeypatch)
         api = ApiDatabase(as_api_role(ci))
         try:
-            # #9PP has no saved day for Day 24.
-            ids = _play_days(ci, archive_server, database, processor, battles_seen, {
-                DAY_START: ("#2PP", "#8PP", "#9PP"), NEXT_DAY: ("#2PP", "#8PP"),
-            })
+            for index, job in enumerate(jobs):
+                assert processor.process_job(job, owner=f"ingest-{index}").outcome in (
+                    "processed", "processed_with_gaps",
+                )
+            with database.pool.connection() as connection:
+                ids = {
+                    (text(a), text(d), day): int(b)
+                    for a, d, day, b in connection.execute(
+                        """
+                        SELECT atk.normalized_tag, def.normalized_tag,
+                               b.ranked_day_start, b.id
+                        FROM legend_battles b
+                        JOIN players atk ON atk.id = b.attacker_player_id
+                        JOIN players def ON def.id = b.defender_player_id
+                        """
+                    ).fetchall()
+                }
+            days = {DAY_START: (DAY_NUMBER, []), NEXT_DAY: (DAY_NUMBER + 1, [])}
+            for _key, attacker, defender, _code, at, stars, destruction in battles_seen:
+                day = DAY_START if at < NEXT_DAY else NEXT_DAY
+                battle_id = ids[(attacker, defender, day)]
+                days[day][1].extend([
+                    (attacker, _event(battle_id, "offense", at, stars, destruction, 0)),
+                    (defender, _event(battle_id, "defense", at, stars, destruction, 0)),
+                ])
+            for day, (number, events) in days.items():
+                # #9PP has no saved day for Day 24.
+                tags = ("#2PP", "#8PP", "#9PP") if day == DAY_START else ("#2PP", "#8PP")
+                for tag in tags:
+                    _publish_day(
+                        database, tag, [event for owner, event in events if owner == tag],
+                        day_start=day, day_number=number,
+                    )
+                assert processor.process_job(
+                    _army_job(database), owner=f"army-{number}"
+                ).outcome == "processed"
 
             app = create_app(
                 api, keys={("typescript-website", "current"): KEY},
