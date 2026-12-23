@@ -5,9 +5,9 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const refuse = (status: number) => new Response(null, { status, headers: NO_STORE });
-  const { getWebsiteConfig, isDayImageEnabled } =
+  const { getWebsiteConfig, isDashboardEnabled, isDayImageEnabled } =
     await import("../server/config.server");
-  if (!isDayImageEnabled()) return refuse(404);
+  if (!isDashboardEnabled() || !isDayImageEnabled()) return refuse(404);
   const { readLoginIdentity } = await import("../server/actions.server");
   const config = getWebsiteConfig();
   const identity = config.loginEnabled

@@ -40,9 +40,11 @@ beforeEach(() => {
     "CLASHLENS_PYTHON_HMAC_SECRET_B64",
     "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
   );
+  vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "true");
   vi.stubEnv("CLASHLENS_DAY_IMAGE_ENABLED", "true");
   vi.stubGlobal("fetch", api);
   api.mockReset();
+  mocks.readLoginIdentity.mockReset();
   api.mockImplementation(
     async () => new Response(PNG, { headers: { "content-type": "image/png" } }),
   );
@@ -66,12 +68,15 @@ it("gives a signed-in user the day card to paste anywhere (issue #742)", async (
   ]);
 });
 
-it("does not exist while its own switch is off (issue #742)", async () => {
-  vi.stubEnv("CLASHLENS_DASHBOARD_ENABLED", "true");
-  vi.stubEnv("CLASHLENS_DAY_IMAGE_ENABLED", "");
-  expect((await get()).status).toBe(404);
-  expect(api).not.toHaveBeenCalled();
-});
+it.each(["CLASHLENS_DASHBOARD_ENABLED", "CLASHLENS_DAY_IMAGE_ENABLED"])(
+  "does not exist, whoever asks, while %s is off (issue #742)",
+  async (name) => {
+    vi.stubEnv(name, "");
+    expect((await get()).status).toBe(404);
+    expect(mocks.readLoginIdentity).not.toHaveBeenCalled();
+    expect(api).not.toHaveBeenCalled();
+  },
+);
 
 it("asks for no picture for a visitor, a bad tag or an unknown theme", async () => {
   expect((await get("2PP!")).status).toBe(400);
