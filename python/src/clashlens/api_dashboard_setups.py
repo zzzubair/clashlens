@@ -161,7 +161,7 @@ def _carried_day(
     players' attacks instead of scanning the day's, and no statement is long."""
     board = [row[0] for row in connection.execute(_BOARD, (snapshot_id,)).fetchall()]
     reads = [
-        (today.season_id, [number], board[first:first + _PLAYERS_READ_AT_ONCE])
+        (today.official_season_id, [number], board[first:first + _PLAYERS_READ_AT_ONCE])
         for first in range(0, len(board), _PLAYERS_READ_AT_ONCE)
     ]
     carried = _carried(connection, reads)
