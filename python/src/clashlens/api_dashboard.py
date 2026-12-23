@@ -77,6 +77,7 @@ from .api_player_presentation import (
     screen_events,
     season_bounds_payload,
 )
+from .army_decoder import DECODER_VERSION
 from .db_rows import text_value
 from .domain import (
     CHAIN_BREAK_REASONS,
@@ -1008,7 +1009,8 @@ def covered_army_days(
     saved daily log for this player is Complete with complete coverage, with
     ``matched`` also showing exactly the attacks in the army records, each
     with the army code its newest saved army has: a report repeated with the
-    same code changes nothing, one with another code waits for the rebuild.
+    same code changes nothing, one with another code or none waits for the
+    rebuild.
     None until every saved army has its type under the current rules."""
     if not army_types.rules_ready(connection):
         return []
@@ -1047,14 +1049,17 @@ def covered_army_days(
                              LEFT JOIN battle_army_decodes AS used
                                ON used.id = saved.decode_id
                              WHERE logged.battle_id IS NULL OR saved.battle_id IS NULL
-                                OR (
-                                    SELECT newest.raw_code
-                                    FROM battle_army_decodes AS newest
-                                    WHERE newest.battle_id = saved.battle_id
-                                      AND newest.perspective = 'attacker'
-                                      AND newest.is_active
-                                    ORDER BY newest.id DESC LIMIT 1
-                                ) <> COALESCE(used.raw_code, '')
+                                OR EXISTS (
+                                    SELECT 1
+                                    FROM (
+                                        SELECT raw_code FROM battle_army_decodes
+                                        WHERE battle_id = saved.battle_id
+                                          AND perspective = 'attacker'
+                                          AND is_active AND decoder_version = %s
+                                        ORDER BY id DESC LIMIT 1
+                                    ) AS newest
+                                    WHERE newest.raw_code IS DISTINCT FROM used.raw_code
+                                )
                          ))
                   FROM api_player_daily_logs AS daily
                   WHERE daily.player_id = %s
@@ -1064,7 +1069,7 @@ def covered_army_days(
               )
             ORDER BY day.ranked_day_start
             """,
-            (window, counted, matched, player_id),
+            (window, counted, matched, DECODER_VERSION, player_id),
         ).fetchall()
     ]
 

@@ -130,7 +130,7 @@ def _armies(client: TestClient, tag: str, read: str) -> dict:
 
 def _save_as_older_partial_armies(connection_info: str, tag: str, start: datetime) -> int:
     """Rewrite the player's armies of the day as an early build saved those
-    whose Giant Gauntlet it could not name: kept apart, with no distinct army.
+    whose Earthquake Boots it could not name: kept apart, with no distinct army.
     The other side reported the first of the attacks differently."""
     with psycopg.connect(connection_info) as connection:
         connection.execute(
@@ -170,7 +170,8 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     """Days 1 to 6 of a Season. MOVER attacks 8 times a day, 7 on Day 6, one
     of them a two-star of 80%, and swaps the Barbarian King's Giant Gauntlet
     for a Rage Vial after Day 3; its siege machine then comes in the castle,
-    which is the same setup. STEADY attacks 6 times a day and sits Day 6 out.
+    which is the same setup. STEADY attacks 6 times a day, makes the same swap
+    on Day 5 and sits Day 6 out.
     MIXED attacks 5 times a day: without castle troops, on Day 5 with one
     piece of equipment and a castle troop this code does not know, on Day 6
     without a siege machine and once without an army code.
@@ -182,8 +183,9 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
 
     The field is read two players at a time, so its totals span two reads.
     STEADY's six armies of Day 4 are as an older build saved them, and must
-    count like the rest. The first read is on Day 6: Days 3 to 5 then have
-    only Days 1 and 2 before them, too few to compare with."""
+    count like the rest: they are its only Giant Gauntlets of Days 4 to 6.
+    The first read is on Day 6: Days 3 to 5 then have only Days 1 and 2 before
+    them, too few to compare with."""
     held = []
     monkeypatch.setattr(shared_copy, "_start_thread", held.append)
     monkeypatch.setattr(setups, "_PLAYERS_READ_AT_ONCE", 2)
@@ -199,7 +201,7 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
             )
             if number < 6:
                 story.players[STEADY].battles += (
-                    attacks(later, *[40] * 6, army=BOTH_BOOTS)
+                    attacks(later, *[40] * 6, army=BOTH_BOOTS if number < 5 else BOTH_VIAL)
                     + defenses(start, *[30] * 8)
                 )
             story.players[MIXED].battles += defenses(start, *[20] * 8) + (
@@ -285,16 +287,16 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     assert _use(watch) == {
         TOMES: ((35, 35 / 49, 1.0), (42, 42 / 57, 1.0),
                 pytest.approx(35 / 49 - 42 / 57), 0.0),
-        KING_VIAL: ((23, 23 / 49, 23 / 49), (0, 0.0, 0.0),
-                    pytest.approx(23 / 49), pytest.approx(23 / 49)),
-        KING_BOOTS: ((21, 21 / 49, 21 / 49), (57, 1.0, 1.0),
-                     pytest.approx(21 / 49 - 1), pytest.approx(21 / 49 - 1)),
+        KING_VIAL: ((29, 29 / 49, 29 / 49), (0, 0.0, 0.0),
+                    pytest.approx(29 / 49), pytest.approx(29 / 49)),
+        KING_BOOTS: ((15, 15 / 49, 15 / 49), (57, 1.0, 1.0),
+                     pytest.approx(15 / 49 - 1), pytest.approx(15 / 49 - 1)),
     }
     assert list(_pairs(watch)) == [TOMES, KING_VIAL, KING_BOOTS]
     assert _pairs(watch) == {
         TOMES: (2, [0, 0, 3, 32], (102 / 35, 3440 / 35)),
-        KING_VIAL: (1, [0, 0, 3, 20], None),
-        KING_BOOTS: (2, [0, 0, 0, 21], None),
+        KING_VIAL: (2, [0, 0, 3, 26], None),
+        KING_BOOTS: (2, [0, 0, 0, 15], None),
     }
     assert [(hero["name"], hero["attacks"], hero["without_pair"])
             for hero in watch["heroes"]] == [("Barbarian King", 49, 5), ("Grand Warden", 35, 0)]
@@ -305,7 +307,7 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     assert longest["before"] is None
     assert [(row["attacks"], row["players"], row["before"], row["change"], row["hero_change"])
             for row in longest["rows"]] == [
-        (78, 3, None, None, None), (77, 2, None, None, None), (23, 1, None, None, None)]
+        (77, 2, None, None, None), (72, 3, None, None, None), (29, 2, None, None, None)]
 
     carried = first["3"]["setups"]
     assert (carried["days"], _counts(carried)) == ([4, 5, 6], (50, 49, 5, 4))
@@ -337,7 +339,8 @@ def test_pairs_and_setups_from_saved_battles_to_the_api(
     assert _own(next_season) == ([], None)
     assert next_field["3"] == {"pairs": None, "setups": None}
 
-    assert _pairs(corrected["3"]["pairs"])[KING_VIAL] == (1, [0, 0, 3, 21], None)
+    assert _pairs(corrected["3"]["pairs"])[KING_VIAL] == (
+        2, [0, 0, 3, 27], (87 / 30, 2940 / 30))
     assert _groups(corrected["3"]["setups"]["setups"])[0] == (
         GOLEMS, WAGON, 36, (105 / 36, 3540 / 36))
     assert [answer["ready"] for answer in answers] == [True, True]
@@ -358,10 +361,16 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
     On Day 2 its log is read again unchanged, which changes nothing, then with
     another siege machine in one of Day 1's attacks and the same result. That
     day waits in both reads that promise it, this one and the comparison with
-    last Season, and returns with the new siege machine within 6 hours."""
+    last Season, and returns with the new siege machine within 6 hours. It
+    waits again when another of its attacks is reported without its army code,
+    and returns with that army counted as unreadable.
+
+    STEADY only defends on Day 1: a covered day of no attacks is zeros, never
+    a missing answer."""
     day_27, day_28 = (day(number, PREVIOUS_SEASON) for number in (27, 28))
     with domain_database(database_url) as info:
-        story = _story(info, archive_server, monkeypatch, MOVER)
+        story = _story(info, archive_server, monkeypatch, MOVER, STEADY)
+        story.players[STEADY].battles = defenses(day(1), *[30] * 8)
         player = story.players[MOVER]
         first_day = attacks(day(1), *[40] * 6, army=BOTH_BOOTS)
         others = [*attacks(day_27, 40, 40, army=BOTH_BOOTS), *defenses(day_27, *[30] * 8),
@@ -381,10 +390,11 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
         try:
             story.count_armies(now[-1])
             last_season = both()
-            story.reset(day(1), {MOVER: (5000, SEASON)})
-            story.reset(day(2), {MOVER: (5000, SEASON)})
+            story.reset(day(1), {MOVER: (5000, SEASON), STEADY: (5000, SEASON)})
+            story.reset(day(2), {MOVER: (5000, SEASON), STEADY: (4760, SEASON)})
             now.append(day(2) + timedelta(hours=7))
             day_2 = both()
+            only_defended = _armies(client, STEADY, "setups?days=7")
             story.reads(day(2) + timedelta(minutes=20), {MOVER: 5000})
             story.run_worker()
             repeated = both()
@@ -394,6 +404,13 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
             waiting = both()
             story.wait(timedelta(hours=6))
             rebuilt = both()
+            player.battles[-1] = replace(first_day[-1], army="")
+            now.append(day(2) + timedelta(hours=8))
+            story.reads(day(2) + timedelta(hours=7), {MOVER: 5000})
+            story.run_worker()
+            waiting_without_code = both()
+            story.wait(timedelta(hours=6))
+            without_code = both()
             unfinished = story.unfinished_jobs()
         finally:
             api.close()
@@ -404,8 +421,19 @@ def test_own_setups_stay_in_the_season_and_wait_for_a_changed_army(
     this_season = [day(1).isoformat()]
     assert day_2 == (
         1, ([day(1)], ((6, 6, 0, 0), [(GOLEMS, WAGON, 6, None)])), this_season)
+    nothing = {"rows": [], "left_out": {"groups": 0, "attacks": 0}}
+    assert (only_defended["days"], only_defended["covered_days"]) == (1, this_season)
+    assert only_defended["setups"] == {
+        "attacks": 0, "readable_attacks": 0, "disagreements": 0,
+        "castle_not_listed": 0, "siege_not_listed": 0,
+        "setups": nothing, "castles": nothing, "sieges": nothing,
+    }
     assert repeated == day_2
     assert waiting == (1, ([], None), [])
     assert rebuilt == (
         1, ([day(1)], ((6, 6, 0, 0), [(GOLEMS, WAGON, 5, None), (GOLEMS, WRECKER, 1, None)])),
+        this_season)
+    assert waiting_without_code == waiting
+    assert without_code == (
+        1, ([day(1)], ((6, 5, 0, 0), [(GOLEMS, WAGON, 4, None), (GOLEMS, WRECKER, 1, None)])),
         this_season)
