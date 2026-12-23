@@ -54,7 +54,12 @@ async function openCompare(page: Page) {
 
 async function edges(page: Page, selector: string) {
   const box = (await page.locator(selector).first().boundingBox())!;
-  return { left: Math.round(box.x), right: Math.round(box.x + box.width) };
+  return {
+    left: Math.round(box.x),
+    right: Math.round(box.x + box.width),
+    top: Math.round(box.y),
+    bottom: Math.round(box.y + box.height),
+  };
 }
 
 test("Compare fits its page from a tablet to a desktop", async ({ page }) => {
@@ -65,6 +70,14 @@ test("Compare fits its page from a tablet to a desktop", async ({ page }) => {
       .locator("html, .compare-board")
       .evaluateAll((boxes) => boxes.map((box) => box.scrollWidth - box.clientWidth));
     expect(over, `at ${width}px`).toEqual([0, 0]);
+  }
+  for (const width of [834, 1008]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const figure of ["sub-count", "rate-average", "stale"])
+      await expect(
+        page.locator(`.compare-row td .compare-${figure}`).first(),
+        `at ${width}px`,
+      ).toBeVisible();
   }
 });
 
@@ -157,9 +170,16 @@ test.describe("on a touch phone", () => {
     );
     for (const width of [320, 390, 430]) {
       await page.setViewportSize({ width, height: 844 });
-      expect(await edges(page, ".rank-search-results"), `at ${width}px`).toEqual(
-        await edges(page, ".rankings-controls"),
-      );
+      const row = await edges(page, ".rankings-controls");
+      const matches = await edges(page, ".rank-search-results");
+      expect([matches.left, matches.right], `at ${width}px`).toEqual([
+        row.left,
+        row.right,
+      ]);
+      for (const control of [".rank-search-controls", ".jump-to-me"]) {
+        const { bottom } = await edges(page, control);
+        expect(matches.top, `${control} at ${width}px`).toBeGreaterThanOrEqual(bottom);
+      }
     }
   });
 });
