@@ -65,8 +65,8 @@ class TestClock:
             actual = connection.execute("SELECT pg_catalog.clock_timestamp()").fetchone()[0]
             current = self.now()
             for name in ("clock_timestamp", "now", "statement_timestamp"):
-                body = sql.SQL("SELECT {}::timestamptz + (pg_catalog.clock_timestamp() - {}::timestamptz)").format(
-                    sql.Literal(current), sql.Literal(actual)).as_string(connection)
+                body = sql.SQL("SELECT {}::timestamptz + (pg_catalog.{}() - {}::timestamptz)").format(
+                    sql.Literal(current), sql.Identifier(name), sql.Literal(actual)).as_string(connection)
                 connection.execute(sql.SQL(
                     "CREATE OR REPLACE FUNCTION python_domain.{}() RETURNS timestamptz "
                     "LANGUAGE SQL VOLATILE AS {}"
