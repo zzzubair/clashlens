@@ -996,11 +996,17 @@ class _ArmyDay(NamedTuple):
 
 
 def _covered_army_days(
-    connection: Any, player_id: int, window: list[datetime], *, counted: bool
+    connection: Any,
+    player_id: int,
+    window: list[datetime],
+    *,
+    counted: bool,
+    matched: bool = False,
 ) -> list[_ArmyDay]:
     """The Legend days of ``window``, oldest first, whose army records are
     complete, with ``counted`` also counted by the worker, and whose newest
-    saved daily log for this player is Complete with complete coverage; none
+    saved daily log for this player is Complete with complete coverage, with
+    ``matched`` also showing exactly the attacks in the army records; none
     until every saved army has its type under the current rules."""
     if not army_types.rules_ready(connection):
         return []
@@ -1020,6 +1026,24 @@ def _covered_army_days(
               AND (
                   SELECT daily.state = 'Complete'
                          AND daily.coverage = 'complete'
+                         AND (NOT %s OR NOT EXISTS (
+                             SELECT 1
+                             FROM (
+                                 SELECT * FROM jsonb_to_recordset(daily.battles) AS event(
+                                     battle_id bigint, lens text, included boolean,
+                                     stars integer, destruction_percentage integer
+                                 )
+                                 WHERE lens = 'offense' AND included IS NOT FALSE
+                             ) AS logged
+                             FULL JOIN (
+                                 SELECT * FROM army_analytics_battle_facts AS fact
+                                 WHERE fact.is_current AND fact.lens = 'offense'
+                                   AND fact.official_season_id = day.official_season_id
+                                   AND fact.season_day_number = day.season_day_number
+                                   AND fact.population_player_id = daily.player_id
+                             ) AS saved USING (battle_id, stars, destruction_percentage)
+                             WHERE logged.battle_id IS NULL OR saved.battle_id IS NULL
+                         ))
                   FROM api_player_daily_logs AS daily
                   WHERE daily.player_id = %s
                     AND daily.ranked_day_start = day.ranked_day_start
@@ -1028,7 +1052,7 @@ def _covered_army_days(
               )
             ORDER BY day.ranked_day_start
             """,
-            (window, counted, player_id),
+            (window, counted, matched, player_id),
         ).fetchall()
     ]
 
@@ -1178,13 +1202,16 @@ def get_player_army_seasons(
     None for an unknown tag.
 
     Each side counts its Season's finished Legend days under get_player_armies'
-    rules, except that a day need not be counted by the worker: those counts
-    only feed the comparison with every tracked player, and a day rebuilt more
-    than 7 days later, once a new Season has begun, is never counted again
-    (8 of 28 days on 23 December 2026). ``days`` is how many days have
-    finished and ``covered_days`` names those that count. A side without one
-    has None, never zeros, for its total and in every row; each total also
-    counts the attacks whose army has no name.
+    rules, with two differences. A day need not be counted by the worker: those
+    counts only feed the comparison with every tracked player, and a day
+    rebuilt more than 7 days later, once a new Season has begun, is never
+    counted again (8 of 28 days on 23 December 2026). And a corrected day waits
+    until its army records are rebuilt: the attacks in them must be the ones in
+    the player's newest saved daily log.
+
+    ``days`` is how many days have finished and ``covered_days`` names those
+    that count. A side without one has None, never zeros, for its total and in
+    every row; each total also counts the attacks whose army has no name.
     """
     ranked_day = ranked_day_for(now)
     finished = {
@@ -1204,7 +1231,7 @@ def get_player_army_seasons(
             covered[side] = _covered_army_days(
                 connection, int(player[0]),
                 [start + offset * RANKED_DAY_DURATION for offset in range(days)],
-                counted=False,
+                counted=False, matched=True,
             )
             totals[side] = _own_totals(
                 connection, int(player[0]), covered[side], "offense"

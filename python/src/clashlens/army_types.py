@@ -945,13 +945,14 @@ def read_type_outcomes(
     """One tracked player's attacks or defenses per type, stars and
     destruction on completed Legend days; a defense's type is the attacker's
     army. Rows are (lens, type id, stars, destruction, battles).
+
+    The Season id sits in a subquery to hide it from the query planner. The
+    table's statistics can be older than the Season; the planner then takes a
+    Season it does not know for an almost empty one and reads every player's
+    battles in it (over 5 s on production on 23 December 2026) instead of
+    finding this player's (0.2 s).
     """
     totals: Counter[tuple[str, int, int, int]] = Counter()
-    # The Season id sits in a subquery to hide it from the query planner. The
-    # table's statistics can be older than the Season; the planner then takes
-    # a Season it does not know for an almost empty one and reads every
-    # player's battles in it (over 5 s on production on 23 December 2026)
-    # instead of finding this player's (0.2 s).
     for fact_lens, type_id, troops, unnamed, stars, destruction, battles in connection.execute(
         f"""
         SELECT fact.lens,
