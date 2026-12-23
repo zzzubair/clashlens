@@ -39,7 +39,7 @@ function liveBoard(): TrackedLeaderboard {
       rank: index + 1,
       tag: TAGS[index],
       name: `Player ${index + 1}`,
-      clan: "Sky Harbor",
+      clan: index === 1 || index === 6 ? "Unknown" : "Sky Harbor",
       trophies,
       freshness: { state: "fresh", observedAt: "2030-12-22T20:55:00Z", ageSeconds: 1200 },
       state: "available",
@@ -130,6 +130,15 @@ describe("Home in the new look", () => {
     );
     expect(html).toContain('<span class="ha-gap">−161</span>');
     expect(html).toContain("All 12,480 ranked players");
+  });
+
+  it("says No clan for a player without one, as Rankings does", async () => {
+    const html = await renderHome({ leaderboard: liveBoard() });
+    expect(html.match(/>No clan</g)).toHaveLength(2);
+    expect(html).not.toContain(">Unknown<");
+    expect(html).toContain(
+      'aria-label="Player 2, rank 2, up 7 since Reset, 6,005 trophies, 7 behind first"',
+    );
   });
 
   it("gives the sample dashboard 8 slots for attacks and 8 for defenses, as a Legend day has", async () => {
