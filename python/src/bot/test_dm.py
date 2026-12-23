@@ -17,7 +17,9 @@ changed owner or Discord connection gets nothing.
 its newest saved one, then adds the picture of that Legend day by editing
 the DM, as the alert loop does: drawn as the loop draws it, in the owner's
 chosen theme, or the PNG in FILE ("-" reads standard input), of at most
-`PICTURE_BYTES`, to try a new picture before it ships. `summary` sends the
+`PICTURE_BYTES`, to try a new picture before it ships. It has the army
+buttons while CLASHLENS_DISCORD_ALERT_ARMY_ENABLED is true for this command,
+whatever the running bot's setting. `summary` sends the
 summary of the Legend day the latest Reset ended for the players named,
 whatever their summary switches say. `--note` adds a few words after TEST.
 
@@ -141,7 +143,7 @@ class OwnerDms:
     def __init__(
         self, messenger: Messenger, database: ApiDatabase, site: Site, account_id: int,
         discord_user_id: str, *, report: Callable[[str, Any], None],
-        now: Any = lambda: datetime.now(UTC),
+        now: Any = lambda: datetime.now(UTC), armies: bool = False,
     ) -> None:
         self.owner = site_owner(database, account_id, discord_user_id)
         self.messenger = messenger
@@ -151,6 +153,7 @@ class OwnerDms:
         self.site = site
         self.report = report
         self.now = now
+        self.armies = armies
 
     async def _send(self, reply: Reply, what: str) -> Any:
         try:
@@ -190,6 +193,7 @@ class OwnerDms:
             "trophies_lost": -event["trophy_change"],
             "battle_id": int(event["battle_id"]),
             "ranked_day_start": start,
+            "army_share_code": event.get("army_share_code") if self.armies else None,
         }
         attacker = self.alerts.attacker(event["opponent"]["tag"], start, now)
         with self.store.database.pool.connection() as connection:
@@ -243,7 +247,8 @@ def _printed(what: str, message: discord.Message) -> None:
 
 @asynccontextmanager
 async def connected(
-    token: str, database_url: str, origin: str, account_id: int, discord_user_id: str
+    token: str, database_url: str, origin: str, account_id: int, discord_user_id: str,
+    *, armies: bool = False,
 ) -> AsyncIterator[OwnerDms]:
     """Test DMs sent by the bot, logged in to Discord's API only, with no
     live connection, as `python -m bot register` logs in, once the site owner
@@ -255,7 +260,7 @@ async def connected(
         )
         test = await asyncio.to_thread(
             OwnerDms, DiscordMessenger(client), database, Site(origin), account_id,
-            discord_user_id, report=_printed,
+            discord_user_id, report=_printed, armies=armies,
         )
         async with client:
             await client.login(token)
@@ -299,10 +304,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     summary.add_argument("tags", nargs="+", metavar="tag")
 
 
-async def run(token: str, database_url: str, origin: str, arguments: argparse.Namespace) -> int:
+async def run(
+    token: str, database_url: str, origin: str, arguments: argparse.Namespace,
+    *, armies: bool = False,
+) -> int:
     try:
         async with connected(
-            token, database_url, origin, arguments.account, arguments.discord
+            token, database_url, origin, arguments.account, arguments.discord, armies=armies
         ) as test:
             if arguments.kind == "alert":
                 await test.alert(

@@ -20,6 +20,7 @@ Secret=clashlens-discord-bot-token,type=mount,target=/run/secrets/discord-bot-to
 Environment=CLASHLENS_DATABASE_URL_FILE=/run/secrets/database-url
 Environment=CLASHLENS_DISCORD_BOT_TOKEN_FILE=/run/secrets/discord-bot-token
 Environment=CLASHLENS_PUBLIC_ORIGIN=@@PUBLIC_ORIGIN@@
+Environment=CLASHLENS_DISCORD_ALERT_ARMY_ENABLED=@@DISCORD_ALERT_ARMY@@
 # glibc otherwise keeps up to 8 malloc pools per processor thread, and a
 # pool keeps memory it once used; see clashlens-collector.container.
 Environment=MALLOC_ARENA_MAX=2

@@ -18,6 +18,7 @@ from domain_test_support import as_api_role, as_bot_role, domain_database
 from owner_test_support import _record_owner
 from reset_scenarios_postgres_support import (
     SEASON,
+    THROWER,
     Player,
     Story,
     attacks,
@@ -45,14 +46,15 @@ def test_test_dms_go_to_the_named_site_owner_alone_marked_test_and_logged_nowher
     once with a picture handed in, and the summary of Day 2 go to the
     owner's Discord only, each starting with TEST and reported as it goes,
     and neither delivery log gains a row, so the loops' own DMs are
-    unchanged. An alert whose picture edit is cut off is still reported,
+    unchanged. The first alert is sent with the army switch on, so it alone
+    has the army buttons. An alert whose picture edit is cut off is still reported,
     and a send Discord leaves unanswered stops within `SEND_SECONDS`."""
     day_1, day_2, day_3 = day(1), day(2), day(3)
     with domain_database(database_url) as connection_info:
         story = Story(connection_info, archive_server, monkeypatch, {FULL: Player(FULL)})
         story.players[FULL].battles = (
             attacks(day_1, 40, 40, 40, 30) + defenses(day_1, *[10] * 8)
-            + attacks(day_2, 40, 40, 20) + defenses(day_2, *[10] * 7, 40)
+            + attacks(day_2, 40, 40, 20) + defenses(day_2, *[10] * 7, 40, army=THROWER)
         )
         story.reset(day_1, {FULL: (5000, SEASON)})
         story.reads(day_1 + timedelta(minutes=20), {FULL: 5000})
@@ -74,11 +76,13 @@ def test_test_dms_go_to_the_named_site_owner_alone_marked_test_and_logged_nowher
         discord = FakeDiscord()
         reported = []
 
-        def owner_dms(account_id: int, discord_user_id: str) -> OwnerDms:
+        def owner_dms(
+            account_id: int, discord_user_id: str, *, armies: bool = False
+        ) -> OwnerDms:
             return OwnerDms(
                 discord, bot, SITE, account_id, discord_user_id,
                 report=lambda _, message: reported.append(message),
-                now=lambda: day_3 + timedelta(minutes=30),
+                now=lambda: day_3 + timedelta(minutes=30), armies=armies,
             )
 
         async def cut_off(_message, _png) -> None:
@@ -102,7 +106,7 @@ def test_test_dms_go_to_the_named_site_owner_alone_marked_test_and_logged_nowher
                     owner_dms(*named)
 
             test = owner_dms(site, OWNER_DISCORD_ID)
-            asyncio.run(test.alert(FULL))
+            asyncio.run(owner_dms(site, OWNER_DISCORD_ID, armies=True).alert(FULL))
             asyncio.run(test.alert(FULL, png=b"handed-in picture", note="mock"))
             asyncio.run(test.summary([FULL]))
             with psycopg.connect(connection_info) as connection:
@@ -129,6 +133,9 @@ def test_test_dms_go_to_the_named_site_owner_alone_marked_test_and_logged_nowher
     alert, mock, summary, _ = (reply for _, reply in discord.sent)
     assert alert.title.startswith("TEST ") and "40" in alert.title
     assert mock.title.startswith("TEST (mock) ") and "40" in mock.title
+    assert [link.label for link in alert.links] == ["Copy army", "View army"]
+    assert alert.links[0].url.endswith(f"army={THROWER}")
+    assert mock.links == ()
     assert summary.notice.startswith("TEST ") and "Day 2" in summary.notice
     drawn, handed, summarised = sent
     [(drawn_message, png), (handed_message, handed_png)] = discord.pictures
