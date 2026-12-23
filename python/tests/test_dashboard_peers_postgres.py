@@ -11,7 +11,6 @@ anyone is not shown.
 
 from __future__ import annotations
 
-import threading
 from datetime import datetime, timedelta
 
 import pytest
@@ -72,7 +71,8 @@ def test_peers_from_saved_battles_to_the_api(
     lose 200; the 4 in LAST gain 160 and lose 200, for places 101 to 104. ME
     gains 320 and loses 200 on Day 1, for place 61, then sits Day 2 out under a
     shield. LATE, of MIDDLE, has 7 attacks on Day 2 until the eighth shows up
-    on Day 3 and contradicts the readings, so that day is Complete no more."""
+    on Day 3 and contradicts the readings, so that day is Complete no more and
+    the republished board marks LATE's place uncertain."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, ME, UNSEEN, *TAGS)
         story.players[ME].battles = attacks(day(1), *[40] * 8) + defenses(day(1), *[25] * 8)
@@ -154,13 +154,22 @@ def test_peers_from_saved_battles_to_the_api(
                 Battle(day(2) + timedelta(hours=20), 30, True)
             )
             story.read(LATE, noon + timedelta(minutes=10))
-            story.run_worker()
+            story.wait(timedelta(hours=1))
+            republished = story.served_board(day(3))
+            assert republished is not None
+            assert [
+                entry["tag"] for entry in republished["entries"]
+                if entry["confidence"] == "uncertain"
+            ] == [LATE]
             assert story.saved_day(LATE, day(2))["state"] != "Complete"
             assert read(LATE)["counted_days"] == [1]
             ticks[0] += peers.REFRESH_SECONDS
             assert read(MIDDLE[0])["peers"] == _band(100, 200, 200, both_days)
             held.pop()()
-            corrected = _band(100, 200, 199, _side(198, 22400, 1584, 57200, 968, 1584, 34800, 120))
+            corrected = _band(
+                100, 200, 199, _side(198, 22400, 1584, 57200, 968, 1584, 34800, 120),
+                uncertain=1,
+            )
             assert read(MIDDLE[0])["peers"] == corrected
 
             next_season = SEASON + timedelta(days=28, hours=7)
@@ -171,6 +180,8 @@ def test_peers_from_saved_battles_to_the_api(
             second = read(ME, next_season + timedelta(days=1))
             assert (second["ready"], second["days"], second["board_day"]) == (True, [1], None)
 
+            first_reads = peers.PeerBands(start=held.append)
+            monkeypatch.setattr(peers, "PeerBands", lambda: first_reads)
             with TestClient(create_app(
                 api, keys={("typescript-website", "current"): KEY},
                 clock=lambda: SIGNED_AT, now=lambda: noon, dashboard_enabled=True,
@@ -181,9 +192,8 @@ def test_peers_from_saved_battles_to_the_api(
                     return response.status_code, response.json()
 
                 assert served("days=3")[1]["ready"] is False
-                for thread in threading.enumerate():
-                    if thread.name == "clashlens-shared-copy":
-                        thread.join(30)
+                held.pop()()
+                assert held == []
                 status, answer = served("days=3")
                 assert (status, answer["peers"]) == (200, corrected)
                 assert served("days=5") == (422, {"error": "invalid_request"})

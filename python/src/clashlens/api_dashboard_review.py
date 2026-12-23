@@ -18,6 +18,7 @@ corrected attacks at once. Army types are the ones the worker saved.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 
@@ -146,8 +147,13 @@ def _day(log: Any) -> tuple[str, list[dict[str, Any]]]:
 def _labels(connection: Any, events: list[dict[str, Any]]) -> dict[str, tuple[int, int]]:
     """Each attack's saved army type and variant by battle id, without the
     attacks whose army has no label under the current rules yet or was saved
-    from another share code than the one the attack shows."""
-    codes = {int(event["battle_id"]): event.get("army_share_code") for event in events}
+    from another share code than the one the attack shows. A battle id that
+    is not a database number has no saved army to look up."""
+    codes = {
+        int(event["battle_id"]): event.get("army_share_code")
+        for event in events
+        if re.fullmatch("[1-9][0-9]{0,17}", event["battle_id"])
+    }
     rows = connection.execute(
         _LABELS_SQL, (DECODER_VERSION, list(codes), army_types.RULES_VERSION)
     ).fetchall()

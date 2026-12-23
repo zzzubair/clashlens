@@ -16,6 +16,7 @@ from api_security_support import KEY, _signed_headers
 from api_security_support import NOW as SIGNED_AT
 from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 from reset_scenarios_postgres_support import (
     SEASON,
     THROWER,
@@ -54,6 +55,25 @@ def _days(answer: dict) -> list[tuple[int, str, int]]:
 
 def _armies(answer: dict) -> list[tuple[str, int, int]]:
     return [(row["name"], row["attacks"], row["misses"]) for row in answer["armies"]]
+
+
+def _rename_battle(info: str, start: datetime, trophies: int, battle_id: str) -> None:
+    """Give one of ME's saved attacks a text id, as the player page accepts."""
+    with psycopg.connect(info) as connection:
+        log_id, battles = connection.execute(
+            "SELECT daily.id, daily.battles FROM api_player_daily_logs AS daily"
+            " JOIN players AS player ON player.id = daily.player_id"
+            " WHERE player.normalized_tag = %s AND daily.ranked_day_start = %s"
+            " ORDER BY daily.version DESC LIMIT 1", (ME, start),
+        ).fetchone()
+        next(
+            battle for battle in battles
+            if (battle["lens"], battle["trophy_change"]) == ("offense", trophies)
+        )["battle_id"] = battle_id
+        connection.execute(
+            "UPDATE api_player_daily_logs SET battles = %s WHERE id = %s",
+            (Jsonb(battles), log_id),
+        )
 
 
 def test_review_queue_from_saved_battles_to_the_api(
@@ -177,6 +197,17 @@ def test_review_queue_from_saved_battles_to_the_api(
             late = next(each for each in unlabelled["attacks"] if each["trophy_change"] == 32
                         and each["day"] == 2)
             assert (late["army"], late["army_share_code"]) == (None, HYDRA)
+
+            _rename_battle(info, day(2), 15, "a2")
+            _rename_battle(info, day(4), 40, "b4")
+            _status, renamed = served(f"days=7&army={THROWER_TYPE}")
+            assert _picked(renamed) == {
+                **_picked(corrected), "army": [(2, 31), (1, 31), (1, 32)],
+            }
+            assert _armies(renamed) == [("Thrower", 12, 3), ("Other", 3, 3)]
+            assert renamed["attacks_without_army"] == 9
+            text_id = next(each for each in renamed["attacks"] if each["battle_id"] == "a2")
+            assert (text_id["army"], text_id["army_share_code"]) == (None, FIREBALL_THROWER)
 
             assert served("days=7", enabled=False) == (404, {"error": "dashboard_disabled"})
             assert served("days=7", "#9PP") == (404, {"error": "player_not_found"})
