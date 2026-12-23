@@ -1,8 +1,9 @@
 """The picture of a player's Legend day so far, at the bottom of an attack
-alert and in /stats: its trophies, rank and net in raised figures over a
-pixel-art lake with a castle, then its attacks and defences, newest first, on
-two metal trays. The lake is in daylight unless the Clasher chose dark on the
-website's Discord alerts page, which shows it at night.
+alert, in /stats and for the website's copy of the Legend day card
+(`clashlens.api_day_image`): its trophies, rank and net in raised figures over
+a pixel-art lake with a castle, then its attacks and defences, newest first,
+on two metal trays. The lake is in daylight unless the Clasher chose dark, for
+Discord on the website's Discord alerts page, which shows it at night.
 
 Pillow draws with one font at a time, so text is split into the characters a
 reader sees, each drawn with the first font that has it: the style's own font

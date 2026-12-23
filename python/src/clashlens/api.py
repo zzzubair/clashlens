@@ -1239,6 +1239,15 @@ def create_app(
         current_time=current_time,
         enabled=dashboard_enabled,
     )
+    from .api_day_image import register_day_image_route
+
+    register_day_image_route(
+        app,
+        database=production_database,
+        live_board=live_board,
+        current_time=current_time,
+        enabled=dashboard_enabled,
+    )
     from .api_overlays import register_overlay_routes
 
     register_overlay_routes(app, database=production_database)

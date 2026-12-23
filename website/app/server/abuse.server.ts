@@ -2,7 +2,7 @@ const WINDOW_MS = 60_000;
 const MAX_TRACKED_IDENTITIES = 10_000;
 
 type RateLimitedRequest =
-  "refresh" | "automaticRefresh" | "verification" | "liveClan" | "search";
+  "refresh" | "automaticRefresh" | "verification" | "liveClan" | "search" | "dayImage";
 
 const LIMITS: Record<RateLimitedRequest, number> = {
   refresh: 6,
@@ -10,6 +10,7 @@ const LIMITS: Record<RateLimitedRequest, number> = {
   verification: 6,
   liveClan: 6,
   search: 60,
+  dayImage: 6,
 };
 
 export type RateWindowState = "none" | "counting" | "exhausted";
@@ -25,6 +26,7 @@ const windows: Record<RateLimitedRequest, Map<string, RateWindow>> = {
   verification: new Map(),
   liveClan: new Map(),
   search: new Map(),
+  dayImage: new Map(),
 };
 
 function rateWindowState(
@@ -54,6 +56,10 @@ export function allowLiveClanRead(identity: string, now = Date.now()): boolean {
 
 export function allowSearch(identity: string, now = Date.now()): boolean {
   return admit("search", identity, now);
+}
+
+export function allowDayImage(identity: string, now = Date.now()): boolean {
+  return admit("dayImage", identity, now);
 }
 
 export function visitorRefusal(

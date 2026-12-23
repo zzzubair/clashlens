@@ -124,6 +124,7 @@ async function readPayload(response: Response): Promise<unknown> {
     await response.body?.cancel().catch(() => undefined);
     return { error: "malformed" };
   }
+  if (response.headers.get("content-type") === "image/png") return bytes;
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
