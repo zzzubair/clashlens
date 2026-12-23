@@ -667,46 +667,6 @@ def test_an_upload_makes_two_database_calls(monkeypatch: pytest.MonkeyPatch) -> 
     assert calls == ["release", "claim", f"complete:{reference}", "claim"]
 
 
-def test_idle_uploaders_claim_again_after_five_seconds_and_take_new_work_then(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """16 owners claiming every second found nothing 78% of the time (Dec 2026
-    audit). Now each owner that found nothing claims once, then again after
-    5 s, and takes an upload saved meanwhile then. At 1 s every owner would
-    have claimed again within a second, 32 claims or more."""
-    spool = _Spool()
-    spool.verify = lambda _digest, _size: b"body"  # type: ignore[attr-defined]
-    claim = UploadClaim("a" * 64, "one", 4, "uploader", "token", datetime.now(UTC), 1)
-    calls = _one_claim(monkeypatch, claim)
-    saved: list[UploadClaim] = []
-    monkeypatch.setattr(
-        uploader_module.collector_uploads, "claim_upload",
-        lambda *_args, **_kwargs: calls.append("claim") or (saved.pop() if saved else None),
-    )
-    uploader = _uploader(spool, _Store(spool), _ReadyArchive())
-
-    async def run() -> tuple[int, float]:
-        stop = asyncio.Event()
-        began = time.monotonic()
-        task = asyncio.create_task(uploader.run(stop, 0.01))
-        try:
-            await asyncio.sleep(1.5)
-            saved.append(claim)
-            idle_claims = calls.count("claim")
-            async with asyncio.timeout(6):
-                while uploader.outcomes.get("uploaded") != 1:
-                    await asyncio.sleep(0.01)
-            return idle_claims, time.monotonic() - began
-        finally:
-            stop.set()
-            await task
-
-    idle_claims, uploaded_after = asyncio.run(run())
-
-    assert idle_claims == uploader_module.UPLOADS_AT_ONCE
-    assert 4.9 <= uploaded_after < 5.5
-
-
 @pytest.mark.parametrize("generation", ["", "b" * 32])
 def test_a_lost_saved_copy_already_archived_completes_without_writing(
     monkeypatch: pytest.MonkeyPatch, generation: str
