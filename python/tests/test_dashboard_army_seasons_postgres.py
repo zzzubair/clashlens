@@ -9,7 +9,7 @@ new Season began, when the worker no longer counted them again.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import psycopg
 from api_security_support import KEY, _signed_headers
@@ -41,14 +41,17 @@ NOW = THIS_8 + DAY + 7 * HOUR
 OTHERS = 40
 
 
-def _read(api: ApiDatabase, now, tag: str = "#2PP", status: int = 200) -> dict:
-    app = create_app(
+def _client(api: ApiDatabase, now: list[datetime]) -> TestClient:
+    """The private API at the last time in ``now``."""
+    return TestClient(create_app(
         api, keys={("typescript-website", "current"): KEY},
-        clock=lambda: SIGNED_AT, now=lambda: now, dashboard_enabled=True,
-    )
+        clock=lambda: SIGNED_AT, now=lambda: now[-1], dashboard_enabled=True,
+    ))
+
+
+def _read(client: TestClient, tag: str = "#2PP", status: int = 200) -> dict:
     target = f"/v1/players/{tag.replace('#', '%23')}/armies/seasons"
-    with TestClient(app) as client:
-        response = client.get(target, headers=_signed_headers(target))
+    response = client.get(target, headers=_signed_headers(target))
     assert response.status_code == status, response.text
     return response.json()
 
@@ -88,82 +91,85 @@ def test_own_armies_this_season_beside_last_season(
                 THIS_1: ("#2PP", "#9PP"), THIS_8: ("#2PP",),
             })
 
-            # Nothing counts until every saved army has its type, which the
-            # worker's next run gives them.
-            waiting = _read(api, NOW)
-            assert _side(waiting, "this_season") == ("2026-08-10", 8, [], None)
-            assert _side(waiting, "last_season") == ("2026-07-13", 28, [], None)
-            assert waiting["rows"] == []
-            army_types.refresh_army_types(database, now=NOW)
+            now = [NOW]
+            with _client(api, now) as client:
+                # Nothing counts until every saved army has its type, which the
+                # worker's next run gives them.
+                waiting = _read(client)
+                assert _side(waiting, "this_season") == ("2026-08-10", 8, [], None)
+                assert _side(waiting, "last_season") == ("2026-07-13", 28, [], None)
+                assert waiting["rows"] == []
+                army_types.refresh_army_types(database, now=NOW)
 
-            # Every day is covered, though the worker has saved no day's
-            # counts. Attacks only, most used this Season first; the army
-            # without a name is only in the total.
-            result = _read(api, NOW)
-            assert (result["calendar"]["season_id"], result["calendar"]["day_number"]) == (
-                "1786338000", 9)
-            this_season = ("2026-08-10", 8, [THIS_1.isoformat(), THIS_8.isoformat()],
-                           _counts(3, 2, 90))
-            both = [LAST_23.isoformat(), LAST_24.isoformat()]
-            assert _side(result, "this_season") == this_season
-            assert _side(result, "last_season") == ("2026-07-13", 28, both, _counts(3, 1, 95))
-            assert _rows(result) == [
-                ("Hydra", _counts(2, 1, 50), _counts(1, 0, 26)),
-                ("Thrower", _counts(0, 0, 0), _counts(2, 1, 69)),
-            ]
+                # Every day is covered, though the worker has saved no day's
+                # counts. Attacks only, most used this Season first; the army
+                # without a name is only in the total.
+                result = _read(client)
+                assert (result["calendar"]["season_id"], result["calendar"]["day_number"]) == (
+                    "1786338000", 9)
+                this_season = ("2026-08-10", 8, [THIS_1.isoformat(), THIS_8.isoformat()],
+                               _counts(3, 2, 90))
+                both = [LAST_23.isoformat(), LAST_24.isoformat()]
+                assert _side(result, "this_season") == this_season
+                assert _side(result, "last_season") == ("2026-07-13", 28, both, _counts(3, 1, 95))
+                assert _rows(result) == [
+                    ("Hydra", _counts(2, 1, 50), _counts(1, 0, 26)),
+                    ("Thrower", _counts(0, 0, 0), _counts(2, 1, 69)),
+                ]
 
-            # Day 23 rebuilt this Season, the Thrower triple corrected to a
-            # two-star of 90%: covered, with the corrected attack.
-            _publish_day_correction(database, "#2PP", [
-                _event(ids[("#2PP", "#8PP", LAST_23)], "offense", thrower, 2, 90, 0),
-                _event(ids[("#2PP", "#9PP", LAST_23)], "offense", hydra, 2, 80, 0),
-                _event(ids[("#9PP", "#2PP", LAST_23)], "defense", defended, 3, 100, 0),
-            ])
-            assert processor.process_job(
-                _army_job(database), owner="rebuild"
-            ).outcome == "processed"
-            result = _read(api, NOW)
-            assert _side(result, "this_season") == this_season
-            assert _side(result, "last_season") == ("2026-07-13", 28, both, _counts(3, 0, 84))
-            assert _rows(result)[1] == ("Thrower", _counts(0, 0, 0), _counts(2, 0, 58))
+                # Day 23 rebuilt this Season, the Thrower triple corrected to a
+                # two-star of 90%: covered, with the corrected attack.
+                _publish_day_correction(database, "#2PP", [
+                    _event(ids[("#2PP", "#8PP", LAST_23)], "offense", thrower, 2, 90, 0),
+                    _event(ids[("#2PP", "#9PP", LAST_23)], "offense", hydra, 2, 80, 0),
+                    _event(ids[("#9PP", "#2PP", LAST_23)], "defense", defended, 3, 100, 0),
+                ])
+                assert processor.process_job(
+                    _army_job(database), owner="rebuild"
+                ).outcome == "processed"
+                result = _read(client)
+                assert _side(result, "this_season") == this_season
+                assert _side(result, "last_season") == ("2026-07-13", 28, both, _counts(3, 0, 84))
+                assert _rows(result)[1] == ("Thrower", _counts(0, 0, 0), _counts(2, 0, 58))
 
-            # Day 23's newest result turns Partial: the day no longer counts,
-            # though its older results are Complete. Hydra was then not used
-            # on a covered day of last Season.
-            with database.pool.connection() as connection:
-                connection.execute(
-                    """
-                    INSERT INTO api_player_daily_logs (
-                        player_id, ranked_day_start, version, state, coverage
+                # Day 23's newest result turns Partial: the day no longer counts,
+                # though its older results are Complete. Hydra was then not used
+                # on a covered day of last Season.
+                with database.pool.connection() as connection:
+                    connection.execute(
+                        """
+                        INSERT INTO api_player_daily_logs (
+                            player_id, ranked_day_start, version, state, coverage
+                        )
+                        SELECT id, %s, 3, 'Partial', 'partial'
+                        FROM players WHERE normalized_tag = '#2PP'
+                        """,
+                        (LAST_23,),
                     )
-                    SELECT id, %s, 3, 'Partial', 'partial'
-                    FROM players WHERE normalized_tag = '#2PP'
-                    """,
-                    (LAST_23,),
-                )
-            result = _read(api, NOW)
-            assert _side(result, "last_season") == (
-                "2026-07-13", 28, [LAST_24.isoformat()], _counts(1, 0, 29))
-            assert _rows(result) == [
-                ("Hydra", _counts(2, 1, 50), _counts(0, 0, 0)),
-                ("Thrower", _counts(0, 0, 0), _counts(1, 0, 29)),
-            ]
+                result = _read(client)
+                assert _side(result, "last_season") == (
+                    "2026-07-13", 28, [LAST_24.isoformat()], _counts(1, 0, 29))
+                assert _rows(result) == [
+                    ("Hydra", _counts(2, 1, 50), _counts(0, 0, 0)),
+                    ("Thrower", _counts(0, 0, 0), _counts(1, 0, 29)),
+                ]
 
-            # A player with no saved day last Season has nothing there, not
-            # zeros; the covered day without attacks has zeros.
-            result = _read(api, NOW, "#9PP")
-            assert _side(result, "this_season") == (
-                "2026-08-10", 8, [THIS_1.isoformat()], _counts(0, 0, 0))
-            assert _side(result, "last_season") == ("2026-07-13", 28, [], None)
+                # A player with no saved day last Season has nothing there, not
+                # zeros; the covered day without attacks has zeros.
+                result = _read(client, "#9PP")
+                assert _side(result, "this_season") == (
+                    "2026-08-10", 8, [THIS_1.isoformat()], _counts(0, 0, 0))
+                assert _side(result, "last_season") == ("2026-07-13", 28, [], None)
 
-            # Day 1 of the next Season: no finished day yet, and last Season
-            # is now the August one, without July's attacks.
-            result = _read(api, THIS_1 + 28 * DAY + 7 * HOUR)
-            assert _side(result, "this_season") == ("2026-09-07", 0, [], None)
-            assert _side(result, "last_season") == ("2026-08-10", 28, *this_season[2:])
-            assert _rows(result) == [("Hydra", None, _counts(2, 1, 50))]
+                # Day 1 of the next Season: no finished day yet, and last Season
+                # is now the August one, without July's attacks.
+                now.append(THIS_1 + 28 * DAY + 7 * HOUR)
+                result = _read(client)
+                assert _side(result, "this_season") == ("2026-09-07", 0, [], None)
+                assert _side(result, "last_season") == ("2026-08-10", 28, *this_season[2:])
+                assert _rows(result) == [("Hydra", None, _counts(2, 1, 50))]
 
-            assert _read(api, NOW, "#QQQ", 404) == {"error": "player_not_found"}
+                assert _read(client, "#QQQ", 404) == {"error": "player_not_found"}
         finally:
             api.close()
             database.close()
@@ -203,7 +209,8 @@ def test_reads_only_the_players_attacks_while_statistics_predate_the_season(
             _play_days(ci, archive_server, database, processor,
                        two_attacks(THIS_1), {THIS_1: ("#2PP",)})
             _copy_to_others(ci, THIS_1, 1)
-            result = _read(api, NOW)
+            with _client(api, [NOW]) as client:
+                result = _read(client)
         finally:
             api.close()
             database.close()
