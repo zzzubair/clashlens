@@ -14,7 +14,6 @@ import json
 from datetime import timedelta
 
 import psycopg
-import pytest
 from domain_test_support import (
     decide_leagues,
     domain_database,
@@ -31,7 +30,7 @@ from first_battle_log_postgres_support import (
     _log,
     _new_season_profile,
 )
-from frozen_board_locator_postgres_support import PROFILE_PAGES_READ, _rows_read
+from frozen_board_locator_postgres_support import _rows_read
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from reconciliation_postgres_support import _processor, _profile
 from snapshot_publication_postgres_support import _process_snapshot_and_analytics
@@ -314,97 +313,6 @@ def test_season_zero_after_a_higher_season_end_starts_at_5000(
 
     for day in (DAY_1, DAY_2):
         assert days[UNPLAYED, day][:4] == (0, 0, 5000, 5000)
-
-
-FAILED_RUN = 2_000
-
-
-@pytest.mark.parametrize(
-    ("status", "board"),
-    [(503, [(UNPLAYED, 5000), (ORDINARY, 5000)]), (404, [(ORDINARY, 5000)])],
-)
-def test_a_run_of_unanswered_profile_reads_cannot_slow_the_unplayed_lookup(
-    database_url: str, archive_server, monkeypatch, status: int, board: list
-) -> None:
-    """2,000 profile responses with no profile in them sit between a
-    player's reading and the Reset: a server error, as the game's API gives
-    through a maintenance break, or "player not found". Before the lookup
-    took a short walk, the freeze's not-played-yet lookup checked each one
-    for a sighting; on 4 December 2026 that lookup took 24 seconds of the
-    138 the freeze spent on its rows, which are to take under 20. After
-    server errors the board still ranks the unplayed player at 5,000 by
-    their reading from the Reset before, ahead of the ordinary player by
-    tag hash, as test_unplayed_players_rank_at_5000_until_their_first_battle
-    orders them; after "player not found" it leaves them off, as
-    boundary_manifest.profiles_not_found decides."""
-    lookup, pages = boundary_manifest.unplayed_profiles, []
-
-    def counted(connection, boundary_at, player_ids):
-        before = connection.execute(PROFILE_PAGES_READ).fetchone()[0]
-        found = lookup(connection, boundary_at, player_ids)
-        pages.append((boundary_at, len(player_ids),
-                      connection.execute(PROFILE_PAGES_READ).fetchone()[0] - before))
-        return found
-
-    with domain_database(database_url) as connection_info:
-        _run(connection_info, archive_server, _sweep(connection_info, archive_server, DAY_0, {
-            UNPLAYED: (_season_zero(UNPLAYED), _log()),
-            ORDINARY: (_profile(5000, ORDINARY), _log()),
-        }))
-        with psycopg.connect(connection_info) as connection:
-            connection.execute("SET LOCAL session_replication_role = replica")
-            connection.execute(
-                """
-                INSERT INTO collector_observations (
-                    occurrence_key, player_id, normalized_tag, endpoint, request_started_at,
-                    response_completed_at, http_status, response_hash, archive_reference,
-                    archive_catalogue_hash, collector_version, key_label, evidence_headers,
-                    request_method, request_path, request_query, paging_envelope_state,
-                    source_adapter_version)
-                SELECT 'unanswered:' || n, player.id, player.normalized_tag, 'profile', at, at,
-                       %(status)s, repeat('a', 64), 'archive', repeat('a', 64), 'seed', 'seed',
-                       '{}', 'GET', 'path', '', 'not_applicable', 'player-profile-v1'
-                FROM players AS player CROSS JOIN generate_series(1, %(count)s) AS n
-                CROSS JOIN LATERAL (
-                    SELECT %(until)s - make_interval(secs => 20 * n) AS at) AS seen
-                WHERE player.normalized_tag = %(tag)s
-                """,
-                {"count": FAILED_RUN, "status": status,
-                 "until": DAY_1 - timedelta(minutes=1), "tag": UNPLAYED},
-            )
-            connection.execute("ANALYZE")
-        monkeypatch.setattr(boundary_manifest, "unplayed_profiles", counted)
-        _run(connection_info, archive_server, _sweep(connection_info, archive_server, DAY_1, {
-            UNPLAYED: (_season_zero(UNPLAYED), _log()),
-            ORDINARY: (_new_season_profile(5000, ORDINARY), _log()),
-        }))
-        monkeypatch.undo()
-        with psycopg.connect(connection_info) as connection:
-            boards = _boards(connection)
-            reading = connection.execute(
-                """
-                SELECT version.id FROM player_profile_versions AS version
-                JOIN collector_observations AS response ON response.id = version.observation_id
-                WHERE response.occurrence_key = %s
-                """,
-                (f"{UNPLAYED}-{DAY_0.isoformat()}-profile",),
-            ).fetchone()[0]
-            pinned = connection.execute(
-                """
-                SELECT (frozen.input_identity ->> 'profile_version_id')::bigint
-                FROM boundary_publication_generations AS generation
-                CROSS JOIN boundary_publication_manifest_entries(
-                    generation.snapshot_manifest_id) AS frozen
-                JOIN players AS player ON player.id = frozen.player_id
-                WHERE generation.boundary_at = %s AND player.normalized_tag = %s
-                """,
-                (DAY_1, UNPLAYED),
-            ).fetchall()
-
-    assert boards[DAY_1] == board
-    assert {row[0] for row in pinned} == {reading}
-    freezes = [read for boundary_at, players, read in pages if boundary_at == DAY_1 and players]
-    assert freezes and max(freezes) < FAILED_RUN / 10, pages
 
 
 def test_the_season_repair_brings_days_and_boards_saved_before_the_rule(

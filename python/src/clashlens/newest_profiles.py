@@ -4,7 +4,19 @@ A profile's sightings are its effects, or, for a legacy profile with none,
 the profile itself. The newest is the latest sighting up to the Reset,
 ordered by time and then id, exactly as one player's lookup orders them.
 
-The lookup starts from the member's profile responses instead of their
+``newest`` reads it from ``player_newest_profiles``: the newest sighting of
+each of a player's last ``DAYS`` Legend days with one, which the database
+keeps as sightings are saved (migration 0158, whose trigger counts the same
+three days). A player's rows hold all
+their sighted days when there are fewer than ``DAYS`` of them, so then no row
+up to the Reset means no profile. A Reset before all of ``DAYS`` rows, or a
+player with no rows, is searched for: on 23 December 2026 the search read
+about 90 pages a member and took 119 seconds. ``save_missing`` gives tracked
+players their first rows from the same search, and again after a correction
+emptied them. A player with a legacy profile among them stays searched for,
+because its first sighting would change days already saved.
+
+The search starts from the member's profile responses instead of their
 profiles. An effect's time is its response's time, and its response is the
 member's: ``ingestion.complete_profile`` saves the effect at the response's
 ``response_completed_at``, and a response whose profile names another player
@@ -18,32 +30,39 @@ compete as before.
 The query this replaced visited every one of the member's accepted profiles
 and each profile's newest sighting. On 4 November 2026 it ran past the
 worker's 15-minute limit, took 871 seconds when tried again, and held the
-Reset's lock, so the Daily board published at 06:09:31 UTC.
+Reset's lock throughout, so the Daily board published at 06:09:31 UTC.
 
-For about one member in ten the walk is long: their newest responses before
-the Reset are a profile that is not accepted (a promoted player still naming
-Season 0, a lower league) or "player not found". On the 16 November 2026
-board, 55 of a sample of 500 members walked 3,739 responses and the other
-445 none past their first, so the 10 percent cost about 85 percent of the
-reads. Both lookups therefore walk only the newest ``NEAR`` responses. Past
-them, a member with at most ``FEW`` matching profiles takes the newest
-sighting of each, one index entry a profile, by the same rule as the walk:
-an effect's time is its response's. Others walk on. For the whole first
-boards of 13, 15 and 16 November 2026 that read 41 percent fewer pages
-(765,312 against 1,294,210 on 13 November), and 2.5 percent more on 17
-November, when almost every member's newest responses were not accepted.
-The two lookups gave the same profile for all 90,789 members of the 11 to
-17 November first boards.
-
-Migration 0158's index gives each response's sightings with their profile,
-time and id, so the walk and the newest sighting can skip a sighting's table
-row on pages marked visible to every transaction; a page changed since the
-table's last vacuum is still read to check that. The winning sighting
-carries its response. The lookups return no profile JSON: the freeze reads
-it for the profiles it pins.
+The walk reads each response's sighting and that sighting's profile, about
+ten pages a response. For about one member in ten it is long: their newest
+responses before the Reset are a profile that is not accepted (a promoted
+player still naming Season 0, a lower league) or "player not found". On the
+16 November 2026 board, 55 of a sample of 500 members walked 3,739 responses
+and the other 445 none past their first, so the 10 percent cost about 85
+percent of the reads. The accepted lookup therefore walks only the newest
+``NEAR`` responses. Past them, a member with at most ``FEW`` accepted
+profiles takes the newest sighting of each, one index entry a profile, by
+the same rule as the walk: an effect's time is its response's. Others walk
+on. For the whole first boards of 13, 15 and 16 November 2026 that read 41
+percent fewer pages (765,312 against 1,294,210 on 13 November), and 2.5
+percent more on 17 November, when almost every member's newest responses
+were not accepted. The two lookups gave the same profile for all 90,789
+members of the 11 to 17 November first boards.
 """
 
 from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from psycopg import Rollback
+
+from .domain import RANKED_DAY_DURATION
+
+DAYS = 3
+SAVE_SECONDS = 2
+SAVE_WAIT_SECONDS = 300
 
 _ACCEPTED_VERSIONS = (
     "version.player_id = member.player_id"
@@ -78,7 +97,10 @@ _WALK = """
               OFFSET 0)
         ORDER BY response.response_completed_at DESC, response.id DESC
         LIMIT 1"""
-_SEEN = f"""
+_ANY_SEEN = f"""
+    LEFT JOIN LATERAL ({_WALK.format(responses=_RESPONSES, versions="{versions}")}
+    ) AS seen ON true"""
+_ACCEPTED_SEEN = f"""
     LEFT JOIN LATERAL ({_WALK.format(responses=_NEAR_RESPONSES, versions="{versions}")}
     ) AS near ON true
     CROSS JOIN LATERAL (
@@ -108,16 +130,17 @@ _SEEN = f"""
             AS observed_at
     ) AS seen"""
 
-_NEWEST_PROFILES_SQL = f"""
+_NEWEST_PROFILES_SQL = """
     SELECT member.player_id, profile.id,
-           COALESCE(newest.observation_id, profile.observation_id), newest.observed_at,
+           COALESCE(effect.observation_id, profile.observation_id),
+           newest.observed_at, profile.profile_json,
            profile.normalized_tag, profile.name, profile.trophies,
            profile.eligibility_state, profile.current_league_season_id
-    FROM unnest(%(players)s::bigint[]) AS member (player_id){_SEEN}
+    FROM unnest(%(players)s::bigint[]) AS member (player_id){seen}
     CROSS JOIN LATERAL (
         SELECT sighting.* FROM (
-            SELECT effect.profile_version_id AS profile_id, effect.id AS effect_id,
-                   effect.observation_id, effect.observed_at
+            SELECT effect.profile_version_id AS profile_id,
+                   effect.id AS effect_id, effect.observed_at
             FROM collector_observations AS response
             JOIN player_profile_effects AS effect
               ON effect.observation_id = response.id
@@ -127,11 +150,11 @@ _NEWEST_PROFILES_SQL = f"""
               AND response.endpoint = 'profile'
               AND response.response_completed_at = seen.observed_at
               AND effect.observed_at <= %(boundary)s
-              AND {{versions}}
+              AND {versions}
             UNION ALL
-            SELECT version.id, NULL, NULL, version.observed_at
+            SELECT version.id, NULL, version.observed_at
             FROM player_profile_versions AS version
-            WHERE {{versions}}
+            WHERE {versions}
               AND version.observed_at <= %(boundary)s
               AND version.observed_at >= COALESCE(seen.observed_at, '-infinity')
               AND NOT EXISTS (
@@ -143,7 +166,145 @@ _NEWEST_PROFILES_SQL = f"""
         LIMIT 1
     ) AS newest
     JOIN player_profile_versions AS profile ON profile.id = newest.profile_id
+    LEFT JOIN player_profile_effects AS effect ON effect.id = newest.effect_id
     """
 
-ACCEPTED_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{versions}", _ACCEPTED_VERSIONS)
-ANY_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{versions}", _ANY_VERSIONS)
+ACCEPTED_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{seen}", _ACCEPTED_SEEN).replace(
+    "{versions}", _ACCEPTED_VERSIONS)
+ANY_PROFILES_SQL = _NEWEST_PROFILES_SQL.replace("{seen}", _ANY_SEEN).replace(
+    "{versions}", _ANY_VERSIONS)
+
+_SAVED_SQL = f"""
+    SELECT saved.player_id, reading.profile_version_id, reading.observation_id,
+           reading.observed_at
+    FROM (
+        SELECT player_id, count(*) FILTER (WHERE accepted = %(accepted)s) AS days
+        FROM player_newest_profiles
+        WHERE player_id = ANY(%(players)s::bigint[])
+        GROUP BY player_id
+    ) AS saved
+    LEFT JOIN LATERAL (
+        SELECT day.* FROM player_newest_profiles AS day
+        WHERE day.player_id = saved.player_id AND day.accepted = %(accepted)s
+          AND day.reset_at <= %(boundary)s
+        ORDER BY day.reset_at DESC LIMIT 1
+    ) AS reading ON true
+    WHERE reading.player_id IS NOT NULL OR saved.days < {DAYS}
+    """
+
+
+def newest(
+    connection: Any, boundary_at: datetime, player_ids: list[int], *, accepted: bool
+) -> dict[int, tuple[Any, ...]]:
+    """Each player's newest profile at the Reset ``boundary_at``, accepted or
+    of any state: its id, its sighting's response and time, and its JSON,
+    tag, name, trophies, league state and Season.
+
+    The saved ones' profiles are read in one request, which goes through the
+    table in its own order: 14,700 of a day's profiles took 1 second on 23
+    December 2026, against 0.7 ms a page when each member's was read in turn."""
+    saved = {
+        int(row[0]): row[1:]
+        for row in connection.execute(
+            _SAVED_SQL,
+            {"players": player_ids, "boundary": boundary_at, "accepted": accepted},
+        ).fetchall()
+    }
+    profiles = {
+        int(row[0]): row[1:]
+        for row in connection.execute(
+            """
+            SELECT id, profile_json, normalized_tag, name, trophies,
+                   eligibility_state, current_league_season_id
+            FROM player_profile_versions WHERE id = ANY(%s::bigint[])
+            """,
+            ([reading[0] for reading in saved.values() if reading[0] is not None],),
+        ).fetchall()
+    }
+    found = {
+        player_id: (*reading, *profiles[int(reading[0])])
+        for player_id, reading in saved.items() if reading[0] is not None
+    }
+    searched = [player_id for player_id in player_ids if player_id not in saved]
+    if searched:
+        found.update(
+            (int(row[0]), row[1:])
+            for row in connection.execute(
+                ACCEPTED_PROFILES_SQL if accepted else ANY_PROFILES_SQL,
+                {"players": searched, "boundary": boundary_at},
+            ).fetchall()
+        )
+    return found
+
+
+def _save(connection: Any, player_id: int) -> bool:
+    """Save a player's rows from their history; False when they have a legacy
+    profile among them. The lock is the one migration 0158's trigger takes: a
+    sighting being saved is either seen here or finds these rows."""
+    connection.execute("SELECT FROM players WHERE id = %s FOR NO KEY UPDATE", (player_id,))
+    for accepted, search in ((False, ANY_PROFILES_SQL), (True, ACCEPTED_PROFILES_SQL)):
+        until = datetime.max.replace(tzinfo=UTC)
+        for _ in range(DAYS):
+            reading = connection.execute(
+                search, {"players": [player_id], "boundary": until}
+            ).fetchone()
+            if reading is None:
+                break
+            row = connection.execute(
+                """
+                INSERT INTO player_newest_profiles (
+                    player_id, accepted, reset_at, observed_at, effect_id,
+                    profile_version_id, observation_id)
+                SELECT %s, %s, clashlens_reading_reset(effect.observed_at), effect.observed_at,
+                       effect.id, effect.profile_version_id, effect.observation_id
+                FROM player_profile_effects AS effect
+                WHERE effect.profile_version_id = %s AND effect.observation_id = %s
+                  AND effect.observed_at = %s
+                ORDER BY effect.id DESC LIMIT 1
+                RETURNING reset_at
+                """,
+                (player_id, accepted, *reading[1:4]),
+            ).fetchone()
+            if row is None:
+                return False
+            until = row[0] - RANKED_DAY_DURATION
+    return True
+
+
+_after_player = 0
+_next_save_at = float("-inf")
+
+
+def save_missing(database: Any) -> None:
+    """Save the rows of tracked players who have none, for ``SAVE_SECONDS`` a
+    turn, going on from the last player; once through, wait a while."""
+    global _after_player, _next_save_at
+    started = time.monotonic()
+    if started < _next_save_at:
+        return
+    with database.pool.connection() as connection:
+        waiting = [
+            int(row[0])
+            for row in connection.execute(
+                """
+                SELECT player.id FROM players AS player
+                WHERE player.active AND player.id > %s AND NOT EXISTS (
+                    SELECT FROM player_newest_profiles AS saved
+                    WHERE saved.player_id = player.id)
+                ORDER BY player.id
+                """,
+                (_after_player,),
+            ).fetchall()
+        ]
+    players = 0
+    while waiting and time.monotonic() - started < SAVE_SECONDS:
+        _after_player = waiting.pop(0)
+        with database.pool.connection() as connection, connection.transaction() as saving:
+            if not _save(connection, _after_player):
+                raise Rollback(saving)
+        players += 1
+    if not waiting:
+        _after_player, _next_save_at = 0, started + SAVE_WAIT_SECONDS
+    if players:
+        print(json.dumps({"event": "newest_profiles_saved", "players": players,
+                          "waiting": len(waiting)}), flush=True)

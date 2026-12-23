@@ -304,7 +304,7 @@
   "python/tests/test_reset_history_reads_postgres.py": 9,
   "python/tests/test_reset_pair_publication_postgres.py": 78,
   "python/tests/test_reset_reading_before_loss_postgres.py": 94,
-  "python/tests/test_reset_reliability_postgres.py": 85,
+  "python/tests/test_reset_reliability_postgres.py": 87,
   "python/tests/test_reset_scenarios_postgres.py": 139,
   "python/tests/test_reset_settlement_collection_postgres.py": 45,
   "python/tests/test_reset_settlement_state_postgres.py": 72,

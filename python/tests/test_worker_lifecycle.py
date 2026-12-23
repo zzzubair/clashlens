@@ -1372,6 +1372,7 @@ def test_worker_terminal_refused_when_heartbeat_stuck(
 @pytest.mark.parametrize("failed_task", [
     "publication", "late_battles", "daily_recheck", "army_rank_bands",
     "army_types", "projected_place", "live_attacks", "live_unplayed",
+    "newest_profiles",
 ])
 def test_independent_maintenance_continues_after_one_task_fails(
     failed_task, monkeypatch, capsys
@@ -1392,6 +1393,7 @@ def test_independent_maintenance_continues_after_one_task_fails(
         (worker.projected_place, "refresh_remaining_changes", "projected_place"),
         (worker.analytics, "refresh_live_attack_tallies", "live_attacks"),
         (worker.live_board, "refresh_live_unplayed", "live_unplayed"),
+        (worker.newest_profiles, "save_missing", "newest_profiles"),
     ]
     def task(name):
         def run(*_args, **_kwargs):
