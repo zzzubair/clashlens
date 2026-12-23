@@ -262,10 +262,9 @@ def read_lookups(
             off_board[tag] = row
         else:
             unsaved[tag] = int(row[0])
+    shown = [*tracked.values(), *off_board.values()]
     newest = _newest_profiles(
-        connection,
-        [int(row[0]) for row in [*tracked.values(), *off_board.values()]],
-        _settle(tracked.values()),
+        connection, [int(row[0]) for row in shown], _settle(shown)
     )
     played = _played_this_season(
         connection,
@@ -302,10 +301,13 @@ def read_lookups(
     return results
 
 
-def _settle(tracked: Any) -> list[int]:
-    """The tracked ``_PLAYERS_SQL`` rows' players with a current profile,
-    whose newest profile need not be found when that profile settles them."""
-    return [int(row[0]) for row in tracked if not row[4]]
+def _settle(rows: Any) -> list[int]:
+    """The ``_PLAYERS_SQL`` rows' tracked players with a current profile,
+    whose newest profile need not be found when that profile settles them.
+    An off-board answer shows the newest profile, so it always needs it."""
+    return [
+        int(row[0]) for row in rows if _kind(row) == "tracked" and not row[4]
+    ]
 
 
 def _newest_profiles(
