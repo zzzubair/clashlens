@@ -451,7 +451,9 @@ class CollectorDatabase:
         """Due players, or with `only` those of them due by `due_by`. Missing
         players it sets aside are replaced from the queue, so fewer than
         `limit` means no more are due unless `held` says one was skipped. Claimed
-        rows stop being due, so a row still due after a short claim was locked."""
+        rows stop being due, so a row still due after a short claim was locked.
+        A claim limited by `first_battle_pending` never reports `held`: the
+        collector follows it with an unlimited claim that does."""
         if limit < 1:
             raise ValueError("player claim limit must be positive")
         claim_time = now or datetime.now(UTC)
@@ -536,7 +538,7 @@ class CollectorDatabase:
                     ]
                     if len(claimed) == limit:
                         return claimed
-                    if len(rows) < asked:
+                    if len(rows) < asked and first_battle_pending is None:
                         claimed.held = connection.execute(
                             f"""
                             SELECT EXISTS (
@@ -550,6 +552,7 @@ class CollectorDatabase:
                             (due_by or claim_time, *priority_params),
                             prepare=False,
                         ).fetchone()[0]
+                    if len(rows) < asked:
                         return claimed
 
     def defer_regular_check(self, player_id: int, until: datetime) -> None:

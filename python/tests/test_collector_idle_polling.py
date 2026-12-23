@@ -324,16 +324,21 @@ def test_one_freed_slot_is_claimed_at_once_when_the_key_queue_drains() -> None:
 
 class _LockedPlayerStore(_Store):
     """One quiet player is due, but another update holds its row until
-    `released_at`; claims meanwhile skip it and say so."""
+    `released_at`; claims that could take it skip it meanwhile and say so.
+    With `overlay`, only the overlay claim (one given `only`) can see it."""
 
-    def __init__(self, spool: _Spool) -> None:
+    def __init__(self, spool: _Spool, *, overlay: bool) -> None:
         super().__init__(spool)
+        self.overlay = overlay
         self.released_at = float("inf")
         self.claimed = False
 
-    def claim_due_players(self, limit: int, now: datetime | None = None, **_kwargs: object) -> DueClaim:
+    def claim_due_players(
+        self, limit: int, now: datetime | None = None, *,
+        only: list[int] | None = None, **_kwargs: object,
+    ) -> DueClaim:
         claim = DueClaim()
-        if self.claimed:
+        if self.claimed or self.overlay != (only is not None):
             return claim
         if time.monotonic() < self.released_at:
             claim.held = True
@@ -343,12 +348,19 @@ class _LockedPlayerStore(_Store):
         return claim
 
 
-def test_a_quiet_player_another_update_held_starts_soon_after_release() -> None:
+@pytest.mark.parametrize("overlay", [False, True], ids=["ordinary", "overlay"])
+def test_a_quiet_player_another_update_held_starts_soon_after_release(overlay: bool) -> None:
     """Never slow quiet players: a claim that skipped a held due player is
     retried within 0.1 s, so the check starts soon after the row is released,
-    not at the next once-a-second round."""
-    store = _LockedPlayerStore(_Spool())
+    not at the next once-a-second round. An overlay player is due 60 s before
+    the ordinary claim would see it, so its claim's report counts too."""
+    store = _LockedPlayerStore(_Spool(), overlay=overlay)
     collector = _collector(store.spool, store, _Client(store.spool))
+
+    async def overlay_players(_now: datetime) -> list[int]:
+        return [1] if overlay else []
+
+    collector._open_overlays = overlay_players  # type: ignore[method-assign]
     checks = _HeldChecks(collector)
 
     async def run() -> float:

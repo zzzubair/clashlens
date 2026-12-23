@@ -717,18 +717,19 @@ class Collector:
                     claim_time = datetime.now(UTC)
                     available = self.regular_parallelism - len(pending)
                     overlays = await self._open_overlays(claim_time)
+                    held = False
                     if overlays and available > 0:
-                        admit(
-                            await self.database_call(
-                                self.database.claim_due_players,
-                                limit=available,
-                                now=claim_time,
-                                only=overlays,
-                                due_by=claim_time
-                                + REVISIT_INTERVAL
-                                - collector_overlays.OVERLAY_GAP,
-                            )
+                        claimed = await self.database_call(
+                            self.database.claim_due_players,
+                            limit=available,
+                            now=claim_time,
+                            only=overlays,
+                            due_by=claim_time
+                            + REVISIT_INTERVAL
+                            - collector_overlays.OVERLAY_GAP,
                         )
+                        held = getattr(claimed, "held", False)
+                        admit(claimed)
                         available -= len(work)
                     repeat_inflight = sum(
                         not item.first_battle_pending for item in pending.values()
@@ -753,7 +754,8 @@ class Collector:
                             limit=available,
                             now=claim_time,
                         )
-                        caught_up = len(claimed) < available and not getattr(claimed, "held", False)
+                        held = held or getattr(claimed, "held", False)
+                        caught_up = len(claimed) < available and not held
                         admit(claimed)
                 if work:
                     continue
