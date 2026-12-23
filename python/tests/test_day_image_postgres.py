@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from datetime import timedelta
 from types import SimpleNamespace
@@ -227,12 +227,22 @@ def test_a_request_out_of_time_or_with_nothing_to_draw_leaves_no_drawing(
     client, drawn, monkeypatch
 ) -> None:
     """A request whose reads use up its time is told the API is busy and its
-    picture is never drawn. Five in a row for a player nobody knows are each
-    told so, not that the API is busy: each gives its place of the 4 back."""
+    picture is never drawn, though the drawing thread is free to finish it
+    before the request can take it back. Five in a row for a player nobody
+    knows are each told so, not that the API is busy: each gives its place of
+    the 4 back."""
     def slow(*_, **__) -> SimpleNamespace:
         time.sleep(0.4)
         return SimpleNamespace(positions=lambda _tags: {})
 
+    submit = picture._DRAWER.submit
+
+    def finished(job) -> Future:
+        drawing = submit(job)
+        wait([drawing], 10)
+        return drawing
+
+    monkeypatch.setattr(picture._DRAWER, "submit", finished)
     monkeypatch.setattr(api_leaderboard.LiveBoardCache, "current", slow)
     monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 0.3)
     late = image(client)
