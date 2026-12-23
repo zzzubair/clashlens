@@ -5,22 +5,22 @@ request can cost, as a picture costs far more than a page read."""
 
 from __future__ import annotations
 
-import io
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import timedelta
 from types import SimpleNamespace
 
 import psycopg
 import pytest
+from anyio.to_thread import current_default_thread_limiter
 from api_security_support import KEY, FakeDatabase, _signed_headers
 from api_security_support import NOW as SIGNED_AT
 from discord_alerts_support import DARK, LIGHT, a_day, theme
 from discord_bot_support import NOW, battle, page
 from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
-from PIL import Image, ImageChops
 from reset_scenarios_postgres_support import (
     RESULTS,
     SEASON,
@@ -111,33 +111,30 @@ def test_the_image_is_the_players_legend_day_now(
     ]
 
 
-def test_the_picture_shows_the_net_counts_and_totals_it_is_given() -> None:
-    """A day whose picture works out +40 net, 2 attacks for +80 and 1 defense
-    for -40 is the same picture when given those, and another net, count or
-    total changes only its own place: the net right of the middle in the sky,
-    a side's heading its half's tray, below the sky and above its battles. A
-    side whose battles may be missing gives its count or a dash, no total."""
-    day = a_day()
-
-    def drawn(**given) -> Image.Image:
-        with Image.open(io.BytesIO(picture.draw({**day, **given}, False))) as png:
-            return png.convert("RGB")
-
-    worked_out = drawn()
-    assert drawn(net=40, attack_head=(2, 80), defense_head=(1, -40)) == worked_out
-    middle, end = picture.WIDTH / 2, picture.WIDTH
-    for given, left, right, top, bottom in (
-        ({"net": 41}, middle, end, 0, 400),
-        ({"net": None}, middle, end, 0, 400),
-        ({"attack_head": (3, 80)}, 0, middle, 850, 950),
-        ({"attack_head": (2, None)}, 0, middle, 850, 950),
-        ({"defense_head": (None, None)}, middle, end, 850, 950),
-        ({"defense_head": (1, -39)}, middle, end, 850, 950),
-    ):
-        changed = ImageChops.difference(worked_out, drawn(**given)).getbbox()
-        assert changed is not None, given
-        assert left <= changed[0] and changed[2] <= right, (given, changed)
-        assert top <= changed[1] and changed[3] <= bottom, (given, changed)
+@pytest.mark.parametrize(("given", "trophies", "net", "attacks", "defences"), [
+    ({}, "5,352", "+40", ["2/8", "+80"], ["1/8", "−40"]),
+    ({"trophies": 5842, "net": -25, "attack_head": (3, 80), "defense_head": (1, -39)},
+     "5,842", "−25", ["3/8", "+80"], ["1/8", "−39"]),
+    ({"trophies": None, "net": None, "attack_head": (2, None), "defense_head": (None, -40)},
+     "pending", "pending", ["2/8"], ["–/8", "−40"]),
+])
+def test_the_picture_writes_the_numbers_it_is_given(
+    monkeypatch, given, trophies, net, attacks, defences
+) -> None:
+    """A day that started on 5,312 with 2 attacks for +40 each and a new
+    defense for -40 shows what those come to, unless it is given its own
+    numbers. Of those not known, trophies and net read pending, a count is a
+    dash and a total is left out; none reads 0."""
+    written: list[str] = []
+    for owner, name in ((picture._Canvas, "centred"), (picture, "_score")):
+        real = getattr(owner, name)
+        monkeypatch.setattr(owner, name, lambda *a, real=real, **k: written.append(a[3]) or real(*a, **k))
+    picture.draw({**a_day(), **given}, False)
+    assert written == [
+        "Day 12", "Trophies", trophies, "Rank", "#1,187", "Net", net,
+        "Attacks", *attacks, "100%", "+40", "100%", "+40",
+        "Defences", *defences, "New", "100%", "−40", "Start", "5,312", "clashlens.net",
+    ]
 
 
 @pytest.fixture
@@ -239,6 +236,29 @@ def test_a_request_out_of_time_or_with_nothing_to_draw_leaves_no_drawing(
     assert (late.status_code, late.json(), drawn) == (503, {"error": "busy"}, [])
     monkeypatch.setattr(api_players, "read_player_page", lambda *_, **__: None)
     assert [image(client).json() for _ in range(5)] == [{"error": "player_not_found"}] * 5
+
+
+def test_waiting_for_a_server_thread_uses_up_the_requests_time(
+    client, drawn, monkeypatch
+) -> None:
+    """The website's 5 seconds run while a request waits for one of the
+    server's threads. One with 0.3 seconds that gets a thread 0.4 seconds
+    after it began to wait is told the API is busy and never drawn."""
+    monkeypatch.setattr(api_day_image, "DAY_IMAGE_SECONDS", 0.3)
+    server = client.portal
+    threads = server.call(current_default_thread_limiter)
+    server.call(setattr, threads, "total_tokens", 1)
+    server.call(threads.acquire_on_behalf_of_nowait, "another request")
+    with ThreadPoolExecutor(1) as visitor:
+        late = visitor.submit(image, client)
+        give_up = time.monotonic() + 10
+        while not server.call(threads.statistics).tasks_waiting and time.monotonic() < give_up:
+            time.sleep(0.01)
+        time.sleep(0.4)
+        server.call(threads.release_on_behalf_of, "another request")
+        refused = late.result(10)
+    settle_drawings()
+    assert (refused.status_code, refused.json(), drawn) == (503, {"error": "busy"}, [])
 
 
 @pytest.mark.parametrize("slow", ["connections", "player", "board"])

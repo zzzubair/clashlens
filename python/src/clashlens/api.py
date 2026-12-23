@@ -224,6 +224,7 @@ def create_app(
     @app.middleware("http")
     async def proof_middleware(request: Request, call_next):
         request_started = time.perf_counter()
+        request.state.arrived = time.monotonic()
 
         def observed(
             response: Response,

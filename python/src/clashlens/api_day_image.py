@@ -7,7 +7,8 @@ far more than a page read. The image maker draws one at a time, with at most
 4 drawn or waiting here, and a request takes its place before it reads
 anything, so a burst past those is refused as busy at once and ordinary pages
 keep the database connections. A request has `DAY_IMAGE_SECONDS`, inside the
-website's 5: each read waits at most what is left of them, and a picture not
+website's 5, from its arrival, so any wait for one of the server's threads
+counts: each read waits at most what is left of them, and a picture not
 started by then is never drawn. The image maker loads with the first request,
 as it adds about 20 MB that an API nobody asks for one does not need.
 """
@@ -75,7 +76,7 @@ def register_day_image_route(
     def player_day_image(
         tag: str, request: Request, theme: Literal["light", "dark"] = Query()
     ) -> Response:
-        until = time.monotonic() + DAY_IMAGE_SECONDS
+        until = request.state.arrived + DAY_IMAGE_SECONDS
         authorize(request, "player.read", database)
         if not enabled:
             raise ApiError(404, "dashboard_disabled")
