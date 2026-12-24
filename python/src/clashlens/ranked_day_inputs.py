@@ -46,34 +46,108 @@ def _coverage_sql() -> str:
     """SQL: the player's battle logs between two Reset logs, with each log's
     coverage and quality read from its saved rows.
 
-    Each log's rows are read once for both: the compact storage view links
-    each row to at most one battle report, keeping quality counts exact.
+    ``listed`` holds what the view ``battle_log_observation_source_rows``
+    lists for these logs, from its three storage layouts. A day's logs repeat
+    mostly the same rows, and through the view each log read every row and
+    its reports again: about 9,000 pages for one player's day on 23 December
+    2026, against 800 reading each distinct row once. Each log still takes a
+    row's newest report no later than itself, or, for the oldest logs, which
+    own their rows, every report (``every_report``), as the view does.
     """
-    no_opponent = battle.no_opponent_row_sql("sr", "blo.parser_version")
-    quality = f"""
-                count(*) FILTER (
-                    WHERE (sr.outcome = 'malformed_legend_row'
-                           OR sr.failure_category LIKE 'malformed%%'
-                           OR sr.failure_category LIKE 'unsupported%%'
-                           OR sr.failure_category LIKE 'identity%%')
-                      AND NOT {no_opponent}
-                ) AS malformed_count,
-                count(*) FILTER (
-                    WHERE sr.failure_category LIKE 'unclassified%%'
-                ) AS unclassified_count,
-                COALESCE(bool_and({no_opponent}) FILTER (
-                    WHERE sr.outcome = 'malformed_legend_row'
-                ), false) AS only_no_opponent"""
-
+    no_opponent = battle.no_opponent_row_sql("sr", "wanted.parser_version")
     return f"""
+        WITH logs AS MATERIALIZED (
+            SELECT blo.id, blo.observation_id, blo.player_id, blo.parsed_payload_id,
+                   blo.parser_version, blo.observed_at, blo.row_count, blo.has_row_gap
+            FROM battle_log_observations AS blo
+            WHERE blo.player_id = %s
+              AND blo.observed_at >= COALESCE(
+                  (SELECT start_blo.observed_at
+                     FROM battle_log_observations AS start_blo
+                    WHERE start_blo.observation_id = %s),
+                  %s
+              )
+              AND blo.observed_at <= COALESCE(
+                  (SELECT end_blo.observed_at
+                     FROM battle_log_observations AS end_blo
+                    WHERE end_blo.observation_id = %s),
+                  %s
+              )
+        ), listed AS MATERIALIZED (
+            SELECT logs.id AS log_id, logs.parser_version, logs.observed_at,
+                   logs.observation_id, own.id AS source_row_id, true AS every_report
+            FROM logs JOIN battle_source_rows AS own
+              ON own.battle_log_observation_id = logs.id
+            WHERE logs.parsed_payload_id IS NULL
+            UNION ALL
+            SELECT logs.id, logs.parser_version, logs.observed_at,
+                   logs.observation_id, member.source_row_id, false
+            FROM logs JOIN battle_payload_rows AS member
+              ON member.parsed_payload_id = logs.parsed_payload_id
+             AND member.reporting_player_id = logs.player_id
+            UNION ALL
+            SELECT logs.id, logs.parser_version, logs.observed_at,
+                   logs.observation_id, unnest(list.source_row_ids), false
+            FROM logs JOIN battle_payload_row_lists AS list
+              ON list.parsed_payload_id = logs.parsed_payload_id
+             AND list.reporting_player_id = logs.player_id
+        ), source AS MATERIALIZED (
+            SELECT wanted.source_row_id, wanted.parser_version, quality.*
+            FROM (SELECT DISTINCT source_row_id, parser_version FROM listed) AS wanted
+            CROSS JOIN LATERAL (
+                SELECT (sr.outcome = 'malformed_legend_row'
+                        OR sr.failure_category LIKE 'malformed%%'
+                        OR sr.failure_category LIKE 'unsupported%%'
+                        OR sr.failure_category LIKE 'identity%%')
+                           AND NOT {no_opponent} AS malformed,
+                       sr.failure_category LIKE 'unclassified%%' AS unclassified,
+                       CASE WHEN sr.outcome = 'malformed_legend_row'
+                            THEN {no_opponent} END AS no_opponent
+                FROM battle_source_rows AS sr
+                WHERE sr.id = wanted.source_row_id
+                OFFSET 0
+            ) AS quality
+        ), report AS MATERIALIZED (
+            SELECT wanted.source_row_id, saved.*
+            FROM (SELECT DISTINCT source_row_id FROM listed) AS wanted
+            CROSS JOIN LATERAL (
+                SELECT be.id, be.battle_id, be.source_observed_at, be.observation_id,
+                       lead(be.source_observed_at) OVER newer AS next_observed_at,
+                       lead(be.observation_id) OVER newer AS next_observation_id
+                FROM battle_evidence AS be
+                WHERE be.source_row_id = wanted.source_row_id
+                  AND be.observation_row_id IS NULL
+                WINDOW newer AS (
+                    ORDER BY be.source_observed_at, be.observation_id, be.id)
+            ) AS saved
+        ), evidence AS (
+            SELECT listed.log_id,
+                   array_agg(report.battle_id::text ORDER BY report.id)
+                       FILTER (WHERE report.battle_id IS NOT NULL) AS battle_identities,
+                   array_agg(listed.source_row_id ORDER BY listed.source_row_id)
+                       AS source_row_ids,
+                   count(*) FILTER (WHERE source.malformed) AS malformed_count,
+                   count(*) FILTER (WHERE source.unclassified) AS unclassified_count,
+                   COALESCE(bool_and(source.no_opponent), false) AS only_no_opponent
+            FROM listed
+            JOIN source USING (source_row_id, parser_version)
+            LEFT JOIN report
+              ON report.source_row_id = listed.source_row_id
+             AND (listed.every_report OR (
+                 (report.source_observed_at, report.observation_id)
+                     <= (listed.observed_at, listed.observation_id)
+                 AND COALESCE((report.next_observed_at, report.next_observation_id)
+                     > (listed.observed_at, listed.observation_id), true)))
+            GROUP BY listed.log_id
+        )
         SELECT
-            blo.observation_id,
-            blo.observed_at,
-            blo.row_count,
+            logs.observation_id,
+            logs.observed_at,
+            logs.row_count,
             -- A log saved before "no opponent, no battle" rows stopped
             -- counting as gaps keeps its saved flag and outcome; its rows
             -- decide instead.
-            blo.has_row_gap AND NOT evidence.only_no_opponent,
+            logs.has_row_gap AND NOT COALESCE(evidence.only_no_opponent, false),
             COALESCE(evidence.battle_identities, ARRAY[]::text[]),
             COALESCE(evidence.source_row_ids, ARRAY[]::bigint[]),
             COALESCE(evidence.malformed_count, 0),
@@ -85,41 +159,15 @@ def _coverage_sql() -> str:
                 false
             ),
             observed.response_hash,
-            blo.parser_version,
+            logs.parser_version,
             processing.processing_version
-        FROM battle_log_observations AS blo
-        JOIN collector_observations AS observed
-          ON observed.id = blo.observation_id
+        FROM logs
+        JOIN collector_observations AS observed ON observed.id = logs.observation_id
         LEFT JOIN observation_processing_outcomes AS processing
-          ON processing.observation_id = blo.observation_id
-         AND processing.parser_version = blo.parser_version
-        LEFT JOIN LATERAL (
-            SELECT
-                array_agg(be.battle_id::text ORDER BY be.id)
-                    FILTER (WHERE be.battle_id IS NOT NULL)
-                    AS battle_identities,
-                array_agg(sr.source_row_id ORDER BY sr.source_row_id)
-                    FILTER (WHERE sr.source_row_id IS NOT NULL)
-                    AS source_row_ids,{quality}
-            FROM battle_log_observation_source_rows AS sr
-            LEFT JOIN battle_evidence AS be
-              ON be.id = sr.evidence_id
-            WHERE sr.battle_log_observation_id = blo.id
-        ) AS evidence ON true
-        WHERE blo.player_id = %s
-          AND blo.observed_at >= COALESCE(
-              (SELECT start_blo.observed_at
-                 FROM battle_log_observations AS start_blo
-                WHERE start_blo.observation_id = %s),
-              %s
-          )
-          AND blo.observed_at <= COALESCE(
-              (SELECT end_blo.observed_at
-                 FROM battle_log_observations AS end_blo
-                WHERE end_blo.observation_id = %s),
-              %s
-          )
-        ORDER BY blo.observed_at, blo.id
+          ON processing.observation_id = logs.observation_id
+         AND processing.parser_version = logs.parser_version
+        LEFT JOIN evidence ON evidence.log_id = logs.id
+        ORDER BY logs.observed_at, logs.id
         """
 
 
