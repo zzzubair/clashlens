@@ -477,6 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     arguments.argv = list(sys.argv[1:] if argv is None else argv)
+    arguments.run = main
     try:
         if arguments.command == "collector":
             return _run_collector(arguments)

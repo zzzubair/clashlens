@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import json
+import multiprocessing
+import signal
 import subprocess
 import sys
 import threading
@@ -10,6 +13,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import partial
 from threading import Event, Lock, Semaphore
 from time import monotonic
 from typing import Any
@@ -379,6 +383,56 @@ def worker_process_commands(arguments: Any) -> list[list[str]]:
     return commands
 
 
+class ForkedWorker:
+    """One worker process, started as a copy of this one.
+
+    The program takes about 40 MB once loaded. Each worker used to load its
+    own beside its parent's, which only waits; a copy shares the parent's and
+    takes memory for what it changes. Only a process with one thread and no
+    open connection may start copies, as the parent of the workers is.
+
+    A stop sent while the copy still has only its parent's handler would be
+    lost, so stops wait until the copy can take them.
+    """
+
+    def __init__(self, run: Callable[[list[str]], int], command: list[str]) -> None:
+        self._process = multiprocessing.get_context("fork").Process(
+            target=_run_forked, args=(run, command[3:])
+        )
+        signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
+        try:
+            self._process.start()
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, _STOP_SIGNALS)
+
+    def poll(self) -> int | None:
+        return self._process.exitcode
+
+    def terminate(self) -> None:
+        self._process.terminate()
+
+    def wait(self) -> int:
+        self._process.join()
+        return self._process.exitcode
+
+
+_STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+
+def _run_forked(run: Callable[[list[str]], int], argv: list[str]) -> None:
+    for stop_signal in _STOP_SIGNALS:
+        signal.signal(stop_signal, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, _STOP_SIGNALS)
+    raise SystemExit(run(argv))
+
+
+def _keep_the_program_shared() -> None:
+    """Take what is loaded out of the garbage collector's reach: its marks on
+    each object would give every copy its own."""
+    gc.collect()
+    gc.freeze()
+
+
 def start_processes(
     arguments: Any, pool_size: int, on_signals: Callable[[Event], None]
 ) -> int | None:
@@ -396,10 +450,15 @@ def start_processes(
         raise ValueError("several worker processes need --run-forever")
     stop_requested = Event()
     on_signals(stop_requested)
-    return run_processes(worker_process_commands(arguments), stop_requested)
+    _keep_the_program_shared()
+    return run_processes(worker_process_commands(arguments), stop_requested,
+                         partial(ForkedWorker, arguments.run))
 
 
-def run_processes(commands: list[list[str]], stop_requested: Event) -> int:
+def run_processes(
+    commands: list[list[str]], stop_requested: Event,
+    start: Callable[[list[str]], Any] = subprocess.Popen,
+) -> int:
     """Run one worker process per command until a stop or any one exits.
 
     Then each still running is asked to stop as on a shutdown signal: it
@@ -411,10 +470,10 @@ def run_processes(commands: list[list[str]], stop_requested: Event) -> int:
     # before its first job still ages into a failed health check.
     for index in range(1, len(commands) + 1):
         touch_progress_file(index)
-    processes: list[subprocess.Popen[bytes]] = []
+    processes: list[Any] = []
     try:
         for command in commands:
-            processes.append(subprocess.Popen(command))
+            processes.append(start(command))
         while not stop_requested.is_set() and all(
             process.poll() is None for process in processes
         ):
