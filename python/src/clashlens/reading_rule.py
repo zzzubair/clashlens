@@ -29,7 +29,7 @@ after the player's first battle of the new day.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
@@ -116,10 +116,10 @@ class Reading:
 
 @dataclass(frozen=True, slots=True)
 class Verdict:
-    """What a day's readings say of it. ``corrected`` is what the first
-    trustworthy clean match after a contradiction says: the game took the
-    contradicting total back, so the next day starts from the day's end, not
-    from it. After the 24 December 2026 Reset the game took off a defense it
+    """What a day's readings say of it. ``corrected`` is what the readings
+    after a contradiction say once only the day's end, not the contradicting
+    total, explains them (``_corrected``): the game took that total back, so
+    the next day starts from the day's end. After the 24 December 2026 Reset the game took off a defense it
     had skipped: #2VCUVLP8Q read 5,164 at 05:04:05 and 5,124, its calculated
     end, at 05:22:00, with no battle between."""
 
@@ -432,8 +432,7 @@ def _verdict(
     trusted = [item for item in judged if _trusted(item, unknown_from)]
     misfit, settled = _settle(trusted, history)
     if misfit is not None:
-        return replace(misfit, corrected=_corrected(
-            trusted, misfit, settled[-1].ways if settled else history, clean, loss_certain))
+        return replace(misfit, corrected=_corrected(trusted, ledger, history))
     shown = max((shows(item) for item in settled if not floored(item)), default=0)
     matches = [item for item in settled if clean(item)]
     possible = bool(loss_candidates) and not loss_certain
@@ -493,25 +492,74 @@ def _verdict(
 
 
 def _corrected(
-    trusted: list[_Judged], misfit: Verdict, surviving: frozenset[Way] | None,
-    clean: Callable[[_Judged], bool], loss_certain: bool,
+    trusted: list[_Judged], ledger: dict[str, Any], surviving: frozenset[Way] | None,
 ) -> Verdict | None:
-    """What the first run of ``trusted`` readings after ``misfit``, up to the
-    next that fits nothing, says when one is a clean match
-    (``Verdict.corrected``). A misfit after that run belongs to the new day,
-    so it changes nothing."""
-    found: Verdict | None = misfit
-    while found is not None:
-        after = next(index for index, item in enumerate(trusted)
-                     if item.reading is found.reading) + 1
-        trusted = trusted[after:]
-        found, settled = _settle(trusted, surviving)
-        if matches := [item for item in settled if clean(item)]:
-            loss = max(item.loss for item in matches)
-            decider = next(item for item in matches if item.loss == loss)
-            return Verdict("verified", decider.reading, loss, bool(loss or not loss_certain),
-                           new_day_change=decider.new_day_change, clean=True)
-    return None
+    """What the first readings in a row to explain a contradiction as a total
+    the game took back say (``Verdict.corrected``): each fits the day's end,
+    and together they fit no other end: neither one a contradicting reading
+    could be showing, even with attacks it had not shown credited late, nor
+    one their own battles in flight allow (``_ends``). So a late credit, or a
+    new defense in flight worth what the game took back, corrects nothing
+    until a reading tells them apart. A later contradiction belongs to the
+    new day and undoes nothing, nor does any undo a loss a reading showed
+    landed."""
+    floor, loss_certain = ledger["floor"], ledger["loss_certain"]
+    kept: list[_Judged] = []
+    run: list[_Judged] = []
+    taken_back: list[_Judged] = []
+    decider: _Judged | None = None
+
+    def fitting(readings: list[_Judged], end: int) -> list[_Judged]:
+        """These readings judged as if the day ended at ``end``."""
+        return [found for item in readings if (found := judge(
+            item.reading, **{**ledger, "end_before_loss": end})) is not None]
+
+    def told_apart(telling: list[_Judged]) -> bool:
+        return all(
+            _settle(fitting([item, *run], end))[0]
+            for item in taken_back for end in _ends(item, ledger)
+        ) and all(
+            end == ledger["end_before_loss"]
+            or any(not item.matched or item.lagged for item in fitting(run, end))
+            for item in telling for end in _ends(item, ledger)
+        )
+
+    for item in trusted:
+        ways = _following(item.ways, surviving)
+        if not ways:
+            taken_back.append(item)
+            run = []
+            continue
+        surviving = ways
+        kept.append(item := _narrowed(item, ways))
+        run.append(item)
+        telling = [each for each in run if not (
+            each.lagged or len(each.losses) > 1 or _floored(each, floor))]
+        if decider is None and taken_back and telling and told_apart(telling):
+            decider = telling[-1]
+    if decider is None:
+        return None
+    shown = [item for item in kept if len(item.losses) == 1]
+    loss = max((item.loss for item in shown if not _floored(item, floor)), default=0)
+    if not loss_certain and any(item.loss > loss for item in shown):
+        return None
+    return Verdict("verified", decider.reading, loss, bool(loss or not loss_certain),
+                   decider.missed, decider.new_day_change)
+
+
+def _ends(item: _Judged, ledger: dict[str, Any]) -> set[int]:
+    """Every end before the automatic loss that the reading could be showing,
+    each battle in flight read both ways and every attack credited in time."""
+    at = item.reading.read_at
+    end = item.reading.trophies - sum(
+        effect.change for effect in ledger["new_day_effects"] if effect.lands_until <= at) + sum(
+        effect.change for effect in ledger["day_effects"] if effect.lands_from > at)
+    flying = [effect.change * sign for effects, sign in (
+        (ledger["new_day_effects"], 1), (ledger["day_effects"], -1))
+              for effect in effects if effect.lands_from <= at < effect.lands_until]
+    losses = item.losses if item.matched else {0, *ledger["loss_candidates"]}
+    return {end + loss - sum(chosen) for loss in losses for count in range(len(flying) + 1)
+            for chosen in combinations(flying, count)}
 
 
 def first_proof(
