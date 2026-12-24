@@ -247,8 +247,17 @@ export function lookupWaitTick(
  */
 export type AutomaticRefresh = "undecided" | "decided";
 
-export const freshRefreshKey = (loadedKey: string) =>
-  loadedKey.slice(0, -12) + Math.random().toString(16).slice(2, 14).padEnd(12, "0");
+let spentKey: string | null = null;
+
+export function spendRefreshKey(loadedKey: string) {
+  spentKey = loadedKey;
+}
+
+export function unspentRefreshKey(loadedKey: string): string {
+  return loadedKey === spentKey
+    ? loadedKey.slice(0, -12) + Math.random().toString(16).slice(2, 14).padEnd(12, "0")
+    : loadedKey;
+}
 
 export function automaticRefreshFor(
   ageSeconds: number,

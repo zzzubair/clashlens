@@ -55,7 +55,7 @@ import type {
   WebsiteErrorResponse,
 } from "../lib/contracts";
 import type { PlayerCrew } from "../lib/crew-contracts";
-import { isAutomaticRefreshHere } from "../lib/keep-page";
+import { automaticRefreshAcceptedHere } from "../lib/keep-page";
 import {
   dayEnd,
   dayReasons,
@@ -75,7 +75,6 @@ import {
   REFRESH_IDLE,
   automaticRefreshFor,
   followUpRead,
-  freshRefreshKey,
   pollStatus,
   lookupWaitTick,
   playerRefreshStep,
@@ -84,6 +83,8 @@ import {
   reloadedHere,
   refreshSettled as settledRefresh,
   shownRefreshStatus,
+  spendRefreshKey,
+  unspentRefreshKey,
   type AutomaticRefresh,
   type LookupWait,
 } from "../lib/player-refresh";
@@ -350,16 +351,9 @@ export function headers() {
 }
 
 /** A refused Refresh can land during a Season switch; the switch still reads its Season. */
-export function shouldRevalidate({
-  currentUrl,
-  nextUrl,
-  formData,
-  defaultShouldRevalidate,
-}: ShouldRevalidateFunctionArgs) {
-  if (currentUrl.search !== nextUrl.search) return true;
-  return isAutomaticRefreshHere({ currentUrl, nextUrl, formData })
-    ? false
-    : defaultShouldRevalidate;
+export function shouldRevalidate(change: ShouldRevalidateFunctionArgs) {
+  if (change.currentUrl.search !== change.nextUrl.search) return true;
+  return automaticRefreshAcceptedHere(change) ? false : change.defaultShouldRevalidate;
 }
 
 // Effects never run during SSR. This client-document guard also prevents a
@@ -388,10 +382,9 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
     }
   }, [data.refreshStatus]);
 
-  const spentKey = useRef<string | null>(null);
   useEffect(() => {
     if (refreshFetcher.data && "workId" in refreshFetcher.data)
-      spentKey.current = data.noJsIdempotencyKey;
+      spendRefreshKey(data.noJsIdempotencyKey);
     dispatchRefresh({
       type: "answered",
       now: Date.now(),
@@ -543,10 +536,11 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
       isDocumentReload,
     );
     if (send === null) return;
+    const idempotencyKey = unspentRefreshKey(data.noJsIdempotencyKey);
     startRefresh(
       send.trigger === "reload"
-        ? { idempotencyKey: data.noJsIdempotencyKey }
-        : { idempotencyKey: data.noJsIdempotencyKey, trigger: "automatic" },
+        ? { idempotencyKey }
+        : { idempotencyKey, trigger: "automatic" },
       `/resources/players/${encodeURIComponent(trackedPlayer.tag)}/refresh`,
     );
   }, [trackedPlayer, data.noJsIdempotencyKey, startRefresh]);
@@ -818,14 +812,8 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
               value="public"
               onClick={(event) => {
                 event.preventDefault();
-                const loadedKey = data.noJsIdempotencyKey;
                 startRefresh(
-                  {
-                    idempotencyKey:
-                      spentKey.current === loadedKey
-                        ? freshRefreshKey(loadedKey)
-                        : loadedKey,
-                  },
+                  { idempotencyKey: unspentRefreshKey(data.noJsIdempotencyKey) },
                   refreshActionPath,
                 );
               }}
