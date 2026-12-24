@@ -261,8 +261,7 @@ def domain_database(
             connection_info = clock.bind(connection_info)
         yield connection_info
     finally:
-        for kept in [info for info in _KEPT if database in info]:
-            _KEPT.pop(kept).close()
+        close_kept_databases(connection_info)
         with psycopg.connect(database_url, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
 
@@ -277,6 +276,14 @@ def kept_database(connection_info: str) -> Database:
     if connection_info not in _KEPT:
         _KEPT[connection_info] = Database(connection_info)
     return _KEPT[connection_info]
+
+
+def close_kept_databases(connection_info: str) -> None:
+    """Close every kept connection to the same database. An open one reports
+    what it read to PostgreSQL's counters only about once a second."""
+    database = conninfo_to_dict(connection_info)["dbname"]
+    for kept in [info for info in _KEPT if database in info]:
+        _KEPT.pop(kept).close()
 
 
 def legend_i_week(connection: psycopg.Connection[Any], player_ids: list[int],
