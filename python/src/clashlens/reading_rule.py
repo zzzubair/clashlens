@@ -11,7 +11,8 @@ ways. One short of exactly the gains of the player's latest landed
 attacks shows the game crediting the attacker's profile late, which it can
 do until the player stops attacking: it neither confirms nor contradicts. A
 trustworthy reading that fits no value makes the day Uncertain, and no
-later match erases that; nor can a later reading take back a loss an
+later match erases that, though one still says where the next day starts
+(``Verdict.corrected``); nor can a later reading take back a loss an
 earlier one showed landed. Otherwise the first clean match showing the
 final loss decides, and a later one changes nothing; a reading during the
 day taken once its last battle had landed, fitting one way only, is one,
@@ -28,7 +29,7 @@ after the player's first battle of the new day.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
@@ -115,6 +116,13 @@ class Reading:
 
 @dataclass(frozen=True, slots=True)
 class Verdict:
+    """What a day's readings say of it. ``corrected`` is what the first
+    trustworthy clean match after a contradiction says: the game took the
+    contradicting total back, so the next day starts from the day's end, not
+    from it. After the 24 December 2026 Reset the game took off a defense it
+    had skipped: #2VCUVLP8Q read 5,164 at 05:04:05 and 5,124, its calculated
+    end, at 05:22:00, with no battle between."""
+
     # "verified", "contradicted" or "unverified".
     outcome: str
     reading: Reading | None = None
@@ -137,6 +145,7 @@ class Verdict:
     # Attacks a reading lacked the gains of, the game's attacker-profile lag,
     # that withheld a guess: the ended day's, or new-day ones stamped by it.
     lagged: tuple[str, ...] = ()
+    corrected: Verdict | None = None
 
 
 Way = tuple[int, bool, frozenset[str]]
@@ -420,9 +429,11 @@ def _verdict(
     judged_ids = {effect.identity for effect in (*day_effects, *new_day_effects)}
     history = None if history is None else frozenset(
         (loss, raised, shown & judged_ids) for loss, raised, shown in history)
-    misfit, settled = _settle([item for item in judged if _trusted(item, unknown_from)], history)
+    trusted = [item for item in judged if _trusted(item, unknown_from)]
+    misfit, settled = _settle(trusted, history)
     if misfit is not None:
-        return misfit
+        return replace(misfit, corrected=_corrected(
+            trusted, misfit, settled[-1].ways if settled else history, clean, loss_certain))
     shown = max((shows(item) for item in settled if not floored(item)), default=0)
     matches = [item for item in settled if clean(item)]
     possible = bool(loss_candidates) and not loss_certain
@@ -479,6 +490,28 @@ def _verdict(
         )
     lagging = next((item.reading for item in judged if set(item.lagged) & set(held)), None)
     return Verdict("unverified", lagging, lagged=held)
+
+
+def _corrected(
+    trusted: list[_Judged], misfit: Verdict, surviving: frozenset[Way] | None,
+    clean: Callable[[_Judged], bool], loss_certain: bool,
+) -> Verdict | None:
+    """What the first run of ``trusted`` readings after ``misfit``, up to the
+    next that fits nothing, says when one is a clean match
+    (``Verdict.corrected``). A misfit after that run belongs to the new day,
+    so it changes nothing."""
+    found: Verdict | None = misfit
+    while found is not None:
+        after = next(index for index, item in enumerate(trusted)
+                     if item.reading is found.reading) + 1
+        trusted = trusted[after:]
+        found, settled = _settle(trusted, surviving)
+        if matches := [item for item in settled if clean(item)]:
+            loss = max(item.loss for item in matches)
+            decider = next(item for item in matches if item.loss == loss)
+            return Verdict("verified", decider.reading, loss, bool(loss or not loss_certain),
+                           new_day_change=decider.new_day_change, clean=True)
+    return None
 
 
 def first_proof(

@@ -473,15 +473,17 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
         if end_hidden_by_reset and verdict is not None and verdict.outcome != "contradicted":
             end_reading_evidence = reading_rule.unraised_end(verdict) if data.boundary_kind == "weekly" else None
             verdict = None
-        if verdict is not None and verdict.outcome == "verified":
-            assert verdict.reading is not None
-            if verdict.loss in possible:
-                automatic_loss = verdict.loss
+        contradicted = verdict is not None and verdict.outcome == "contradicted"
+        settling = verdict.corrected if contradicted else verdict
+        if settling is not None and settling.outcome == "verified":
+            assert settling.reading is not None
+            if settling.loss in possible:
+                automatic_loss = settling.loss
                 automatic_state = LossEvidence.CALCULATED
-                final_trophies -= verdict.loss
+                final_trophies -= settling.loss
                 net_trophy_change = final_trophies - start_trophies
                 expected_next = final_trophies + boundary_adjustment
-            if automatic_loss in rule["loss_candidates"] and not verdict.loss:
+            if automatic_loss in rule["loss_candidates"] and not settling.loss:
                 unsettled_loss = automatic_loss
             next_start_trophies = expected_next
             observed_trophy_change = next_start_trophies - start_trophies
@@ -489,14 +491,16 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
                 reading_correction = (
                     expected_next + unsettled_loss - data.next_start_trophies
                 )
-            if verdict.reading.reset_reading:
-                battles_after_reading = verdict.missed
+            if settling.reading.reset_reading:
+                battles_after_reading = settling.missed
             else:
-                later_reading_at = verdict.reading.read_at
+                later_reading_at = settling.reading.read_at
             residual = 0
             failures = [reason for reason in failures if reason != "missing_end_baseline"]
             end_available = True
-        elif verdict is not None and verdict.outcome == "contradicted":
+            if contradicted:
+                failures.append("trophy_equation_mismatch")
+        elif contradicted:
             residual = next_start_trophies - expected_next if next_start_trophies is not None else None
             failures = [reason for reason in failures if reason != "missing_end_baseline"]
             failures.append("trophy_equation_mismatch")
