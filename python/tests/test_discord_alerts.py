@@ -354,10 +354,13 @@ def test_pictures_stop_in_time_for_a_dm_waiting_to_be_tried_again(monkeypatch, s
         try:
             while ("sent", 2) not in happened and clock() - started < 3:
                 await asyncio.sleep(0.01)
+            took = clock() - started
+            while ("finished", 2, "sent") not in happened and clock() - started < 3:
+                await asyncio.sleep(0.01)
         finally:
             running.cancel()
             over.set()
-        return clock() - started, len(loop._pictures)
+        return took, len(loop._pictures)
 
     took, pictures_waiting = asyncio.run(rounds())
     assert happened[:2] == [("sent", 2), ("finished", 2, "sent")] and took < 1.0
