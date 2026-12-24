@@ -358,6 +358,7 @@ BROWSER_INSTALL = ["playwright", "install", "--with-deps", "chromium", "webkit"]
         ["tsc", "--noEmit"],
         ["vitest", "run"],
         ["npx", *BROWSER_INSTALL],
+        ["dev", "build"],
         ["react-router", "build"],
         ["playwright", "test"],
     ],
@@ -384,7 +385,7 @@ def test_website_job_uses_node_24_lockfile_and_browser_acceptance_gate(
         else failure
     )
     checks_fail = shard == "1" and failure[:1] in (["tsc"], ["vitest"])
-    install_fails = failure[:1] == ["npx"]
+    install_fails = failure[:1] in (["npx"], ["dev"])
     failed = False
     for step in job["steps"]:
         if "run" not in step or (failed and step.get("if") != "always()"):
@@ -414,6 +415,7 @@ def test_website_job_uses_node_24_lockfile_and_browser_acceptance_gate(
     ]
     beside_each_other = [
         ("npx", BROWSER_INSTALL),
+        ("dev", ["build"]),
         *(
             [
                 ("npm", ["test"]),

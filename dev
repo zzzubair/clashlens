@@ -20,6 +20,7 @@ Usage: ./dev up [--players 200|12500]
        ./dev down [--players 200|12500]
        ./dev status [--players 200|12500]
        ./dev logs [service] [--players 200|12500]
+       ./dev build
        ./dev check
        ./dev trial [--players N] [--minutes M]
 
@@ -136,29 +137,19 @@ container_name() {
   esac
 }
 
-build_image() {
-  local name=$1
-  shift
-  "$PODMAN_BIN" build --tag "$IMAGE_PREFIX-$name" "$@" 2>&1 | sed "s/^/[$name] /"
-}
+build_image() { "$PODMAN_BIN" build --tag "$IMAGE_PREFIX-$1" "${@:2}" 2>&1 | sed "s/^/[$1] /"; }
 
 build_runtime_images() {
-  local build builds=() failed=false
+  local build builds=() failed=""
   printf 'Building development images...\n'
-  build_image fixtures --file "$ROOT/development/Containerfile" "$ROOT" &
-  builds+=($!)
-  build_image collector --file "$ROOT/Containerfile" "$ROOT" &
-  builds+=($!)
-  build_image python --file "$ROOT/python/Containerfile" "$ROOT/python" &
-  builds+=($!)
-  # The login image is the website's own build stage, so it follows it.
+  build_image fixtures --file "$ROOT/development/Containerfile" "$ROOT" & builds+=($!)
+  build_image collector --file "$ROOT/Containerfile" "$ROOT" & builds+=($!)
+  build_image python --file "$ROOT/python/Containerfile" "$ROOT/python" & builds+=($!)
+  # The login image is a stage of the website's build, so it follows it.
   { build_image website --file "$ROOT/website/Containerfile" "$ROOT/website" &&
-    build_image login --target fixtures --file "$ROOT/website/Containerfile" "$ROOT/website"; } &
-  builds+=($!)
-  for build in "${builds[@]}"; do
-    wait "$build" || failed=true
-  done
-  [[ "$failed" == false ]] || die "an image did not build"
+    build_image login --target fixtures --file "$ROOT/website/Containerfile" "$ROOT/website"; } & builds+=($!)
+  for build in "${builds[@]}"; do wait "$build" || failed=1; done
+  [[ -z "$failed" ]] || die "an image did not build"
 }
 
 remove_stack() {
@@ -325,9 +316,8 @@ initialize_spool() {
 start_dependencies() {
   local postgres_options=()
   # The browser tests' database is thrown away, so it need not survive a crash.
-  if [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]]; then
+  [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] &&
     postgres_options=(-c fsync=off -c full_page_writes=off -c synchronous_commit=off)
-  fi
   "$PODMAN_BIN" pod create --name "$POD" --share net,ipc \
     --publish "$WEBSITE_HOST:$PUBLISHED_WEBSITE_PORT:5173" \
     --publish "127.0.0.1:$PUBLISHED_OIDC_PORT:$OIDC_PORT" \
@@ -386,9 +376,9 @@ start_worker() {
 
 start_collector() {
   local normal_api_keys='normal-1=dev-normal-key'
-  if [[ "${CLASHLENS_DEV_TRIAL:-false}" == true ]]; then
+  # The browser tests start only once every player is read.
+  [[ "${CLASHLENS_DEV_TRIAL:-false}" == true || "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] &&
     normal_api_keys='normal-1=dev-normal-key-1,normal-2=dev-normal-key-2,normal-3=dev-normal-key-3,normal-4=dev-normal-key-4'
-  fi
 
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$COLLECTOR" \
     --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
@@ -422,12 +412,9 @@ start_application() {
   start_worker
   start_collector
 
-  # Podman 4 hands a published request to the website from the pod's own
-  # address, not 127.0.0.1.
-  if [[ "$PROJECT" == *-e2e ]] &&
-    "$PODMAN_BIN" exec "$POSTGRES" ip -4 -o address 2>/dev/null | grep -qF ' 10.0.2.100/'; then
-    TRUSTED_PROXY_IP=10.0.2.100
-  fi
+  # Podman 4 hands on a published request from the pod's own address.
+  [[ "$PROJECT" == *-e2e ]] && "$PODMAN_BIN" exec "$POSTGRES" ip -4 -o address 2>/dev/null |
+    grep -qF ' 10.0.2.100/' && TRUSTED_PROXY_IP=10.0.2.100
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$WEBSITE" \
     --volume "$STATE_DIR:/run/clashlens-dev:ro,Z" \
     --env NODE_ENV=test --env PORT=5173 \
@@ -479,12 +466,9 @@ show_readiness_diagnostics() {
 wait_for_application() {
   local attempt profiles ranked wanted=0 history=""
   # Browser tests read the Live board from the start, so their stacks also
-  # wait until the API's Live board lists every synthetic player. The API
-  # keeps one shared copy of the board for up to 30 seconds and the player
-  # page below reads it too: read sooner, it holds only the players on the
-  # board so far, those tracked yet and, on a Season's first Legend day, only
-  # those whose saved battles explain their trophies. So neither is asked
-  # before every player's profile is saved.
+  # wait until it lists every synthetic player. The API keeps one copy of the
+  # board for up to 30 seconds, whoever asks, the player page below included,
+  # so neither is asked before every player's profile is saved.
   [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] && wanted=$PLAYERS
   [[ "${season_lists:-false}" == true ]] && history="AND EXISTS (SELECT 1 FROM season_list_finishes WHERE normalized_tag='#Q0002')"
   for attempt in $(seq 1 120); do
@@ -1563,19 +1547,15 @@ main() {
       select_project dev
       show_logs "$service"
       ;;
-    check)
-      (($# == 0)) || die "check takes no arguments"
-      run_checks
+    build | check | e2e-server)
+      (($# == 0)) || die "$command takes no arguments"
+      case "$command" in build) build_runtime_images ;; check) run_checks ;; *) e2e_server ;; esac
       ;;
     trial)
       trial "$@"
       ;;
     trial-inner)
       trial_inner "$@"
-      ;;
-    e2e-server)
-      (($# == 0)) || die "e2e-server takes no arguments"
-      e2e_server
       ;;
     *) usage; die "unknown command: $command" ;;
   esac

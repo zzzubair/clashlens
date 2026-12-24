@@ -112,7 +112,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y podman
           sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf <<<"$DOCKER_HUB_MIRROR" >/dev/null
-      - name: Install Chromium and WebKit beside the website checks
+      - name: Install Chromium and WebKit beside the website checks and image builds
         working-directory: website
         # Website checks run once, on the first shard. WebKit runs the iPhone
         # search tests.
@@ -120,9 +120,13 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           npx playwright install --with-deps chromium webkit >browsers.log 2>&1 &
+          browsers=$!
+          ../dev build >images.log 2>&1 &
+          images=$!
           [ "$SHARD" != 1 ] || npm test || failed=1
-          wait $! || failed=1
-          cat browsers.log
+          wait "$browsers" || failed=1
+          wait "$images" || failed=1
+          cat browsers.log images.log
           exit "${failed:-0}"
       - name: Production build and development stack browser tests
         working-directory: website
