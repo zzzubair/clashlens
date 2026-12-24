@@ -39,7 +39,7 @@ NEW_DAY = {"07 07:58:30": 5055, "07 08:06:09": 5032, "07 09:37:51": 5072, "07 10
            "07 13:52:13": 5018, "07 14:04:20": 5032, "07 14:22:21": 5225}
 LATE_CREDIT, IN_FLIGHT, LATE_THREE, IN_ORDER, LATE_TWO = "#2QQ", "#8QQ", "#9QQ", "#PQQ", "#2QQ"
 QUIET_LOW, QUIET_HIGH = "#2QQ", "#8QQ"
-AGREED, ONCE, UNCREDITED, LOSS_TAKEN_LATE = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
+AGREED, ONCE, UNCREDITED, LOSS_TAKEN_LATE, LATE_DEFENSE = "#2QQ", "#8QQ", "#9QQ", "#PQQ", "#YQQ"
 LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
 
 
@@ -200,35 +200,53 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
     assert starts == {tag: [saved for _, _, saved in reads] for tag, (_, reads) in players.items()}
 
 
+@pytest.mark.parametrize("number, higher, agreed", [
+    pytest.param(3, 0, 4981, id="Wednesday"),
+    pytest.param(8, 200, 5181, id="Monday above 5,000"),
+    pytest.param(8, 0, 5021, id="Monday raise possible"),
+])
 def test_readings_that_agree_set_a_start_the_day_cannot_explain(
-    database_url: str, archive_server, monkeypatch, fixed_clock
+    database_url: str, archive_server, monkeypatch, fixed_clock, number, higher, agreed
 ) -> None:
-    """Zubair's ruling for #20QGGU8VQ, made simpler: its battles say 5,015,
-    its Reset reading 5,021, and its 05:20 reading, with no battle since, 4,981.
+    """Two readings can establish the next start without changing the finished
+    day. Every player's battles say 5,015, the 05:04 Reset reading 5,021, and
+    the 05:20 reading, with no battle since, 4,981; ``higher`` is added to all.
 
     - AGREED attacks for 30 at 06:30 and reads 5,011 at 06:55: 4,981 again.
-    - ONCE reads 4,990 at 06:55 with no battle: nothing agrees with 4,981.
+    - LATE_DEFENSE does too, but its last defense, of 6, came at 04:30, so its
+      Reset reading looks like the total before that defense.
+    - ONCE reads 4,990 at 06:55 with no battle: nothing agrees with 4,981. It
+      made no attack the day before, so no late credit could explain 4,981.
     - UNCREDITED reads 4,981 again with no battle since: both its attacks of
       40 the day before could still be uncredited, on a start of 5,061.
     - LOSS_TAKEN_LATE reads as AGREED does, but one unused defense slot makes
-      an automatic loss due, which could explain a drop.
+      an automatic loss of 10 due, which could explain a drop.
 
-    The finished days and the board keep what the battles say."""
-    before, start, end = day(1), day(2), day(3)
+    On a Monday the game raises totals below 5,000, which could explain a
+    change too, so 4,981 starts nothing there. The board keeps what the
+    battles say before the automatic loss."""
+    before, start, end = day(number - 2), day(number - 1), day(number)
+    attack = Battle(end + timedelta(minutes=90), 30, True)
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch,
-                       AGREED, ONCE, UNCREDITED, LOSS_TAKEN_LATE, wall_clock=fixed_clock)
+                       AGREED, ONCE, UNCREDITED, LOSS_TAKEN_LATE, LATE_DEFENSE, wall_clock=fixed_clock)
+        begins = {**dict.fromkeys(story.players, 5015 + higher), ONCE: 5095 + higher, LATE_DEFENSE: 5011 + higher}
         for tag, player in story.players.items():
+            gains = [] if tag == ONCE else [40, 40]
             player.battles = [
-                *attacks(before, 40, 40), *defenses(before, *[10] * 8),
-                *attacks(start, 40, 40), *defenses(start, *[10] * (7 if tag == LOSS_TAKEN_LATE else 8)),
-                *([Battle(_at("07 06:30:00"), 30, True)] if tag in (AGREED, LOSS_TAKEN_LATE) else [])]
-        for boundary, trophies in ((before, 5015), (start, 5015), (end, 5021)):
-            story.reset(boundary, dict.fromkeys(story.players, (trophies, SEASON)))
+                *attacks(before, *gains), *defenses(before, *[10] * 8),
+                *attacks(start, *gains), *defenses(start, *[10] * (7 if tag in (LOSS_TAKEN_LATE, LATE_DEFENSE) else 8)),
+                *([Battle(end - timedelta(minutes=30), -6, False)] if tag == LATE_DEFENSE else []),
+                *([] if tag in (ONCE, UNCREDITED) else [attack])]
+        for boundary in (before, start):
+            story.reset(boundary, {tag: (total, SEASON) for tag, total in begins.items()})
+        story.reads(start + timedelta(hours=5), {
+            tag: total + (0 if tag == ONCE else 80) - 50 for tag, total in begins.items()})
+        story.reset(end, dict.fromkeys(story.players, (5021 + higher, SEASON)))
         starts = []
-        for at, totals in (("05:20", dict.fromkeys(story.players, 4981)),
-                           ("06:55", {AGREED: 5011, ONCE: 4990, UNCREDITED: 4981, LOSS_TAKEN_LATE: 5011})):
-            story.reads(_at(f"07 {at}:00"), totals)
+        for minutes, totals in ((20, dict.fromkeys(story.players, 4981)),
+                                (115, {**dict.fromkeys(story.players, 5011), ONCE: 4990, UNCREDITED: 4981})):
+            story.reads(end + timedelta(minutes=minutes), {tag: total + higher for tag, total in totals.items()})
             story.run_worker()
             starts.append({tag: story.saved_day(tag, end)["start"] for tag in story.players})
         story.wait(timedelta(hours=1))
@@ -237,11 +255,12 @@ def test_readings_that_agree_set_a_start_the_day_cannot_explain(
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []
-    kept = dict.fromkeys(story.players, 5021)
-    assert starts == [kept, {**kept, AGREED: 4981}]
+    kept = dict.fromkeys(story.players, 5021 + higher)
+    assert starts == [kept, {**kept, AGREED: agreed, LATE_DEFENSE: agreed}]
     assert {tag: (saved["state"], saved["end"]) for tag, saved in finished.items()} == dict.fromkeys(
-        story.players, ("Inconsistent", 5015))
-    assert board == {**dict.fromkeys(story.players, (5015, "uncertain")), LOSS_TAKEN_LATE: (5025, "uncertain")}
+        story.players, ("Inconsistent", 5015 + higher))
+    assert board == {**dict.fromkeys(story.players, (5015 + higher, "uncertain")),
+                     LOSS_TAKEN_LATE: (5025 + higher, "uncertain")}
 
 
 def test_a_correction_keeps_the_loss_and_the_monday_raise_its_readings_show(

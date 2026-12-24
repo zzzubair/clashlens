@@ -517,7 +517,7 @@ def _corrected(
     moment as the contradicting one, as none followed it. A later contradiction belongs to the
     new day and undoes nothing, nor does any undo a loss a reading showed
     landed. For ``_confirmed``, they also fit none of ``others``, and are
-    ``first`` and at least one more."""
+    ``first`` and at least one taken later; ``raw`` alone need contradict."""
     floor, loss_certain, history = ledger["floor"], ledger["loss_certain"], surviving
     kept: list[_Judged] = []
     run: list[_Judged] = []
@@ -552,8 +552,9 @@ def _corrected(
         run.append(item)
         telling = [each for each in run if not (
             each.lagged or len(each.losses) > 1 or _floored(each, floor))]
-        if decider is None and taken_back and telling and (
-                first is None or len(telling) > 1 and telling[0].reading is first) and told_apart(telling):
+        if decider is None and telling and (
+                taken_back if first is None else telling[0].reading is first
+                and telling[-1].reading.read_at > first.read_at) and told_apart(telling):
             decider = telling[-1]
     if decider is None:
         return None
@@ -575,16 +576,20 @@ def _confirmed(
     later reading confirms as ``_corrected`` would the day's end. They must
     not fit the day's end, nor that total with the ended day's latest attacks
     still uncredited. Never when an automatic loss or a raise could explain
-    it. After the 24 December 2026 Reset #20QGGU8VQ read 5,021 at 05:05:36
-    and 4,981 at 05:20:00 with no battle between, as did 3 later readings;
-    its battles said 5,015."""
-    if not raw or ledger["loss_candidates"] or ledger["floor"] is not None:
+    it: at a weekly Reset, every total must be above the raise. After the 24
+    December 2026 Reset #20QGGU8VQ read 5,021 at 05:05:36 and 4,981 at
+    05:20:00 with no battle between, as did 3 later readings; its battles
+    said 5,015."""
+    if not raw or ledger["loss_candidates"] or ledger["reset"]:
         return None
+    floor, reset_total = ledger["floor"], raw[0].reading.trophies
     day, new_day = ledger["day_effects"], ledger["new_day_effects"]
     gains = [effect.change for effect in sorted(day, key=lambda item: item.lands_from) if effect.change > 0]
     for item in trusted:
         at, total = item.reading.read_at, item.reading.trophies
-        if at <= raw[0].reading.read_at or total == raw[0].reading.trophies or any(
+        if floor is not None and min(total, reset_total, ledger["end_before_loss"]) <= floor:
+            continue
+        if at <= raw[0].reading.read_at or total == reset_total or any(
                 effect.lands_until > at for effect in day) or any(effect.lands_from <= at for effect in new_day):
             continue
         rule = {**ledger, "end_before_loss": total}
@@ -592,7 +597,7 @@ def _confirmed(
         found = _corrected(
             [each for one in trusted if (each := judge(one.reading, **rule, stale=False)) is not None], rule,
             history, tuple(judge(one.reading, **rule, stale=False) or one for one in raw),
-            frozenset(others - {total, raw[0].reading.trophies}), item.reading)
+            frozenset(others - {total, reset_total}), item.reading)
         if found is not None and found.reading is not None:
             return total, found.reading
     return None
