@@ -75,13 +75,13 @@ set -eo pipefail
 t=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
 (while :; do awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int((t - a) / 1024)}' /proc/meminfo; sleep 2; done) >~/mem.log 2>&1 </dev/null & w=$!
 trap 'kill $w || :; echo "peak memory: $(sort -n ~/mem.log | tail -n 1) of $t MiB used"' EXIT
-sudo docker run -d --name pg -p 127.0.0.1:5432:5432 -e POSTGRES_DB=clashlens -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+sudo docker run -d --name pg -v /tmp/pg:/var/run/postgresql -e POSTGRES_DB=clashlens -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_INITDB_ARGS="-c fsync=off -c full_page_writes=off -c synchronous_commit=off" \
   mirror.gcr.io/library/postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336 >/dev/null
 python3 -m venv uv
 uv/bin/pip install -q uv==0.13.5
 export PATH=$HOME/uv/bin:$PATH
-export UV_PYTHON=3.12 CLASHLENS_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/clashlens
+export UV_PYTHON=3.12 CLASHLENS_TEST_DATABASE_URL='postgresql://postgres:postgres@/clashlens?host=/tmp/pg'
 cd src/python
 uv --version
 uv sync --locked -q
