@@ -503,7 +503,8 @@ def _corrected(
     showing, even with attacks it had not shown credited late, nor one their
     own battles in flight allow (``_ends``). So a late credit, or a
     new defense in flight worth what the game took back, corrects nothing
-    until a reading tells them apart. A later contradiction belongs to the
+    until a reading tells them apart. Nor does a reading taken at the same
+    moment as the contradicting one, as none followed it. A later contradiction belongs to the
     new day and undoes nothing, nor does any undo a loss a reading showed
     landed."""
     floor, loss_certain = ledger["floor"], ledger["loss_certain"]
@@ -535,6 +536,8 @@ def _corrected(
             continue
         surviving = ways
         kept.append(item := _narrowed(item, ways))
+        if taken_back and item.reading.read_at == taken_back[-1].reading.read_at:
+            continue
         run.append(item)
         telling = [each for each in run if not (
             each.lagged or len(each.losses) > 1 or _floored(each, floor))]

@@ -156,7 +156,8 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
       show attacks late: LATE_CREDIT's 40 only by 05:50, the others' each only
       once the next is in. 5,000 plus every battle so far fits LATE_CREDIT's
       5,020, LATE_THREE's 5,040 and 5,110 and LATE_TWO's 5,070 too.
-      LATE_TWO's Reset reading lacks an attack 11 minutes old.
+      LATE_TWO's Reset reading lacks an attack 11 minutes old. No Reset
+      battle log lists the 05:06 attack yet: it is served from the cache.
     - IN_FLIGHT really has 5,000, as #202GJ8UCY's real readings show. Its
       5,000 is 5,028 less the 28 too, and its 4,972 is 5,000 less the 28,
       which nothing else fits, though each reading has a battle in flight.
@@ -166,13 +167,15 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
     monkeypatch.setattr(reset_scenarios_postgres_support, "READ_AFTER", timedelta(minutes=read_after))
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *players, wall_clock=fixed_clock)
-        for tag, (new_day, _) in players.items():
+        for tag in players:
             story.players[tag].battles = [
                 *attacks(before, 40, 40), *defenses(before, *[10] * 8),
-                *attacks(start, 40, 40), *defenses(start, *[10] * 8),
-                *(Battle(_at(f"07 {at}:00"), change, change > 0) for at, change in new_day.items())]
+                *attacks(start, 40, 40), *defenses(start, *[10] * 8)]
         for boundary, trophies in ((before, 5000), (start, 5000), (end, 5040)):
             story.reset(boundary, dict.fromkeys(players, (trophies, SEASON)))
+        for tag, (new_day, _) in players.items():
+            story.players[tag].battles += [
+                Battle(_at(f"07 {at}:00"), change, change > 0) for at, change in new_day.items()]
         starts: dict[str, list[int]] = {tag: [] for tag in players}
         for at, tag, trophies in sorted(
                 (at, tag, trophies) for tag, (_, reads) in players.items() for at, trophies, _ in reads):
