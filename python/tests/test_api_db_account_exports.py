@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from api_db_organization_support import account_binding, create_owner
-from api_db_public_ops_support import NOW, seed_profile
+from api_db_public_ops_support import NOW, save_profile_version, seed_profile
 from api_migration_support import migrated_production_database, text
 
 from clashlens import api_accounts, api_leaderboard
@@ -218,6 +218,15 @@ def test_account_update_and_frozen_leaderboard(
                 "official_season_id": "2026-08",
                 "season_day_number": 21,
             }
+
+            pages = api_leaderboard.DailyBoardPages()
+            for name in ("Player #2PP", "Renamed"):
+                save_profile_version(database, "#2PP", name=name)
+                board = api_leaderboard.get_frozen_leaderboard(
+                    database, limit=100, now=NOW, pages=pages
+                )
+                assert board is not None
+                assert board["entries"][0]["name"] == name
 
         finally:
             database.close()

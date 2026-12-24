@@ -185,6 +185,7 @@ def create_app(
     live_board = api_leaderboard.LiveBoardCache()
     dashboard_board = api_dashboard.DashboardBoard(live_board)
     dashboard_army_days = api_dashboard.ArmyDays()
+    daily_pages = api_leaderboard.DailyBoardPages()
     average_days = api_dashboard_legends.SharedRead(
         "dashboard_average_day", api_dashboard_legends.AverageDays().read
     )
@@ -678,6 +679,7 @@ def create_app(
                 official_season_id=official_season_id,
                 season_day_number=season_day_number,
                 now=current_time(),
+                pages=daily_pages,
             )
         if result is None:
             raise ApiError(404, "leaderboard_not_found")

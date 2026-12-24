@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any, NamedTuple
 
 from .analytics import (
@@ -725,6 +726,33 @@ def _reset_entries(
     return result
 
 
+class DailyBoardPages:
+    """The Daily board pages asked for last, at most ``PAGES`` of them, about
+    45 KB per 100 rows. The database refuses any change to a published board,
+    so a page stays true for good. A page is not kept when a player on it has
+    no name, or no profile of their own saved with the board, as a later
+    profile may change what it shows. Which board is the newest, and the days
+    beside it, are read on every visit."""
+
+    PAGES = 200
+
+    def __init__(self) -> None:
+        self._pages: dict[tuple[int, int, int], tuple[Any, list[Any]]] = {}
+        self._lock = Lock()
+
+    def kept(self, page: tuple[int, int, int]) -> tuple[Any, list[Any]] | None:
+        return self._pages.get(page)
+
+    def keep(self, page: tuple[int, int, int], snapshot: Any, rows: list[Any]) -> None:
+        if any(row[2] is None or row[10] is None for row in rows):
+            return
+        with self._lock:
+            self._pages.pop(page, None)
+            self._pages[page] = (snapshot, rows)
+            if len(self._pages) > self.PAGES:
+                del self._pages[next(iter(self._pages))]
+
+
 def get_frozen_leaderboard(
     database: ApiDatabase,
     *,
@@ -733,6 +761,7 @@ def get_frozen_leaderboard(
     official_season_id: str | None = None,
     season_day_number: int | None = None,
     now: datetime | None = None,
+    pages: DailyBoardPages | None = None,
 ) -> dict[str, Any] | None:
     if offset < 0 or offset % limit:
         raise ValueError("offset must be non-negative and aligned to limit")
@@ -769,6 +798,13 @@ def get_frozen_leaderboard(
         ).fetchone()
         if locator is None:
             return None
+        page = (int(locator[1]), limit, offset)
+        if (
+            pages is not None
+            and text_value(locator[0]) == "v2"
+            and (kept := pages.kept(page)) is not None
+        ):
+            return _v2_board_response(*kept, locator, now, limit, offset)
         snapshot = None
         if text_value(locator[0]) == "v2":
             snapshot_query = """
@@ -814,7 +850,6 @@ def get_frozen_leaderboard(
             """
             snapshot = connection.execute(snapshot_query, (locator[1],)).fetchone()
             assert snapshot is not None
-            snapshot = (*snapshot, locator[2], locator[3])
         if snapshot is None:
             legacy_row = connection.execute(
                 """
@@ -902,7 +937,8 @@ def get_frozen_leaderboard(
                          AND other.position IN (entry.position - 1,
                                                 entry.position + 1)
                          AND other.trophies = entry.trophies
-                   )
+                   ),
+                   entry.profile_version_id
             FROM leaderboard_snapshot_entries AS entry
             JOIN players AS player ON player.id = entry.player_id
             LEFT JOIN LATERAL (
@@ -916,16 +952,24 @@ def get_frozen_leaderboard(
             """,
             (snapshot[0], limit, offset),
         ).fetchall()
-        return _daily_board_response(
-            snapshot_id=str(snapshot[0]), boundary_at=snapshot[1],
-            season_id=text_value(snapshot[14]), day_number=int(snapshot[15]),
-            previous=snapshot[17], following=snapshot[18],
-            version=int(snapshot[2]), ordering_version=text_value(snapshot[3]),
-            population=int(snapshot[6]), total_entries=total_entries,
-            measured=float(snapshot[5]), stale_count=int(snapshot[8]),
-            newest_input_at=snapshot[16], entries=_daily_board_entries(rows, now),
-            limit=limit, offset=offset,
-        )
+        if pages is not None:
+            pages.keep(page, snapshot, rows)
+        return _v2_board_response(snapshot, rows, locator, now, limit, offset)
+
+
+def _v2_board_response(
+    snapshot: Any, rows: list[Any], locator: Any, now: datetime, limit: int, offset: int
+) -> dict[str, Any]:
+    return _daily_board_response(
+        snapshot_id=str(snapshot[0]), boundary_at=snapshot[1],
+        season_id=text_value(snapshot[14]), day_number=int(snapshot[15]),
+        previous=locator[2], following=locator[3],
+        version=int(snapshot[2]), ordering_version=text_value(snapshot[3]),
+        population=int(snapshot[6]), total_entries=int(snapshot[7]),
+        measured=float(snapshot[5]), stale_count=int(snapshot[8]),
+        newest_input_at=snapshot[16], entries=_daily_board_entries(rows, now),
+        limit=limit, offset=offset,
+    )
 
 
 def _daily_board_entries(rows: list[Any], now: datetime, *, legacy: bool = False) -> list[dict[str, Any]]:
@@ -934,7 +978,7 @@ def _daily_board_entries(rows: list[Any], now: datetime, *, legacy: bool = False
         # The retained older board table orders clan before trophies.
         position, tag, name, trophies, observed_at, freshness, confidence, official_rank, clan, tied = (
             (row[0], row[1], row[2], row[4], row[5], row[6], row[7], row[8], row[3], row[9])
-            if legacy else row
+            if legacy else row[:10]
         )
         clan = None if clan is None else text_value(clan)
         entries.append({
