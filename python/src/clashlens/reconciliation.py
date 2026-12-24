@@ -499,6 +499,11 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
             if contradicted:
                 failures.append("trophy_equation_mismatch")
         elif contradicted:
+            assert verdict is not None
+            if verdict.confirmed is not None and data.next_start_trophies is not None and not reset_unread:
+                next_start_trophies, later_reading_at = verdict.confirmed[0], verdict.confirmed[1].read_at
+                reading_correction = next_start_trophies - data.next_start_trophies
+                observed_trophy_change = next_start_trophies - start_trophies
             residual = next_start_trophies - expected_next if next_start_trophies is not None else None
             failures = [reason for reason in failures if reason != "missing_end_baseline"]
             failures.append("trophy_equation_mismatch")

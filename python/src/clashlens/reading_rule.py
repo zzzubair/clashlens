@@ -121,7 +121,9 @@ class Verdict:
     total, explains them (``_corrected``): the game took that total back, so
     the next day starts from the day's end. After the 24 December 2026 Reset the game took off a defense it
     had skipped: #2VCUVLP8Q read 5,164 at 05:04:05 and 5,124, its calculated
-    end, at 05:22:00, with no battle between."""
+    end, at 05:22:00, with no battle between. ``confirmed`` is, when they
+    explain it by neither, the total they agree the next day starts from
+    (``_confirmed``), and the last reading needed."""
 
     # "verified", "contradicted" or "unverified".
     outcome: str
@@ -146,6 +148,7 @@ class Verdict:
     # that withheld a guess: the ended day's, or new-day ones stamped by it.
     lagged: tuple[str, ...] = ()
     corrected: Verdict | None = None
+    confirmed: tuple[int, Reading] | None = None
 
 
 Way = tuple[int, bool, frozenset[str]]
@@ -438,7 +441,9 @@ def _verdict(
     trusted = [item for item in judged if _trusted(item, unknown_from)]
     misfit, settled = _settle(trusted, history)
     if misfit is not None:
-        return replace(misfit, corrected=_corrected(trusted, ledger, history, raw))
+        corrected = _corrected(trusted, ledger, history, raw)
+        return replace(misfit, corrected=corrected, confirmed=None if corrected else _confirmed(
+            trusted, ledger, history, raw))
     shown = max((shows(item) for item in settled if not floored(item)), default=0)
     matches = [item for item in settled if clean(item)]
     possible = bool(loss_candidates) and not loss_certain
@@ -499,7 +504,7 @@ def _verdict(
 
 def _corrected(
     trusted: list[_Judged], ledger: dict[str, Any], surviving: frozenset[Way] | None,
-    raw: tuple[_Judged, ...],
+    raw: tuple[_Judged, ...], others: frozenset[int] = frozenset(), first: Reading | None = None,
 ) -> Verdict | None:
     """What the first readings in a row to explain a contradiction as a total
     the game took back say (``Verdict.corrected``): each fits the day's end,
@@ -511,8 +516,9 @@ def _corrected(
     until a reading tells them apart. Nor does a reading taken at the same
     moment as the contradicting one, as none followed it. A later contradiction belongs to the
     new day and undoes nothing, nor does any undo a loss a reading showed
-    landed."""
-    floor, loss_certain = ledger["floor"], ledger["loss_certain"]
+    landed. For ``_confirmed``, they also fit none of ``others``, and are
+    ``first`` and at least one more."""
+    floor, loss_certain, history = ledger["floor"], ledger["loss_certain"], surviving
     kept: list[_Judged] = []
     run: list[_Judged] = []
     taken_back: list[_Judged] = []
@@ -531,7 +537,7 @@ def _corrected(
             end == ledger["end_before_loss"]
             or any(item.lagged for item in fitting(run, end)) or _settle(fitting(run, end))[0]
             for item in telling for end in _ends(item, ledger)
-        )
+        ) and all(_settle(fitting(run, end), history)[0] for end in others)
 
     for item in trusted:
         ways = _following(item.ways, surviving)
@@ -546,7 +552,8 @@ def _corrected(
         run.append(item)
         telling = [each for each in run if not (
             each.lagged or len(each.losses) > 1 or _floored(each, floor))]
-        if decider is None and taken_back and telling and told_apart(telling):
+        if decider is None and taken_back and telling and (
+                first is None or len(telling) > 1 and telling[0].reading is first) and told_apart(telling):
             decider = telling[-1]
     if decider is None:
         return None
@@ -556,6 +563,39 @@ def _corrected(
         return None
     return Verdict("verified", decider.reading, loss, bool(loss or not loss_certain),
                    decider.missed, decider.new_day_change)
+
+
+def _confirmed(
+    trusted: list[_Judged], ledger: dict[str, Any], history: frozenset[Way] | None,
+    raw: tuple[_Judged, ...],
+) -> tuple[int, Reading] | None:
+    """The total the next day starts from when the readings fit neither the
+    day's end nor the Reset reading (``Verdict.confirmed``): one read after
+    the Reset reading with no battle in flight or landed since, and which a
+    later reading confirms as ``_corrected`` would the day's end. They must
+    not fit the day's end, nor that total with the ended day's latest attacks
+    still uncredited. Never when an automatic loss or a raise could explain
+    it. After the 24 December 2026 Reset #20QGGU8VQ read 5,021 at 05:05:36
+    and 4,981 at 05:20:00 with no battle between, as did 3 later readings;
+    its battles said 5,015."""
+    if not raw or ledger["loss_candidates"] or ledger["floor"] is not None:
+        return None
+    day, new_day = ledger["day_effects"], ledger["new_day_effects"]
+    gains = [effect.change for effect in sorted(day, key=lambda item: item.lands_from) if effect.change > 0]
+    for item in trusted:
+        at, total = item.reading.read_at, item.reading.trophies
+        if at <= raw[0].reading.read_at or total == raw[0].reading.trophies or any(
+                effect.lands_until > at for effect in day) or any(effect.lands_from <= at for effect in new_day):
+            continue
+        rule = {**ledger, "end_before_loss": total}
+        others = {ledger["end_before_loss"], *(total + sum(gains[n:]) for n in range(len(gains)))}
+        found = _corrected(
+            [each for one in trusted if (each := judge(one.reading, **rule, stale=False)) is not None], rule,
+            history, tuple(judge(one.reading, **rule, stale=False) or one for one in raw),
+            frozenset(others - {total, raw[0].reading.trophies}), item.reading)
+        if found is not None and found.reading is not None:
+            return total, found.reading
+    return None
 
 
 def _ends(item: _Judged, ledger: dict[str, Any]) -> set[int]:
