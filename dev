@@ -310,9 +310,9 @@ bootstrap_population() {
 }
 
 initialize_spool() {
-  "$PODMAN_BIN" run --rm --user 0 --entrypoint /bin/sh \
+  "$PODMAN_BIN" run --rm --user 0 --entrypoint python \
     --volume "$SPOOL_VOLUME:/spool:z" "$IMAGE_PREFIX-python" \
-    -c 'chown 10001:10001 /spool'
+    -c 'import os; os.chown("/spool", 10001, 10001)'
 }
 
 start_dependencies() {
