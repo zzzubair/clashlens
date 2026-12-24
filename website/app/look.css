@@ -586,14 +586,9 @@
 :root[data-look="a"] body:has(> .look-a) .page-footer {
   width: min(calc(100% - 1.5rem), 78rem);
   margin-top: 4.5rem;
-  --lk-rim-ink: #5a341c;
   padding: 2.25rem 0 2.5rem;
   color: var(--lk-on-soil);
-  text-shadow: var(--lk-rim);
   border-top: 0;
-}
-:root[data-look="a"][data-theme="dark"] body:has(> .look-a) .page-footer {
-  --lk-rim-ink: #26160f;
 }
 :root[data-look="a"] body:has(> .look-a) .page-footer :is(a, button) {
   color: var(--lk-on-soil);
@@ -601,7 +596,6 @@
 :root[data-look="a"][data-take="green"] body:has(> .look-a) .page-footer {
   margin-top: 3rem;
   padding: 0.85rem 1rem 1rem;
-  text-shadow: none;
   background: var(--lk-bar);
   box-shadow:
     0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
@@ -623,11 +617,13 @@
     0 var(--lk-px) 0 0 var(--lk-edge);
 }
 
-/* Preview only: the take switch, bottom left, above a phone's tab bar. */
+/* Preview only: the take switch, bottom centre, above a phone's tab bar. */
 .take-picker {
   position: fixed;
   bottom: calc(var(--cl-bottom-bar-top, 0px) + 0.6rem);
-  left: 0.6rem;
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
   z-index: 60;
   display: flex;
   gap: 0.25rem;
