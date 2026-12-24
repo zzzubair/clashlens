@@ -795,13 +795,18 @@ def test_an_army_freeze_past_the_query_limit_waits_before_trying_again(
 def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
     database_url: str, archive_server, tmp_path, monkeypatch, capsys
 ) -> None:
-    # On 24 December 2026 a slow database took three rounds past 60 minutes,
-    # no step of them over 24, and each time Podman killed the worker.
+    """On 24 December 2026 a slow database took three rounds past 60 minutes,
+    no step of them over 24, and each time Podman killed the worker.
+
+    The two Resets here take 64 minutes together, and any two steps in a row
+    after them 70. Each worker run is one round and the jobs it queued; the
+    army inputs freeze only in a round after the board is built. The
+    twice-daily recheck follows the real clock, so it is off.
+    """
     now, checks = [time.time()], []
     monkeypatch.setattr(worker_liveness, "time",
                         SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]))
     monkeypatch.setattr(boundary_publication, "monotonic", lambda: now[0])
-    # The twice-daily recheck follows the real clock; it is not under test.
     monkeypatch.setattr(queue_refresh, "due_recheck_slot", lambda _connection, _now: None)
 
     def slow(target, name: str, minutes: int, oldest: int | None = None) -> None:
@@ -815,8 +820,6 @@ def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
 
         monkeypatch.setattr(target, name, run)
 
-    # The first task's two Resets take 64 minutes together, and any two
-    # steps in a row after them 70.
     slow(boundary_publication, "_reevaluate_boundary", 29, oldest=35)
     for target, name in (
         (late_battle_sweep.LateBattleSweep, "run_when_due"),
@@ -841,8 +844,6 @@ def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
-            # Each run is one round and the jobs it queued. The army inputs
-            # freeze only in a round after the board is built.
             for _ in range(4):
                 assert cli._run_worker(arguments) == 0
             assert _board(database) == (1, list(PLAYERS))

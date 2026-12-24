@@ -209,8 +209,12 @@ def test_cleanup_deletes_the_same_responses_with_few_lookups(
 def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_collection(
     full: bool, database_url: str, tmp_path, monkeypatch
 ) -> None:
-    # On 24 December 2026 PostgreSQL cancelled this lookup at 60 seconds three
-    # times, and each time the collector ended with it.
+    """On 24 December 2026 PostgreSQL cancelled this lookup at 60 seconds three
+    times, and each time the collector ended with it.
+
+    The file becomes deletable once its job is gone, as when the worker has
+    read it. A stop's last clean-up, cancelled the same way, still ends cleanly.
+    """
     monkeypatch.setattr(collector_liveness, "STATEMENT_TIMEOUT", "500ms")
     rest = 3.0
     monkeypatch.setattr(collector_module, "_CLEANUP_IDLE_SECONDS", rest)
@@ -268,12 +272,11 @@ def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_colle
             await until(lambda: collector.outcomes.get("spool_cleanup_timeout") == 1, task)
             assert spool.verify(digest) is not None
             assert collector.spool_health.capacity_exhausted is full
-            blocker.execute("DELETE FROM python_processing_jobs")  # The worker read it.
+            blocker.execute("DELETE FROM python_processing_jobs")
             blocker.commit()
             await until(lambda: spool.verify(digest) is None, task)
             assert lookups[1] - ended[0][0] >= rest
             await until(lambda: not collector.spool_health.capacity_exhausted, task)
-            # A stop's last cleanup cancelled the same way still ends cleanly.
             blocker.execute(lock)
             stop.set()
             await asyncio.wait_for(task, timeout=10)

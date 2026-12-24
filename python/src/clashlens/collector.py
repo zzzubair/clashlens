@@ -894,15 +894,17 @@ class Collector:
     async def _upload_loop(
         self, stop_requested: asyncio.Event, idle_seconds: float
     ) -> None:
-        """Keep the uploads process running and delete archived spool copies."""
+        """Keep the uploads process running and delete archived spool copies.
+
+        A full spool skips the rest after a short clean-up, never the one after
+        a cancelled one, which would hold a slow database at its limit all the time.
+        """
         uploads = (
             None
             if self.uploads is None
             else asyncio.create_task(self.uploads.run(self, stop_requested))
         )
         last_sweep, next_cleanup, loop = 0.0, 0.0, asyncio.get_running_loop()
-        # A full spool skips the rest after a short turn, never this one: a
-        # cancelled lookup would hold a slow database at its limit all the time.
         retry_cancelled = 0.0
         try:
             while not stop_requested.is_set():

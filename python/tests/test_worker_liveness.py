@@ -241,8 +241,8 @@ def test_a_lone_thread_running_a_long_build_keeps_its_hour(
 def test_one_upkeep_step_hung_for_an_hour_still_fails_the_check(
     tmp_path, monkeypatch, capsys, worker_maintenance_services
 ) -> None:
-    # The timer marks before each step of a round, never during one, so a step
-    # that hangs is still found.
+    """The timer marks before each step of a round, never during one, so a step
+    that hangs is still found."""
     root = tmp_path / "spool"
     Spool(root, max_body_bytes=1024)
     monkeypatch.setattr(cli, "Database", _SlowDatabase)
