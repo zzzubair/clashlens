@@ -545,7 +545,7 @@
   white-space: nowrap;
 }
 /* The age's own amber dot stands in for the dot between parts. */
-.compare-span > span + span:not(.compare-stale)::before {
+.compare-span > span:not(:first-child, .compare-stale)::before {
   margin-right: 0.4rem;
   color: var(--cl-faint);
   content: "·";
