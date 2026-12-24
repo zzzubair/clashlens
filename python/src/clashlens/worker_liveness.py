@@ -192,7 +192,7 @@ def answer_health_check(argv: Sequence[str]) -> None:
             return
     try:
         payload = running_readiness(os.environ.get("CLASHLENS_SPOOL_ROOT", ""))
-    except OSError:
+    except (OSError, ArithmeticError):
         return
     if payload is not None:
         print(json.dumps(payload))
