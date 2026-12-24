@@ -1,8 +1,9 @@
 """The picture of a player's Legend day so far, at the bottom of an attack
-alert and in /stats: its trophies, rank and net in raised figures over a
-pixel-art lake with a castle, then its attacks and defences, newest first, on
-two metal trays. The lake is in daylight unless the Clasher chose dark on the
-website's Discord alerts page, which shows it at night.
+alert, in /stats and for the website's copy of the Legend day card
+(`clashlens.api_day_image`): its trophies, rank and net in raised figures over
+a pixel-art lake with a castle, then its attacks and defences, newest first,
+on two metal trays. The lake is in daylight unless the Clasher chose dark, for
+Discord on the website's Discord alerts page, which shows it at night.
 
 Pillow draws with one font at a time, so text is split into the characters a
 reader sees, each drawn with the first font that has it: the style's own font
@@ -15,8 +16,10 @@ missing is skipped.
 from __future__ import annotations
 
 import io
+import math
 import threading
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import cache, lru_cache
@@ -458,7 +461,7 @@ def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
                    colours["label"])
     canvas.name(WIDTH / 2, 96 if compact else 132, day["name"], 976, title=True)
     start, now, rank = day["start_trophies"], day["trophies"], day["rank"]
-    net = now - start if start is not None and now is not None else None
+    net = day.get("net", None if start is None or now is None else now - start)
     values = (
         ("Trophies", None if now is None else _number(now), "trophy"),
         ("Rank", None if rank is None else f"#{_number(rank)}", "rank"),
@@ -514,24 +517,24 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) ->
 
 
 def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, Any]],
-          attack: bool) -> None:
-    """A tray of attacks or defences: its count and total, then each battle,
-    newest first, the one marked new lit up."""
+          attack: bool, count: int | None, total: int | None) -> None:
+    """A tray of attacks or defences: its count, a dash when not known, and
+    its total when known, then each battle, newest first, the one marked new lit up."""
     shown = list(reversed(battles[-_BATTLES_PER_SIDE:]))
     _tray(canvas, x, top, len(shown),
           next((index for index, battle in enumerate(shown) if battle["new"]), None))
     middle = top + 48
     title = canvas.centred(x + 36, middle, "Attacks" if attack else "Defences", 52,
                            _TRAY["title"], anchor="left", depth=3)
-    canvas.centred(x + 36 + title + 16, middle, f"{len(battles)}/{_BATTLES_PER_SIDE}", 40,
+    canvas.centred(x + 36 + title + 16, middle,
+                   f"{'–' if count is None else count}/{_BATTLES_PER_SIDE}", 40,
                    _TRAY["count"], anchor="left", depth=2)
-    if not shown:
+    if count == 0:
         canvas.centred(x + 744, middle, f"No {'attacks' if attack else 'defences'} yet", 40,
                        _TRAY["none"], anchor="right", depth=2)
-        return
-    total = sum(battle["trophies"] for battle in battles)
-    canvas.centred(x + 744, middle, _signed(total), 56, _TRAY["gain" if attack else "loss"],
-                   anchor="right", depth=3)
+    elif total is not None:
+        canvas.centred(x + 744, middle, _signed(total), 56, _TRAY["gain" if attack else "loss"],
+                       anchor="right", depth=3)
     for index, battle in enumerate(shown):
         _row(canvas, x, top + 130 + _ROW * index, battle, attack)
 
@@ -624,52 +627,70 @@ def legend_day(
 
 
 # Every picture is drawn on one thread kept for drawing, one at a time: each
-# takes about 70 MB while it is drawn, and memory freed on a thread stays
-# kept for that thread, so drawing on the bot's other threads in turn took
-# the bot past the 384 MiB it may use. At most `_MOST_DRAWING` pictures are
-# being drawn or waiting at once, and /stats takes at most `_MOST_FOR_STATS`
-# of them, so attack alerts always have the rest; another is not drawn.
+# takes about 70 MB, and memory freed on a thread stays kept for it, so drawing
+# on the bot's other threads in turn took the bot past its 384 MiB. Each process
+# draws or holds waiting at most `_MOST_DRAWING`: attack alerts any of them,
+# /stats at most `_MOST_BESIDE_ALERTS`, so alerts always have the rest, and the
+# private API, a process of its own without alerts, as many for the website.
 _DRAWER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="picture")
 _MOST_DRAWING = 6
-_MOST_FOR_STATS = 4
+_MOST_BESIDE_ALERTS = 4
 _DRAWING = threading.BoundedSemaphore(_MOST_DRAWING)
-_FOR_STATS = threading.BoundedSemaphore(_MOST_FOR_STATS)
+_BESIDE_ALERTS = threading.BoundedSemaphore(_MOST_BESIDE_ALERTS)
 
 
 class Busy(Exception):
-    """Too many pictures are being drawn or waiting already."""
+    """Too many pictures are being drawn or waiting already, or this one's
+    turn came after its time was up."""
 
 
-def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False) -> Future[bytes]:
-    """`draw(day, dark)` on the drawing thread, for an attack alert or else
-    for /stats, raising Busy when too many pictures wait for it. A picture
-    cancelled before it starts is not drawn."""
-    held = [_DRAWING] if alert else [_FOR_STATS, _DRAWING]
+def place(*, alert: bool = False) -> Callable[[], None]:
+    """Take a place for one picture, for an attack alert or else for /stats
+    or the website, raising Busy when none is free; returns what gives the
+    place back."""
     taken: list[threading.BoundedSemaphore] = []
+
+    def give_back() -> None:
+        for semaphore in taken:
+            semaphore.release()
+
+    for semaphore in [_DRAWING] if alert else [_BESIDE_ALERTS, _DRAWING]:
+        if not semaphore.acquire(blocking=False):
+            give_back()
+            raise Busy
+        taken.append(semaphore)
+    return give_back
+
+
+def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False,
+            held: Callable[[], None] | None = None, until: float = math.inf) -> Future[bytes]:
+    """`draw(day, dark)` on the drawing thread, in the place `held` gives
+    back, or else in one taken here as `place` does, given back once the
+    drawing ends. A picture cancelled before it starts, or whose turn comes
+    after `until` on the monotonic clock, is not drawn; the latter is Busy."""
+    give_back = place(alert=alert) if held is None else held
+
+    def drawn() -> bytes:
+        if time.monotonic() >= until:
+            raise Busy
+        return draw(day, dark)
+
     try:
-        for semaphore in held:
-            if not semaphore.acquire(blocking=False):
-                raise Busy
-            taken.append(semaphore)
-        future = _DRAWER.submit(lambda: draw(day, dark))
+        future = _DRAWER.submit(drawn)
     except BaseException:
-        for semaphore in taken:
-            semaphore.release()
+        give_back()
         raise
-
-    def release(_done: Future[bytes]) -> None:
-        for semaphore in taken:
-            semaphore.release()
-
-    future.add_done_callback(release)
+    future.add_done_callback(lambda _done: give_back())
     return future
 
 
 def draw(day: Mapping[str, Any], dark: bool) -> bytes:
     """The PNG picture of `day` (`legend_day`): its Season day, the player,
     trophies, rank and net now, then each attack and defence, newest first
-    with the new defence marked, and where the day started. The bot draws
-    only through `drawing`."""
+    with the new defence marked, and where the day started. The net and each
+    side's count and total come from its battles unless `day` gives `net`,
+    `attack_head` or `defense_head`, a (count, total) either of which may be
+    None. The bot and the private API draw only through `drawing`."""
     out = io.BytesIO()
     _drawn(day, dark).convert("RGB").save(out, "PNG", optimize=True)
     return out.getvalue()
@@ -691,8 +712,10 @@ def _drawn(day: Mapping[str, Any], dark: bool) -> Image.Image:
     canvas = _Canvas(image, colours)
     _sky(canvas, day, compact=layout == "vista")
     top = 992 - _ROW * rows
-    _side(canvas, 16, top, attacks, True)
-    _side(canvas, WIDTH / 2 + 8, top, defences, False)
+    for x, battles, attack, head in ((16, attacks, True, "attack_head"),
+                                     (WIDTH / 2 + 8, defences, False, "defense_head")):
+        listed = (len(battles), sum(battle["trophies"] for battle in battles))
+        _side(canvas, x, top, battles, attack, *day.get(head, listed))
     _foot(canvas, day)
     # Halving by averaging each 2 x 2 keeps every art pixel exactly its colour.
     return canvas.image.reduce(_SCALE)

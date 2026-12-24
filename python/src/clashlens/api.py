@@ -224,6 +224,7 @@ def create_app(
     @app.middleware("http")
     async def proof_middleware(request: Request, call_next):
         request_started = time.perf_counter()
+        request.state.arrived = time.monotonic()
 
         def observed(
             response: Response,
@@ -1248,6 +1249,15 @@ def create_app(
     register_crew_routes(
         app,
         database=production_database,
+        current_time=current_time,
+        enabled=dashboard_enabled,
+    )
+    from .api_day_image import register_day_image_route
+
+    register_day_image_route(
+        app,
+        database=production_database,
+        live_board=live_board,
         current_time=current_time,
         enabled=dashboard_enabled,
     )

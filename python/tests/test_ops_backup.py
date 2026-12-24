@@ -252,6 +252,7 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
                 "CLASHLENS_GOOGLE_CLIENT_SECRET_FILE=/run/secrets/google\n"
                 "CLASHLENS_DISCORD_CLIENT_ID=12345678901234567\n"
                 "CLASHLENS_DISCORD_CLIENT_SECRET_FILE=/run/secrets/discord\n"
+                "CLASHLENS_DAY_IMAGE_ENABLED=true\n"
             )
     result = subprocess.run(
         [
@@ -281,6 +282,9 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
         assert "CLASHLENS_TRUSTED_PROXY_IP" not in environment
     assert environment["NODE_ENV"] == ("test" if mode == "fixture" else "production")
     assert environment["CLASHLENS_LOGIN_ENABLED"] == str(login_enabled).lower()
+    assert environment["CLASHLENS_DAY_IMAGE_ENABLED"] == (
+        "true" if mode == "production" and login_enabled else "false"
+    )
     assert environment["CLASHLENS_PYTHON_API_URL"] == "http://127.0.0.1:8000"
     assert environment_file.stat().st_mode & 0o777 == 0o600
 

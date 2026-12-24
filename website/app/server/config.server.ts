@@ -69,6 +69,12 @@ export function isCrewsEnabled(
   return env.CLASHLENS_CREWS_ENABLED === "true";
 }
 
+export function isDayImageEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.CLASHLENS_DAY_IMAGE_ENABLED === "true";
+}
+
 /**
  * Visitor counting stays off, with no script and no requests, unless the
  * PostHog project token is set. The token is public by design: it can only
