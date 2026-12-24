@@ -1,0 +1,125 @@
+"""End-to-end: a Reset reading the game takes back does not start the next day.
+
+During the Legend day ending 24 December 2026 the game left a defense out of
+some players' totals and took it off minutes after the Reset. 49 next days
+started 13 to 120 trophies too high, from a Reset reading taken before that.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from domain_test_support import domain_database
+from reset_scenarios_postgres_support import (
+    SEASON,
+    Battle,
+    _ranked,
+    _story,
+    attacks,
+    day,
+    defenses,
+)
+
+# #2VCUVLP8Q's saved battles and readings, 78 days earlier.
+TAKEN_BACK = "#2VCUVLP8Q"
+DEFENSES = {"06 05:14:06": 28, "06 05:16:48": 27, "06 05:39:28": 40, "06 06:36:44": 40,
+            "06 17:43:43": 40, "07 01:32:55": 40, "07 02:53:49": 32, "07 03:09:20": 40,
+            "07 07:22:10": 40, "07 07:53:35": 29, "07 07:57:38": 23, "07 10:43:11": 24,
+            "07 13:46:27": 30}
+ATTACKS = {"06 06:27:53": 28, "06 06:30:49": 26, "06 06:33:32": 14, "06 06:35:44": 27,
+           "06 06:38:16": 30, "06 06:41:37": 25, "06 06:44:22": 26, "06 06:47:07": 40,
+           "07 09:27:58": 40, "07 13:59:33": 14, "07 14:05:50": 28, "07 14:08:55": 40,
+           "07 14:12:03": 40, "07 14:15:24": 15, "07 14:18:38": 40, "07 14:21:01": 30}
+BEFORE_RESET = {"06 05:23:34": 5140, "06 05:46:43": 5100, "06 06:50:17": 5276,
+                "07 01:37:38": 5236, "07 02:59:25": 5204, "07 03:13:10": 5164}
+NEW_DAY = {"07 07:58:30": 5055, "07 08:06:09": 5032, "07 09:37:51": 5072, "07 10:47:28": 5048,
+           "07 13:52:13": 5018, "07 14:04:20": 5032, "07 14:22:21": 5225}
+LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
+
+
+def _at(text: str) -> datetime:
+    return datetime.strptime(f"2026-10-{text}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+
+
+def test_the_next_day_starts_from_the_total_the_game_corrected_to(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Every Reset reading, at 05:04, is 40 above the day's battles.
+
+    - TAKEN_BACK reads 5,164, then 5,124 at 05:22:00 with no battle between.
+    - The others start at 5,000 and gain 80. LATER_MISFIT and NEVER lose 80
+      over 8 defenses: 5,000. LOSS_TAKEN and LOSS_DUE lose 60 over 6, 5,020,
+      and the game's automatic loss for the 2 unused slots is 20: 5,000 too.
+    - LATER_MISFIT attacks for 30 at 05:08, so its next day is saved from
+      5,040 before its 05:22 reading of 5,030 corrects it. At 09:33 it reads
+      5,053, 23 too high: a mismatch of the new day.
+    - NEVER still reads 5,040 at 05:22: the game takes nothing back, so
+      nothing says the reading was wrong.
+    - LOSS_TAKEN reads 5,000 at 05:22, its loss landed. LOSS_DUE reads 5,020
+      at 05:06, before it does. These three attack for 30 at 06:30.
+
+    The finished days stay Inconsistent and the board does not move.
+    TAKEN_BACK's next day, given three more defenses of 40, then ends at the
+    5,105 its battles say."""
+    before, start, end = day(1), day(2), day(3)
+    simple = (LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE)
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, TAKEN_BACK, *simple)
+        story.players[TAKEN_BACK].battles = [
+            *(Battle(_at(at), -lost, False) for at, lost in DEFENSES.items()),
+            *(Battle(_at(at), won, True) for at, won in ATTACKS.items()),
+            *(Battle(_at(f"07 {hour}:00:00"), -40, False) for hour in (18, 19, 20))]
+        for tag, used in ((LATER_MISFIT, 8), (NEVER, 8), (LOSS_TAKEN, 6), (LOSS_DUE, 6)):
+            story.players[tag].battles = [
+                *attacks(before, 40, 40), *defenses(before, *[10] * 8),
+                *attacks(start, 40, 40), *defenses(start, *[10] * used),
+                Battle(_at("07 05:08:00" if tag == LATER_MISFIT else "07 06:30:00"), 30, True)]
+        story.reset(before, dict.fromkeys(simple, (5000, SEASON)))
+        story.reset(start, {TAKEN_BACK: (5195, SEASON), **dict.fromkeys(simple, (5000, SEASON))})
+        for at, trophies in BEFORE_RESET.items():
+            story.reads(_at(at), {TAKEN_BACK: trophies})
+        story.reset(end, {TAKEN_BACK: (5164, SEASON), LATER_MISFIT: (5040, SEASON),
+                          NEVER: (5040, SEASON), LOSS_TAKEN: (5060, SEASON),
+                          LOSS_DUE: (5060, SEASON)})
+        finished = {tag: story.saved_day(tag, start) for tag in story.players}
+        board = _entries(story.served_board(end))
+
+        story.reads(_at("07 05:06:00"), {LOSS_DUE: 5020})
+        story.read(LATER_MISFIT, _at("07 05:12:00"))
+        story.run_worker()
+        uncorrected = story.saved_day(LATER_MISFIT, end)["start"]
+        story.reads(_at("07 05:22:00"), {
+            TAKEN_BACK: 5124, LATER_MISFIT: 5030, NEVER: 5040, LOSS_TAKEN: 5000})
+        for tag in (NEVER, LOSS_TAKEN, LOSS_DUE):
+            story.read(tag, _at("07 06:50:00"))
+        new_day = [(_at(at), {TAKEN_BACK: trophies}) for at, trophies in NEW_DAY.items()]
+        story.reads(*new_day[0])
+        story.run_worker()
+        starts = {tag: story.saved_day(tag, end)["start"] for tag in story.players}
+        for at, totals in new_day[1:]:
+            story.reads(at, totals)
+        story.reads(_at("07 09:33:00"), {LATER_MISFIT: 5053})
+        story.wait(timedelta(hours=1))
+        later_starts = {tag: story.saved_day(tag, end)["start"] for tag in story.players}
+        later_finished = {tag: story.saved_day(tag, start) for tag in story.players}
+        later_board = _entries(story.served_board(end))
+
+        story.reset(day(4), {TAKEN_BACK: (5105, SEASON)})
+        next_day = story.saved_day(TAKEN_BACK, end)
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    ends = {TAKEN_BACK: 5124, **dict.fromkeys(simple, 5000)}
+    for saved in (finished, later_finished):
+        assert {tag: (result["state"], result["end"]) for tag, result in saved.items()} == {
+            tag: ("Inconsistent", total) for tag, total in ends.items()}
+    assert uncorrected == 5040
+    assert starts == later_starts == {**ends, NEVER: 5040}
+    assert set(board) == set(story.players)
+    assert later_board == board
+    assert (next_day["state"], next_day["start"], next_day["end"]) == ("Complete", 5124, 5105)
+
+
+def _entries(board: dict[str, object] | None) -> dict[str, tuple[int, str]]:
+    _ranked(board)
+    return {entry["tag"]: (entry["trophies"], entry["confidence"]) for entry in board["entries"]}
