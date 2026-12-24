@@ -323,10 +323,6 @@
   padding-left: 0;
 }
 
-.teaser-ranks > span + span {
-  border-left: 1px solid var(--cl-card-line);
-}
-
 .teaser-ranks small {
   display: flex;
   gap: 0.35rem;
