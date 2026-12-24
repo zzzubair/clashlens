@@ -91,9 +91,10 @@ def _read_in_order(story: Story, database: CollectorDatabase, origin: str, spool
                    boundary: datetime, sweep_id: int) -> None:
     """The collector's own Reset work, one player at a time. Only two profiles
     are saved before battle logs may start, as on 23 December, when profiles
-    were still owed until 05:12. Two other players go before a failed one's
-    retry is due, however long the failed requests took. Turns start two or
-    more seconds apart, so no reply is stamped earlier than the one before."""
+    were still owed until 05:12. Two other players' turns come four and two
+    seconds before a failed one's retry is due, however long the failed
+    requests took and in the order they are made. The retry's turn follows as
+    soon as it is due, or once battle logs may start if that is later."""
     def keys(label: str) -> KeyPool:
         return KeyPool([ApiKey(label, "secret")], starts_per_second=25, concurrency_per_key=6)
 
@@ -183,9 +184,11 @@ def test_board_players_are_read_and_processed_before_the_rest(
     reads and processes STEADY, MISTAKEN and NEW first in each pass, still
     reads the two others, and its board holds exactly those three.
 
-    A profile the game fails three times is asked for again five seconds
-    later and takes its place back; its log is read after it. Logs already
-    asked for meanwhile are only that player's own."""
+    A profile the game fails three times may be asked for again five seconds
+    later, and then takes its place back; its log is read after it. STEADY
+    fails before battle logs may start, and its next turn is when they do.
+    NEW fails after, so its own log is asked for at once, and its next turn
+    is when those five seconds end."""
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         options = conninfo_to_dict(connection_info).get("options", "")
         collector = CollectorDatabase(make_conninfo(
