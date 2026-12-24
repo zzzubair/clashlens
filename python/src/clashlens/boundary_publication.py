@@ -598,7 +598,7 @@ def complete_analytics(database: Database, claim: Claim) -> None:
                       AND NOT {no_opponent}
                    )
                    OR (
-                      source.outcome = 'valid_legend'
+                      source.outcome = 'valid_legend' AND source.army_id IS NULL
                       AND (
                           NOT (source.source_json ? 'armyShareCode')
                           OR source.source_json ->> 'armyShareCode' IS NULL
