@@ -57,14 +57,15 @@ def supersede_battle_log(
     Rows may come from that log or, once the window has slid, from older
     processed ones. Each battle's selected perspective must also have been
     confirmed at or after this log. Any uncovered row means the log runs.
+
+    The saved lists are matched by battle alone and the player compared after,
+    through IN. With the player inside an EXISTS, PostgreSQL walked the whole
+    primary key for each battle once there were 14.9 million lists.
     """
     day_end = ranked_day_for(battle_log.observed_at).end
     report_hashes = sorted({_report_hash(battle_log, row) for row in battle_log.rows})
 
     def covered(connection: Any) -> bool:
-        # The lists are matched by battle alone and the player compared after,
-        # through IN. With the player inside an EXISTS, PostgreSQL walked the
-        # whole primary key for each battle once there were 14.9 million lists.
         row = connection.execute(
             """
             SELECT EXISTS (

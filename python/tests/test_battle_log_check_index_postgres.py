@@ -33,6 +33,7 @@ itself, a page or two each. Walking the primary key reads over 1,000."""
 def test_older_battle_logs_are_checked_through_the_saved_lists_index(
     database_url: str, archive_server, monkeypatch
 ) -> None:
+    """Saved newest first: two late logs, and one repeating the newest."""
     tag, today = "#2PP", day(5)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, tag)
@@ -40,7 +41,6 @@ def test_older_battle_logs_are_checked_through_the_saved_lists_index(
         story.reset(day(4), {tag: (5300, SEASON)})
         story.reset(today, {tag: (5300, SEASON)})
         _save_older_lists(connection_info)
-        # Saved newest first: two late logs, and one repeating the newest.
         newest, *older = (
             story.read(tag, today + timedelta(hours=hours)) for hours in (9, 5, 8, 6)
         )
