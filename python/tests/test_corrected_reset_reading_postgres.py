@@ -3,6 +3,7 @@
 During the Legend day ending 24 December 2026 the game left a defense out of
 some players' totals and took it off minutes after the Reset. 49 next days
 started 13 to 120 trophies too high, from a Reset reading taken before that.
+TAKEN_BACK is one: #2VCUVLP8Q's saved battles and readings, 78 days earlier.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from reset_scenarios_postgres_support import (
     defenses,
 )
 
-# #2VCUVLP8Q's saved battles and readings, 78 days earlier.
 TAKEN_BACK = "#2VCUVLP8Q"
 DEFENSES = {"06 05:14:06": 28, "06 05:16:48": 27, "06 05:39:28": 40, "06 06:36:44": 40,
             "06 17:43:43": 40, "07 01:32:55": 40, "07 02:53:49": 32, "07 03:09:20": 40,
@@ -42,7 +42,7 @@ def _at(text: str) -> datetime:
 
 
 def test_the_next_day_starts_from_the_total_the_game_corrected_to(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
     """Every Reset reading, at 05:04, is 40 above the day's battles.
 
@@ -63,8 +63,9 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
     5,105 its battles say."""
     before, start, end = day(1), day(2), day(3)
     simple = (LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE)
-    with domain_database(database_url) as connection_info:
-        story = _story(connection_info, archive_server, monkeypatch, TAKEN_BACK, *simple)
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, TAKEN_BACK, *simple,
+                       wall_clock=fixed_clock)
         story.players[TAKEN_BACK].battles = [
             *(Battle(_at(at), -lost, False) for at, lost in DEFENSES.items()),
             *(Battle(_at(at), won, True) for at, won in ATTACKS.items()),
