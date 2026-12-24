@@ -218,7 +218,7 @@ def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_colle
         _archive_instance(connection_info)
         database = CollectorDatabase(connection_info)
         spool = Spool(
-            tmp_path / "spool", max_body_bytes=64 << 10, **({"max_objects": 1} if full else {})
+            tmp_path / "spool", max_body_bytes=4 << 20, **({"max_objects": 1} if full else {})
         )
         digest = _save(connection_info, database, spool, TAGS[0])
         claim = claim_upload(database, owner="uploader")
