@@ -35,12 +35,14 @@ FAKE_SECRET_STORE = f"""#!{sys.executable}
 import os, shutil, sys
 from pathlib import Path
 args = sys.argv[1:]
-if args[:2] == ["secret", "create"]:
-    target = Path(os.environ["SECRET_STORE"]) / args[-2]
-    if args[-1] == "-":
-        target.write_bytes(sys.stdin.buffer.read())
-    else:
-        shutil.copyfile(args[-1], target)
+# A key value never rides in an argument, and the group key never comes from a file.
+if args[:2] != ["secret", "create"] or any("fixture-" in arg for arg in args):
+    sys.exit(1)
+target = Path(os.environ["SECRET_STORE"]) / args[-2]
+if args[-1] == "-":
+    target.write_bytes(sys.stdin.buffer.read())
+elif args[-2] != "clashlens-league-group-api-key":
+    shutil.copyfile(args[-1], target)
 else:
     sys.exit(1)
 """
@@ -284,13 +286,15 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
 
 
 @pytest.mark.parametrize("mode", ["production", "fixture"])
-@pytest.mark.parametrize("rate", [1, 25, 29])
-def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config, mode, rate):
+@pytest.mark.parametrize(("rate", "group_rate"), [(1, None), (25, "0"), (29, "5")])
+def test_regular_and_group_keys_and_rates_reach_the_collector(tmp_path, mode_config, mode, rate, group_rate):
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write(f"CLASHLENS_REQUESTS_PER_SECOND_PER_KEY={rate}\n")
+        config.write(f"CLASHLENS_LEAGUE_GROUPS_PER_SECOND={group_rate}\n" if group_rate else "")
     secrets = Path(mode_config["OPS_ENV_FILE"]).parent.parent / "secrets"
-    for label in [*REGULAR_KEYS, "interactive-1"]:
+    for label in [*REGULAR_KEYS, "interactive-1", *(["normal-6"] if group_rate == "5" else [])]:
         (secrets / f"clashlens-{label}").write_text(f"fixture-{label}\n")
+        (secrets / f"clashlens-{label}").chmod(0o600)
     store = tmp_path / "podman-secrets"
     store.mkdir()
     podman = tmp_path / "podman"
@@ -300,7 +304,8 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
         [
             "bash",
             "-c",
-            MODE_CONFIG + "prepare_secrets\nwrite_environment\n",
+            MODE_CONFIG + "prepare_secrets\nwrite_environment\n"
+            + "RELEASE=([POSTGRES_IMAGE]=p [COLLECTOR_IMAGE]=c [PYTHON_IMAGE]=p [WEBSITE_IMAGE]=w)\nrender_units\n",
             "key-loading-test",
             str(OPS),
         ],
@@ -309,7 +314,7 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
         ),
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=OPS_TIMEOUT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -328,6 +333,13 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
         f"CLASHLENS_REQUESTS_PER_SECOND_PER_KEY={rate if mode == 'production' else 25}"
         in collector_env.read_text().splitlines()
     )
+    on = mode == "production" and group_rate == "5"
+    group = store / "clashlens-league-group-api-key"
+    assert (group.read_text() if group.exists() else None) == ("normal-6=fixture-normal-6" if on else None)
+    assert f"CLASHLENS_LEAGUE_GROUPS_PER_SECOND={5 if on else 0}" in collector_env.read_text().splitlines()
+    unit = (tmp_path / "config" / "containers" / "systemd" / "clashlens-collector.container").read_text()
+    line = "Secret=clashlens-league-group-api-key,type=env,target=CLASHLENS_LEAGUE_GROUP_API_KEY"
+    assert (line in unit.splitlines()) is on
 
 
 @pytest.mark.parametrize(
@@ -353,6 +365,12 @@ def test_six_regular_keys_and_key_rate_reach_the_collector(tmp_path, mode_config
         ),
         ("CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=30", "1 to 29"),
         ("CLASHLENS_REQUESTS_PER_SECOND_PER_KEY=0", "1 to 29"),
+        ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "clashlens-normal-6"),
+        ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=11", "0 to 10"),
+        ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=2.5", "0 to 10"),
+        ("CLASHLENS_LEAGUE_GROUPS_PER_SECOND=5/s", "0 to 10"),
+        ("CLASHLENS_REGULAR_API_KEY_NAMES=" + ",".join([*REGULAR_KEYS, "normal-5", "extra-3", "extra-4"]) + "\nCLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "within 10 keys"),
+        ("CLASHLENS_REGULAR_API_KEY_NAMES=normal-1,normal-2,normal-3,normal-6\nCLASHLENS_LEAGUE_GROUPS_PER_SECOND=5", "normal-6 is a regular key"),
     ],
 )
 def test_production_refuses_unsafe_key_settings(mode_config, setting, message):
@@ -828,7 +846,7 @@ PRODUCTION_RESOURCES = {
             "hmac-current", "hmac-previous", "login-secret", "google-client-secret", "discord-client-secret",
             "walg-config", "archive-operator-database-url", "archive-operator-access-key",
             "archive-operator-secret-key", "history-operator-database-url", "discord-bot-token",
-            "discord-bot-database-url",
+            "discord-bot-database-url", "league-group-api-key",
         )},
         "unrelated-secret": "",
     },
