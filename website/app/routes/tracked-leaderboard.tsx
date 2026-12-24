@@ -39,6 +39,7 @@ import { useSeasonReread } from "../components/SeasonReread";
 import "../leaderboard-search.css";
 import { publicPageMeta } from "../lib/blog";
 import type { SnapshotSelector, WebsiteErrorResponse } from "../lib/contracts";
+import { packForPage, useUnpacked } from "../lib/packed";
 import { canonicalPlayerPath, noMatchHint, normalizePlayerTag } from "../lib/player-tag";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import type { Route } from "./+types/tracked-leaderboard";
@@ -171,7 +172,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       throw redirect(playerRankUrl(search.exactTag, search.results[0].rank));
     const leaderboard = await boardRead;
     return {
-      leaderboard,
+      leaderboard: packForPage(request, leaderboard),
       error: null,
       pageUnavailableUrl: null,
       latestDailyUrl:
@@ -196,7 +197,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         },
       };
       return {
-        leaderboard: await getTrackedLeaderboard(PAGE_SIZE, "live"),
+        leaderboard: packForPage(request, await getTrackedLeaderboard(PAGE_SIZE, "live")),
         error: missing,
         pageUnavailableUrl: null,
         latestDailyUrl: null,
@@ -249,7 +250,7 @@ export function headers() {
 
 export default function TrackedLeaderboardRoute() {
   const {
-    leaderboard: savedLeaderboard,
+    leaderboard: sentLeaderboard,
     error,
     pageUnavailableUrl,
     latestDailyUrl,
@@ -260,6 +261,7 @@ export default function TrackedLeaderboardRoute() {
     focusRank,
     me,
   } = useLoaderData<typeof loader>();
+  const savedLeaderboard = useUnpacked(sentLeaderboard);
   const location = useLocation();
   const navigate = useNavigate();
   const shownWithoutDay = !new URLSearchParams(location.search).has("season");

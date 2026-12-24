@@ -23,6 +23,7 @@ import type {
   PlayerPage,
   TrackedLeaderboard,
 } from "./contracts";
+import { unpack } from "./packed";
 import { normalizePlayerTag } from "./player-tag";
 
 /** PostHog Cloud EU, in Frankfurt; the only place counts are sent. */
@@ -230,7 +231,7 @@ export function selectionOf(routeId: string, data: unknown): Selection | null {
   if (!data || typeof data !== "object") return null;
   const page = data as Record<string, unknown>;
   if (routeId === "routes/tracked-leaderboard" && page.leaderboard) {
-    const board = page.leaderboard as TrackedLeaderboard;
+    const board = unpack(page.leaderboard) as TrackedLeaderboard;
     const daily = board.daily;
     const labels: EventProperties = {
       view: daily ? "reset" : "live",
@@ -250,7 +251,7 @@ export function selectionOf(routeId: string, data: unknown): Selection | null {
     };
   }
   if (routeId === "routes/army-analytics" && page.analytics) {
-    const { selection } = page.analytics as ArmyAnalytics;
+    const { selection } = unpack(page.analytics) as ArmyAnalytics;
     const historical = page.historicalSummary === true;
     const population = historical ? "all" : selection.population;
     return {

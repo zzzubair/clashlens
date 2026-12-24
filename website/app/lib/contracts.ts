@@ -1,4 +1,5 @@
 import type { ArmyUnitNames } from "./army";
+import type { SentPlayer } from "./sent-player";
 
 export type FreshnessState = "fresh" | "stale" | "unknown";
 export type ConfidenceState = "high" | "partial" | "uncertain";
@@ -403,7 +404,7 @@ export interface RefreshWork {
 
 export interface RefreshStatus extends RefreshWork {
   kind: "refresh-status";
-  player: PlayerPage | null;
+  player: SentPlayer | null;
 }
 
 export type RefreshError = WebsiteErrorResponse;
