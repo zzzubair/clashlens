@@ -160,11 +160,13 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
       show attacks late: LATE_CREDIT's 40 only by 05:50, the others' each only
       once the next is in. 5,000 plus every battle so far fits LATE_CREDIT's
       5,020, LATE_THREE's 5,040 and 5,110 and LATE_TWO's 5,070 too.
-      LATE_TWO's Reset reading lacks an attack 11 minutes old. No Reset
-      battle log lists the 05:06 attack yet: it is served from the cache.
-      After a 04:30 defense of 40, LATE_TWO's 05:04 reading of 5,040 also
-      looks like the total before that defense, but stays a possible start.
-    - IN_FLIGHT really has 5,000, as #202GJ8UCY's real readings show. Its
+      In the 05:07 and 05:17 cases the Reset battle log, served from the
+      cache, does not list the 05:06 attack yet, and LATE_TWO's 05:17 reading
+      lacks it 11 minutes on. In the 05:04 case the Reset reading comes before
+      that attack: after a 04:30 defense of 40, its 5,040 also looks like the
+      total before that defense, but stays a possible start.
+    - IN_FLIGHT really has 5,000. It is made from #202GJ8UCY's readings, whose
+      real start was 5,153, with simpler totals and the same two losses. Its
       5,000 is 5,028 less the 28 too, and its 4,972 is 5,000 less the 28,
       which nothing else fits, though each reading has a battle in flight.
     - IN_ORDER really has 5,000. It reads 5,000, or 5,010 less the 10; then

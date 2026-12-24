@@ -571,9 +571,10 @@ def _ends(item: _Judged, ledger: dict[str, Any]) -> set[int]:
         (ledger["new_day_effects"], 1), (ledger["day_effects"], -1))
               for effect in effects if effect.lands_from <= at < effect.lands_until]
     losses = item.losses if item.matched else {0, *ledger["loss_candidates"]}
-    return {end + loss - sum(chosen) for loss in losses for count in range(len(flying) + 1)
-            for chosen in combinations(flying, count)} | {
-        item.reading.trophies + loss for loss in losses if item.reading.reset_reading}
+    ends = {end + loss for loss in losses}
+    for change in flying:
+        ends |= {total - change for total in ends}
+    return ends | {item.reading.trophies + loss for loss in losses if item.reading.reset_reading}
 
 
 def first_proof(
