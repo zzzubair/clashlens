@@ -1,4 +1,4 @@
-export type LandTake = "meadow" | "green";
+export type LandTake = "meadow" | "sundown" | "terraces" | "trail";
 
 export interface LandPlot {
   x: number;
@@ -6,6 +6,7 @@ export interface LandPlot {
   w: number;
   h: number;
   open?: boolean;
+  road?: boolean;
 }
 
 export interface LandOptions {
@@ -15,6 +16,7 @@ export interface LandOptions {
   height: number;
   horizon: number;
   soil: number;
+  sun: number | null;
   plots: LandPlot[];
 }
 
@@ -53,6 +55,9 @@ interface MeadowInk {
   pebble: [string, string];
   root: string;
   gem: Stops;
+  far: Stops;
+  block: [string, string, string];
+  path: [string, string, string];
 }
 
 const MEADOW_DAY: MeadowInk = {
@@ -84,6 +89,9 @@ const MEADOW_DAY: MeadowInk = {
   pebble: ["#a98563", "#8a6a4d"],
   root: "#8f5d36",
   gem: ["#ffd23e", "#ff8b3d", "#fff3b0"],
+  far: ["#c3d98a", "#a9cd72", "#96c463"],
+  block: ["#ded6c4", "#b3a994", "#7d7462"],
+  path: ["#e6c88e", "#d2b074", "#a9854f"],
 };
 
 const MEADOW_NIGHT: MeadowInk = {
@@ -115,45 +123,95 @@ const MEADOW_NIGHT: MeadowInk = {
   pebble: ["#5e4a3c", "#46362b"],
   root: "#4f3422",
   gem: ["#ffc23c", "#ff8552", "#ffe9a0"],
+  far: ["#31462a", "#294026", "#223a24"],
+  block: ["#6f6a5e", "#514c42", "#2c2923"],
+  path: ["#6b5638", "#5a472d", "#3d2f1d"],
 };
 
-interface GreenInk {
-  tiles: [string, string];
-  fleck: [string, string];
-  canopy: [string, string, string, string];
-  under: string;
-  path: [string, string, string];
-  bloom: Stops;
-  rock: [string, string, string];
-  stump: [string, string];
-  cast: string;
-  shade: string;
-}
-
-const GREEN_DAY: GreenInk = {
-  tiles: ["#8fd250", "#86ca49"],
-  fleck: ["#a9e063", "#6fb53c"],
-  canopy: ["#1f5a2c", "#2f7c35", "#49a140", "#7cc955"],
-  under: "#5fa637",
-  path: ["#e2c48a", "#cfae72", "#b3905a"],
-  bloom: ["#fff6c2", "#ffd23e", "#ff8b3d", "#ff6f91", "#ffffff"],
-  rock: ["#c7c0b4", "#948b7e", "#5f9a38"],
-  stump: ["#a8713f", "#6f4525"],
-  cast: "#3f8a2c66",
-  shade: "#0f3a1cb8",
+const SUNDOWN_DAY: MeadowInk = {
+  ...MEADOW_DAY,
+  sky: ["#f5894f", "#f99a55", "#fdae5e", "#ffc46d", "#ffd985", "#ffeaa6"],
+  sun: "#fff5c8",
+  halo: "#fff3b426",
+  cloud: ["#ffdcae", "#ffb78c", "#f0917c"],
+  ridge: "#c0707c",
+  stone: "#5a2a4d",
+  peak: "#7c3d5f",
+  snow: "#ffdcb4",
+  ice: "#f2a890",
+  hill: "#86b34a",
+  bands: ["#b0d250", "#9dc748", "#8bbc41", "#79b03b", "#69a336", "#5b9732"],
+  lip: "#dcee70",
 };
 
-const GREEN_NIGHT: GreenInk = {
-  tiles: ["#22603a", "#1f5935"],
-  fleck: ["#2f7a48", "#184a2c"],
-  canopy: ["#061a12", "#0c2e1e", "#15472b", "#24683a"],
-  under: "#164428",
-  path: ["#6b5638", "#5a472d", "#463722"],
-  bloom: ["#fff1a8", "#ffc23c", "#ff8552", "#e07ab0", "#f4ecff"],
-  rock: ["#6b6878", "#3f3d4a", "#184a2c"],
-  stump: ["#5a3b22", "#392414"],
-  cast: "#0b261888",
-  shade: "#03100ab8",
+const SUNDOWN_NIGHT: MeadowInk = {
+  ...MEADOW_NIGHT,
+  sky: ["#170a12", "#22101a", "#331520", "#4c1c22", "#6e2a22", "#96421f"],
+  sun: "#ffa24a",
+  halo: "#ff8a2a12",
+  cloud: ["#5a2a3a", "#44202f", "#331724"],
+  ridge: "#3a1826",
+  stone: "#1c0c18",
+  peak: "#2e1426",
+  snow: "#b9837a",
+  ice: "#7a4a55",
+};
+
+const TERRACES_DAY: MeadowInk = {
+  ...MEADOW_DAY,
+  sky: ["#fffbe9", "#fff8dc", "#fff4cd", "#fff0be", "#feebb0", "#fbe6a2"],
+  sun: "#ffffff",
+  halo: "#fff2a038",
+  cloud: ["#ffffff", "#fff6e0", "#f1e0ba"],
+  ridge: "#d5e09a",
+  hill: "#8fc257",
+  bands: ["#9bd556", "#9bd556", "#8fcc4e", "#8fcc4e", "#84c347", "#84c347"],
+  lip: "#c6ee74",
+};
+
+const TERRACES_NIGHT: MeadowInk = {
+  ...MEADOW_NIGHT,
+  sky: ["#12140c", "#181b10", "#1f2414", "#272d18", "#30381d", "#3a4422"],
+  sun: "#f6f2d8",
+  halo: "#f6f2d810",
+  cloud: ["#3d4530", "#2f3625", "#23291c"],
+  ridge: "#2a3a22",
+  far: ["#31462a", "#294026", "#223a24"],
+  hill: "#1f5a3a",
+  bands: ["#2a7445", "#2a7445", "#256a3f", "#256a3f", "#20603a", "#20603a"],
+};
+
+const TRAIL_DAY: MeadowInk = {
+  ...MEADOW_DAY,
+  sky: ["#eeb4bd", "#f3bfb9", "#f8cbb4", "#fcd8b2", "#ffe5b8", "#fff0c8"],
+  sun: "#fffaf0",
+  halo: "#fff6e022",
+  cloud: ["#fff3e4", "#f8d2c6", "#e6adb2"],
+  ridge: "#cf96aa",
+  stone: "#8a5c88",
+  peak: "#a877a0",
+  snow: "#fff5ea",
+  ice: "#f3cfd2",
+};
+
+const TRAIL_NIGHT: MeadowInk = {
+  ...MEADOW_NIGHT,
+  sky: ["#120d0a", "#1b130d", "#261a11", "#352315", "#48301a", "#5f3f1f"],
+  sun: "#ffe9a8",
+  halo: "#ffd98010",
+  cloud: ["#4a3a2a", "#3a2c20", "#2b2018"],
+  ridge: "#2e2216",
+  stone: "#1c140e",
+  peak: "#2f2318",
+  snow: "#c9b89a",
+  ice: "#8a7858",
+};
+
+const INK: Record<LandTake, [MeadowInk, MeadowInk]> = {
+  meadow: [MEADOW_DAY, MEADOW_NIGHT],
+  sundown: [SUNDOWN_DAY, SUNDOWN_NIGHT],
+  terraces: [TERRACES_DAY, TERRACES_NIGHT],
+  trail: [TRAIL_DAY, TRAIL_NIGHT],
 };
 
 export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void {
@@ -190,6 +248,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
     w: R(plot.w / pitch),
     h: R(plot.h / pitch),
     open: plot.open === true,
+    road: plot.road === true,
   }));
   const covered = (x: number, y: number, pad = 0) =>
     plots.some(
@@ -200,14 +259,16 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
     !plots.some((p) => x0 < p.x + p.w && x1 > p.x && y0 < p.y + p.h && y1 > p.y);
   const soil = max(8, min(H, R(options.soil / pitch)));
 
-  if (options.take === "green") green();
-  else meadow();
+  meadow();
 
   function meadow() {
-    const ink = options.night ? MEADOW_NIGHT : MEADOW_DAY;
+    const take = options.take;
+    const ink = INK[take][options.night ? 1 : 0];
     const phone = options.width < 720;
     const hz = max(24, min(soil - 12, R(options.horizon / pitch)));
     const U = W / 2;
+    const signs = plots.filter((p) => !p.open);
+    const road = take === "trail" ? signs.find((p) => p.road) : undefined;
 
     const bands = ink.sky.length;
     for (let i = 0; i < bands; i++) {
@@ -218,74 +279,138 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
         for (let x = (i % 2) * 2; x < W; x += 4)
           rect(x, top - 1, 2, 1, ink.sky[i] as string);
     }
-    const sx = R(W * (phone ? 0.84 : 0.79));
-    const sy = R(hz * (phone ? 0.3 : 0.44));
-    const sr = R(min(W * 0.06, hz * 0.13));
+    let sx = R(W * (phone ? 0.84 : 0.79));
+    let sy = R(hz * (phone ? 0.3 : 0.44));
+    let sr = R(min(W * 0.06, hz * 0.13));
+    if (take === "sundown") {
+      sr = R(min(W * (phone ? 0.3 : 0.115), hz * 0.62));
+      if (options.sun !== null) sx = R(options.sun / pitch);
+      sy = hz - R(sr * 0.3);
+    } else if (take === "terraces") {
+      sx = R(W * (phone ? 0.87 : 0.94));
+      sy = R(hz * 0.34);
+      sr = R(min(W * 0.03, hz * 0.14));
+    } else if (take === "trail") {
+      sx = R(W * (phone ? 0.5 : 0.72));
+      sy = R(hz * 0.7);
+      sr = R(min(W * (phone ? 0.11 : 0.06), hz * 0.3));
+    }
     for (let i = 3; i >= 1; i--) disk(sx, sy, sr + R(i * sr * 0.5), ink.halo);
     disk(sx, sy, sr, ink.sun);
-    if (options.night) {
+    if (options.night && take !== "sundown") {
       disk(sx - R(sr * 0.35), sy - R(sr * 0.3), R(sr * 0.2), "#f2d79a");
       disk(sx + R(sr * 0.3), sy + R(sr * 0.25), R(sr * 0.24), "#f2d79a");
       disk(sx - R(sr * 0.1), sy + R(sr * 0.5), R(sr * 0.12), "#f2d79a");
     }
-    cloud(-6, R(hz * 0.5), R(W * 0.2), 9, ink);
-    cloud(sx - R(sr * 1.5), sy + R(sr * 0.9), R(sr * 2.6), 5, ink);
+    if (take === "sundown") {
+      cloud(sx - R(sr * 1.7), sy - R(sr * 0.28), R(sr * 1.5), 3, ink);
+      cloud(sx + R(sr * 0.5), sy - R(sr * 0.62), R(sr * 1.3), 3, ink);
+      for (const [dx, dy] of phone
+        ? []
+        : [
+            [-1.5, -0.9],
+            [-1.25, -1.05],
+            [1.3, -1.2],
+            [1.6, -1.0],
+            [1.45, -0.8],
+          ]) {
+        const x = sx + R((dx as number) * sr);
+        const y = sy + R((dy as number) * sr);
+        rect(x - 2, y, 2, 1, ink.outline);
+        rect(x + 1, y, 2, 1, ink.outline);
+        dot(x, y + 1, ink.outline);
+      }
+    } else {
+      cloud(-6, R(hz * 0.5), R(W * 0.2), 9, ink);
+      cloud(sx - R(sr * 1.5), sy + R(sr * 0.9), R(sr * 2.6), 5, ink);
+    }
     if (!phone) {
       cloud(R(W * 0.2), R(hz * 0.32), R(W * 0.1), 6, ink);
       cloud(R(W * 0.87), R(hz * 0.27), R(W * 0.15), 9, ink);
       cloud(R(W * 0.62), R(hz * 0.16), R(W * 0.06), 4, ink);
     }
 
-    ridgeLine(hz - R(hz * 0.2), 5, ink.ridge, 3, hz);
-    for (const [xp, hp] of phone
-      ? [
-          [0.02, 0.4],
-          [0.26, 0.24],
-          [0.86, 0.3],
-          [1, 0.36],
-        ]
-      : [
-          [0, 0.5],
-          [0.09, 0.4],
-          [0.24, 0.46],
-          [0.33, 0.22],
-          [0.63, 0.23],
-          [0.74, 0.36],
-          [0.87, 0.52],
-          [1, 0.42],
-        ]) {
-      const x = R(W * (xp as number));
-      for (const part of [1, 0.7, 0.45]) {
-        const h = R(hz * (hp as number) * part);
-        const behind = plots.some((p) => {
-          const row = min(p.y + p.h, hz) - (hz - h);
-          const half = 1.3 * 0.95 * row + 3;
-          return p.open && p.y < hz && row > 0 && x - half < p.x + p.w && x + half > p.x;
-        });
-        if (behind) continue;
-        mountain(x, hz - h, R(h * 0.95), h + 4, ink, U);
-        break;
+    if (take === "terraces") {
+      ridgeLine(hz - R(hz * 0.36), 6, ink.far[0] as string, 2, hz);
+      ridgeLine(hz - R(hz * 0.24), 5, ink.far[1] as string, 5, hz);
+      for (let i = 0; i < (phone ? 3 : 9); i++) {
+        const x = R(W * (0.3 + 0.07 * i)) + rand(9);
+        const y = hz - R(hz * 0.13) + rand(3);
+        if (!covered(x, y, 5)) cottage(x, y, ink);
+      }
+      ridgeLine(hz - R(hz * 0.1), 3, ink.far[2] as string, 8, hz);
+    } else {
+      const tall = take === "sundown" ? 0.8 : 1;
+      ridgeLine(hz - R(hz * 0.2), 5, ink.ridge, 3, hz);
+      for (const [xp, hp] of phone
+        ? [
+            [0.02, 0.4],
+            [0.26, 0.24],
+            [0.86, 0.3],
+            [1, 0.36],
+          ]
+        : [
+            [0, 0.5],
+            [0.09, 0.4],
+            [0.24, 0.46],
+            [0.33, 0.22],
+            [0.63, 0.23],
+            [0.74, 0.36],
+            [0.87, 0.52],
+            [1, 0.42],
+          ]) {
+        const x = R(W * (xp as number));
+        for (const part of [1, 0.7, 0.45]) {
+          const h = R(hz * (hp as number) * part * tall);
+          const behind = plots.some((p) => {
+            const row = min(p.y + p.h, hz) - (hz - h);
+            const half = 1.3 * 0.95 * row + 3;
+            return (
+              p.open && p.y < hz && row > 0 && x - half < p.x + p.w && x + half > p.x
+            );
+          });
+          if (behind) continue;
+          mountain(x, hz - h, R(h * 0.95), h + 4, ink, U);
+          break;
+        }
       }
     }
     ridgeLine(hz - 8, 4, ink.hill, 1, hz + 2);
 
     const lift = phone ? 7 : 12;
-    const ax = (phone ? [0.2, 0.5, 0.8] : [0.15, 0.5, 0.4, 0.6])
+    const small = phone || (take !== "meadow" && hz < 96);
+    const size = small ? 0.74 : 1;
+    const reach = small ? 44 : 60;
+    const spots =
+      road && !phone
+        ? [(road.x + road.w / 2) / W]
+        : phone
+          ? take === "meadow"
+            ? [0.2, 0.5, 0.8]
+            : [0.2, 0.5, 0.8, 0.86]
+          : take === "meadow"
+            ? [0.15, 0.5, 0.4, 0.6]
+            : [0.15, 0.5, 0.4, 0.6, 0.76, 0.9];
+    const ax = spots
       .map((at) => R(W * at))
-      .find((x) => free(x - 24, hz - lift - (phone ? 44 : 60), x + 24, hz - 2));
+      .find((x) => free(x - 24, hz - lift - reach, x + 24, hz - 2));
     if (ax !== undefined) {
       knoll(ax, hz - lift, R(W * (phone ? 0.2 : 0.17)), hz + 6, ink);
-      keep(ax, hz - lift + 1, !phone, ink);
-      if (!phone)
+      keep(ax, hz - lift + 1, size, ink);
+      if (!phone && !road)
         for (let j = 0; j < 8; j++)
           pine(ax + 26 + 4 * j, hz - lift + 6 + R(j * 1.1), 9 + rand(8), ink.pine, U);
     }
-    const bx = (phone ? [0.91] : [0.88, 0.72])
+    const bx = (phone ? [0.91] : [0.88, 0.72, 0.1])
+      .slice(0, take === "meadow" ? 2 : 3)
       .map((at) => R(W * at))
-      .find((x) => x !== ax && free(x - 16, hz - 50, x + 16, hz - 2));
+      .find(
+        (x) =>
+          (ax === undefined || abs(x - ax) > 50) && free(x - 16, hz - 50, x + 16, hz - 2),
+      );
     if (bx !== undefined) {
       knoll(bx, hz - (phone ? 4 : 9), R(W * (phone ? 0.14 : 0.13)), hz + 6, ink);
-      if (phone) {
+      if (phone || hz < 70) {
         pine(bx - 4, hz - 3, 12, ink.pine, U);
         pine(bx + 4, hz - 3, 17, ink.pine, U);
       } else {
@@ -297,28 +422,55 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
     }
 
     const span = max(1, soil - hz);
-    const count = max(ink.bands.length, R(span / 70));
-    for (let i = 0; i < count; i++) {
-      const top = hz + R((span * i) / count);
-      const color = ink.bands[min(ink.bands.length - 1, i)] as string;
-      const amp = 3 + (i % 3);
-      const phase = i * 1.7;
-      const wave = 23 + ((i * 7) % 17);
-      for (let x = 0; x < W; x += 2) {
-        const y = top + R(amp * sin(x / wave + phase) + 0.4 * amp * cos(x / 9 + phase));
-        rect(x, y, 2, soil - y + 2, color);
-        if (i > 0) rect(x, y, 2, 1, ink.lip);
+    if (take === "terraces") {
+      rect(0, hz, W, span + 2, ink.bands[0] as string);
+      for (let y = hz + 8, i = 0; y < soil; y += 8, i++)
+        rect(0, y, W, 8, ink.bands[(i % 3) * 2] as string);
+    } else {
+      const count = max(ink.bands.length, R(span / 70));
+      for (let i = 0; i < count; i++) {
+        const top = hz + R((span * i) / count);
+        const color = ink.bands[min(ink.bands.length - 1, i)] as string;
+        const amp = 3 + (i % 3);
+        const phase = i * 1.7;
+        const wave = 23 + ((i * 7) % 17);
+        for (let x = 0; x < W; x += 2) {
+          const y = top + R(amp * sin(x / wave + phase) + 0.4 * amp * cos(x / 9 + phase));
+          rect(x, y, 2, soil - y + 2, color);
+          if (i > 0) rect(x, y, 2, 1, ink.lip);
+        }
       }
     }
+    if (road)
+      trail(road, ax ?? road.x + road.w / 2, ax === undefined ? hz : hz - lift, ink);
+    const onRoad = (x: number, y: number) =>
+      road !== undefined && y > hz - lift && abs(x - (road.x + road.w / 2)) < 60;
     const things = R((W * span) / 150);
     for (let i = 0; i < things; i++) {
       const x = rand(W);
       const y = hz + 6 + rand(max(1, span - 10));
-      if (covered(x, y, 1)) continue;
+      if (covered(x, y, 1) || onRoad(x, y)) continue;
       const kind = rand(10);
       if (kind < 6) blade(x, y, ink);
       else if (kind < 9) flower(x, y, pick(ink.bloom), ink.blade);
       else rock(x, y, ink.rock);
+    }
+    if (take === "terraces") {
+      const lo = min(...signs.map((p) => p.x), W);
+      const hi = max(...signs.map((p) => p.x + p.w), 0);
+      let last = hz + 30;
+      for (const p of signs) {
+        const foot = p.y + p.h;
+        if (foot < hz + 4 || foot > soil - 14) continue;
+        last = max(last, foot);
+        wall(
+          p.x <= lo + 2 ? 0 : p.x - 5,
+          p.x + p.w >= hi - 2 ? W : p.x + p.w + 5,
+          foot + 2,
+          ink,
+        );
+      }
+      for (let y = last + 44; y < soil - 16; y += 52) wall(0, W, y, ink);
     }
     const edge = phone ? 0 : max(0, R(W * 0.5 - 600 / pitch) - 6);
     if (edge > 10) {
@@ -328,20 +480,69 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
         for (const side of [0, 1]) {
           const x = side ? W - 4 - rand(edge - 6) : 4 + rand(edge - 6);
           if (covered(x, y, 6)) continue;
-          if (rand(4) === 0) bush(x, y, ink);
+          if ((rand(4) === 0) === (take !== "terraces")) bush(x, y, ink);
           else pine(x, y, 13 + rand(12), ink.pine, U);
         }
       }
     }
-    for (const p of plots) {
-      const foot = p.y + p.h;
-      if (p.open || foot < hz || foot > soil - 2) continue;
-      for (let x = p.x - 2; x < p.x + p.w + 2; x += 2) {
-        if (rand(3) === 0) continue;
-        rect(x, foot + 1, 1, 2 + rand(2), ink.shade);
+    if (take !== "terraces")
+      for (const p of plots) {
+        const foot = p.y + p.h;
+        if (p.open || p === road || foot < hz || foot > soil - 2) continue;
+        for (let x = p.x - 2; x < p.x + p.w + 2; x += 2) {
+          if (rand(3) === 0) continue;
+          rect(x, foot + 1, 1, 2 + rand(2), ink.shade);
+        }
       }
-    }
     ground(soil, ink);
+  }
+
+  function cottage(x: number, y: number, ink: MeadowInk) {
+    rect(x - 2, y - 3, 5, 3, ink.wallLit);
+    rect(x - 3, y - 5, 7, 2, ink.tile);
+    rect(x - 2, y - 6, 5, 1, ink.tile);
+    dot(x, y - 2, ink.outline);
+  }
+
+  function wall(x0: number, x1: number, y: number, ink: MeadowInk) {
+    const [lit, mid, dark] = ink.block;
+    rect(x0, y, x1 - x0, 7, mid);
+    for (let row = 0; row < 2; row++)
+      for (let x = x0 - (row ? 4 : 0); x < x1; x += 8) {
+        const a = max(x0, x);
+        const b = min(x1, x + 7);
+        rect(a, y + 1 + row * 3, b - a, 2, lit);
+      }
+    rect(x0, y + 7, x1 - x0, 1, dark);
+    rect(x0, y + 8, x1 - x0, 2, ink.shade);
+    for (let x = x0; x < x1; x += 2) rect(x, y - 1, 2, 1 + rand(2), ink.lip);
+  }
+
+  function trail(
+    p: { x: number; y: number; w: number; h: number },
+    ax: number,
+    ay: number,
+    ink: MeadowInk,
+  ) {
+    const cx = p.x + p.w / 2;
+    const half = max(7, min(30, R(p.w * 0.16)));
+    const line = (y: number, c: number, w: number) => {
+      rect(c - w - 1, y, 2 * w + 2, 1, ink.path[2]);
+      rect(c - w, y, 2 * w, 1, ink.path[1]);
+      if (w > 3) rect(c - w + 2, y, 2 * w - 5, 1, ink.path[0]);
+      if (rand(9) === 0) rect(c - w + 1 + rand(max(1, 2 * w - 2)), y, 2, 1, ink.path[2]);
+    };
+    for (let y = ay; y < p.y; y++) {
+      const t = (y - ay) / max(1, p.y - ay);
+      const ease = t * t * (3 - 2 * t);
+      line(y, R(ax + (cx - ax) * ease), R(2 + (half - 2) * ease));
+    }
+    const foot = p.y + p.h;
+    for (let y = max(ay, p.y); y < foot; y++) line(y, R(cx), half);
+    for (let y = max(ay, foot); y < soil; y++) {
+      const d = y - foot;
+      line(y, R(cx + min(22, d * 0.5) * sin(d / 21)), half);
+    }
   }
 
   function cloud(x: number, y: number, w: number, h: number, ink: MeadowInk) {
@@ -527,8 +728,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
       }
   }
 
-  function keep(x: number, y: number, big: boolean, ink: MeadowInk) {
-    const m = big ? 1 : 0.74;
+  function keep(x: number, y: number, m: number, ink: MeadowInk) {
     const T = (
       dx: number,
       dy: number,
@@ -605,97 +805,5 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
         rect(x + 5, y - 1, 2, 3, ink.pebble[0]);
       }
     }
-  }
-
-  function green() {
-    const ink = options.night ? GREEN_NIGHT : GREEN_DAY;
-    const phone = options.width < 720;
-    const tile = phone ? 12 : 16;
-    for (let y = 0; y < H; y += tile)
-      for (let x = 0; x < W; x += tile)
-        rect(x, y, tile, tile, ink.tiles[(x / tile + y / tile) % 2 ? 1 : 0]);
-    const flecks = R((W * H) / 60);
-    for (let i = 0; i < flecks; i++) {
-      const x = rand(W);
-      const y = rand(H);
-      if (rand(2)) rect(x, y, 1, 2, ink.fleck[1]);
-      else rect(x, y, 2, 1, ink.fleck[0]);
-    }
-
-    const mid = W / 2;
-    const sway = phone ? 10 : 34;
-    const half = phone ? 5 : 8;
-    const centre = (y: number) => mid + sway * sin(y / 46) + 0.4 * sway * sin(y / 17 + 2);
-    for (let y = 0; y < H; y++) {
-      const c = R(centre(y));
-      const w = half + (rand(3) ? 0 : 1);
-      rect(c - w - 1, y, 2 * w + 2, 1, ink.path[2]);
-      rect(c - w, y, 2 * w, 1, ink.path[1]);
-      rect(c - w + 2, y, 2 * w - 5, 1, ink.path[0]);
-      if (rand(9) === 0) rect(c - w + 1 + rand(2 * w - 2), y, 2, 1, ink.path[2]);
-    }
-
-    const things = R((W * H) / 420);
-    for (let i = 0; i < things; i++) {
-      const x = rand(W);
-      const y = rand(H);
-      if (covered(x, y, 3) || abs(x - centre(y)) < half + 4) continue;
-      const kind = rand(12);
-      if (kind < 7) {
-        const c = pick(ink.bloom);
-        for (let j = 0; j < 2 + rand(3); j++) {
-          const fx = x + rand(9) - 4;
-          const fy = y + rand(7) - 3;
-          rect(fx - 1, fy, 3, 1, c);
-          rect(fx, fy - 1, 1, 3, c);
-          dot(fx, fy, "#ffb21f");
-        }
-      } else if (kind < 9) {
-        disk(x + 1, y + 1, 3, ink.cast);
-        disk(x, y, 3, ink.rock[1]);
-        disk(x - 1, y - 1, 2, ink.rock[0]);
-      } else if (kind < 10) {
-        disk(x + 1, y + 1, 3, ink.cast);
-        disk(x, y, 3, ink.stump[1]);
-        disk(x, y, 2, ink.stump[0]);
-        dot(x, y, ink.stump[1]);
-      } else tree(x, y, 5 + rand(3), ink);
-    }
-
-    const side = phone ? 5 : max(8, R(W * 0.5 - 652 / pitch));
-    const cap = R((phone ? 64 : 76) / pitch);
-    const foot = max(cap, H - soil);
-    const spots: Array<[number, number, number]> = [];
-    const grove = (x0: number, y0: number, w: number, h: number, gap: number) => {
-      for (let y = y0; y < y0 + h; y += gap)
-        for (let x = x0; x < x0 + w; x += gap)
-          spots.push([
-            x + rand(gap) - gap / 2,
-            y + rand(gap) - gap / 2,
-            (phone ? 5 : 7) + rand(4),
-          ]);
-    };
-    const gap = phone ? 8 : 11;
-    grove(-4, -4, W + 8, cap, gap);
-    grove(-4, H - foot + 4, W + 8, foot, gap);
-    grove(-4, cap - 4, side, H - cap - foot + 8, gap);
-    grove(W - side + 4, cap - 4, side, H - cap - foot + 8, gap);
-    spots.sort((a, b) => a[1] - b[1]);
-    for (const [x, y, r] of spots) if (!covered(x, y, r - 2)) tree(x, y, r, ink);
-
-    const bar = R((phone ? 58 : 70) / pitch);
-    rect(0, 0, W, bar, ink.shade);
-    for (let j = 0; j < 4; j++)
-      for (let x = (j % 2) * 2; x < W; x += 2 + j) rect(x, bar + j, 1, 1, ink.shade);
-  }
-
-  function tree(x: number, y: number, r: number, ink: GreenInk) {
-    const [edge, dark, mid, lit] = ink.canopy;
-    disk(x + 2, y + 3, r, ink.cast);
-    disk(x, y, r, edge);
-    disk(x, y, r - 1, dark);
-    disk(x - 1, y - 1, r - 2, mid);
-    disk(x - R(r * 0.35), y - R(r * 0.4), max(1, R(r * 0.42)), lit);
-    if (r > 6) dot(x + R(r * 0.3), y + R(r * 0.2), mid);
   }
 }
