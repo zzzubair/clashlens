@@ -188,7 +188,8 @@ test("asks first, counts only after Accept without player tags, and remembers th
     .toContain("home");
 
   for (const body of posthog.bodies) {
-    expect(body).not.toMatch(/2PP|2026-09|Secret Name|season=/i);
+    const readable = body.replace(/"\$insert_id":"[a-z0-9]{16}"/g, "");
+    expect(readable).not.toMatch(/2PP|2026-09|Secret Name|season=/i);
   }
   expect(posthog.events.map(({ event }) => event)).not.toContain("$opt_in");
   expect(

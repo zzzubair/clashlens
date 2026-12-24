@@ -12,7 +12,10 @@ import {
   expectNoSeriousAccessibilityViolations,
   signIn,
   signInDiscord,
+  useIdentity,
 } from "./helpers/account";
+
+test.describe.configure({ mode: "default" });
 
 const DAY_MS = 86_400_000;
 
@@ -94,11 +97,7 @@ test("a sign-up quit at Choose your username can make way for a different sign-i
   context,
 }) => {
   // A Google sign-in that never gets an account.
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", "fixture-google-subject-3401");
-    await route.continue({ url: url.href });
-  });
+  await useIdentity(page, "3401");
   const signUp = "/signup?returnPath=%2Faccount%2Fwatchlists";
   const setup = /\/account\/setup\?returnPath=%2Faccount%2Fwatchlists$/;
   // The fake identity only applies once the page's JavaScript has loaded.

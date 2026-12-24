@@ -14,12 +14,7 @@ test("two signed-in accounts keep groups private through direct requests", async
   try {
     for (const [index, context] of contexts.entries()) {
       const page = await context.newPage();
-      await page.route("**/authorize?*", async (route) => {
-        const url = new URL(route.request().url());
-        url.searchParams.set("login_hint", `fixture-google-subject-200${index}`);
-        await route.continue({ url: url.href });
-      });
-      await signIn(page);
+      await signIn(page, `200${index}`);
       await ensureAccount(page, `privacyowner${index}`, `Privacy Owner ${index}`);
       const origin = new URL(page.url()).origin;
       // Both tags are fake Clash API players: adding one to a group checks it exists.

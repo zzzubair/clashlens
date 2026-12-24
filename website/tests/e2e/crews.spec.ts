@@ -30,12 +30,7 @@ async function clasher(
     extraHTTPHeaders: { "CF-Connecting-IP": `203.0.113.${subject.slice(-3)}` },
   });
   const page = await context.newPage();
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", `fixture-google-subject-${subject}`);
-    await route.continue({ url: url.href });
-  });
-  await signIn(page);
+  await signIn(page, subject);
   await ensureAccount(page, username, name);
   return { context, page, errors: trackPageErrors(page) };
 }
@@ -51,7 +46,7 @@ const account = (page: Page, tag: string) =>
 test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks inside, one is kicked, and places stay above those in use", async ({
   browser,
 }) => {
-  // Five links, 11 seconds apart.
+  // Five links, each tried again after 11 seconds when the game is busy.
   test.setTimeout(200_000);
   const captain = await clasher(browser, "3101", "crewcaptain", "Crew Captain");
   const mate = await clasher(browser, "3102", "crewmate", "Crew Mate");

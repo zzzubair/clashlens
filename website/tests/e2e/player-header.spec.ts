@@ -48,7 +48,7 @@ test("a player's trophies and buttons never overlap on a phone", async ({ page }
   await page.goto("/players/%232PP");
   await expectTrophiesClear(page, 1);
 
-  await signIn(page);
+  await signIn(page, "3605");
   await ensureAccount(page, "trophyfit", "Trophy Fit");
   await page.goto("/players/%232PP");
   await expectTrophiesClear(page, 2);

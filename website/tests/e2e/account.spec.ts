@@ -17,7 +17,7 @@ test("a Clasher can sign in and use account features against the real backend", 
   const errors = trackPageErrors(page);
   const requests = trackRequests(page);
 
-  await signIn(page);
+  await signIn(page, "3604");
   await ensureAccount(page, "lensscout", "Lens Scout");
 
   // The old Saved players address opens Watchlists.
@@ -140,8 +140,8 @@ test("the account name opens your profile, tools, Settings and Sign out; Join Di
   browser,
   baseURL,
 }) => {
-  await signIn(page);
-  await ensureAccount(page, "lensscout", "Lens Scout");
+  await signIn(page, "3603");
+  await ensureAccount(page, "lensmenu", "Lens Menu");
   await page.goto("/blog");
   const header = page.getByRole("banner");
   const discord = page
@@ -268,12 +268,7 @@ test("account setup accepts names entered before the page JavaScript loads", asy
   page,
 }) => {
   const username = "earlyscout";
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", "fixture-google-subject-2003");
-    await route.continue({ url: url.href });
-  });
-  await signIn(page);
+  await signIn(page, "2003");
   await expect(page).toHaveURL(/\/account\/setup$/);
 
   let releaseScripts!: () => void;
