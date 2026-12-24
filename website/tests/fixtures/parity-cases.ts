@@ -15,6 +15,7 @@ function whole(value: unknown): unknown {
   const { "=": use, ...changes } = value as Record<string, unknown>;
   const own = Object.entries(changes).map(([key, item]) => [key, whole(item)]);
   if (use === undefined) return Object.fromEntries(own);
+  if (!(Number(use) in shared)) throw new Error(`No shared part ${String(use)}`);
   const base = whole(shared[use as number]);
   return own.length ? { ...(base as object), ...Object.fromEntries(own) } : base;
 }
