@@ -159,6 +159,7 @@ def test_reset_outage_stays_retryable_and_collects_once_the_api_returns(
         assert database.reset_ready(sweep_id) is False
 
         _Provider.mode = "answer"
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "complete"
         status, profile_id, battle_log_id = _work(connection_info)
         assert status == "complete" and profile_id and battle_log_id
@@ -240,6 +241,11 @@ def test_reset_recovery_reaches_later_work_past_rows_waiting_on_processing(
         # processing has not finished, for example because their file cannot
         # be read yet; the later work got no response at all. Both then fail.
         _Provider.mode = "battle_log_unavailable"
+        assert asyncio.run(collector.intents.collect(first)) == "profile_saved"
+        first = next(
+            intent for intent in _reset_intents(database)
+            if intent.work_id == first.work_id
+        )
         assert asyncio.run(collector.intents.collect(first)) == "retrying"
         _Provider.mode = "drop"
         assert asyncio.run(collector.intents.collect(later)) == "retrying"
@@ -279,6 +285,7 @@ def test_reset_retry_keeps_the_profile_that_already_answered(
         )
         _Provider.mode = "battle_log_unavailable"
 
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "retrying"
         status, early_profile, failed_battle_log = _work(connection_info)
         assert status == "waiting_retry" and early_profile and failed_battle_log
@@ -293,7 +300,7 @@ def test_reset_retry_keeps_the_profile_that_already_answered(
         assert battle_log_id not in (None, failed_battle_log)
 
 
-def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
+def test_retried_reset_profile_is_followed_by_its_battle_log(
     database_url: str, tmp_path
 ) -> None:
     now = datetime.now(UTC)
@@ -309,13 +316,12 @@ def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
         _Provider.mode = "profile_unavailable"
 
         assert _collect_reset(collector, database) == "retrying"
-        early_battle_log = _work(connection_info)[2]
-        assert early_battle_log
+        # No battle log is read ahead of the profile it must follow.
+        assert _work(connection_info)[2] is None
 
-        # The retried profile brings a fresh battle log, collected after it.
         _Provider.mode = "answer"
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "complete"
-        assert _work(connection_info)[2] not in (None, early_battle_log)
         with psycopg.connect(connection_info) as connection:
             profile_at, battle_log_at = connection.execute(
                 "SELECT profile.response_completed_at, battle_log.request_started_at"
@@ -328,7 +334,7 @@ def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
         assert battle_log_at >= profile_at
 
 
-def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
+def test_interrupted_reset_retry_fetches_only_the_battle_log_after_restart(
     database_url: str, tmp_path
 ) -> None:
     now = datetime.now(UTC)
@@ -343,7 +349,6 @@ def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
         )
         _Provider.mode = "profile_unavailable"
         assert _collect_reset(collector, database) == "retrying"
-        early_battle_log = _work(connection_info)[2]
 
         # The retry saves a good profile, then stops before its battle log.
         _Provider.mode = "answer"
@@ -355,7 +360,9 @@ def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
             collector.collect_player(work, lane="reset", endpoints=("profile",))
         ) == ["recorded"]
 
-        # After a restart the older battle log is still fetched again.
+        profile_id = _work(connection_info)[1]
+
+        # After a restart the saved profile stays and its battle log is fetched.
         (resumed,) = _reset_intents(database)
         assert not resumed.profile_required and resumed.battle_log_required
         assert (
@@ -364,7 +371,9 @@ def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
             )
             == "complete"
         )
-        assert _work(connection_info)[2] not in (None, early_battle_log)
+        status, kept_profile, battle_log_id = _work(connection_info)
+        assert status == "complete" and battle_log_id
+        assert kept_profile == profile_id
 
 
 def test_reset_server_error_is_not_final_while_the_collector_retries(
