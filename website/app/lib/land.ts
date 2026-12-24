@@ -260,7 +260,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
         const behind = plots.some((p) => {
           const row = min(p.y + p.h, hz) - (hz - h);
           const half = 1.3 * 0.95 * row + 3;
-          return p.open && row > 0 && x - half < p.x + p.w && x + half > p.x;
+          return p.open && p.y < hz && row > 0 && x - half < p.x + p.w && x + half > p.x;
         });
         if (behind) continue;
         mountain(x, hz - h, R(h * 0.95), h + 4, ink, U);
