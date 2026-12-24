@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+
+import pytest
 
 from clashlens import cli, worker_liveness
 from clashlens.spool import Spool
@@ -106,6 +109,35 @@ def test_worker_without_progress_for_20_minutes_fails_its_health_check(
     exit_code, payload = _ready(arguments, capsys)
     assert exit_code == 1
     assert payload["reason"] == "worker_stuck"
+
+
+@pytest.mark.parametrize(("minutes_ago", "answer"), [(1, 0), (21, 1)])
+def test_a_running_workers_check_answers_without_loading_the_program(
+    tmp_path, minutes_ago: int, answer: int
+) -> None:
+    """Podman runs it every 30 s: loading the whole program each time cost
+    2.7 s of processor time and 70 MB of the worker's memory."""
+    root, progress = tmp_path / "spool", tmp_path / "progress"
+    Spool(root, max_body_bytes=1024)
+    marked_at = time.time() - 60 * minutes_ago
+    progress.write_text(json.dumps({"lane-1": [marked_at, worker_liveness.STUCK_SECONDS]}))
+    check = subprocess.run(
+        [sys.executable, "-c", f"""
+import runpy, sys
+from clashlens import worker_liveness
+worker_liveness.PROGRESS_FILE = {str(progress)!r}
+sys.argv = ["clashlens.cli", "ready", "--expected-contract-version", "5"]
+try:
+    runpy.run_module("clashlens.cli", run_name="__main__")
+finally:
+    assert not {{"psycopg", "uvicorn", "clashlens.worker"}} & sys.modules.keys()
+"""],
+        env={**os.environ, "CLASHLENS_SPOOL_ROOT": str(root),
+             "PYTHONPATH": str(Path(cli.__file__).parents[1])},
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert (check.returncode, check.stderr) == (answer, "")
+    assert json.loads(check.stdout)["status"] == ("not_ready" if answer else "ready")
 
 
 def test_starting_worker_proves_its_dependencies_without_the_spool_lock(
