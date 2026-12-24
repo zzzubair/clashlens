@@ -24,10 +24,12 @@ const serverRequire = createRequire(
 );
 const compression = serverRequire("compression") as (options: {
   threshold: number;
+  flush?: number;
   brotli?: { params?: Record<number, number> };
 }) => (request: IncomingMessage, response: ServerResponse, next: () => void) => void;
 const compressStream = compression({
   threshold: MIN_COMPRESS_BYTES,
+  flush: constants.Z_SYNC_FLUSH,
   brotli: {
     params: {
       [constants.BROTLI_PARAM_QUALITY]: 5,
@@ -38,7 +40,9 @@ const compressStream = compression({
 
 const SEND_SMALL_WRITES_TOGETHER_WITHIN_MS = 10;
 
-function sendSmallWritesTogether(response: ServerResponse & { flush?: () => void }) {
+function sendSmallBrotliWritesTogether(
+  response: ServerResponse & { flush?: () => void },
+) {
   const write = response.write;
   let headSent = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -48,6 +52,7 @@ function sendSmallWritesTogether(response: ServerResponse & { flush?: () => void
   };
   response.write = function (this: ServerResponse, ...args: unknown[]) {
     const more = Reflect.apply(write, this, args) as boolean;
+    if (response.getHeader("Content-Encoding") !== "br") return more;
     if (headSent) timer ??= setTimeout(send, SEND_SMALL_WRITES_TOGETHER_WITHIN_MS);
     else send();
     headSent = true;
@@ -362,7 +367,7 @@ export async function createWebsiteServer(
     const file = files.get(pathname);
     if (!file || !["GET", "HEAD"].includes(request.method ?? "")) {
       compressStream(request, response, () => {
-        sendSmallWritesTogether(response);
+        sendSmallBrotliWritesTogether(response);
         relayDrain(response);
         listener(request, response);
       });

@@ -148,11 +148,14 @@ beforeEach(async () => {
                 { headers: { "Content-Type": "text/html" } },
               );
             }
-            if (params.kind === "pieces") {
+            if (params.kind === "pieces" || params.kind === "slow-pieces") {
               const left = [...pieces];
+              let pauses = params.kind === "slow-pieces" ? 20 : 0;
               return new Response(
                 new ReadableStream({
-                  pull(controller) {
+                  async pull(controller) {
+                    if (pauses-- > 0)
+                      await new Promise((resolve) => setTimeout(resolve, 12));
                     const piece = left.shift();
                     if (piece) controller.enqueue(new TextEncoder().encode(piece));
                     else controller.close();
@@ -370,6 +373,16 @@ it("sends a page written in small pieces about as small as one written whole", a
   });
   expect(response.body.length).toBeLessThan(whole.length * 1.05);
 });
+
+it.each(["gzip", "deflate"])(
+  "sends a slow %s page no larger than a fast one",
+  async (encoding) => {
+    const fast = await getResponse("/responses/pieces", encoding);
+    const slow = await getResponse("/responses/slow-pieces", encoding);
+    expect(slow.headers["content-encoding"]).toBe(encoding);
+    expect(slow.body.length).toBeLessThan(fast.body.length * 1.005);
+  },
+);
 
 it("removes the original length when compressing and preserves existing encodings", async () => {
   const compressed = await getResponse("/responses/length");
