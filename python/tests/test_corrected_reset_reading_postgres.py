@@ -58,7 +58,8 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
     - LOSS_TAKEN reads 5,000 at 05:22, its loss landed. LOSS_DUE reads 5,020
       at 05:06, before it does. These three attack for 30 at 06:30.
 
-    The finished days stay Inconsistent and the board does not move.
+    The finished days stay Inconsistent, and the board shows what their
+    battles say before the automatic loss, uncertain, throughout.
     TAKEN_BACK's next day, given three more defenses of 40, then ends at the
     5,105 its battles say."""
     before, start, end = day(1), day(2), day(3)
@@ -83,7 +84,6 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
                           NEVER: (5040, SEASON), LOSS_TAKEN: (5060, SEASON),
                           LOSS_DUE: (5060, SEASON)})
         finished = {tag: story.saved_day(tag, start) for tag in story.players}
-        board = _entries(story.served_board(end))
 
         story.reads(_at("07 05:06:00"), {LOSS_DUE: 5020})
         story.read(LATER_MISFIT, _at("07 05:12:00"))
@@ -97,6 +97,7 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
         story.reads(*new_day[0])
         story.run_worker()
         starts = {tag: story.saved_day(tag, end)["start"] for tag in story.players}
+        board = _entries(story.served_board(end))
         for at, totals in new_day[1:]:
             story.reads(at, totals)
         story.reads(_at("07 09:33:00"), {LATER_MISFIT: 5053})
@@ -116,8 +117,10 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
             tag: ("Inconsistent", total) for tag, total in ends.items()}
     assert uncorrected == 5040
     assert starts == later_starts == {**ends, NEVER: 5040}
-    assert set(board) == set(story.players)
-    assert later_board == board
+    assert board == later_board == {
+        TAKEN_BACK: (5124, "uncertain"), LATER_MISFIT: (5000, "uncertain"),
+        NEVER: (5000, "uncertain"), LOSS_TAKEN: (5020, "uncertain"),
+        LOSS_DUE: (5020, "uncertain")}
     assert (next_day["state"], next_day["start"], next_day["end"]) == ("Complete", 5124, 5105)
 
 
