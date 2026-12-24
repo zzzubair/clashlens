@@ -50,7 +50,9 @@ The two army cards read finished Legend days whose army records are complete:
 a player's attacks or defenses per army type. A defense's type is the
 attacker's army, and a battle's trophies follow from its stars and
 destruction by the game's rule. Both compare with every tracked player's
-battles with each type, from the worker's saved counts for each day.
+battles with each type, from the worker's saved counts for each day. The
+Season comparison reads the same records of a player's own attacks, this
+Season's beside last Season's.
 """
 
 from __future__ import annotations
@@ -70,7 +72,11 @@ from typing import Any, Literal, NamedTuple
 from . import army_types, projected_place
 from .api_db import ApiDatabase
 from .api_leaderboard import LiveBoardCache
-from .api_player_presentation import calendar_payload, screen_events
+from .api_player_presentation import (
+    calendar_payload,
+    screen_events,
+    season_bounds_payload,
+)
 from .db_rows import text_value
 from .domain import (
     CHAIN_BREAK_REASONS,
@@ -968,6 +974,104 @@ def _add_outcomes(totals: _Totals, rows: list[tuple[str, int, int, int, int]]) -
         )
 
 
+def _outcome(counts: list[int] | _Counts) -> dict[str, int]:
+    return dict(zip(("battles", "three_stars", "trophies"), counts, strict=True))
+
+
+def _total(totals: _Totals) -> dict[str, int]:
+    return _outcome(
+        _Counts(
+            sum(count.battles for count in totals.values()),
+            sum(count.three_stars for count in totals.values()),
+            sum(count.trophies for count in totals.values()),
+        )
+    )
+
+
+class _ArmyDay(NamedTuple):
+    start: datetime
+    season_id: str
+    day_number: int
+    marker: str
+
+
+def _covered_army_days(
+    connection: Any,
+    player_id: int,
+    window: list[datetime],
+    *,
+    counted: bool,
+    matched: bool = False,
+) -> list[_ArmyDay]:
+    """The Legend days of ``window``, oldest first, whose army records are
+    complete, with ``counted`` also counted by the worker, and whose newest
+    saved daily log for this player is Complete with complete coverage, with
+    ``matched`` also showing exactly the attacks in the army records; none
+    until every saved army has its type under the current rules."""
+    if not army_types.rules_ready(connection):
+        return []
+    return [
+        _ArmyDay(start, text_value(season_id), int(day_number), text_value(marker))
+        for start, season_id, day_number, marker in connection.execute(
+            """
+            SELECT day.ranked_day_start, day.official_season_id,
+                   day.season_day_number, day.fact_input_hash
+            FROM army_analytics_completed_days AS day
+            WHERE day.ranked_day_start = ANY(%s::timestamptz[])
+              AND (NOT %s OR EXISTS (
+                  SELECT 1 FROM army_type_counted_days AS counted
+                  WHERE counted.ranked_day_start = day.ranked_day_start
+                    AND counted.fact_input_hash = day.fact_input_hash
+              ))
+              AND (
+                  SELECT daily.state = 'Complete'
+                         AND daily.coverage = 'complete'
+                         AND (NOT %s OR NOT EXISTS (
+                             SELECT 1
+                             FROM (
+                                 SELECT * FROM jsonb_to_recordset(daily.battles) AS event(
+                                     battle_id bigint, lens text, included boolean,
+                                     stars integer, destruction_percentage integer
+                                 )
+                                 WHERE lens = 'offense' AND included IS NOT FALSE
+                             ) AS logged
+                             FULL JOIN (
+                                 SELECT * FROM army_analytics_battle_facts AS fact
+                                 WHERE fact.is_current AND fact.lens = 'offense'
+                                   AND fact.official_season_id = day.official_season_id
+                                   AND fact.season_day_number = day.season_day_number
+                                   AND fact.population_player_id = daily.player_id
+                             ) AS saved USING (battle_id, stars, destruction_percentage)
+                             WHERE logged.battle_id IS NULL OR saved.battle_id IS NULL
+                         ))
+                  FROM api_player_daily_logs AS daily
+                  WHERE daily.player_id = %s
+                    AND daily.ranked_day_start = day.ranked_day_start
+                  ORDER BY daily.version DESC
+                  LIMIT 1
+              )
+            ORDER BY day.ranked_day_start
+            """,
+            (window, counted, matched, player_id),
+        ).fetchall()
+    ]
+
+
+def _own_totals(
+    connection: Any, player_id: int, covered: list[_ArmyDay], lens: str
+) -> _Totals:
+    seasons: dict[str, list[int]] = {}
+    for day in covered:
+        seasons.setdefault(day.season_id, []).append(day.day_number)
+    totals: _Totals = {}
+    for season_id, day_numbers in seasons.items():
+        _add_outcomes(totals, army_types.read_type_outcomes(
+            connection, season_id=season_id, day_numbers=day_numbers,
+            lens=lens, player_id=player_id,
+        ))
+    return totals
+
+
 class ArmyDays:
     """Each counted Legend day's attacks or defenses per army type across
     every tracked player, read from the worker's saved counts and kept until
@@ -1020,10 +1124,9 @@ def get_player_armies(
     Only days whose army records are complete, for attacks also counted by
     the worker, and whose newest saved daily log for this player is Complete
     with complete coverage, count, and only once every saved army has its type
-    under the current rules: ``covered_days`` names them. A finished Season's
-    records go 7 days after it ends. Known limit: a corrected day counts as
-    soon as its newest log is published, so until that day's army records are
-    rebuilt it shows the earlier build's battles.
+    under the current rules: ``covered_days`` names them. Known limit: a
+    corrected day counts as soon as its newest log is published, so until that
+    day's army records are rebuilt it shows the earlier build's battles.
 
     Every tracked player's defenses count only once the worker has counted
     every covered day for that day's build; until then ``legends_total`` and
@@ -1033,7 +1136,6 @@ def get_player_armies(
     today = ranked_day.start
     span = ranked_day.day_number - 1 if days == "season" else days
     window = [today - timedelta(days=offset) for offset in range(span, 0, -1)]
-    mine: _Totals = {}
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         player = connection.execute(
@@ -1041,54 +1143,21 @@ def get_player_armies(
         ).fetchone()
         if player is None:
             return None
-        covered = [
-            (start, text_value(season_id), int(day_number), text_value(marker))
-            for start, season_id, day_number, marker in connection.execute(
-                """
-                SELECT day.ranked_day_start, day.official_season_id,
-                       day.season_day_number, day.fact_input_hash
-                FROM army_analytics_completed_days AS day
-                WHERE day.ranked_day_start = ANY(%s::timestamptz[])
-                  AND (%s <> 'offense' OR EXISTS (
-                      SELECT 1 FROM army_type_counted_days AS counted
-                      WHERE counted.ranked_day_start = day.ranked_day_start
-                        AND counted.fact_input_hash = day.fact_input_hash
-                  ))
-                  AND (
-                      SELECT daily.state = 'Complete'
-                             AND daily.coverage = 'complete'
-                      FROM api_player_daily_logs AS daily
-                      WHERE daily.player_id = %s
-                        AND daily.ranked_day_start = day.ranked_day_start
-                      ORDER BY daily.version DESC
-                      LIMIT 1
-                  )
-                ORDER BY day.ranked_day_start
-                """,
-                (window, lens, int(player[0])),
-            ).fetchall()
-        ] if army_types.rules_ready(connection) else []
-        seasons: dict[str, list[int]] = {}
-        for _start, season_id, day_number, _marker in covered:
-            seasons.setdefault(season_id, []).append(day_number)
-        for season_id, day_numbers in seasons.items():
-            _add_outcomes(mine, army_types.read_type_outcomes(
-                connection, season_id=season_id, day_numbers=day_numbers,
-                lens=lens, player_id=int(player[0]),
-            ))
-        markers = [(day[0], day[3]) for day in covered]
+        player_id = int(player[0])
+        covered = _covered_army_days(
+            connection, player_id, window, counted=lens == "offense"
+        )
+        mine = _own_totals(connection, player_id, covered, lens)
+        markers = [(day.start, day.marker) for day in covered]
         legend_days = army_days.totals(connection, markers, lens) if (
             lens == "offense" or army_types.all_counted(connection, markers, lens)
         ) else []
-
-    def outcome(counts: list[int]) -> dict[str, int]:
-        return dict(zip(("battles", "three_stars", "trophies"), counts, strict=True))
 
     rows = [
         {
             "type_id": type_id,
             "name": army_types.TYPE_NAMES.get(type_id, f"Type {type_id}"),
-            **outcome(counts),
+            **_outcome(counts),
         }
         for type_id, counts in mine.items()
         if type_id not in _UNNAMED
@@ -1107,7 +1176,7 @@ def get_player_armies(
         counts = legends.get(row["type_id"], [0] * width)
         row["legends"] = (
             {"battles": counts[0], "three_stars": counts[1]} if lens == "offense"
-            else outcome(counts) if legend_days else None
+            else _outcome(counts) if legend_days else None
         )
     result = {
         "tag": tag,
@@ -1115,18 +1184,85 @@ def get_player_armies(
         "calendar": calendar_payload(now),
         "days": span,
         **({"season": True} if days == "season" else {}),
-        "covered_days": [_iso(day[0]) for day in covered],
+        "covered_days": [_iso(day.start) for day in covered],
         "rows": rows,
-        "total": outcome(
-            _Counts(
-                sum(count.battles for count in mine.values()),
-                sum(count.three_stars for count in mine.values()),
-                sum(count.trophies for count in mine.values()),
-            )
-        ),
+        "total": _total(mine),
     }
     if lens == "defense":
-        result["legends_total"] = outcome(
+        result["legends_total"] = _outcome(
             [sum(counts[index] for counts in legends.values()) for index in range(3)]
         ) if legend_days else None
     return result
+
+
+def get_player_army_seasons(
+    database: ApiDatabase, tag: str, *, now: datetime
+) -> dict[str, Any] | None:
+    """One player's own attacks per army type this Season beside last Season;
+    None for an unknown tag.
+
+    Each side counts its Season's finished Legend days under get_player_armies'
+    rules, with two differences. A day need not be counted by the worker: those
+    counts only feed the comparison with every tracked player, and a day
+    rebuilt more than 7 days later, once a new Season has begun, is never
+    counted again (8 of 28 days on 23 December 2026). And a corrected day waits
+    until its army records are rebuilt: the attacks in them must be the ones in
+    the player's newest saved daily log.
+
+    ``days`` is how many days have finished and ``covered_days`` names those
+    that count. A side without one has None, never zeros, for its total and in
+    every row; each total also counts the attacks whose army has no name.
+    """
+    ranked_day = ranked_day_for(now)
+    finished = {
+        "this_season": (ranked_day.season_start, ranked_day.day_number - 1),
+        "last_season": (ranked_day.season_start - SEASON_DURATION, SEASON_DAY_COUNT),
+    }
+    covered: dict[str, list[_ArmyDay]] = {}
+    totals: dict[str, _Totals] = {}
+    with database.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        player = connection.execute(
+            "SELECT id FROM players WHERE normalized_tag = %s", (tag,)
+        ).fetchone()
+        if player is None:
+            return None
+        for side, (start, days) in finished.items():
+            covered[side] = _covered_army_days(
+                connection, int(player[0]),
+                [start + offset * RANKED_DAY_DURATION for offset in range(days)],
+                counted=False, matched=True,
+            )
+            totals[side] = _own_totals(
+                connection, int(player[0]), covered[side], "offense"
+            )
+    types = {type_id for mine in totals.values() for type_id in mine} - _UNNAMED
+    unused = _Counts(0, 0, 0)
+    return {
+        "tag": tag,
+        "calendar": calendar_payload(now),
+        **{
+            side: {
+                "season": season_bounds_payload(str(int(start.timestamp()))),
+                "days": days,
+                "covered_days": [_iso(day.start) for day in covered[side]],
+                "total": _total(totals[side]) if covered[side] else None,
+            }
+            for side, (start, days) in finished.items()
+        },
+        "rows": [
+            {
+                "type_id": type_id,
+                "name": army_types.TYPE_NAMES.get(type_id, f"Type {type_id}"),
+                **{
+                    side: _outcome(totals[side].get(type_id, unused))
+                    if covered[side] else None
+                    for side in finished
+                },
+            }
+            for type_id in sorted(types, key=lambda type_id: (
+                *(-totals[side].get(type_id, unused).battles for side in finished),
+                type_id,
+            ))
+        ],
+    }
