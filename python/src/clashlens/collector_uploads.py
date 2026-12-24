@@ -407,7 +407,7 @@ def complete_upload(
             completed = connection.execute(
                 """
                 UPDATE collector_response_uploads
-                SET state = 'complete', archive_reference = %s,
+                SET state = 'complete', saved_archive_reference = %s,
                     archive_instance_id = %s, completed_at = %s,
                     lease_owner = NULL, lease_token = NULL,
                     lease_expires_at = NULL, settled_lease_token = %s::uuid,

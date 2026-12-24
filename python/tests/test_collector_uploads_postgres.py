@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -21,6 +22,7 @@ from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_uploads import (
     NEXT_DUE_UPLOAD_SQL,
     RELEASE_EXPIRED_UPLOADS_SQL,
+    UploadClaim,
     UploadLeaseLost,
     claim_upload,
     complete_upload,
@@ -245,7 +247,7 @@ def test_cleanup_lookup_checks_a_slice_of_a_resets_unprocessed_uploads(
         with psycopg.connect(connection_info) as connection:
             connection.execute(
                 "UPDATE collector_response_uploads SET state = 'complete',"
-                " archive_reference = 's3://evidence/' || response_hash,"
+                " saved_archive_reference = 's3://evidence/' || response_hash,"
                 " archive_instance_id = 'fixture-instance', completed_at = %s",
                 (NOW,),
             )
@@ -1018,6 +1020,99 @@ def test_hash_reuse_attaches_existing_archive_without_second_upload(
         assert first.observation_id is not None
 
 
+def test_an_upload_row_saves_only_names_its_hash_does_not_give(database_url: str) -> None:
+    standard, odd = "a" * 64, "b" * 64
+    generation = uuid4().hex
+    with upload_database(database_url) as connection_info:
+        _archive_instance(connection_info)
+        player_id = _player(connection_info, now=_PLAYER_NOW)
+        database = CollectorDatabase(connection_info)
+
+        def see(response_hash: str, spool_key: str, sighting: int) -> None:
+            database.record_response(replace(
+                _handoff(occurrence_key=f"{response_hash[0]}-{sighting}",
+                         response_hash=response_hash, player_id=player_id,
+                         completed_at=NOW + timedelta(minutes=sighting)),
+                spool_key=spool_key,
+            ))
+
+        def names(saved: str = "saved_") -> list[tuple[str | None, str | None]]:
+            with psycopg.connect(connection_info) as connection:
+                return connection.execute(
+                    f"SELECT {saved}spool_key, {saved}archive_reference"
+                    " FROM collector_response_uploads ORDER BY response_hash"
+                ).fetchall()
+
+        def complete(claim: UploadClaim, reference: str) -> None:
+            complete_upload(database, claim, archive_reference=reference,
+                            archive_instance_id="fixture-instance", now=NOW + timedelta(minutes=9))
+
+        see(standard, f"sha256/aa/{standard}", 0)
+        see(odd, "elsewhere/b", 1)
+        assert names() == [(None, None), ("elsewhere/b", None)]
+        assert names("") == [(f"sha256/aa/{standard}", None), ("elsewhere/b", None)]
+        see(standard, f"sha256/aa/{standard}", 2)
+        with pytest.raises(ValueError, match="different spool bytes"):
+            see(odd, "elsewhere/other", 3)
+
+        claims = {claim.response_hash: claim for _ in range(2) if (claim := claim_upload(
+            database, owner="uploader", now=NOW + timedelta(minutes=9)))}
+        assert {key: claim.spool_key for key, claim in claims.items()} == {
+            standard: f"sha256/aa/{standard}", odd: "elsewhere/b"}
+        address = f"s3://evidence/sha256/aa/{standard}"
+        complete(claims[standard], address)
+        complete(claims[standard], address)
+        with pytest.raises(ValueError, match="already bound to different bytes"):
+            complete(claims[odd], address)
+        complete(claims[odd], "s3://evidence/odd")
+        expected = [(f"sha256/aa/{standard}", address), ("elsewhere/b", "s3://evidence/odd")]
+        assert names() == [(None, None), ("elsewhere/b", "s3://evidence/odd")]
+        assert names("") == expected
+        for table, change, refusal in (
+            ("collector_observations", "archive_reference = %(address)s WHERE response_hash = %(odd)s",
+             "verified archive location"),
+            ("collector_observations", "response_hash = %(odd)s WHERE archive_reference = %(address)s",
+             "verified archive location"),
+            ("archive_catalogue", "response_hash = %(odd)s WHERE archive_reference = %(address)s",
+             "keeps its hash"),
+        ):
+            with (psycopg.connect(connection_info) as connection,
+                  pytest.raises(psycopg.errors.RaiseException, match=refusal)):
+                connection.execute(f"UPDATE {table} SET {change}", {"address": address, "odd": odd})
+
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("SET session_replication_role = replica")
+            connection.execute(
+                "UPDATE collector_response_uploads SET saved_spool_key = spool_key,"
+                " saved_archive_reference = archive_reference, archive_bucket = NULL"
+            )
+        assert names() == names("") == expected
+        with psycopg.connect(connection_info) as connection:
+            assert connection.execute("SELECT clashlens_shorten_upload_rows('', 1)").fetchone()[0] == standard
+            for _again in range(2):
+                assert connection.execute(
+                    "SELECT clashlens_shorten_upload_rows('', 9)").fetchone()[0] == odd
+            assert connection.execute(
+                "SELECT clashlens_shorten_upload_rows(%s, 9)", (odd,)).fetchone()[0] is None
+        assert names() == [(None, None), ("elsewhere/b", "s3://evidence/odd")]
+        assert names("") == expected
+
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("UPDATE archive_catalogue SET availability = 'expired'"
+                               " WHERE archive_reference = %s", (address,))
+        see(standard, f"sha256/aa/{standard}", 10)
+        assert names("")[0] == (f"sha256/aa/{standard}", None)
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("UPDATE collector_response_uploads SET upload_generation = %s,"
+                               " next_attempt_at = %s WHERE response_hash = %s",
+                               (generation, NOW, standard))
+        again = claim_upload(database, owner="uploader", now=NOW + timedelta(minutes=9))
+        assert again is not None and again.response_hash == standard
+        complete(again, f"{address}/generation/{generation}")
+        assert names()[0] == (None, None)
+        assert names("")[0][1] == f"{address}/generation/{generation}"
+
+
 def test_claim_reads_only_the_next_due_row_in_a_production_sized_backlog(
     database_url: str,
 ) -> None:
@@ -1029,8 +1124,8 @@ def test_claim_reads_only_the_next_due_row_in_a_production_sized_backlog(
             connection.execute(
                 """
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state,
-                    archive_reference, archive_instance_id, completed_at,
+                    response_hash, saved_spool_key, byte_size, state,
+                    saved_archive_reference, archive_instance_id, completed_at,
                     next_attempt_at, created_at
                 )
                 SELECT encode(sha256(n::text::bytea), 'hex'), 'sha256/' || n, 1,
@@ -1081,8 +1176,8 @@ def test_expired_leases_return_to_the_queue_without_reading_the_table(
             connection.execute(
                 """
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state,
-                    archive_reference, archive_instance_id, completed_at,
+                    response_hash, saved_spool_key, byte_size, state,
+                    saved_archive_reference, archive_instance_id, completed_at,
                     lease_owner, lease_token, lease_expires_at
                 )
                 SELECT encode(sha256(n::text::bytea), 'hex'), 'sha256/' || n, 1,
@@ -1207,8 +1302,8 @@ def test_spool_reference_read_ignores_stale_statistics(database_url: str) -> Non
                     RETURNING last_response_hash
                 )
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state,
-                    archive_reference, archive_instance_id, completed_at,
+                    response_hash, saved_spool_key, byte_size, state,
+                    saved_archive_reference, archive_instance_id, completed_at,
                     local_deleted_at
                 )
                 SELECT last_response_hash, 'sha256/' || last_response_hash, 1,
@@ -1263,8 +1358,8 @@ def test_spool_reference_read_reads_kept_copies_not_the_whole_table(
             connection.execute(
                 """
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state,
-                    archive_reference, archive_instance_id, completed_at,
+                    response_hash, saved_spool_key, byte_size, state,
+                    saved_archive_reference, archive_instance_id, completed_at,
                     local_deleted_at
                 )
                 SELECT encode(sha256(n::text::bytea), 'hex'), 'sha256/' || n, 1,
@@ -1308,8 +1403,8 @@ def test_cleanup_batch_flushes_its_removals_together(database_url: str) -> None:
             connection.execute(
                 """
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state,
-                    archive_reference, archive_instance_id, completed_at
+                    response_hash, saved_spool_key, byte_size, state,
+                    saved_archive_reference, archive_instance_id, completed_at
                 )
                 SELECT hash, 'sha256/' || hash, 1, 'complete',
                        's3://evidence/' || hash, 'fixture-instance', %s

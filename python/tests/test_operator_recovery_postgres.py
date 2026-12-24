@@ -55,7 +55,7 @@ def _seed_failures(connection_info: str) -> tuple[int, str]:
         connection.execute(
             """
             INSERT INTO collector_response_uploads (
-                response_hash, spool_key, byte_size, state, attempt_count,
+                response_hash, saved_spool_key, byte_size, state, attempt_count,
                 next_attempt_at, last_error_category, last_error_detail
             ) VALUES (
                 %s, 'sha256/aa/evidence', 321, 'failed', 4,

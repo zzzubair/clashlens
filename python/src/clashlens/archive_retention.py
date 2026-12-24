@@ -164,7 +164,7 @@ def retire_archive_objects(
         f"""
         SELECT c.response_hash, c.archive_reference, c.byte_size FROM archive_catalogue AS c
         WHERE c.archive_instance_id = %s AND {_DUE} AND NOT ({_ACTIVE})
-        ORDER BY c.retire_after, c.archive_reference LIMIT %s
+        ORDER BY c.retire_after LIMIT %s
         """, (instance_id, max_objects),
     ).fetchall()
     for digest, reference, size in due:

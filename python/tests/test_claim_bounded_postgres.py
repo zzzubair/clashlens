@@ -69,7 +69,7 @@ def _seed_production_depth(connection: psycopg.Connection) -> None:
         SELECT lpad(to_hex(i), 64, '0'),
                's3://evidence/seed-' || i, 0, 'fixture-instance'
         FROM generate_series(1, 116460) AS i
-        ON CONFLICT (response_hash, archive_reference) DO NOTHING
+        ON CONFLICT (archive_reference) DO NOTHING
         """
     )
     connection.execute(
