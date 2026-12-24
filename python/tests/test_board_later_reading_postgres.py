@@ -613,8 +613,8 @@ def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
         for at, tag, trophies in sorted((_told_at(*at), tag, trophies)
                                         for tag, read in readings.items() for *at, trophies in read):
             story.reads(at, {tag: trophies})
-        # Production has processed the day's readings before its end Reset.
-        story.run_worker()
+            # Of readings waiting together the worker applies only the newest.
+            story.run_worker()
         story.reset(end, {COINCIDED: (4978, SEASON), SKIPPED: (5417, SEASON),
                           LAGS_TWICE: (5040, SEASON)})
         story.reads(_at(5, 20, 20), {COINCIDED: 4978, SKIPPED: 5377, LAGS_TWICE: 5000})
