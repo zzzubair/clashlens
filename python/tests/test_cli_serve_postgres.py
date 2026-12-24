@@ -12,7 +12,7 @@ import pytest
 from api_migration_support import migrated_production_database
 from fastapi.testclient import TestClient
 
-from clashlens import cli
+from clashlens import api, cli
 from clashlens.hmac_proof import SigningInput, sign
 
 SYNTHETIC_TOKEN = "synthetic-player-token-not-a-real-secret"
@@ -208,7 +208,7 @@ def test_serve_app_closes_database_pool_when_startup_fails_after_registration(
             del kwargs
             raise RuntimeError("app construction exploded")
 
-        monkeypatch.setattr(cli, "create_app", fail_create_app)
+        monkeypatch.setattr(api, "create_app", fail_create_app)
         closed: list[cli.ApiDatabase] = []
         original_close = cli.ApiDatabase.close
 
