@@ -159,6 +159,7 @@ def test_reset_outage_stays_retryable_and_collects_once_the_api_returns(
         assert database.reset_ready(sweep_id) is False
 
         _Provider.mode = "answer"
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "complete"
         status, profile_id, battle_log_id = _work(connection_info)
         assert status == "complete" and profile_id and battle_log_id
@@ -240,6 +241,11 @@ def test_reset_recovery_reaches_later_work_past_rows_waiting_on_processing(
         # processing has not finished, for example because their file cannot
         # be read yet; the later work got no response at all. Both then fail.
         _Provider.mode = "battle_log_unavailable"
+        assert asyncio.run(collector.intents.collect(first)) == "profile_saved"
+        first = next(
+            intent for intent in _reset_intents(database)
+            if intent.work_id == first.work_id
+        )
         assert asyncio.run(collector.intents.collect(first)) == "retrying"
         _Provider.mode = "drop"
         assert asyncio.run(collector.intents.collect(later)) == "retrying"
@@ -279,6 +285,7 @@ def test_reset_retry_keeps_the_profile_that_already_answered(
         )
         _Provider.mode = "battle_log_unavailable"
 
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "retrying"
         status, early_profile, failed_battle_log = _work(connection_info)
         assert status == "waiting_retry" and early_profile and failed_battle_log
@@ -314,6 +321,7 @@ def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
 
         # The retried profile brings a fresh battle log, collected after it.
         _Provider.mode = "answer"
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "complete"
         assert _work(connection_info)[2] not in (None, early_battle_log)
         with psycopg.connect(connection_info) as connection:
@@ -515,6 +523,30 @@ def test_reset_failing_while_the_api_answers_settles_after_three_retries(
         assert [
             work.normalized_tag for work in database.claim_due_players(limit=10)
         ] == [TAG]
+
+
+def test_a_recovered_reset_profile_does_not_restart_the_retry_count(
+    database_url: str, tmp_path
+) -> None:
+    """Three runs fail on the profile while the battle log answers. Then the
+    profile answers and the log fails: the fourth failed run is the last."""
+    boundary = _latest_reset(datetime.now(UTC))
+    with (
+        domain_database(database_url) as connection_info,
+        _provider() as origin,
+    ):
+        database, sweep_id = _reset_work(connection_info, boundary)
+        collector = _collector(
+            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
+        )
+        collector.client.provider_outage = ProviderOutage(threshold=10**6)
+        _Provider.mode = "profile_unavailable"
+        for _ in range(3):
+            assert _collect_reset(collector, database) == "retrying"
+        _Provider.mode = "battle_log_unavailable"
+        assert _collect_reset(collector, database) == "profile_saved"
+        assert _collect_reset(collector, database) == "failed"
+        assert database.reset_ready(sweep_id) is True
 
 
 @pytest.fixture(autouse=True)
