@@ -30,18 +30,19 @@ export function Land() {
         element ? element.getBoundingClientRect()[edge] + window.scrollY : null;
       const horizon = at(page.querySelector("[data-land='horizon']"), "bottom") ?? 0;
       const soil = at(document.querySelector(".page-footer"), "top") ?? height;
-      const plots: LandPlot[] = [...page.querySelectorAll("[data-plot]")].map(
-        (element) => {
-          const box = element.getBoundingClientRect();
-          return {
-            x: box.left + window.scrollX,
-            y: box.top + window.scrollY,
-            w: box.width,
-            h: box.height,
-            open: element.getAttribute("data-plot") === "open",
-          };
-        },
-      );
+      const plots: LandPlot[] = [
+        ...page.querySelectorAll("[data-plot]"),
+        ...document.querySelectorAll(".page-footer > *"),
+      ].map((element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          x: box.left + window.scrollX,
+          y: box.top + window.scrollY,
+          w: box.width,
+          h: box.height,
+          open: element.getAttribute("data-plot") !== "",
+        };
+      });
       const take = landTake(root.dataset.take);
       const night = root.dataset.theme === "dark";
       const key = JSON.stringify([take, night, width, height, horizon, soil, plots]);

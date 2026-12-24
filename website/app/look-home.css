@@ -27,7 +27,7 @@
   max-width: 34rem;
   margin-inline: auto;
   /* Room under the search box for the castle to stand in. */
-  padding: 0.25rem 0 4.75rem;
+  padding: 0.25rem 0 5.25rem;
   text-align: center;
 }
 :root[data-look="a"] .ha-lead h1 {

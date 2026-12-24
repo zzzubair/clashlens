@@ -587,6 +587,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
       const x = rand(W);
       const y = top + 7 + rand(max(1, depth - 9));
       const kind = rand(12);
+      if (covered(x, y, 4)) continue;
       if (kind < 7) {
         const w = 2 + rand(4);
         rect(x, y, w, 2, ink.pebble[1]);
