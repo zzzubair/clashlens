@@ -80,6 +80,18 @@ def limit_lock_waits(connection: Any) -> None:
     )
 
 
+def record_boundary_members(
+    database: Database, connection: Any, members: list[dict[str, Any]]
+) -> None:
+    """Make the Reset board records ``recalculate_ranked_day`` left in
+    ``members``, just before the caller commits, so each Reset's lock is
+    held only while they and the commit run, not while the caller's days
+    are calculated."""
+    # Oldest Reset first, the lock order every path keeps.
+    for member in sorted(members, key=lambda member: member["boundary_at"]):
+        boundary._record_boundary_generation(database, connection, **member)
+
+
 def complete_reconciliation(database: Database, claim: Claim) -> None:
     """A Reset-proof recalculation only proves the stored Reset total; once
     a result stores it proven, no later reading takes that back
@@ -183,9 +195,7 @@ def complete_reconciliation(database: Database, claim: Claim) -> None:
                     day_starts.add(following)
                     followed.add(following)
                     pending.insert(0, following)
-            # Oldest Reset first, the lock order every path keeps.
-            for member in sorted(members, key=lambda member: member["boundary_at"]):
-                boundary._record_boundary_generation(database, connection, **member)
+            record_boundary_members(database, connection, members)
             reconcile_pass.note_fix_done(connection, claim)
             claimed_jobs.finish_claim(
                 connection, claim, job, state="complete", outcome="processed"

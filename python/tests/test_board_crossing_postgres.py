@@ -18,7 +18,6 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import psycopg
-import pytest
 from board_later_reading_postgres_support import _hold
 from domain_test_support import domain_database, store_observation
 from league_week_days_postgres_support import _decide_below
@@ -215,14 +214,18 @@ def _late_battle(story, *, late_for: tuple[str, ...], logged: tuple[str, ...]) -
             " WHERE work_type = 'reconcile_ranked_day' AND status = 'pending'")
 
 
-def test_the_late_battle_check_holds_an_older_reset_while_it_calculates_a_newer_day(
+def test_a_battle_log_for_an_older_day_does_not_wait_for_the_late_battle_check(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """Suspected bug (a), modelled on test_season_repair_parallel_postgres:
-    the late-battle check recalculates A's days 2 and 3 in one transaction,
-    so as it starts day 3 it still holds the day 3 Reset it took for day 2.
-    B's late battle log, saved meanwhile, shows only day 2 battles, so it
-    needs only that Reset, and should not wait for A's newer day."""
+    """The late-battle check recalculates A's days 2 and 3 in one
+    transaction. B's late battle log, saved as the check starts A's day 3,
+    shows only day 2 battles, so it needs only the day 3 Reset, and is
+    processed at once instead of waiting for A's newer day. Before the fix
+    the check still held the day 3 Reset it took for A's day 2, and B's
+    battle log gave up after 250 ms: ("retrying", "database_lock_busy").
+    Six hours on, the day 3 Reset's board is rebuilt with both players'
+    corrected day 2 results and their two attacks each, A's recorded by the
+    check alongside its newer day."""
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, A, B, NEW)
         _late_battle(story, late_for=(A, B), logged=(A,))
@@ -244,9 +247,6 @@ def test_the_late_battle_check_holds_an_older_reset_while_it_calculates_a_newer_
         check.start()
         try:
             assert stopped.wait(60)
-            with psycopg.connect(info, autocommit=True) as observer:
-                held = {reset: [granted for _pid, granted, _ in _reset_locks(observer, reset)]
-                        for reset in (day(3), day(4))}
             log = story.run_jobs(story.read(B, day(4) + timedelta(minutes=40)))
         finally:
             go.set()
@@ -255,15 +255,20 @@ def test_the_late_battle_check_holds_an_older_reset_while_it_calculates_a_newer_
         story.run_worker()
         unfinished = story.unfinished_jobs()
         days = {tag: story.saved_day(tag, day(2))["attacks"] for tag in (A, B)}
+        story.wait(timedelta(hours=6))
+        day_3_board = board_transcript(info, day(3))
     assert checked["result"] == (1, 0)
     assert unfinished == []
     assert days == {A: 2, B: 2}
-    if log == [("retrying", "database_lock_busy")]:
-        # Paused before A's day 3, the check held day 3's Reset, not day 4's.
-        assert held == {day(3): [True], day(4): []}
-        pytest.xfail("B's battle log waited on the day 3 Reset the late-battle check "
-                     "held while it calculated A's day 3, and was sent to retry")
     assert log == [("processed", None)]
+    snapshot, army = day_3_board["versions"][-1][6:8]
+    assert [row for row in day_3_board["frozen"]
+            if row[0] in (snapshot, army) and row[1] in (A, B)] == [
+        (snapshot, A, 3, "Partial", [5100, -1436, "eligible"]),
+        (snapshot, B, 3, "Partial", [5101, -1436, "eligible"]),
+        (army, A, 3, "Partial", ["u1x0-2x1", "u1x0-2x1"]),
+        (army, B, 3, "Partial", ["u1x0-2x1", "u1x0-2x1"]),
+    ]
 
 
 def test_late_battle_check_crossing_the_board_build(
