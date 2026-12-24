@@ -9,6 +9,7 @@ import {
 } from "../lib/player-tag";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import type { SearchResponse } from "../lib/contracts";
+import { formatNumber } from "../lib/number-format";
 import type { PlayerSearchLoaderData } from "../lib/player-search-data";
 import { moveFocusWithArrows } from "./ArrowKeys";
 import { TrophyMark } from "./LeaderboardShared";
@@ -306,7 +307,7 @@ export function SearchSuggestions({
                   ) : (
                     <>
                       <TrophyMark />
-                      {result.trophies.toLocaleString()}
+                      {formatNumber(result.trophies)}
                     </>
                   )}
                 </span>

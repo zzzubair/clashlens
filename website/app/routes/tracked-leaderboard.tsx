@@ -40,6 +40,7 @@ import "../leaderboard-search.css";
 import { publicPageMeta } from "../lib/blog";
 import type { SnapshotSelector, WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, noMatchHint, normalizePlayerTag } from "../lib/player-tag";
+import { formatNumber } from "../lib/number-format";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import type { Route } from "./+types/tracked-leaderboard";
 
@@ -300,9 +301,9 @@ export default function TrackedLeaderboardRoute() {
   const entries = leaderboard?.entries ?? [];
   const lastRank = entries.at(-1)?.rank ?? 0;
   const shown = entries.length
-    ? `${entries[0].rank.toLocaleString()}–${lastRank.toLocaleString()}`
+    ? `${formatNumber(entries[0].rank)}–${formatNumber(lastRank)}`
     : null;
-  const total = ` of ${leaderboard?.totalEntries.toLocaleString()}`;
+  const total = ` of ${formatNumber(leaderboard?.totalEntries ?? 0)}`;
   const nextCount = leaderboard
     ? Math.min(
         leaderboard.pageSize,
@@ -437,7 +438,7 @@ export default function TrackedLeaderboardRoute() {
       ) : null}
       {!daily && leaderboard?.seasonResetPending ? (
         <p className="rankings-context" role="status">
-          {leaderboard.seasonResetPending.toLocaleString()} tracked{" "}
+          {formatNumber(leaderboard.seasonResetPending)} tracked{" "}
           {leaderboard.seasonResetPending === 1 ? "player is" : "players are"} waiting for
           their Season reset.
         </p>
@@ -539,8 +540,8 @@ export default function TrackedLeaderboardRoute() {
                           <small>{entry.tag}</small>
                         </span>
                         <span>
-                          <strong>Rank {entry.rank.toLocaleString()}</strong>
-                          <small>{entry.trophies.toLocaleString()} trophies</small>
+                          <strong>Rank {formatNumber(entry.rank)}</strong>
+                          <small>{formatNumber(entry.trophies)} trophies</small>
                         </span>
                       </Link>
                     </li>
@@ -556,12 +557,12 @@ export default function TrackedLeaderboardRoute() {
           <Link
             className="button secondary jump-to-me"
             to={playerRankUrl(me.tag, me.rank)}
-            aria-label={`Jump to me, rank ${me.rank.toLocaleString()}`}
+            aria-label={`Jump to me, rank ${formatNumber(me.rank)}`}
           >
             <DashboardIcon name="target" />
             <span className="jump-words">Jump to me</span>
             <span className="jump-you">You</span>
-            <span className="jump-rank">#{me.rank.toLocaleString()}</span>
+            <span className="jump-rank">#{formatNumber(me.rank)}</span>
           </Link>
         ) : null}
       </div>
@@ -572,7 +573,7 @@ export default function TrackedLeaderboardRoute() {
         <div className="empty-state">
           {focusRank ? (
             <>
-              <h2>No rank {focusRank.toLocaleString()} on this board</h2>
+              <h2>No rank {formatNumber(focusRank)} on this board</h2>
               <p>It ranks fewer players than that right now.</p>
             </>
           ) : (
