@@ -15,6 +15,7 @@ from reset_scenarios_postgres_support import (
     SEASON,
     Battle,
     _ranked,
+    _saturday,
     _story,
     attacks,
     day,
@@ -34,6 +35,8 @@ BEFORE_RESET = {"06 05:23:34": 5140, "06 05:46:43": 5100, "06 06:50:17": 5276,
                 "07 01:37:38": 5236, "07 02:59:25": 5204, "07 03:13:10": 5164}
 NEW_DAY = {"07 07:58:30": 5055, "07 08:06:09": 5032, "07 09:37:51": 5072, "07 10:47:28": 5048,
            "07 13:52:13": 5018, "07 14:04:20": 5032, "07 14:22:21": 5225}
+LATE_CREDIT, IN_FLIGHT = "#2QQ", "#8QQ"
+QUIET_LOW, QUIET_HIGH = "#2QQ", "#8QQ"
 LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
 
 
@@ -126,6 +129,81 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
         NEVER: (5000, "uncertain"), LOSS_TAKEN: (5020, "uncertain"),
         LOSS_DUE: (5020, "uncertain")}
     assert (next_day["state"], next_day["start"], next_day["end"]) == ("Complete", 5124, 5105)
+
+
+def test_a_total_that_battles_can_explain_corrects_nothing(
+    database_url: str, archive_server, monkeypatch, fixed_clock
+) -> None:
+    """Both players' battles end the day at 5,000 and both read 5,040.
+
+    - LATE_CREDIT really has 5,040. It attacks for 40 at 05:08 and loses 20
+      at 05:10. At 05:30 its profile lacks the attack: 5,020, which 5,000
+      plus both battles is too. At 05:50 it has it: 5,060.
+    - IN_FLIGHT really has 5,000, as #202GJ8UCY's real readings show. It
+      loses 28 at 05:18, and at 05:20 reads 5,000, which 5,028 less those 28
+      is too. It loses 30 at 05:33, and at 05:35 reads 4,972: 5,000 less the
+      28, which nothing else fits, though each reading has a battle in flight."""
+    before, start, end = day(1), day(2), day(3)
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, LATE_CREDIT, IN_FLIGHT,
+                       wall_clock=fixed_clock)
+        for tag, new_day in (
+            (LATE_CREDIT, [Battle(_at("07 05:08:00"), 40, True), Battle(_at("07 05:10:00"), -20, False)]),
+            (IN_FLIGHT, [Battle(_at("07 05:18:00"), -28, False), Battle(_at("07 05:33:00"), -30, False)]),
+        ):
+            story.players[tag].battles = [
+                *attacks(before, 40, 40), *defenses(before, *[10] * 8),
+                *attacks(start, 40, 40), *defenses(start, *[10] * 8), *new_day]
+        for boundary, trophies in ((before, 5000), (start, 5000), (end, 5040)):
+            story.reset(boundary, dict.fromkeys(story.players, (trophies, SEASON)))
+        starts = []
+        for at, totals in (("07 05:20:00", {IN_FLIGHT: 5000}), ("07 05:30:00", {LATE_CREDIT: 5020}),
+                           ("07 05:35:00", {IN_FLIGHT: 4972}), ("07 05:50:00", {LATE_CREDIT: 5060})):
+            story.reads(_at(at), totals)
+            story.run_worker()
+            starts += [(tag, story.saved_day(tag, end)["start"]) for tag in totals]
+        story.wait(timedelta(hours=1))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert starts == [(IN_FLIGHT, 5040), (LATE_CREDIT, 5040), (IN_FLIGHT, 5000), (LATE_CREDIT, 5040)]
+
+
+def test_a_correction_keeps_the_loss_and_the_monday_raise_its_readings_show(
+    database_url: str, archive_server, monkeypatch, fixed_clock
+) -> None:
+    """Sunday has no battle, so the game may take 8 defenses at Saturday's
+    average of 30, 240, which only a reading shows. Both players read 40 too
+    high at Monday's Reset.
+
+    - QUIET_LOW ends Sunday at 5,200. It reads 4,960, the 240 taken, then
+      5,000: the game raises everyone below 5,000 on a Monday.
+    - QUIET_HIGH ends Sunday at 5,440 and reads that at 05:12. It attacks for
+      30 at 05:20 and reads 5,200 at 05:25: the 240 taken, the 30 not yet
+      shown."""
+    saturday, sunday, monday = day(6), day(7), day(8)
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, QUIET_LOW, QUIET_HIGH,
+                       wall_clock=fixed_clock)
+        for tag, at in ((QUIET_LOW, "12 06:30:00"), (QUIET_HIGH, "12 05:20:00")):
+            story.players[tag].battles = [*_saturday(saturday), Battle(_at(at), 30, True)]
+        story.reset(saturday, {QUIET_LOW: (5360, SEASON), QUIET_HIGH: (5600, SEASON)})
+        story.reset(sunday, {QUIET_LOW: (5200, SEASON), QUIET_HIGH: (5440, SEASON)})
+        story.reset(monday, {QUIET_LOW: (5240, SEASON), QUIET_HIGH: (5480, SEASON)})
+        story.reads(_at("12 05:12:00"), {QUIET_HIGH: 5440})
+        story.reads(_at("12 05:25:00"), {QUIET_LOW: 4960, QUIET_HIGH: 5200})
+        story.reads(_at("12 05:40:00"), {QUIET_LOW: 5000})
+        for tag in story.players:
+            story.read(tag, _at("12 06:50:00"))
+        story.wait(timedelta(hours=1))
+        ended = {tag: story.saved_day(tag, sunday) for tag in story.players}
+        starts = {tag: story.saved_day(tag, monday)["start"] for tag in story.players}
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert {tag: (saved["end"], saved["automatic_loss"]) for tag, saved in ended.items()} == {
+        QUIET_LOW: (4960, 240), QUIET_HIGH: (5200, 240)}
+    assert starts == {QUIET_LOW: 5000, QUIET_HIGH: 5200}
 
 
 def _entries(board: dict[str, object] | None) -> dict[str, tuple[int, str]]:
