@@ -573,8 +573,12 @@ def battle_day_probe() -> None:
     defense, or a report stamped 05:03:40-05:07:00 after either day's Reset,
     means that window moved.
 
-    The inlined statement time lets PostgreSQL estimate how few days match
-    before choosing a scan. OFFSET 0 keeps report lookups per recent battle.
+    Both conditions repeat the predicates of migration 0157's indexes
+    exactly, so PostgreSQL starts from those indexes and fetches only the few
+    rows they list, of any day, then keeps those of these days. A plan that
+    starts from the recent battles or saved days instead read about 164,000
+    day versions and 525,000 reports a run in production in December 2026,
+    past the alert's 25-second limit.
     """
     import psycopg
 
@@ -595,11 +599,9 @@ def battle_day_probe() -> None:
                       AND (attack_count > 8 OR defense_count > 8)
                 ) + (
                     SELECT count(*)
-                    FROM legend_battles AS battle CROSS JOIN since
-                    CROSS JOIN LATERAL (
-                        SELECT battle_timestamp FROM battle_evidence
-                        WHERE battle_id = battle.id OFFSET 0
-                    ) AS evidence
+                    FROM battle_evidence AS evidence
+                    JOIN legend_battles AS battle ON battle.id = evidence.battle_id
+                    CROSS JOIN since
                     WHERE battle.ranked_day_start >= since.day_start - interval '24 hours'
                       AND evidence.battle_timestamp >= since.day_start
                       AND evidence.battle_timestamp - date_bin(
