@@ -161,13 +161,18 @@ export const keepPageOnLostConnection: MiddlewareFunction<
   return results;
 };
 
-export function isAutomaticRefreshHere({
+export function automaticRefreshAcceptedHere({
   currentUrl,
   nextUrl,
   formData,
-}: Pick<ShouldRevalidateFunctionArgs, "currentUrl" | "nextUrl" | "formData">): boolean {
+  actionResult,
+}: Pick<
+  ShouldRevalidateFunctionArgs,
+  "currentUrl" | "nextUrl" | "formData" | "actionResult"
+>): boolean {
   return (
     formData?.get("trigger") === "automatic" &&
+    Boolean(actionResult?.workId) &&
     currentUrl.pathname + currentUrl.search === nextUrl.pathname + nextUrl.search
   );
 }

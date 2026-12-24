@@ -38,7 +38,7 @@ import { isDashboardSave } from "./lib/dashboard";
 import { DISCORD_INVITE_URL } from "./lib/discord";
 import {
   LOGGED_OUT,
-  isAutomaticRefreshHere,
+  automaticRefreshAcceptedHere,
   keepPageOnLostConnection,
   usePreloadInlineAnswerCode,
   useRememberShownPage,
@@ -110,7 +110,7 @@ export const middleware: Route.MiddlewareFunction[] = [
 
 export function shouldRevalidate(change: ShouldRevalidateFunctionArgs) {
   return isDashboardSave(change.formMethod, change.formAction) ||
-    isAutomaticRefreshHere(change)
+    automaticRefreshAcceptedHere(change)
     ? false
     : change.defaultShouldRevalidate;
 }

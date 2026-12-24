@@ -6,7 +6,6 @@ import {
   REFRESH_TIMED_OUT,
   automaticRefreshFor,
   followUpRead,
-  freshRefreshKey,
   pollStatus,
   lookupWaitTick,
   playerRefreshStep,
@@ -15,6 +14,8 @@ import {
   refreshSettled,
   reloadedHere,
   shownRefreshStatus,
+  spendRefreshKey,
+  unspentRefreshKey,
   type PlayerRefresh,
   type PlayerRefreshEvent,
 } from "../../app/lib/player-refresh";
@@ -180,7 +181,11 @@ describe("player Refresh", () => {
 });
 
 describe("the page read after a Refresh is sent", () => {
-  const readsAgain = (form: Record<string, string>, next = "/players/%232PP") => {
+  const readsAgain = (
+    form: Record<string, string>,
+    next = "/players/%232PP",
+    actionResult: RefreshWork | null = work("queued"),
+  ) => {
     const formData = new FormData();
     for (const [name, value] of Object.entries(form)) formData.set(name, value);
     const sent = {
@@ -189,6 +194,7 @@ describe("the page read after a Refresh is sent", () => {
       formMethod: "POST",
       formAction: "/resources/players/%232PP/refresh",
       formData,
+      actionResult,
       defaultShouldRevalidate: true,
     } as unknown as Parameters<typeof playerReadsAgain>[0];
     return [rootReadsAgain(sent), playerReadsAgain(sent)];
@@ -208,9 +214,15 @@ describe("the page read after a Refresh is sent", () => {
     }
   });
 
-  it("sends a new key for the next Refresh, on browsers without randomUUID too", () => {
+  it("still happens when the automatic Refresh was turned away without work", () => {
+    expect(readsAgain({ trigger: "automatic" }, undefined, null)).toEqual([true, true]);
+  });
+
+  it("sends a new key once the page's own is spent, on browsers without randomUUID too", () => {
     const key = "7f0c0f6e-3b7a-4c5d-9e21-0a1b2c3d4e5f";
-    const fresh = Array.from({ length: 50 }, () => freshRefreshKey(key));
+    expect(unspentRefreshKey(key)).toBe(key);
+    spendRefreshKey(key);
+    const fresh = Array.from({ length: 50 }, () => unspentRefreshKey(key));
     expect(new Set([key, ...fresh]).size).toBe(51);
     expect(fresh.every(isCanonicalUuid)).toBe(true);
   });
