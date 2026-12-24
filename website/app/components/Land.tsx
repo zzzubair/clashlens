@@ -66,7 +66,9 @@ export function Land() {
           column.w = Math.max(column.w, piece.w);
           column.h = foot - column.y;
         }
-        return [...columns.values()];
+        return columns.size > 1
+          ? [...columns.values()]
+          : [{ ...box(element), road: true }];
       });
       const sunAt = page.querySelector("[data-land-sun]")?.getBoundingClientRect();
       const sun = sunAt ? sunAt.left + sunAt.width / 2 + window.scrollX : null;
