@@ -38,7 +38,7 @@ def _total(*readings: Reading, state: str = "Complete", failures: tuple[str, ...
     inputs: dict[str, Any] = {
         "reset_at": RESET, "day_start": DAY_START, "state": state, "failure_reasons": failures,
         "end_before_loss": 5020, "eod": 4990, "season_end": False, "official_final": None,
-        "battles": BATTLES, "battles_usable": True, "old_reading": old,
+        "battles": BATTLES, "battles_usable": True, "old_reading": old, "day_effects": EFFECTS,
         "end_proof": {"readings": readings, "reset_at": RESET, "start_proven": True, **LEDGER},
         "reading_proof": {"readings": readings, "reset_at": RESET, **LEDGER},
     }

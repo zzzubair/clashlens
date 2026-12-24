@@ -553,7 +553,7 @@ def test_a_reading_repeating_a_lagging_old_reading_proves_nothing(
     assert board == {REPEATING: (5053, "uncertain")}
 
 
-COINCIDED, SKIPPED, LAGS_TWICE = "#9QR", "#28P", "#2VC"
+COINCIDED, SKIPPED, LANDING, CREDITED_LATE = "#9QR", "#28P", "#2VC", "#8LV"
 
 
 def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
@@ -571,9 +571,11 @@ def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
     before its 03:08:18 reading was also for 40. The board showed 5,377; the
     game's Brazil list and its 05:03:58 reading said 5,417.
 
-    LAGS_TWICE's 20:05 and 04:05 readings each come before the defense for 40
-    just before them shows: both are 40 above, but the 19:00 reading is not,
-    so the board still counts the last one, 5,000."""
+    The other two's readings are both late, for the same trophies, so the
+    board still counts the last battle. LANDING's 18:45 reading lacks two
+    defenses for 20, 45 and 37 minutes old, and its 04:05 one a defense for
+    40. CREDITED_LATE's 19:00 reading lacks the credit of an hour-old attack
+    for 40, and its 04:05 and 05:04 ones that of the next."""
     start, end = day(2), day(3)
 
     def told(*battles: tuple[int, int, int, int]) -> list[Battle]:
@@ -594,39 +596,44 @@ def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
             (16, 18, 9, 40), (16, 21, 19, 40), (16, 24, 58, 40), (16, 28, 18, 40),
             (16, 31, 4, 40), (16, 33, 18, -22), (0, 31, 31, -40), (3, 1, 32, -40)),
             Battle(_at(5, 16, 52), -40, False)],
-        LAGS_TWICE: [*attacks(start, *[40] * 8), *defenses(start, *[40] * 6),
-                     *told((20, 0, 0, -40), (4, 0, 0, -40))],
+        LANDING: [*defenses(start, *[10] * 5),
+                  *told((18, 0, 0, -20), (18, 8, 0, -20), (4, 0, 0, -40))],
+        CREDITED_LATE: [*defenses(start, *[10] * 8), *told((18, 0, 0, 40), (4, 0, 0, 40))],
     }
     readings = {
         COINCIDED: ((5, 27, 4, 5080), (9, 11, 40, 5016), (17, 51, 56, 5119), (18, 42, 24, 5090),
                     (1, 44, 59, 5060), (3, 11, 52, 5028), (3, 20, 47, 5003)),
         SKIPPED: ((9, 31, 40, 5274), (12, 18, 11, 5243), (15, 1, 11, 5230), (16, 39, 9, 5497),
                   (0, 37, 39, 5457), (3, 8, 18, 5417)),
-        LAGS_TWICE: ((19, 0, 0, 5080), (20, 5, 0, 5080), (4, 5, 0, 5040)),
+        LANDING: ((18, 45, 0, 4950), (4, 5, 0, 4910)),
+        CREDITED_LATE: ((19, 0, 0, 4960), (4, 5, 0, 5000)),
     }
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *battles)
         for tag, played in battles.items():
             story.players[tag].battles = played
         story.reset(start, {COINCIDED: (4967, SEASON), SKIPPED: (5354, SEASON),
-                            LAGS_TWICE: (5000, SEASON)})
+                            LANDING: (5000, SEASON), CREDITED_LATE: (5040, SEASON)})
         for at, tag, trophies in sorted((_told_at(*at), tag, trophies)
                                         for tag, read in readings.items() for *at, trophies in read):
             story.reads(at, {tag: trophies})
-            # Of readings waiting together the worker applies only the newest.
+            # Each on its own: once a newer reading is applied, the worker skips
+            # an older one still waiting, unless it was read in the day's first
+            # 30 minutes (``ingestion.supersede_profile``).
             story.run_worker()
         story.reset(end, {COINCIDED: (4978, SEASON), SKIPPED: (5417, SEASON),
-                          LAGS_TWICE: (5040, SEASON)})
-        story.reads(_at(5, 20, 20), {COINCIDED: 4978, SKIPPED: 5377, LAGS_TWICE: 5000})
+                          LANDING: (4910, SEASON), CREDITED_LATE: (5000, SEASON)})
+        story.reads(_at(5, 20, 20), {COINCIDED: 4978, SKIPPED: 5377, LANDING: 4870,
+                                     CREDITED_LATE: 5040})
         story.wait(timedelta(hours=1))
         ends = {tag: story.saved_day(tag, start)["end"] for tag in battles}
         board = _entries(story.served_board(end))
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []
-    assert ends == {COINCIDED: 4921, SKIPPED: 5377, LAGS_TWICE: 5000}
+    assert ends == {COINCIDED: 4921, SKIPPED: 5377, LANDING: 4870, CREDITED_LATE: 5040}
     assert board == {COINCIDED: (4978, "confirmed"), SKIPPED: (5417, "confirmed"),
-                     LAGS_TWICE: (5000, "uncertain")}
+                     LANDING: (4870, "uncertain"), CREDITED_LATE: (5040, "confirmed")}
 
 
 DEFENDER, ATTACKER, WAITED_FOR = "#2VV", "#8VV", "#9VV"
