@@ -20,6 +20,7 @@ from . import (
     api_accounts,
     api_analytics,
     api_dashboard,
+    api_dashboard_legends,
     api_discord_alerts,
     api_groups,
     api_leaderboard,
@@ -184,6 +185,12 @@ def create_app(
     live_board = api_leaderboard.LiveBoardCache()
     dashboard_board = api_dashboard.DashboardBoard(live_board)
     dashboard_army_days = api_dashboard.ArmyDays()
+    average_days = api_dashboard_legends.SharedRead(
+        "dashboard_average_day", api_dashboard_legends.AverageDays().read
+    )
+    field_days = api_dashboard_legends.SharedRead(
+        "dashboard_field_movers", api_dashboard_legends.FieldDays().read
+    )
     known_players = api_players.KnownPlayerNames()
     live_clans = api_live_clan.LiveClans(
         database,
@@ -488,6 +495,32 @@ def create_app(
         if result is None:
             raise ApiError(404, "player_not_found")
         return JSONResponse(content=json_safe(result))
+
+    @app.get("/v1/dashboard/average-day")
+    def dashboard_average_day(request: Request) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        return JSONResponse(content=json_safe(
+            api_dashboard_legends.average_day_payload(
+                average_days, production_database, current_time()
+            )
+        ))
+
+    @app.get("/v1/dashboard/field-movers")
+    def dashboard_field_movers(
+        request: Request, days: int = Query()
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        if days not in api_dashboard_legends.MOVER_DAYS:
+            raise ApiError(422, "invalid_request")
+        return JSONResponse(content=json_safe(
+            api_dashboard_legends.field_movers_payload(
+                field_days, production_database, days, current_time()
+            )
+        ))
 
     @app.get("/v1/players/{tag}/lookup")
     def player_lookup(tag: str, request: Request) -> JSONResponse:
