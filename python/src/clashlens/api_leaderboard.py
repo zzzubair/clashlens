@@ -563,6 +563,30 @@ def _reset_place_sql(connection: Any) -> tuple[str, str]:
     )
 
 
+def live_place(
+    database: ApiDatabase, tag: str, *, now: datetime, cache: LiveBoardCache | None = None
+) -> dict[str, Any]:
+    """The player's place on the Live board and at the last Reset, as their
+    row on that board shows them, without reading the rows beside it. Both
+    None off the board."""
+    rank = _live_board(database, now, cache).positions([tag]).get(tag)
+    reset_rank = None
+    if rank is not None:
+        day = ranked_day_for(now)
+        with database.pool.connection() as connection:
+            board, place = _reset_place_sql(connection)
+            row = connection.execute(
+                f"""
+                {board}
+                SELECT place.position FROM players AS player {place}
+                WHERE player.normalized_tag = %(tag)s
+                """,
+                {"reset": day.start, "season_id": day.official_season_id, "tag": tag},
+            ).fetchone()
+        reset_rank = None if row is None or row[0] is None else int(row[0])
+    return {"kind": "live-place", "tag": tag, "rank": rank, "reset_rank": reset_rank}
+
+
 def linked_season_days(
     connection: Any, tags: list[str], now: datetime
 ) -> list[dict[str, Any]]:

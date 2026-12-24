@@ -65,8 +65,9 @@ KEPT_DAYS = defaultdict(api_leaderboard.KeptResetDays)
 def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
     """Each served Live board row's (place, trophies, place at the last
     Reset, today so far, and its recent days as (Season day, result)). Every
-    row agrees with the player's page at ``now``, and with what an API that
-    kept the rows of every earlier look answers, which reads them once."""
+    row agrees with the player's page at ``now``, with what an API that kept
+    the rows of every earlier look answers, which reads them once, and with
+    its place asked for alone; a player off the board has none."""
     with psycopg.connect(story.connection_info) as connection:
         live_board.save_live_unplayed(connection, now)
     api = ApiDatabase(as_api_role(story.connection_info))
@@ -83,6 +84,10 @@ def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
                 api_leaderboard._reset_entries(page_connection, list(pages), now, kept)
                 for kept in (None, *2 * [KEPT_DAYS[story.connection_info]])
             )
+        places = {
+            tag: api_leaderboard.live_place(api, tag, now=now)
+            for tag in (*pages, "#2PP2PP2")
+        }
     finally:
         api.close()
     assert board is not None
@@ -95,6 +100,9 @@ def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
     }
     assert fresh == first == again
     assert all(again[tag][2] is first[tag][2] for tag in pages)
+    assert {tag: (place["rank"], place["reset_rank"]) for tag, place in places.items()} == {
+        **{tag: (row[0], row[2]) for tag, row in served.items()}, "#2PP2PP2": (None, None)
+    }
     for tag, row in served.items():
         assert row[3:] == _page_day(pages[tag], [number for number, _ in row[4]]), tag
     return served

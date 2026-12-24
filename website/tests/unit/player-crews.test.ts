@@ -1,6 +1,6 @@
 import { playerPage } from "../fixtures/player-route-data";
 vi.mock("../../app/services/leaderboard.server", () => ({
-  getTrackedLeaderboard: async () => {
+  getLivePlace: async () => {
     throw new Error("board unavailable");
   },
 }));

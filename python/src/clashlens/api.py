@@ -683,6 +683,13 @@ def create_app(
             raise ApiError(404, "leaderboard_not_found")
         return JSONResponse(status_code=200, content=result)
 
+    @app.get("/v1/players/{tag}/live-place")
+    def player_live_place(tag: str, request: Request) -> JSONResponse:
+        authorize(request, "leaderboards.read", production_database)
+        return JSONResponse(content=api_leaderboard.live_place(
+            production_database, safe_tag(tag), now=current_time(), cache=live_board
+        ))
+
     @app.get("/v1/analytics/armies")
     def army_analytics(
         request: Request,

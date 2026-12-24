@@ -189,3 +189,22 @@ it.each([0, 1, undefined])(
     else await expect(read).rejects.toMatchObject({ status: 502 });
   },
 );
+
+it("reads one player's live place, and none for a player off the board", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { getLivePlace } = await import("../../app/services/leaderboard.server");
+  const read = (rank: unknown, reset_rank: unknown, tag = "#2PP") => {
+    fetch.mockResolvedValue(Response.json({ kind: "live-place", tag, rank, reset_rank }));
+    return getLivePlace("#2PP");
+  };
+  await expect(read(130, 150)).resolves.toEqual({ now: 130, atReset: 150 });
+  await expect(read(130, null)).resolves.toEqual({ now: 130, atReset: null });
+  await expect(read(null, null)).resolves.toBeNull();
+  await expect(read("130", null)).rejects.toMatchObject({ status: 502 });
+  await expect(read(130, 0)).rejects.toMatchObject({ status: 502 });
+  await expect(read(130, null, "#2PY")).rejects.toMatchObject({ status: 502 });
+  expect(String(fetch.mock.calls[0][0])).toBe(
+    "http://python-fixture.test/v1/players/%232PP/live-place",
+  );
+});

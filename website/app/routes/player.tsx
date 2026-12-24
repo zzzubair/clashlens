@@ -11,7 +11,7 @@ import {
   type LoaderFunctionArgs,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
-import { getTrackedLeaderboard } from "../services/leaderboard.server";
+import { getLivePlace } from "../services/leaderboard.server";
 import {
   getPlayer,
   getPlayerDay,
@@ -189,12 +189,7 @@ export async function loader({
     .catch(() => null);
   // The player's live place and their place on the last Reset's Daily board,
   // as Rankings shows them; nothing when the board can't be read.
-  const liveRank = getTrackedLeaderboard(1, "live", 0, undefined, normalizedTag)
-    .then((board) => {
-      const entry = board.entries.find((row) => row.tag === normalizedTag);
-      return entry ? { now: entry.rank, atReset: entry.resetRank } : null;
-    })
-    .catch(() => null);
+  const liveRank = getLivePlace(normalizedTag).catch(() => null);
   const crews = import("../services/crews.server")
     .then((api) => api.getPlayerCrews(normalizedTag))
     .catch(() => null);

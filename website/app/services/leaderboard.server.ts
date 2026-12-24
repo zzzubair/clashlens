@@ -38,6 +38,26 @@ export async function getTrackedLeaderboard(
   return mapLeaderboard(payload, view, focusTag);
 }
 
+export async function getLivePlace(
+  tag: string,
+): Promise<{ now: number; atReset: number | null } | null> {
+  const place = await requestJson<unknown>(
+    `/v1/players/${encodeURIComponent(tag)}/live-place`,
+    { method: "GET", expectedKind: "live-place" },
+  );
+  if (
+    !isRecord(place) ||
+    place.tag !== tag ||
+    ![place.rank, place.reset_rank].every(
+      (rank) => rank === null || (isInteger(rank) && rank > 0),
+    )
+  )
+    throw new PythonApiError(502, { error: "malformed" });
+  return place.rank === null
+    ? null
+    : { now: place.rank as number, atReset: place.reset_rank as number | null };
+}
+
 function mapLeaderboard(
   payload: unknown,
   view: "live" | "daily",

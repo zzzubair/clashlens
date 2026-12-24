@@ -4,9 +4,8 @@ vi.mock("../../app/services/leaderboard.server", async (importOriginal) => {
     await importOriginal<typeof import("../../app/services/leaderboard.server")>();
   return {
     ...actual,
-    getTrackedLeaderboard: async (
-      ...args: Parameters<typeof actual.getTrackedLeaderboard>
-    ) => mocks.createPythonClient().getTrackedLeaderboard(...args),
+    getLivePlace: async (...args: Parameters<typeof actual.getLivePlace>) =>
+      mocks.createPythonClient().getLivePlace(...args),
   };
 });
 vi.mock("../../app/services/players.server", async (importOriginal) => {
@@ -300,20 +299,14 @@ describe("the player page header", () => {
     } satisfies PlayerPage;
     // The move is the live board's own place at the last Reset, as Rankings
     // shows it.
-    const board = (resetRank: number | null) => ({
-      entries: [
-        { rank: 129, tag: "#2PP", resetRank: 140 },
-        { rank: 130, tag: TAG, resetRank },
-      ],
-    });
-    const getTrackedLeaderboard = vi.fn().mockResolvedValue(board(150));
+    const getLivePlace = vi.fn().mockResolvedValue({ now: 130, atReset: 150 });
     mocks.createPythonClient.mockReset().mockReturnValue({
       getPlayer: vi.fn().mockResolvedValue(yesterday),
       getPlayerSeasons: vi.fn().mockResolvedValue([]),
-      getTrackedLeaderboard,
+      getLivePlace,
     });
     const html = await renderPlayer(true);
-    expect(getTrackedLeaderboard).toHaveBeenCalledWith(1, "live", 0, undefined, TAG);
+    expect(getLivePlace).toHaveBeenCalledWith(TAG);
     const rank = html.match(/<a class="player-live-rank"[\s\S]*?<\/a>/)?.[0] ?? "";
     // Rank 130 is on Rankings' third page of 50 (101–150).
     expect(rank).toContain(
@@ -330,17 +323,18 @@ describe("the player page header", () => {
 
     // With no place at the last Reset on the board, the log's day doesn't
     // stand in: Rankings shows no move either.
-    getTrackedLeaderboard.mockResolvedValue(board(null));
+    getLivePlace.mockResolvedValue({ now: 130, atReset: null });
     const unplaced = await renderPlayer(true);
     expect(unplaced).toContain('aria-label="Live rank 130. Open the Leaderboard"');
     expect(unplaced).not.toContain("since Reset");
 
-    getTrackedLeaderboard.mockRejectedValue(
-      new PythonApiError(404, { error: "missing" }),
-    );
-    const missing = await renderPlayer(true);
-    expect(missing).toContain("VANGUARD");
-    expect(missing).not.toContain("player-live-rank");
+    getLivePlace.mockResolvedValue(null);
+    const offBoard = await renderPlayer(true);
+    getLivePlace.mockRejectedValue(new PythonApiError(404, { error: "missing" }));
+    for (const missing of [offBoard, await renderPlayer(true)]) {
+      expect(missing).toContain("VANGUARD");
+      expect(missing).not.toContain("player-live-rank");
+    }
   });
 
   it("shows no move on a new Season's first Legend day against the Season before", async () => {
@@ -388,9 +382,7 @@ describe("the player page header", () => {
     mocks.createPythonClient.mockReset().mockReturnValue({
       getPlayer: vi.fn().mockResolvedValue(dayOne),
       getPlayerSeasons: vi.fn().mockResolvedValue([]),
-      getTrackedLeaderboard: vi.fn().mockResolvedValue({
-        entries: [{ rank: 130, tag: TAG, resetRank: null }],
-      }),
+      getLivePlace: vi.fn().mockResolvedValue({ now: 130, atReset: null }),
     });
     const rank =
       (await renderPlayer(true)).match(/<a class="player-live-rank"[\s\S]*?<\/a>/)?.[0] ??
