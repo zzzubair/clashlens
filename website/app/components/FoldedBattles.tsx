@@ -43,7 +43,8 @@ export function FoldedBattles({
     if (!kept || !details) return;
     const show = () => setKept(false);
     // A day open already, or holding the battle a link points to, is drawn now.
-    if (details.open || columns.current?.querySelector(":target")) return show();
+    const linked = window.location.hash && columns.current?.querySelector(":target");
+    if (details.open || linked) return show();
     details.addEventListener("toggle", show);
     return () => details.removeEventListener("toggle", show);
   }, [kept]);

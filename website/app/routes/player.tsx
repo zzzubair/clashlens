@@ -55,6 +55,7 @@ import type {
   WebsiteErrorResponse,
 } from "../lib/contracts";
 import type { PlayerCrew } from "../lib/crew-contracts";
+import { isAutomaticRefreshHere } from "../lib/keep-page";
 import {
   dayEnd,
   dayReasons,
@@ -74,6 +75,7 @@ import {
   REFRESH_IDLE,
   automaticRefreshFor,
   followUpRead,
+  freshRefreshKey,
   pollStatus,
   lookupWaitTick,
   playerRefreshStep,
@@ -318,6 +320,26 @@ export function meta({ loaderData }: { loaderData?: PlayerLoaderData }) {
   });
 }
 
+function seasonLog(player: PlayerPage | null) {
+  const allHistory = selectPlayerHistory(player);
+  // A partial Season's log: one row for each stretch with no Legend I
+  // battles, in place of its days.
+  const shape = player?.seasonShape ?? null;
+  const shapeGaps = shape?.partial ? logGaps(shape) : [];
+  const history =
+    shape && shapeGaps.length > 0
+      ? allHistory.filter(({ day }) => !inGap(shapeGaps, shape, day))
+      : allHistory;
+  const gaps = shape
+    ? shapeGaps.map((gap) => ({
+        start: gap.lastStart,
+        label: gapLabel(shape, gap),
+        kind: gap.kind,
+      }))
+    : [];
+  return { allHistory, shape, history, gaps };
+}
+
 function readSeasonParam(value: string | null): string | null {
   if (value === null || value.length === 0 || value.length > 128) return null;
   return value;
@@ -331,9 +353,13 @@ export function headers() {
 export function shouldRevalidate({
   currentUrl,
   nextUrl,
+  formData,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) {
-  return currentUrl.search !== nextUrl.search || defaultShouldRevalidate;
+  if (currentUrl.search !== nextUrl.search) return true;
+  return isAutomaticRefreshHere({ currentUrl, nextUrl, formData })
+    ? false
+    : defaultShouldRevalidate;
 }
 
 // Effects never run during SSR. This client-document guard also prevents a
@@ -362,7 +388,10 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
     }
   }, [data.refreshStatus]);
 
+  const spentKey = useRef<string | null>(null);
   useEffect(() => {
+    if (refreshFetcher.data && "workId" in refreshFetcher.data)
+      spentKey.current = data.noJsIdempotencyKey;
     dispatchRefresh({
       type: "answered",
       now: Date.now(),
@@ -420,30 +449,23 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         currentAvailable={currentAvailable}
       />
     );
-  const allHistory = seasonExpired ? [] : selectPlayerHistory(player);
-  // A partial Season's log: one row for each stretch with no Legend I
-  // battles, in place of its days.
-  const shape = seasonExpired ? null : (player?.seasonShape ?? null);
-  const shapeGaps = shape?.partial ? logGaps(shape) : [];
-  const history =
-    shape && shapeGaps.length > 0
-      ? allHistory.filter(({ day }) => !inGap(shapeGaps, shape, day))
-      : allHistory;
-  const gaps = shape
-    ? shapeGaps.map((gap) => ({
-        start: gap.lastStart,
-        label: gapLabel(shape, gap),
-        kind: gap.kind,
-      }))
-    : [];
-  const heatMap = shape ? (
-    <SeasonHeatMap
-      dayCount={player!.calendar.day_count}
-      days={heatDays(history)}
-      seasonStart={shape.seasonStart}
-      today={shape.today}
-    />
-  ) : null;
+  const { allHistory, shape, history, gaps } = useMemo(
+    () => seasonLog(seasonExpired ? null : player),
+    [player, seasonExpired],
+  );
+  const dayCount = player?.calendar.day_count ?? 0;
+  const heatMap = useMemo(
+    () =>
+      shape ? (
+        <SeasonHeatMap
+          dayCount={dayCount}
+          days={heatDays(history)}
+          seasonStart={shape.seasonStart}
+          today={shape.today}
+        />
+      ) : null,
+    [shape, history, dayCount],
+  );
   // A player now outside Legend I shows the total they left on.
   const leftOn =
     player && shape?.outsideNow && shape.lastLegendDay
@@ -637,7 +659,6 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
             {current && leftOn !== null && shape && droppedRun ? (
               <TrophyLine
                 history={allHistory}
-                player={current}
                 now={statisticsTime}
                 current={leftOn}
                 until={shape.seasonStart + droppedRun.last * 86_400_000}
@@ -709,8 +730,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
             </div>
             <LegendLog
               history={history}
-              player={player}
-              now={statisticsTime}
+              units={player.armyUnits}
               today={today}
               openDay={openDay}
               gaps={gaps}
@@ -798,8 +818,14 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
               value="public"
               onClick={(event) => {
                 event.preventDefault();
+                const loadedKey = data.noJsIdempotencyKey;
                 startRefresh(
-                  { idempotencyKey: data.noJsIdempotencyKey },
+                  {
+                    idempotencyKey:
+                      spentKey.current === loadedKey
+                        ? freshRefreshKey(loadedKey)
+                        : loadedKey,
+                  },
                   refreshActionPath,
                 );
               }}
@@ -821,7 +847,6 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         {seasonExpired || trackedPlayer.profile.seasonResetPending ? null : (
           <TrophyLine
             history={history}
-            player={trackedPlayer}
             now={statisticsTime}
             current={trackedPlayer.profile.trophies}
           />
@@ -927,8 +952,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
           ) : null}
           <LegendLog
             history={history}
-            player={trackedPlayer}
-            now={statisticsTime}
+            units={trackedPlayer.armyUnits}
             today={today}
             openDay={openDay}
             gaps={gaps}
