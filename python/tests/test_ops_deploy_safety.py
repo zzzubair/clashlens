@@ -204,7 +204,7 @@ for check in require_host prepare_managed_runtime load_production_config create_
   eval "$check() { :; }"
 done
 setting() { echo apply; }
-psql_exec() { echo 0; }
+psql_exec() { cat >/dev/null; echo 0; }
 PODMAN_BIN=$2 STATE_DIR=$3 SPOOL_ROOT=$3/spool MODE=production PREFIX=clashlens
 RELEASE=([PYTHON_IMAGE]=sha256:python [FIXTURES_IMAGE]=sha256:fixtures)
 mkdir -p "$STATE_DIR/fixture"
