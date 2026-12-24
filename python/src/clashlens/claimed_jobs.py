@@ -81,7 +81,9 @@ def record_processing_outcome(
             response_hash, source_http_status, source_observed_at,
             outcome, failure_category, parsed_payload_id
         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (observation_id, parser_version, processing_version)
+        ON CONFLICT (
+            observation_id,
+            hashtextextended(parser_version, hashtextextended(processing_version, 0)))
         DO UPDATE SET
             outcome = EXCLUDED.outcome,
             failure_category = EXCLUDED.failure_category,
