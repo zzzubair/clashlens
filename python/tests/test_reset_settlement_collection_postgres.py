@@ -39,6 +39,7 @@ from clashlens.collector_handover import (
     PairProof,
     admission_phase,
     pair_proof,
+    required_endpoints,
 )
 from clashlens.collector_http import ProviderOutage
 
@@ -991,6 +992,23 @@ def test_pair_proof_needs_a_usable_profile_then_a_usable_log_after_it() -> None:
     assert pair_proof("reset_settlement", 200, 404, False, False) is PairProof.PROVEN
 
 
+def test_only_the_first_try_for_a_reset_profile_goes_alone() -> None:
+    """A profile that keeps failing costs the player neither its battle log
+    nor its Season history: no answer, a server error, a rejected request."""
+
+    def needs(work_status: str, profile_status: int | None) -> tuple[bool, bool, bool]:
+        return required_endpoints(
+            "reset_baseline", work_status, "pending", profile_status,
+            None, None, None, None, SEASON_RESET,
+            SEASON_RESET + collector_reset.BATTLE_LOG_PASS_FROM,
+        )
+
+    assert needs("pending", None) == (True, False, False)
+    assert needs("waiting_retry", None) == (True, True, True)
+    assert needs("waiting_retry", 503) == (True, True, True)
+    assert needs("pending", 400) == (True, True, True)
+
+
 def test_reset_pair_fetches_what_its_proof_still_needs(database_url: str) -> None:
     with domain_database(database_url) as connection_info:
         (player_id,) = _players(connection_info, TAG)
@@ -1022,7 +1040,7 @@ def test_reset_pair_fetches_what_its_proof_still_needs(database_url: str) -> Non
         assert needs() == (True, False)
         # A failed profile request leaves the profile owed.
         save("failed-profile", "profile", 4, status=503)
-        assert needs() == (True, False)
+        assert needs() == (True, True)
         save("profile", "profile", 4.5)
         assert needs() == (False, True)
         # A log that finished before its profile does not cover it.

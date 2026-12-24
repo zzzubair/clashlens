@@ -1,6 +1,6 @@
 """End-to-end: a Reset reads and processes its board's players first.
 
-The Daily board waits for every one of its members. On 23 December 2026,
+Until its deadline the Daily board waits for its members. On 23 December 2026,
 2,682 of the 17,413 players swept at 05:00 UTC were already recorded below
 Legend I that week, spread through the sweep, so the board waited behind their
 responses. Board players go first (speed request of 23 December 2026) and it is
@@ -16,6 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import psycopg
+import pytest
 from collector_db_postgres_support import _handoff
 from domain_test_support import domain_database, text
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
@@ -38,15 +39,23 @@ SUNDAY, MONDAY, TUESDAY = day(7), day(8), day(9)
 
 
 def _read_in_order(story: Story, collector: CollectorDatabase, boundary: datetime,
-                   trophies: int) -> None:
+                   trophies: int, fails_first: str | None) -> None:
     """The Reset's requests one at a time, each saved before the collector is
-    asked for the next. Only two profiles are read before battle logs may
+    asked for the next. ``fails_first``'s first profile request gets no answer
+    and is due again five seconds later. Only two profiles are read before battle logs may
     start, as on 23 December, when profiles were still owed until 05:12."""
     at = boundary + collector_reset.PROFILE_PASS_FROM
     read = 0
     while owed := [intent for intent in collector.pending_intents(100, at, interactive=False)
                    if intent.kind == "reset_baseline"]:
         intent = owed[0]
+        if intent.normalized_tag == fails_first:
+            story._at(at)
+            assert collector.fail_intent(
+                intent.work_id, category="provider_failure", retryable=True) == "waiting_retry"
+            at += timedelta(seconds=6)
+            fails_first = None
+            continue
         for endpoint, required in (("profile", intent.profile_required),
                                    ("battle_log", intent.battle_log_required)):
             if required:
@@ -96,8 +105,9 @@ def _processed(connection_info: str, boundary: datetime) -> list[tuple[str, str]
         ).fetchall()]
 
 
+@pytest.mark.parametrize("fails_first", [None, STEADY])
 def test_board_players_are_read_and_processed_before_the_rest(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server, monkeypatch, fixed_clock, fails_first: str | None
 ) -> None:
     """DROPPED and ALSO_DROPPED, saved before everyone else, left Legend I at
     Monday's Reset: the game shows them in Legend II twice that morning.
@@ -105,13 +115,15 @@ def test_board_players_are_read_and_processed_before_the_rest(
     Legend II once, at 04:51 on Tuesday. NEW was first read on Monday, so it
     was on no board before. Tuesday's Reset, whose board is Monday's, reads and
     processes STEADY, MISTAKEN and NEW first in each pass, still reads the two
-    others, and its board holds exactly those three."""
-    with domain_database(database_url) as connection_info:
+    others, and its board holds exactly those three. The order holds when
+    STEADY's first profile request fails and its retry answers."""
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
         options = conninfo_to_dict(connection_info).get("options", "")
         collector = CollectorDatabase(make_conninfo(
             connection_info, options=f"{options} -c role=clashlens_collector"))
         story = _story(connection_info, archive_server, monkeypatch,
-                       DROPPED, ALSO_DROPPED, STEADY, MISTAKEN, NEW)
+                       DROPPED, ALSO_DROPPED, STEADY, MISTAKEN, NEW,
+                       wall_clock=fixed_clock)
         players = story.players
         known = dict.fromkeys((DROPPED, ALSO_DROPPED, STEADY, MISTAKEN), (5200, SEASON))
         for tag in known:
@@ -138,7 +150,7 @@ def test_board_players_are_read_and_processed_before_the_rest(
             before = _ranked(story.served_board(MONDAY))
 
             assert collector.begin_reset(TUESDAY) is not None
-            _read_in_order(story, collector, TUESDAY, 5200)
+            _read_in_order(story, collector, TUESDAY, 5200, fails_first)
             story.run_worker()
             order = _processed(connection_info, TUESDAY)
             board = _ranked(story.served_board(TUESDAY))
