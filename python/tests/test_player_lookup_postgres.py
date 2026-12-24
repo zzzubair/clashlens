@@ -24,6 +24,7 @@ from clashlens.api_db import ApiDatabase
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
 from clashlens.profile import PROFILE_PARSER_VERSION
+from clashlens.response_fields import content_fingerprint
 from clashlens.shared_copy import CopyBusy
 
 
@@ -879,3 +880,121 @@ def test_other_rejected_profiles_get_their_own_explanation(
         finally:
             worker.close()
             database.close()
+
+
+def _record_check(info, minute, body, observation) -> None:
+    """The collector's record of a check at ``minute``: ``observation`` is the
+    response it saved, or the one it found unchanged."""
+    status, digest = 404 if body is None else 200, _hash(f"reading-{minute}")
+    tier = (body or LEGEND_I)["leagueTier"]
+    with psycopg.connect(info) as connection:
+        player_id = connection.execute("SELECT id FROM players").fetchone()[0]
+        CollectorDatabase._upsert_response_state(
+            connection,
+            _handoff(
+                occurrence_key=f"reading-{minute}", player_id=player_id,
+                response_hash=digest, completed_at=NOW + timedelta(minutes=minute),
+                http_status=status, content_fingerprint=content_fingerprint(
+                    "profile", json.dumps(body or {}).encode(), http_status=status,
+                    response_hash=digest, tier_names=[(tier["id"], tier["name"])],
+                ),
+            ),
+            observation,
+        )
+
+
+def _read_profile(
+    info, archive_server, worker, processor, minute, body, *, process=True
+) -> int:
+    """One more reading of #2PP, as the collector records it, and its id;
+    ``body`` None is a "not found" answer."""
+    observation, job = store_observation(
+        info, archive_server, occurrence_key=f"reading-{minute}",
+        endpoint="profile", body=json.dumps(body or {}).encode(),
+        observed_at=NOW + timedelta(minutes=minute), normalized_tag="#2PP",
+        http_status=404 if body is None else 200,
+        parser_version=PROFILE_PARSER_VERSION,
+    )
+    _record_check(info, minute, body, observation)
+    if process:
+        processor.process_job(job, owner="lookup-test")
+        decide_leagues(worker, NOW)
+    return observation
+
+
+LEGEND_I = json.loads(
+    (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes()
+)
+
+
+def test_a_lookup_names_the_last_processed_reading_even_of_an_older_profile(
+    database_url, archive_server
+):
+    """A profile seen before is saved once and sighted again, so the newest
+    reading can show an older profile than the one saved last. Once a check at
+    minute 9 finds the player still "After", a response from minute 7 saved
+    late changes neither the lookup nor the worker's current profile."""
+    legend_ii = {**LEGEND_I, "leagueTier": {"id": 105000035, "name": "Legend II"}}
+    after = {**legend_ii, "name": "After"}
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+
+        def named() -> str:
+            return api_player_lookup.get_lookup(database, "#2PP")["profile"]["name"]
+
+        def read(minute: int, name: str | None, *, process: bool = True) -> str:
+            """The name the lookup gives after one more reading."""
+            _read_profile(
+                info, archive_server, worker, processor, minute,
+                name and {**legend_ii, "name": name}, process=process,
+            )
+            return named()
+
+        try:
+            assert read(0, "Before") == "Before"
+            assert read(1, "After") == "After"
+            assert read(2, "Before") == "Before"
+            assert database.scalar("SELECT count(*) FROM player_profile_versions") == 2
+            assert read(3, "Waiting", process=False) == "Before"
+            assert read(4, None) == "Before"
+            seen = _read_profile(info, archive_server, worker, processor, 6, after)
+            _record_check(info, 9, after, seen)
+            assert named() == "After"
+            assert read(7, "Before") == "After"
+            assert database.scalar(
+                "SELECT version.name FROM players AS player JOIN player_profile_versions"
+                " AS version ON version.id = player.current_profile_version_id"
+            ) == "After"
+            assert read(10, "Before") == "Before"
+        finally:
+            worker.close()
+            database.close()
+
+
+def test_a_rejected_reading_yields_to_an_accepted_one_saved_late(
+    database_url, archive_server
+):
+    """The game shows Season 0 at minute 0 and still at minute 3. The worker
+    accepts neither, so an accepted reading from minute 2 saved late is the
+    newest profile, and the player's page needs no explanation."""
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+        rejected = {**LEGEND_I, "currentLeagueSeasonId": 0}
+        try:
+            seen = _read_profile(info, archive_server, worker, processor, 0, rejected)
+            _record_check(info, 3, rejected, seen)
+            before = api_player_lookup.get_lookup(database, "#2PP")
+            _read_profile(info, archive_server, worker, processor, 2, LEGEND_I)
+            after = api_player_lookup.get_lookup(database, "#2PP")
+        finally:
+            worker.close()
+            database.close()
+
+    assert (before["state"], before["reason"]) == ("tracking", "no_legend_battles")
+    assert after == {"tag": "#2PP", "state": "tracking"}
