@@ -841,11 +841,10 @@ def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
             _swept(connection_info, archive_server, processor)
             for tag in PLAYERS:
                 _calculate(database, processor, tag)
-            # One round and the jobs it queued a run, until nothing is left.
-            for _ in range(8):
+            # Each run is one round and the jobs it queued. The army inputs
+            # freeze only in a round after the board is built.
+            for _ in range(4):
                 assert cli._run_worker(arguments) == 0
-                if not _waiting(database, BUILDS):
-                    break
             assert _board(database) == (1, list(PLAYERS))
         finally:
             database.close()
