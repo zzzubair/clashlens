@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import time
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
+from itertools import islice
 from threading import Lock
 from typing import Any, NamedTuple
 
@@ -136,18 +139,18 @@ def search_live_leaderboard(
     if not query or len(query) > 80:
         raise ValueError("invalid leaderboard search")
     tag = "#" + query.removeprefix("#").upper()
-    ranked = list(enumerate(_live_board(database, now, cache).rows, start=1))
-    exact = [
-        (rank, row)
-        for rank, row in ranked
-        if query.startswith("#") and row.normalized_tag == tag
-    ]
+    board = _live_board(database, now, cache)
+    place = board.places.get(tag)
+    exact = query.startswith("#") and place is not None
     needle = query.casefold()
-    found = exact or [
-        (rank, row)
-        for rank, row in ranked
-        if row.normalized_tag == tag or needle in text_value(row.name).casefold()
-    ]
+    found = [place] if exact else list(islice(
+        (
+            rank
+            for rank, name in enumerate(board.folded_names, start=1)
+            if rank == place or needle in name
+        ),
+        21,
+    ))
     return {
         "exact_tag": tag if exact else None,
         "has_more": len(found) > 20,
@@ -158,7 +161,8 @@ def search_live_leaderboard(
                 "trophies": int(row.trophies),
                 "rank": rank,
             }
-            for rank, row in found[:20]
+            for rank in found[:20]
+            for row in [board.rows[rank - 1]]
         ],
     }
 
@@ -225,9 +229,28 @@ type _ResetDays = tuple[int | None, list[dict[str, Any]]]
 
 @dataclass(frozen=True)
 class _LiveBoard:
+    """One reading of the board. What every visit needs of all its rows is
+    worked out once, for the first that asks: about 2 MB for 13,000 rows."""
+
     tracked_population: int
     season_reset_pending: int
     rows: list[_LiveEntry]
+
+    @cached_property
+    def places(self) -> dict[str, int]:
+        return {
+            text_value(row.normalized_tag): position
+            for position, row in enumerate(self.rows, start=1)
+        }
+
+    @cached_property
+    def folded_names(self) -> list[str]:
+        return [text_value(row.name).casefold() for row in self.rows]
+
+    @cached_property
+    def observed(self) -> list[datetime]:
+        """When each row's trophies were read, oldest first."""
+        return sorted(row.observed_at for row in self.rows if row.observed_at is not None)
 
     def tied(self, index: int) -> bool:
         """Whether the row at ``index`` shares its trophies with a neighbor."""
@@ -239,12 +262,7 @@ class _LiveBoard:
 
     def positions(self, tags: list[str]) -> dict[str, int]:
         """Each tag's position on this board; a tag off it is left out."""
-        wanted = set(tags)
-        return {
-            text_value(row.normalized_tag): position
-            for position, row in enumerate(self.rows, start=1)
-            if text_value(row.normalized_tag) in wanted
-        }
+        return {tag: self.places[tag] for tag in tags if tag in self.places}
 
 
 def _read_live_board(connection: Any, now: datetime) -> _LiveBoard:
@@ -369,10 +387,7 @@ def get_live_leaderboard(
     total_entries = len(rows)
     first, last = offset + 1, offset + limit
     if focus_tag is not None:
-        focus_position = next(
-            (index + 1 for index, row in enumerate(rows) if row.normalized_tag == focus_tag),
-            None,
-        )
+        focus_position = board.places.get(focus_tag)
         if focus_position is None:
             return None
         offset = (focus_position - 1) // limit * limit
@@ -380,11 +395,10 @@ def get_live_leaderboard(
         last = max(offset + limit, focus_position + _FOCUS_NEIGHBORS)
     if offset and offset >= total_entries:
         return None
-    observed = [row.observed_at for row in rows if row.observed_at is not None]
-    stale_before = now - timedelta(seconds=_LIVE_FRESHNESS_SECONDS)
-    stale_count = sum(1 for value in observed if value < stale_before)
-    oldest_observed_at = min(observed, default=None)
-    newest_observed_at = max(observed, default=None)
+    observed = board.observed
+    stale_count = bisect_left(observed, now - timedelta(seconds=_LIVE_FRESHNESS_SECONDS))
+    oldest_observed_at = observed[0] if observed else None
+    newest_observed_at = observed[-1] if observed else None
     entries = []
     first = max(first, 1)
     for position, row in enumerate(rows[first - 1 : last], start=first):
