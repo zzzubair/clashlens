@@ -203,16 +203,15 @@ def test_profile_and_battle_observations_process_independently_into_canonical_ev
                 ).fetchone()
                 anchor = connection.execute(
                     """
-                    SELECT outcome, current_league_season_id,
-                           previous_league_season_id
-                    FROM season_anchor_evidence
+                    SELECT eligibility_state, source_contract_state,
+                           current_league_season_id, previous_league_season_id,
+                           (SELECT count(*) FROM season_anchor_evidence)
+                    FROM player_profile_versions
                     """
                 ).fetchone()
             assert tuple(text(value) for value in outcome) == ("processed", 200)
             assert tuple(text(value) for value in anchor) == (
-                "accepted",
-                "1783918800",
-                "1781499600",
+                "eligible", "accepted", "1783918800", "1781499600", 0
             )
 
             attacker_body = BATTLE_FIXTURE.read_bytes()
@@ -1191,15 +1190,11 @@ def test_profile_v3_promotes_current_anchor_and_preserves_raw_previous_id(
                            v.source_contract_state, v.season_anchor_state,
                            v.current_league_season_id,
                            v.previous_league_season_id,
-                           e.current_league_season_id,
-                           e.previous_league_season_id,
                            a.current_league_season_id,
                            a.previous_league_season_id,
                            o.failure_category
                     FROM players AS p
                     JOIN player_profile_versions AS v ON v.player_id = p.id
-                    JOIN season_anchor_evidence AS e
-                      ON e.profile_version_id = v.id
                     JOIN legend_season_anchors AS a
                       ON a.source_profile_version_id = v.id AND a.state = 'confirmed'
                     JOIN observation_processing_outcomes AS o
@@ -1210,17 +1205,15 @@ def test_profile_v3_promotes_current_anchor_and_preserves_raw_previous_id(
                 ).fetchone()
             assert row is not None
             assert row[0] is not None
-            assert tuple(text(value) for value in row[1:9]) == (
+            assert tuple(text(value) for value in row[1:7]) == (
                 "accepted",
                 "valid",
                 "1788757200",
                 "1788152400",
                 "1788757200",
-                "1788152400",
-                "1788757200",
                 "1786338000",
             )
-            assert row[9] is None
+            assert row[7] is None
         finally:
             database.close()
 
