@@ -240,11 +240,21 @@ class TimedMaintenance:
     maintenance does not wait for a turn. Their first run starts the weekly
     league record's decider on a thread of its own (``league_decider``), which
     ``close`` stops.
+
+    ``progress`` is called before each task and each Reset: on 24 Dec 2026 a
+    slow database took rounds past the health check's 60 minutes, and Podman
+    killed a working worker three times.
     """
 
-    def __init__(self, database: Database, stage_metrics: StageMetrics) -> None:
+    def __init__(
+        self,
+        database: Database,
+        stage_metrics: StageMetrics,
+        progress: Callable[[], None] = lambda: None,
+    ) -> None:
         self.database = database
         self.stage_metrics = stage_metrics
+        self.progress = progress
         self.late_battles = late_battle_sweep.LateBattleSweep(database)
         self.daily_recheck = queue_refresh.DailyRecheck(database)
         self.next_reevaluation_at = float("-inf")
@@ -264,7 +274,7 @@ class TimedMaintenance:
         return self.permit.acquire()
 
     def reevaluate(self) -> None:
-        boundary_publication.reevaluate_boundary_publications(self.database)
+        boundary_publication.reevaluate_boundary_publications(self.database, self.progress)
 
     def _publication_turn(
         self, current_time: float, derived_turns: Semaphore | None
@@ -303,6 +313,7 @@ class TimedMaintenance:
                     ("live_unplayed", lambda: live_board.refresh_live_unplayed(self.database)),
                 )
                 for name, task in tasks:
+                    self.progress()
                     try:
                         task()
                     except Exception as error:  # noqa: BLE001 - independent maintenance task

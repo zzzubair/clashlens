@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
@@ -77,7 +78,9 @@ def _snapshot_freshness(
     return "mixed"
 
 
-def reevaluate_boundary_publications(database) -> int:
+def reevaluate_boundary_publications(
+    database, progress: Callable[[], None] = lambda: None
+) -> int:
     """Recover ready coordinator generations after worker restart/handoff."""
     reset_baselines.settle_failed_reset_work(database)
     with database.pool.connection() as connection:
@@ -101,12 +104,13 @@ def reevaluate_boundary_publications(database) -> int:
         # One Reset per transaction: a freeze takes minutes, and holding
         # every Reset's lock until the last one finished blocked them all.
         # A Reset that needed work only after the read above, or that a long
-        # pass leaves, the newest first, waits for the next pass: a pass
-        # longer than the worker's 60-minute health limit gets it killed.
+        # pass leaves, waits for the next pass, which again starts with the
+        # newest: a new Reset never waits for every older one.
         handled, started = 0, monotonic()
         for boundary_at in boundaries:
             if monotonic() - started > PASS_SECONDS:
                 break
+            progress()
             try:
                 with connection.transaction():
                     handled += _reevaluate_boundary(database, connection, boundary_at)
@@ -124,7 +128,7 @@ def reevaluate_boundary_publications(database) -> int:
 
 # How long a pass waits for a Reset's full lock before leaving it to the next.
 REEVALUATION_LOCK_WAIT = "50ms"
-# After this long a pass starts no further Reset: a 15-minute freeze still fits.
+# After this long a pass starts no further Reset, so the timer's other tasks run.
 PASS_SECONDS = 1800
 
 

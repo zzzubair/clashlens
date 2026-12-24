@@ -14,6 +14,7 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -29,22 +30,33 @@ from reconciliation_postgres_support import (
 )
 from reset_acceptance_postgres_support import _as_worker
 from reset_scenarios_postgres_support import _tag
+from worker_lifecycle_support import _worker_namespace
 
 from clashlens import (
     alerts,
+    analytics,
     api_leaderboard,
     army_ingestion,
+    army_rank_bands,
+    army_types,
     board_deadline,
     boundary,
     boundary_manifest,
     boundary_members,
     boundary_publication,
+    cli,
+    late_battle_sweep,
+    live_board,
     past_reset_pacing,
+    projected_place,
     queue_refresh,
     reconciliation_db,
+    reset_baselines,
     snapshots,
+    worker_liveness,
 )
 from clashlens.api_db import ApiDatabase
+from clashlens.archive import SpoolFirstReader
 from clashlens.collector_metrics import health_metrics
 from clashlens.db import WORKER_STATEMENT_TIMEOUT_SECONDS, Database
 from clashlens.stage_metrics import StageMetrics
@@ -779,6 +791,68 @@ def test_an_army_freeze_past_the_query_limit_waits_before_trying_again(
             assert _board(database) == (1, list(PLAYERS))
         finally:
             database.close()
+
+
+def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
+    database_url: str, archive_server, tmp_path, monkeypatch, capsys
+) -> None:
+    # On 24 December 2026 a slow database took three rounds past 60 minutes,
+    # no step of them over 24, and each time Podman killed the worker.
+    now, checks = [time.time()], []
+    monkeypatch.setattr(worker_liveness, "time",
+                        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]))
+    monkeypatch.setattr(boundary_publication, "monotonic", lambda: now[0])
+    # The twice-daily recheck follows the real clock; it is not under test.
+    monkeypatch.setattr(queue_refresh, "due_recheck_slot", lambda _connection, _now: None)
+
+    def slow(target, name: str, minutes: int) -> None:
+        step = getattr(target, name)
+
+        def run(*args, **kwargs):
+            result = step(*args, **kwargs)
+            now[0] += minutes * 60
+            checks.append((name, cli._run_ready(arguments)))
+            return result
+
+        monkeypatch.setattr(target, name, run)
+
+    # The first task's Resets take 63 minutes together, the whole round 308.
+    slow(reset_baselines, "settle_failed_reset_work", 5)
+    slow(boundary_publication, "_reevaluate_boundary", 29)
+    for target, name in (
+        (late_battle_sweep.LateBattleSweep, "run_when_due"),
+        (queue_refresh.DailyRecheck, "run_when_due"),
+        (army_rank_bands, "refresh_rank_band_totals"),
+        (army_types, "refresh_army_types"),
+        (projected_place, "refresh_remaining_changes"),
+        (analytics, "refresh_live_attack_tallies"),
+        (live_board, "refresh_live_unplayed"),
+    ):
+        slow(target, name, 35)
+
+    with domain_database(database_url) as connection_info:
+        database, processor = _processor(connection_info, archive_server)
+        arguments = _worker_namespace(
+            database_url=connection_info, max_jobs=10,
+            spool_root=str(tmp_path / "spool"), expected_contract_version=5)
+        monkeypatch.setattr(cli, "open_archive", lambda _arguments, **_kwargs: SpoolFirstReader(
+            processor.archive, spool_root=arguments.spool_root, validate_database=False))
+        try:
+            _swept(connection_info, archive_server, processor)
+            for tag in PLAYERS:
+                _calculate(database, processor, tag)
+            # One round and the jobs it queued a run, until nothing is left.
+            for _ in range(8):
+                assert cli._run_worker(arguments) == 0
+                if not _waiting(database, BUILDS):
+                    break
+            assert _board(database) == (1, list(PLAYERS))
+        finally:
+            database.close()
+    assert [name for name, _ in checks[:3]] == [
+        "settle_failed_reset_work", "_reevaluate_boundary", "_reevaluate_boundary"]
+    assert [name for name, unhealthy in checks if unhealthy] == []
+    assert '"status": "failed"' not in capsys.readouterr().out
 
 
 def _repair_lists(connection_info: str, state: str) -> None:

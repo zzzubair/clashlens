@@ -909,7 +909,11 @@ class Collector:
                     continue
                 try:
                     if self.spool_health.capacity_exhausted or loop.time() >= next_cleanup:
-                        _, found = await asyncio.to_thread(self.cleanup_uploaded)
+                        try:
+                            _, found = await asyncio.to_thread(self.cleanup_uploaded)
+                        except psycopg.errors.QueryCanceled:
+                            found = 0
+                            self._count("spool_cleanup_timeout")
                         next_cleanup = loop.time() + _CLEANUP_IDLE_SECONDS * (
                             found < _CLEANUP_BATCH_SIZE
                         )
@@ -926,6 +930,8 @@ class Collector:
                 await drain_awaitable(asyncio.gather(uploads, return_exceptions=True))
             try:
                 await drain_to_thread(self.cleanup_uploaded, limit=_SHUTDOWN_CLEANUP_SIZE)
+            except psycopg.errors.QueryCanceled:
+                self._count("spool_cleanup_timeout")
             except (OSError, SpoolError) as error:
                 self.spool_health.record_failure(error)
         finally:

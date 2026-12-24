@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -18,7 +19,8 @@ from spool_full_recovery_postgres_support import (
 )
 from worker_lifecycle_support import _worker_namespace
 
-from clashlens import cli, queue_refresh
+from clashlens import cli, collector_liveness, queue_refresh
+from clashlens import collector as collector_module
 from clashlens import spool as spool_module
 from clashlens.archive import S3ArchiveReader, SpoolFirstReader
 from clashlens.collector import _CLEANUP_LOOKUP_SIZE, Collector
@@ -201,6 +203,80 @@ def test_cleanup_deletes_the_same_responses_with_few_lookups(
         # A full lookup, a short one, then one more as the collector stops.
         assert len(lookups) == 3
         assert deletable_hashes(limit=2000) == []
+
+
+def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_collection(
+    database_url: str, tmp_path, monkeypatch
+) -> None:
+    # On 24 December 2026 PostgreSQL cancelled this lookup at 60 seconds three
+    # times, and each time the collector ended with it.
+    monkeypatch.setattr(collector_liveness, "STATEMENT_TIMEOUT", "500ms")
+    rest = 3.0
+    monkeypatch.setattr(collector_module, "_CLEANUP_IDLE_SECONDS", rest)
+    with domain_database(database_url) as connection_info:
+        _archive_instance(connection_info)
+        database = CollectorDatabase(connection_info)
+        spool = Spool(tmp_path / "spool", max_body_bytes=64 << 10)
+        digest = _save(connection_info, database, spool, TAGS[0])
+        claim = claim_upload(database, owner="uploader")
+        assert claim is not None
+        complete_upload(
+            database,
+            claim,
+            archive_reference="s3://evidence/0",
+            archive_instance_id="fixture-instance",
+        )
+        collector = _collector(spool, database, None)  # type: ignore[arg-type]
+        lookups: list[float] = []
+        ended: list[tuple[float, str]] = []
+        deletable_hashes = database.deletable_hashes
+
+        def timed(*, limit: int) -> list[str]:
+            lookups.append(time.monotonic())
+            outcome = "returned"
+            try:
+                return deletable_hashes(limit=limit)
+            except psycopg.Error as error:
+                outcome = type(error).__name__
+                raise
+            finally:
+                ended.append((time.monotonic(), outcome))
+
+        database.deletable_hashes = timed  # type: ignore[method-assign]
+        blocker = psycopg.connect(connection_info)
+        lock = "LOCK TABLE collector_response_uploads IN ACCESS EXCLUSIVE MODE"
+
+        async def until(condition, task: asyncio.Task[None]) -> None:
+            for _attempt in range(1000):
+                if condition() or task.done():
+                    break
+                await asyncio.sleep(0.01)
+            assert not task.done(), task.exception()
+            assert condition()
+
+        async def scenario() -> None:
+            stop = asyncio.Event()
+            blocker.execute(lock)
+            task = asyncio.create_task(collector._upload_loop(stop, 0.01))
+            await until(lambda: collector.outcomes.get("spool_cleanup_timeout") == 1, task)
+            assert spool.verify(digest) is not None
+            blocker.execute("DELETE FROM python_processing_jobs")  # The worker read it.
+            blocker.commit()
+            await until(lambda: spool.verify(digest) is None, task)
+            assert lookups[1] - ended[0][0] >= rest
+            # A stop's last cleanup cancelled the same way still ends cleanly.
+            blocker.execute(lock)
+            stop.set()
+            await asyncio.wait_for(task, timeout=10)
+
+        try:
+            asyncio.run(scenario())
+        finally:
+            blocker.close()
+            database.close()
+            spool.close()
+        assert [outcome for _, outcome in ended] == ["QueryCanceled", "returned", "QueryCanceled"]
+        assert collector.outcomes["spool_cleanup_timeout"] == 2
 
 
 def test_cleanup_lookup_reads_kept_uploads_from_the_index_in_order(
