@@ -1,0 +1,660 @@
+/* The new look, on only while CLASHLENS_NEW_LOOK is "true": root sets
+   html[data-look="a"], and every rule here sits under that attribute, so
+   the site without it is exactly as before. A painted land fills the whole
+   page behind solid signs; there is no blue. Two takes are being chosen
+   between (html[data-take]): "meadow", seen from the side, with wooden
+   signs, and "green", seen from above, with stone slabs. Tomorrow for
+   titles, Saira for numbers and Reddit Sans for words. A page's own body
+   takes the look once it is rebuilt for it (its main is marked .look-a). */
+
+@font-face {
+  font-family: "Reddit Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/reddit-sans-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tomorrow";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/tomorrow-700-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tomorrow";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/fonts/tomorrow-800-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Saira";
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url("/fonts/saira-latin.woff2") format("woff2");
+}
+
+:root[data-look="a"] {
+  --lk-font: "Reddit Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --lk-title: Tomorrow, "Reddit Sans", sans-serif;
+  --lk-num: Saira, "Reddit Sans", sans-serif;
+  /* One painted pixel; the signs' edges are drawn in it. */
+  --lk-px: 3px;
+  /* Wooden signs on the meadow, by day. */
+  --lk-ink: #2a1708;
+  --lk-soft: #6a4a2a;
+  --lk-sheet: #fff5db;
+  --lk-inset: #f9e9bf;
+  --lk-raised: #f0dba6;
+  --lk-line: #e6cf98;
+  --lk-edge: #3a2110;
+  --lk-lip: #8a5a2e;
+  --lk-cast: rgb(28 60 18 / 0.34);
+  --lk-link: #9c3f08;
+  --lk-trophy: #865000;
+  --lk-up: #17702f;
+  --lk-down: #b3261e;
+  --lk-up-fill: #d5efc4;
+  --lk-down-fill: #fbd9d0;
+  --lk-gold: linear-gradient(#ffd447, #ff8a1f);
+  --lk-gold-lip: #c75f0a;
+  --lk-on-gold: #1a1206;
+  /* The sky's top band and the words written straight on the land. */
+  --lk-bar: #fff6d8;
+  --lk-on-land: #2a1708;
+  --lk-on-land-soft: #5c3d1f;
+  /* A one-pixel rim in the land's own colour keeps those words readable
+     wherever the painting runs behind them. */
+  --lk-rim-ink: #fff3cf;
+  --lk-rim:
+    1px 0 0 var(--lk-rim-ink), -1px 0 0 var(--lk-rim-ink), 0 1px 0 var(--lk-rim-ink),
+    0 -1px 0 var(--lk-rim-ink), 1px 1px 0 var(--lk-rim-ink),
+    -1px -1px 0 var(--lk-rim-ink), 1px -1px 0 var(--lk-rim-ink),
+    -1px 1px 0 var(--lk-rim-ink);
+  --lk-on-soil: #ffe9c4;
+  --land-cloud-top: #fffdf4;
+  --land-cloud-mid: #ffeed2;
+  --land-cloud-base: #ffd9b4;
+  --cl-header-bg: transparent;
+  --cl-header-solid: var(--lk-bar);
+  --cl-header-ink: var(--lk-on-land);
+  --cl-header-muted: var(--lk-on-land-soft);
+  --cl-header-soft: rgb(58 33 16 / 0.1);
+}
+@media (max-width: 1099px) {
+  :root[data-look="a"] {
+    --lk-px: 2px;
+  }
+}
+
+/* Walnut signs under a dusk sky. */
+:root[data-look="a"][data-theme="dark"] {
+  --lk-ink: #fff1d6;
+  --lk-soft: #dcc09a;
+  --lk-sheet: #2c1c12;
+  --lk-inset: #38241a;
+  --lk-raised: #493121;
+  --lk-line: #4f3726;
+  --lk-edge: #0e0704;
+  --lk-lip: #1a0e08;
+  --lk-cast: rgb(4 14 9 / 0.5);
+  --lk-link: #ffab5c;
+  --lk-trophy: #ffca4f;
+  --lk-up: #74e08c;
+  --lk-down: #ff9382;
+  --lk-up-fill: #1f4a2a;
+  --lk-down-fill: #5a2420;
+  --lk-bar: #150c26;
+  --lk-on-land: #fff1d6;
+  --lk-on-land-soft: #e2c9ea;
+  --lk-rim-ink: #1b0f2e;
+  --lk-on-soil: #f3dcc0;
+  --land-cloud-top: #5a3a6e;
+  --land-cloud-mid: #44285a;
+  --land-cloud-base: #331d48;
+  --cl-header-soft: rgb(255 255 255 / 0.1);
+}
+
+/* Stone slabs on the village green: the bar is the forest's edge. */
+:root[data-look="a"][data-take="green"] {
+  --lk-ink: #1f2414;
+  --lk-soft: #535a3f;
+  --lk-sheet: #fbf8ec;
+  --lk-inset: #f0ebd6;
+  --lk-raised: #e3dcc0;
+  --lk-line: #dbd3b4;
+  --lk-edge: #2e3323;
+  --lk-lip: #8d8a72;
+  --lk-cast: rgb(30 70 20 / 0.4);
+  --lk-link: #9c3f08;
+  --lk-bar: #1f5a2c;
+  --lk-on-land: #14250b;
+  --lk-on-land-soft: #1d3d14;
+  --lk-rim-ink: #b4e86a;
+  --lk-on-soil: #f4fbe2;
+  --cl-header-ink: #fffbe8;
+  --cl-header-muted: #e9f5cf;
+  --cl-header-soft: rgb(255 255 255 / 0.14);
+}
+:root[data-look="a"][data-take="green"][data-theme="dark"] {
+  --lk-ink: #eef6e2;
+  --lk-soft: #b8cbab;
+  --lk-sheet: #19241b;
+  --lk-inset: #213024;
+  --lk-raised: #2c3f2e;
+  --lk-line: #304534;
+  --lk-edge: #050b07;
+  --lk-lip: #0b130d;
+  --lk-cast: rgb(3 12 7 / 0.55);
+  --lk-link: #ffab5c;
+  --lk-bar: #061a12;
+  --lk-on-land: #f4fbe2;
+  --lk-on-land-soft: #cfe3c0;
+  --lk-rim-ink: #0c2a1b;
+  --lk-on-soil: #dcebd0;
+}
+
+/* A rebuilt page carries the look all through: its words, panels, menus,
+   notices and the footer under it read these instead of the old ones. */
+:root[data-look="a"]:has(body > .look-a) {
+  background: var(--lk-bar);
+}
+:root[data-look="a"] body:has(> .look-a) {
+  --cl-ink: var(--lk-ink);
+  --cl-paper: transparent;
+  --cl-surface: var(--lk-sheet);
+  --cl-solid: var(--lk-sheet);
+  --cl-panel: var(--lk-inset);
+  --cl-raised: var(--lk-raised);
+  --cl-fill-hover: var(--lk-raised);
+  --cl-muted: var(--lk-soft);
+  --cl-faint: var(--lk-soft);
+  --cl-border: var(--lk-line);
+  --cl-outline: var(--lk-line);
+  --cl-card-line: var(--lk-line);
+  --cl-accent: var(--lk-link);
+  --cl-accent-contrast: var(--lk-link);
+  --cl-action-text: var(--lk-link);
+  --cl-action-soft: var(--lk-inset);
+  --cl-positive: var(--lk-up);
+  --cl-negative: var(--lk-down);
+  --cl-trophy: var(--lk-trophy);
+  --cl-glass: var(--lk-sheet);
+  --cl-glass-strong: var(--lk-sheet);
+  --cl-glass-edge: var(--lk-line);
+  --cl-font: var(--lk-font);
+  --cl-font-heading: var(--lk-title);
+  --cl-font-score: var(--lk-num);
+  position: relative;
+  color: var(--lk-ink);
+  background: none;
+  font-family: var(--lk-font);
+}
+:root[data-look="a"] body:has(> .look-a) > :is(main, footer) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- The land ---------- */
+
+:root[data-look="a"] .land {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  contain: strict;
+}
+:root[data-look="a"] .land[hidden] {
+  display: none;
+}
+:root[data-look="a"] .land > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+/* The sky's own movers, in the meadow take: two clouds and a balloon. */
+:root[data-look="a"] .land-air {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--land-horizon, 0);
+  overflow: clip;
+}
+:root[data-look="a"][data-take="green"] .land-air,
+:root[data-look="a"]:not([data-take="green"]) .land-shade {
+  display: none;
+}
+:root[data-look="a"] .land-air > svg {
+  position: absolute;
+  image-rendering: pixelated;
+}
+:root[data-look="a"] .land-cloud-1 {
+  top: 24%;
+  left: 0;
+  width: calc(48 * var(--land-pitch, 3px));
+  translate: 34vw 0;
+}
+:root[data-look="a"] .land-cloud-2 {
+  top: 52%;
+  left: 0;
+  width: calc(32 * var(--land-pitch, 3px));
+  opacity: 0.85;
+  translate: 68vw 0;
+}
+:root[data-look="a"]:has(.dash-a) .land-balloon {
+  top: 8%;
+  left: 57%;
+}
+@media (max-width: 899px) {
+  /* A phone's dashboard sky is all names and numbers: no room to fly. */
+  :root[data-look="a"]:has(.dash-a) .land-balloon {
+    display: none;
+  }
+}
+:root[data-look="a"] .land-balloon {
+  top: 20%;
+  left: 22%;
+  width: clamp(26px, 3vw, 54px);
+  rotate: 4deg;
+}
+/* Cloud shadows crossing the village green. */
+:root[data-look="a"] .land-shade {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+:root[data-look="a"] .land-shade > span {
+  position: absolute;
+  left: 0;
+  width: 46vw;
+  min-width: 15rem;
+  aspect-ratio: 5 / 2;
+  background: rgb(10 40 14 / 0.13);
+  border-radius: 50%;
+  translate: -60vw 0;
+}
+:root[data-look="a"] .land-shade > span:nth-child(1) {
+  top: 9rem;
+  translate: 18vw 0;
+}
+:root[data-look="a"] .land-shade > span:nth-child(2) {
+  top: 46rem;
+  width: 34vw;
+  translate: 62vw 0;
+}
+:root[data-look="a"] .land-shade > span:nth-child(3) {
+  top: 88rem;
+  translate: 4vw 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="a"] .land-cloud-1 {
+    animation: land-drift 190s linear infinite;
+    animation-delay: -62s;
+  }
+  :root[data-look="a"] .land-cloud-2 {
+    animation: land-drift 260s linear infinite;
+    animation-delay: -175s;
+  }
+  :root[data-look="a"] .land-balloon {
+    animation: land-float 7s ease-in-out infinite;
+  }
+  :root[data-look="a"] .land-shade > span {
+    animation: land-shade 150s linear infinite;
+  }
+  :root[data-look="a"] .land-shade > span:nth-child(1) {
+    animation-delay: -70s;
+  }
+  :root[data-look="a"] .land-shade > span:nth-child(2) {
+    animation-duration: 210s;
+    animation-delay: -150s;
+  }
+  :root[data-look="a"] .land-shade > span:nth-child(3) {
+    animation-duration: 180s;
+    animation-delay: -64s;
+  }
+}
+@keyframes land-drift {
+  from {
+    translate: -20vw 0;
+  }
+  to {
+    translate: 104vw 0;
+  }
+}
+@keyframes land-float {
+  0%,
+  100% {
+    translate: 0 0;
+    rotate: 4deg;
+  }
+  50% {
+    translate: 4px -7px;
+    rotate: -3deg;
+  }
+}
+@keyframes land-shade {
+  from {
+    translate: -60vw 0;
+  }
+  to {
+    translate: 110vw 0;
+  }
+}
+
+/* ---------- Top bar ---------- */
+
+/* Clear over the land at the top of a rebuilt page; a solid bar in the
+   land's top colour on every other page of the look. */
+:root[data-look="a"] .site-header {
+  box-shadow: none;
+  font-family: var(--lk-font);
+}
+:root[data-look="a"] .site-header::before {
+  background: var(--lk-bar);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* Over a rebuilt page the bar is clear at the top, so the land runs to the
+   screen's top edge, and fills in as the page scrolls under it. */
+@supports (animation-timeline: scroll()) {
+  :root[data-look="a"]:has(body > .look-a) .site-header::before {
+    /* A page too short to scroll has no timeline, and keeps the clear bar. */
+    opacity: 0;
+    animation: lk-bar linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 5rem;
+  }
+}
+@keyframes lk-bar {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+:root[data-look="a"] .site-brand-mark {
+  display: none;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+/* Home shows the wordmark large in its scene, so the bar keeps the mark. */
+:root[data-look="a"]:has(.home-a) .site-brand-logo {
+  display: none;
+}
+:root[data-look="a"]:has(.home-a) .site-brand-mark {
+  display: block;
+}
+:root[data-look="a"] .primary-nav {
+  gap: 0.25rem;
+}
+:root[data-look="a"] .primary-nav a {
+  min-height: 2.75rem;
+  color: var(--cl-header-ink);
+  background: none;
+  border-radius: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+:root[data-look="a"] .primary-nav a:hover {
+  background: none;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.45em;
+}
+/* The current tab: an orange bar under its name. */
+:root[data-look="a"] .primary-nav a[aria-current="page"] {
+  color: var(--cl-header-ink);
+  background: none;
+  text-decoration: none;
+}
+:root[data-look="a"] .primary-nav a[aria-current="page"]::after {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.2rem;
+  left: 0.9rem;
+  height: var(--lk-px);
+  background: #ff8a1f;
+  border-radius: 0;
+  content: "";
+}
+:root[data-look="a"] .site-header .nav-link-primary,
+:root[data-look="a"] .lk-primary {
+  color: var(--lk-on-gold);
+  background: var(--lk-gold);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    inset 0 calc(-1 * var(--lk-px)) 0 0 var(--lk-gold-lip);
+  font-weight: 800;
+}
+:root[data-look="a"] .site-header .nav-link-primary:is(:hover, :focus-visible),
+:root[data-look="a"] .lk-primary:is(:hover, :focus-visible) {
+  color: var(--lk-on-gold);
+  background: var(--lk-gold);
+  filter: brightness(1.06);
+}
+:root[data-look="a"] .lk-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0 1.5rem;
+  font-size: 1rem;
+  text-decoration: none;
+}
+
+/* ---------- Phone and tablet tab bar ---------- */
+
+/* A flat bar along the screen's bottom edge, in the signs' own colour,
+   with an orange bar over the chosen tab. */
+@media (max-width: 64rem), (hover: none) and (pointer: coarse) {
+  :root[data-look="a"] .bottom-tabs {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: var(--cl-bottom-bar-top);
+    max-width: none;
+    padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-top: var(--lk-px) solid var(--lk-edge);
+    border-radius: 0;
+    box-shadow: none;
+    font-family: var(--lk-font);
+  }
+  :root[data-look="a"] .bottom-tabs::before {
+    background: var(--lk-sheet);
+    border-radius: 0;
+  }
+  :root[data-look="a"] .bottom-tabs::after {
+    content: none;
+  }
+  :root[data-look="a"] .bottom-tab {
+    color: var(--lk-soft);
+    border-radius: 0;
+    font-weight: 700;
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    ) {
+    color: var(--lk-ink);
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    )
+    svg {
+    background: none;
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    )::before {
+    position: absolute;
+    top: calc(-1 * var(--lk-px));
+    left: 50%;
+    width: 2.75rem;
+    height: 4px;
+    background: #ff8a1f;
+    transform: translateX(-50%);
+    content: "";
+  }
+}
+
+/* The bar and its sheet hold the look's colours on every page. */
+:root[data-look="a"] :is(.bottom-tabs, .site-menu-panel) {
+  --cl-ink: var(--lk-ink);
+  --cl-solid: var(--lk-sheet);
+  --cl-panel: var(--lk-raised);
+  --cl-muted: var(--lk-soft);
+  --cl-glass-edge: var(--lk-line);
+  --cl-action-text: var(--lk-ink);
+  --cl-action-soft: var(--lk-raised);
+  --cl-header-ink: var(--lk-ink);
+  --cl-header-muted: var(--lk-soft);
+}
+
+/* ---------- Shared pieces of rebuilt pages ---------- */
+
+:root[data-look="a"] .look-a :is(h1, h2, h3) {
+  font-family: var(--lk-title);
+  letter-spacing: -0.016em;
+}
+:root[data-look="a"] .lk-wrap {
+  width: min(calc(100% - 1.5rem), var(--lk-width, 78rem));
+  margin-inline: auto;
+}
+
+/* A sign: a solid sheet with a pixel edge, a lip under it and a shadow on
+   the grass. Square corners with one pixel notched out of each. */
+:root[data-look="a"] .lk-sign {
+  position: relative;
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
+}
+/* The meadow's signs stand on two wooden posts. */
+:root[data-look="a"]:not([data-take="green"]) .lk-posts::before,
+:root[data-look="a"]:not([data-take="green"]) .lk-posts::after {
+  position: absolute;
+  top: calc(100% + 3 * var(--lk-px));
+  z-index: -1;
+  width: calc(4 * var(--lk-px));
+  height: calc(7 * var(--lk-px));
+  background: var(--lk-lip);
+  box-shadow:
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge);
+  content: "";
+}
+:root[data-look="a"] .lk-posts::before {
+  left: 12%;
+}
+:root[data-look="a"] .lk-posts::after {
+  right: 12%;
+}
+
+/* The page's footer, written on the soil or the forest floor. */
+:root[data-look="a"] body:has(> .look-a) .page-footer {
+  width: min(calc(100% - 1.5rem), 78rem);
+  margin-top: 4.5rem;
+  --lk-rim-ink: #5a341c;
+  padding: 2.25rem 0 2.5rem;
+  color: var(--lk-on-soil);
+  text-shadow: var(--lk-rim);
+  border-top: 0;
+}
+:root[data-look="a"][data-theme="dark"] body:has(> .look-a) .page-footer {
+  --lk-rim-ink: #26160f;
+}
+:root[data-look="a"] body:has(> .look-a) .page-footer :is(a, button) {
+  color: var(--lk-on-soil);
+}
+:root[data-look="a"][data-take="green"] body:has(> .look-a) .page-footer {
+  margin-top: 3rem;
+  padding: 0.85rem 1rem 1rem;
+  text-shadow: none;
+  background: var(--lk-bar);
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge);
+}
+
+/* The delayed-updates notice: a small note pinned to the land. */
+:root[data-look="a"] body:has(> .look-a) .updates-notice {
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge);
+}
+
+/* Preview only: the take switch, bottom left, above a phone's tab bar. */
+.take-picker {
+  position: fixed;
+  bottom: calc(var(--cl-bottom-bar-top, 0px) + 0.6rem);
+  left: 0.6rem;
+  z-index: 60;
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  padding: 0.3rem 0.35rem 0.3rem 0.6rem;
+  color: #fff;
+  background: #1a1206;
+  font:
+    700 0.8125rem/1 "Reddit Sans",
+    system-ui,
+    sans-serif;
+}
+.take-picker button {
+  min-height: 2.75rem;
+  padding: 0 0.7rem;
+  color: #fff;
+  background: #3a2a18;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.take-picker button[aria-pressed="true"] {
+  color: #1a1206;
+  background: #ffb52e;
+}
+@media (min-width: 64.0625rem) and (hover: hover) {
+  .take-picker {
+    bottom: 0.6rem;
+  }
+}

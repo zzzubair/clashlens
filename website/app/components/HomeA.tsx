@@ -12,7 +12,6 @@ import { latestObservation } from "./LeaderboardShared";
 import { PageSearch } from "./PageSearch";
 import { formatTimestamp, useServerTime } from "./Provenance";
 import { SavedLine } from "./SavedLine";
-import { Scenery } from "./Scenery";
 import { useSeasonReread } from "./SeasonReread";
 
 const RANKINGS_PATH = "/leaderboards/tracked?view=live&page=1";
@@ -23,8 +22,6 @@ const count = (value: number) => value.toLocaleString("en-US");
 
 export function HomeA({ data }: { data: FrontPageData }) {
   const [searchParams] = useSearchParams();
-  const curb = useRef<HTMLCanvasElement>(null);
-  const shore = useRef<HTMLDivElement>(null);
   const seasonExpired = useSeasonReread(
     data.leaderboard?.generatedAt,
     !!data.leaderboard?.seasonResetPending,
@@ -42,39 +39,26 @@ export function HomeA({ data }: { data: FrontPageData }) {
       ) : searchParams.get("saved") === "logout" ? (
         <SavedLine>You&apos;re signed out.</SavedLine>
       ) : null}
-      <section className="ha-hero" aria-label="Clash Lens">
-        <Scenery kind="home" curb={curb} shore={shore} />
-        <div className="ha-wrap ha-scene">
-          <div className="ha-lead">
-            <h1>
-              <img
-                className="ha-logo"
-                src="/images/clashlens-wordmark.svg"
-                alt="Clash Lens"
-                width="660"
-                height="404"
-              />
-            </h1>
-            <p>The control room for your ranked push.</p>
-            <PageSearch submitLabel="Find" />
-          </div>
-          <h2 className="ha-league">
-            <img src="/images/legend-league.webp" alt="" width="34" height="34" />
-            Legend League
-          </h2>
-          <div className="ha-shore" ref={shore} aria-hidden="true" />
-        </div>
-      </section>
-      <canvas className="ha-curb" ref={curb} aria-hidden="true" />
-      <LiveTopTen leaderboard={leaderboard} seasonExpired={seasonExpired} />
-      {data.error ? (
-        <div className="ha-wrap">
-          <ErrorNotice error={data.error} />
-        </div>
-      ) : null}
-      {data.dashboardEnabled ? (
-        <FinishTeaser loginAvailable={data.loginAvailable} />
-      ) : null}
+      <div className="lk-wrap ha-stage">
+        <section className="ha-lead" aria-label="Clash Lens" data-land="horizon">
+          <h1 data-plot="open">
+            <img
+              className="ha-logo"
+              src="/images/clashlens-wordmark.svg"
+              alt="Clash Lens"
+              width="660"
+              height="404"
+            />
+          </h1>
+          <p data-plot="open">The control room for your ranked push.</p>
+          <PageSearch submitLabel="Find" />
+        </section>
+        <LiveTopTen leaderboard={leaderboard} seasonExpired={seasonExpired} />
+        {data.error ? <ErrorNotice error={data.error} /> : null}
+        {data.dashboardEnabled ? (
+          <FinishTeaser loginAvailable={data.loginAvailable} />
+        ) : null}
+      </div>
     </main>
   );
 }
@@ -114,9 +98,17 @@ function LiveTopTen({
     ? (leaderboard.sourceObservations?.newestObservedAt ?? latestObservation(entries))
     : null;
   return (
-    <section className="ha-wrap ha-live" aria-labelledby="ha-live-title">
+    <section
+      className="ha-live lk-sign lk-posts"
+      aria-labelledby="ha-live-title"
+      data-plot
+    >
       <div className="ha-live-head">
-        <h2 id="ha-live-title">Live top 10</h2>
+        <h2 id="ha-live-title">
+          <img src="/images/legend-league.webp" alt="" width="34" height="34" />
+          Live top 10
+          <small>Legend League</small>
+        </h2>
         {entries.length > 0 ? (
           <button
             type="button"
@@ -349,7 +341,11 @@ const SAMPLE_DEFENSES = [-16, -32, 0, -40, -16];
 
 function FinishTeaser({ loginAvailable }: { loginAvailable: boolean }) {
   return (
-    <section className="ha-wrap ha-join" aria-labelledby="ha-join-title">
+    <section
+      className="ha-join lk-sign lk-posts"
+      aria-labelledby="ha-join-title"
+      data-plot
+    >
       <div className="ha-invite">
         <h2 id="ha-join-title">Where will you finish?</h2>
         <p>
@@ -377,7 +373,7 @@ function FinishTeaser({ loginAvailable }: { loginAvailable: boolean }) {
         <SampleHits label="Defenses" scores={SAMPLE_DEFENSES} tone="down" />
       </figure>
       {loginAvailable ? (
-        <Link className="ha-primary" to="/signup?returnPath=%2F">
+        <Link className="lk-primary ha-primary" to="/signup?returnPath=%2F">
           Create a free account
         </Link>
       ) : (

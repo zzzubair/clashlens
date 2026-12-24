@@ -30,6 +30,7 @@ import {
 } from "./components/Analytics";
 import { BackLink } from "./components/BackLink";
 import { NeedsAccount, type NeedsAccountData } from "./components/NeedsAccount";
+import { Land, TakePicker, landTake } from "./components/Land";
 import { HeaderSearch } from "./components/PlayerSearch";
 import { SiteMenu } from "./components/SiteMenu";
 import { ThemeToggle, themeInitialization } from "./components/ThemeToggle";
@@ -52,7 +53,7 @@ import "./header-search.css";
 import "./brand.css";
 import "./quiet-glass.css";
 import "./account-menu.css";
-import "./look-a.css";
+import "./look.css";
 
 /**
  * Root loader for the navigation bar and the delayed-updates notice. The
@@ -88,12 +89,16 @@ export async function loader({ request }: LoaderFunctionArgs): Promise<RootLoade
   const origin = import("./server/public-origin.server")
     .then(({ getPublicOrigin }) => getPublicOrigin().origin)
     .catch(() => null);
+  const take = landTake(
+    /(?:^|;\s*)cl-take=(\w+)/.exec(request.headers.get("Cookie") ?? "")?.[1],
+  );
   try {
     const { loadRootNavigation } = await import("./server/root-navigation.server");
     return {
       ...(await loadRootNavigation(request)),
       updateStatus: await updateStatus,
       ...(await switches),
+      take,
       origin: await origin,
     };
   } catch {
@@ -101,6 +106,7 @@ export async function loader({ request }: LoaderFunctionArgs): Promise<RootLoade
       ...LOGGED_OUT,
       updateStatus: await updateStatus,
       ...(await switches),
+      take,
       origin: await origin,
     };
   }
@@ -170,7 +176,9 @@ const NEW_LOOK_FONT_FILES = [
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
-  const newLook = useRouteLoaderData<typeof loader>("root")?.newLook === true;
+  const root = useRouteLoaderData<typeof loader>("root");
+  const newLook = root?.newLook === true;
+  const take = landTake(root?.take);
   if (useBarePage()) {
     return (
       <html lang="en" className="obs-page">
@@ -188,7 +196,12 @@ export function Layout({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <html lang="en" data-look={newLook ? "a" : undefined} suppressHydrationWarning>
+    <html
+      lang="en"
+      data-look={newLook ? "a" : undefined}
+      data-take={newLook ? take : undefined}
+      suppressHydrationWarning
+    >
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -217,6 +230,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <a className="skip-link" href="#main-content">
           Skip to main content
         </a>
+        {newLook ? <Land /> : null}
         {children}
         <footer className="page-footer">
           <p>
@@ -234,6 +248,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <AnalyticsChoicesButton>Analytics choices</AnalyticsChoicesButton>
           </nav>
         </footer>
+        {newLook ? <TakePicker take={take} /> : null}
         <AnalyticsChoiceBanner />
         <Analytics />
         <ScrollRestoration />
