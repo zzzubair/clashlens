@@ -958,8 +958,8 @@ def test_a_reading_showing_the_days_end_decides_like_one_read_before_the_loss() 
 
 
 def test_only_a_later_reading_confirms_a_start_the_day_cannot_explain() -> None:
-    # The day ends at 5,940, the Reset reading says 5,946 and 5,906 follows it:
-    # a second copy of the same moment is not a second proof.
+    """The day ends at 5,940, the Reset reading says 5,946 and 5,906 follows
+    it: a second copy of the same moment is not a second proof."""
     reads = (Reading(at(4), 5946, reset_reading=True), Reading(at(20), 5906), Reading(at(20), 5906))
     rule = {"loss": (), "certain": False, "day": DAY_BATTLES[1:]}
 
