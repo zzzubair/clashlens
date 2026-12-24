@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any, NamedTuple
 
 from .analytics import (
@@ -219,6 +220,9 @@ class _LiveEntry(NamedTuple):
     clan: str | None
 
 
+type _ResetDays = tuple[int | None, list[dict[str, Any]]]
+
+
 @dataclass(frozen=True)
 class _LiveBoard:
     tracked_population: int
@@ -338,6 +342,7 @@ class LiveBoardCache(SharedCopy[_LiveBoard]):
             start=start,
             first_wait=LIVE_BOARD_FIRST_WAIT_SECONDS,
         )
+        self.kept_days = KeptResetDays()
 
 
 def _live_board(
@@ -406,7 +411,13 @@ def get_live_leaderboard(
             }
         )
     with database.pool.connection() as connection:
-        at_reset = _reset_entries(connection, [entry["tag"] for entry in entries], now)
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        at_reset = _reset_entries(
+            connection,
+            [entry["tag"] for entry in entries],
+            now,
+            None if cache is None else cache.kept_days,
+        )
     for entry in entries:
         (
             entry["reset_position"],
@@ -648,8 +659,33 @@ def linked_season_days(
     return list(players.values())
 
 
+class KeptResetDays:
+    """The day so far and the last finished days of the players the Live
+    board's pages showed last, at most ``PLAYERS`` of them, about 7 MB. Every
+    visit still asks which saved logs those come from, and a player's are used
+    only while they are the same rows, unwritten since (their ``xmin``), so a
+    day saved again shows on the next visit."""
+
+    PLAYERS = 4_000
+
+    def __init__(self) -> None:
+        self._players: dict[str, tuple[datetime, str | None, _ResetDays]] = {}
+        self._lock = Lock()
+
+    def known(self, tags: list[str], today: datetime) -> dict[str, tuple[str | None, _ResetDays]]:
+        kept = ((tag, self._players.get(tag)) for tag in tags)
+        return {tag: one[1:] for tag, one in kept if one is not None and one[0] == today}
+
+    def keep(self, tag: str, today: datetime, logs: str | None, days: _ResetDays) -> None:
+        with self._lock:
+            self._players.pop(tag, None)
+            self._players[tag] = (today, logs, days)
+            if len(self._players) > self.PLAYERS:
+                del self._players[next(iter(self._players))]
+
+
 def _reset_entries(
-    connection: Any, tags: list[str], now: datetime
+    connection: Any, tags: list[str], now: datetime, kept: KeptResetDays | None = None
 ) -> dict[str, tuple[int | None, int | None, list[dict[str, Any]]]]:
     """Each tag's place on the newest Daily board published at the last
     Reset, its net so far today, and each of the last 7 finished Legend days
@@ -661,7 +697,8 @@ def _reset_entries(
     reading was taken before: today starts from the day's settled start.
     Only the current Season counts: on its first Legend day there is no
     place to compare with and no finished day. One read, of only these
-    tags' rows."""
+    tags' rows; with ``kept`` a second reads only the players whose rows
+    changed, so ``connection`` must show both the same moment."""
     if not tags:
         return {}
     board, place = _reset_place_sql(connection)
@@ -671,47 +708,67 @@ def _reset_entries(
         for back in range(RECENT_DAYS, 0, -1)
         if (start := day.start - back * RANKED_DAY_DURATION) >= day.season_start
     ]
+    newest_logs = """
+        SELECT DISTINCT ON (saved.ranked_day_start)
+               saved.ranked_day_start, saved.attack_count, saved.attack_gain,
+               saved.defense_count, saved.defense_loss,
+               saved.net_trophy_change, saved.coverage, saved.partial_reasons,
+               saved.id || '.' || saved.xmin AS written
+        FROM api_player_daily_logs AS saved
+        WHERE saved.player_id = player.id
+          AND saved.ranked_day_start BETWEEN %(first)s AND %(reset)s
+        ORDER BY saved.ranked_day_start DESC, saved.version DESC
+    """
+    params = {
+        "first": window[0] if window else day.start,
+        "reset": day.start,
+        "season_id": day.official_season_id,
+    }
+    result: dict[str, tuple[int | None, int | None, list[dict[str, Any]]]] = {}
+    known = {} if kept is None else kept.known(tags, day.start)
+    if known:
+        for tag, position, written in connection.execute(
+            f"""
+            {board}
+            SELECT player.normalized_tag, place.position,
+                   (SELECT string_agg(daily.written, ' ' ORDER BY daily.ranked_day_start)
+                    FROM ({newest_logs}) AS daily)
+            FROM players AS player
+            {place}
+            WHERE player.normalized_tag = ANY(%(tags)s)
+            """,
+            {**params, "tags": list(known)},
+        ).fetchall():
+            logs, days = known[text_value(tag)]
+            if logs == (None if written is None else text_value(written)):
+                result[text_value(tag)] = (None if position is None else int(position), *days)
+    unread = [tag for tag in tags if tag not in result]
     rows = connection.execute(
         f"""
         {board}
         SELECT player.normalized_tag, place.position, daily.ranked_day_start,
                daily.attack_count, daily.attack_gain, daily.defense_count,
                daily.defense_loss, daily.net_trophy_change, daily.coverage,
-               daily.partial_reasons
+               daily.partial_reasons, daily.written
         FROM players AS player
         {place}
-        LEFT JOIN LATERAL (
-            SELECT DISTINCT ON (saved.ranked_day_start)
-                   saved.ranked_day_start, saved.attack_count, saved.attack_gain,
-                   saved.defense_count, saved.defense_loss,
-                   saved.net_trophy_change, saved.coverage, saved.partial_reasons
-            FROM api_player_daily_logs AS saved
-            WHERE saved.player_id = player.id
-              AND saved.ranked_day_start BETWEEN %(first)s AND %(reset)s
-            ORDER BY saved.ranked_day_start DESC, saved.version DESC
-        ) AS daily ON true
+        LEFT JOIN LATERAL ({newest_logs}) AS daily ON true
         WHERE player.normalized_tag = ANY(%(tags)s)
         """,
-        {
-            "first": window[0] if window else day.start,
-            "reset": day.start,
-            "season_id": day.official_season_id,
-            "tags": tags,
-        },
-    ).fetchall()
+        {**params, "tags": unread},
+    ).fetchall() if unread else []
     places: dict[str, int] = {}
-    logs: dict[tuple[str, datetime], Any] = {}
+    logs_by_day: dict[tuple[str, datetime], Any] = {}
     for row in rows:
         if row[1] is not None:
             places[text_value(row[0])] = int(row[1])
         if row[2] is not None:
-            logs[text_value(row[0]), row[2]] = row
-    result: dict[str, tuple[int | None, int | None, list[dict[str, Any]]]] = {}
-    for tag in tags:
-        today = logs.get((tag, day.start))
+            logs_by_day[text_value(row[0]), row[2]] = row
+    for tag in unread:
+        today = logs_by_day.get((tag, day.start))
         days = []
         for start in window:
-            log = logs.get((tag, start))
+            log = logs_by_day.get((tag, start))
             days.append({
                 "ranked_day_start": start.isoformat(),
                 "net_trophy_change": None if log is None else shown_total(
@@ -722,6 +779,13 @@ def _reset_entries(
             None if today is None else net_so_far(*today[3:7], json_array(today[9])),
             days,
         )
+        if kept is not None:
+            read = [logs_by_day.get((tag, start)) for start in (*window, day.start)]
+            kept.keep(
+                tag, day.start,
+                " ".join(text_value(log[10]) for log in read if log is not None) or None,
+                result[tag][1:],
+            )
     return result
 
 

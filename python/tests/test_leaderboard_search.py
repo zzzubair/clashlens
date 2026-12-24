@@ -457,6 +457,51 @@ def test_equal_trophies_follow_season_attack_destruction(board_database, monkeyp
     assert [entry["tag"] for entry in moved["entries"]][:3] == ["#P28", "#P29", "#P2P"]
 
 
+def test_a_live_board_page_shows_one_moment(board_database, monkeypatch):
+    """The first visitor sees one player, so the second visitor's page checks
+    that player's days and then reads the next one's. Days saved between the
+    two show on the third visit, for both players."""
+    database = board_database
+    cache = api_leaderboard.LiveBoardCache()
+    whole = api_leaderboard.get_live_leaderboard(database, limit=200, now=NOW)
+    first, second = (entry["tag"] for entry in whole["entries"][:2])
+
+    def save_day(gain: int) -> None:
+        with database.pool.connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO api_player_daily_logs (
+                    player_id, ranked_day_start, version, state, coverage,
+                    attack_count, attack_gain, defense_count, defense_loss
+                ) SELECT id, %s, %s, 'Live', 'partial', 8, %s, 8, 0
+                  FROM players WHERE normalized_tag = ANY(%s)
+                """,
+                (ranked_day_for(NOW).start, 10 + gain, gain, [first, second]),
+            )
+
+    def changes(limit: int) -> dict[str, int]:
+        board = api_leaderboard.get_live_leaderboard(
+            database, limit=limit, now=NOW, cache=cache)
+        shown = {entry["tag"]: entry["today_change"] for entry in board["entries"]}
+        return {tag: shown[tag] for tag in (first, second) if tag in shown}
+
+    class SavedMeanwhile(dict):
+        def __getitem__(self, tag):
+            save_day(2)
+            return super().__getitem__(tag)
+
+    save_day(1)
+    assert changes(1) == {first: 1}
+    known = api_leaderboard.KeptResetDays.known
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            api_leaderboard.KeptResetDays, "known",
+            lambda kept, *asked: SavedMeanwhile(known(kept, *asked)),
+        )
+        assert changes(200) == {first: 1, second: 1}
+    assert changes(200) == {first: 2, second: 2}
+
+
 def test_search_hides_not_found_inactive_and_unaccepted_players(board_database):
     database = board_database
     hidden = ("#P00", "#P02", "#P08")
