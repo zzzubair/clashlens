@@ -56,8 +56,8 @@ import "../dashboard-armies.css";
 import "../front-page.css";
 import "../player.css";
 import "../view-as.css";
-import "../look-a-home.css";
-import "../look-a-dashboard.css";
+import "../look-home.css";
+import "../look-dashboard.css";
 
 // Never kept by Cloudflare or any other shared cache: View as above all.
 const NO_STORE = { "Cache-Control": "private, no-store" };
@@ -411,7 +411,7 @@ function AccountTabs({
 }) {
   const [searchParams] = useSearchParams();
   return (
-    <nav className="dash-accounts" aria-label="Your Clash players">
+    <nav className="dash-accounts" aria-label="Your Clash players" data-plot="open">
       <span className="dash-account-track">
         {players.map((player) => {
           const next = new URLSearchParams(searchParams);
@@ -644,7 +644,7 @@ function SignedInDashboard({
     >
       <h1 className="sr-only">Dashboard</h1>
       {hero}
-      {newLook ? <div className="la-wrap da-body">{body}</div> : body}
+      {newLook ? <div className="lk-wrap da-body">{body}</div> : body}
     </main>
   );
 }
