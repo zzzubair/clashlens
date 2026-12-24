@@ -6,6 +6,7 @@ import json
 import math
 import time
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import batched
@@ -29,6 +30,7 @@ from . import (
     season_lists,
     weekly_eligibility,
 )
+from .answer_body import AnswerBody
 from .archive import S3ArchiveReader
 from .async_runtime import (
     drain_awaitable,
@@ -441,6 +443,7 @@ class Collector:
                             retry_after_seconds(response.headers.get("retry-after"))
                         ),
                     )
+                response = replace(response, body=AnswerBody(response.body))
                 digest = hashlib.sha256(response.body).hexdigest()
                 handoff = self._make_handoff(work, response, digest)
                 if not await self.commits.save(
@@ -460,6 +463,7 @@ class Collector:
                         response.body,
                         started_at=response.request_started_at,
                         completed_at=response.response_completed_at,
+                        digest=digest,
                     )
                 )
                 if usable is not None:
@@ -512,6 +516,11 @@ class Collector:
         digest: str,
     ) -> ResponseHandoff:
         global_scope = response.endpoint == "global_player_rankings"
+        depends_only_on_its_bytes = (
+            response.endpoint == "battle_log" and 200 <= response.http_status < 300)
+        fingerprint = self.commits.committed_fingerprint(
+            ("player", work.normalized_tag, "battle_log"), digest
+        ) if depends_only_on_its_bytes else None
         return ResponseHandoff(
             occurrence_key=str(uuid4()),
             scope="global" if global_scope else "player",
@@ -523,7 +532,7 @@ class Collector:
             response_completed_at=response.response_completed_at,
             http_status=response.http_status,
             response_hash=digest,
-            content_fingerprint=content_fingerprint(
+            content_fingerprint=fingerprint or content_fingerprint(
                 response.endpoint,
                 response.body,
                 http_status=response.http_status,
