@@ -6,6 +6,7 @@ from datetime import UTC
 from typing import Any
 
 from . import season_lists
+from .db_rows import text_value
 from .domain import SEASON_DURATION, DomainRuleError, validate_legend_season_start
 
 _LEGEND_I_TIER_ID = 105000036
@@ -37,6 +38,30 @@ def official_history_rows(
         """,
         parameters,
     ).fetchall()
+    return _valid_rows(rows)
+
+
+def official_history_by_tag(
+    connection: Any, normalized_tags: list[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """``official_history_rows`` of several players, in one read."""
+    rows: dict[str, list[Any]] = {}
+    for tag, *row in connection.execute(
+        """
+        SELECT player.normalized_tag, history.league_season_id, history.observed_at,
+               history.league_trophies, history.placement
+        FROM player_league_history_entries AS history
+        JOIN players AS player ON player.id = history.player_id
+        WHERE player.normalized_tag = ANY(%s) AND history.league_tier_id = %s
+        ORDER BY history.league_season_id DESC
+        """,
+        (normalized_tags, _LEGEND_I_TIER_ID),
+    ).fetchall():
+        rows.setdefault(text_value(tag), []).append(row)
+    return {tag: _valid_rows(found) for tag, found in rows.items()}
+
+
+def _valid_rows(rows: list[Any]) -> list[dict[str, Any]]:
     valid = []
     for row in rows:
         observed_at = row[1].astimezone(UTC)

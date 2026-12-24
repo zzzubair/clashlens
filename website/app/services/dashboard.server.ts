@@ -47,6 +47,7 @@ import {
   isInteger,
   isRecord,
   isString,
+  isUtcTimestamp,
 } from "./python-response.server";
 import { requestJson } from "./python-transport.server";
 import { type PythonClient } from "./python.server";
@@ -449,34 +450,69 @@ async function cutoffsData(
   };
 }
 
-/** Today's totals, or the Season's averages a day, for one rival. */
-function rivalNumbers(page: PlayerPage | null, mode: "live" | "season") {
-  if (page === null) return { hitRate: null, offense: null, defense: null };
-  if (mode === "live") {
-    const day = page.currentDay;
-    const attacks = day?.offense.attacks ?? null;
-    const triples = day?.offense.threeStars ?? null;
-    const loss = day?.defense.trophyLoss ?? null;
-    return {
-      hitRate: attacks && triples !== null ? triples / attacks : null,
-      offense: day?.offense.trophyGain ?? null,
-      defense: loss === null ? null : -loss,
-    };
-  }
-  const { hitRate, offense, defense } = rivalSeason(page);
-  return { hitRate, offense, defense };
+interface RivalFacts {
+  publishedAt: string | null;
+  today: RivalNumbers;
+  season: RivalNumbers;
+  resetRank: number | null;
+}
+
+type RivalNumbers = Pick<RivalRow, "hitRate" | "offense" | "defense">;
+
+const NO_NUMBERS: RivalNumbers = { hitRate: null, offense: null, defense: null };
+
+function measured(value: unknown): number | null {
+  if (value === null || (typeof value === "number" && Number.isFinite(value)))
+    return value;
+  return malformed();
+}
+
+/** Today's totals and the Season's averages a day of each player with a page. */
+async function getRivalFacts(tags: string[]): Promise<Map<string, RivalFacts>> {
+  if (tags.length === 0) return new Map();
+  const payload = await requestJson<unknown>(
+    `/v1/players/rival-facts?tags=${tags.map(encodeURIComponent).join(",")}`,
+    { method: "GET", expectedKind: "rival-facts" },
+  );
+  if (!isRecord(payload) || !Array.isArray(payload.players)) malformed();
+  return new Map(
+    payload.players.map((player) => {
+      if (!isRecord(player) || !isString(player.tag) || !isRecord(player.season))
+        malformed();
+      const { today, season } = player;
+      if (today !== null && !(isRecord(today) && isUtcTimestamp(today.published_at)))
+        malformed();
+      const attacks = today && nullable(today.attack_count, count);
+      const triples = today && nullable(today.attack_three_star_count, count);
+      const loss = today && measured(today.defense_loss);
+      return [
+        player.tag,
+        {
+          publishedAt: today && (today.published_at as string),
+          today: {
+            hitRate: attacks && triples !== null ? triples / attacks : null,
+            offense: today && measured(today.attack_gain),
+            defense: loss === null ? null : -loss,
+          },
+          season: {
+            hitRate: measured(season.hit_rate),
+            offense: measured(season.offense),
+            defense: measured(season.defense),
+          },
+          resetRank: nullable(season.reset_rank, count),
+        },
+      ] as const;
+    }),
+  );
 }
 
 async function rivalsData(
   ctx: CardContext,
   pages: PageReader,
-  totals: PageReader,
 ): Promise<RivalsData | null> {
   const tag = ctx.selected.tag;
   // Only the Season rows need the last Reset; the live rows start without it.
   const resetRead = lastReset(ctx, pages);
-  const lastRank = (page: PlayerPage | null) =>
-    page === null ? null : rivalSeason(page).resetRank;
   const liveRows = async () => {
     // A read focused on one player holds their page of 7 and 5 places either
     // side, so all 7 rows everywhere but the board's last place. There, a read
@@ -493,11 +529,9 @@ async function rivalsData(
     if (!near) return null;
     const middle = near[RIVALS_ABOVE];
     const shown = whole(first) ?? (middle && whole(await focused(middle.tag))) ?? near;
-    const read = await Promise.all(
-      shown.map(async (entry) => [entry, await totals(entry.tag)] as const),
-    );
-    const rows = read.map(([entry, page]): RivalRow => {
-      const before = lastRank(page);
+    const facts = await getRivalFacts(shown.map((entry) => entry.tag));
+    const rows = shown.map((entry): RivalRow => {
+      const before = facts.get(entry.tag)?.resetRank ?? null;
       return {
         tag: entry.tag,
         name: entry.name,
@@ -505,15 +539,13 @@ async function rivalsData(
         trophies: entry.trophies,
         you: entry.tag === tag,
         moved: before === null ? null : before - entry.rank,
-        ...rivalNumbers(page, "live"),
+        ...(facts.get(entry.tag)?.today ?? NO_NUMBERS),
       };
     });
     // Trophies come from the board; today's numbers from each player's battles.
     const times = [
       ...shown.map((entry) => entry.freshness.observedAt),
-      ...read.flatMap(([, page]) =>
-        page?.currentDay ? [page.currentDayPublishedAt] : [],
-      ),
+      ...[...facts.values()].flatMap(({ publishedAt }) => publishedAt ?? []),
     ];
     return { rows, observedAtMs: observedMs(times), calendar: first?.calendar ?? null };
   };
@@ -535,17 +567,16 @@ async function rivalsData(
     );
     if (first === null) return null;
     const entries = await rivalEntries(first, rank, read);
-    const rows = await Promise.all(
-      entries.map(async (entry): Promise<RivalRow> => ({
-        tag: entry.tag,
-        name: entry.name,
-        rank: entry.rank,
-        trophies: entry.trophies,
-        you: entry.tag === tag,
-        moved: null,
-        ...rivalNumbers(await totals(entry.tag), "season"),
-      })),
-    );
+    const facts = await getRivalFacts(entries.map((entry) => entry.tag));
+    const rows = entries.map((entry): RivalRow => ({
+      tag: entry.tag,
+      name: entry.name,
+      rank: entry.rank,
+      trophies: entry.trophies,
+      you: entry.tag === tag,
+      moved: null,
+      ...(facts.get(entry.tag)?.season ?? NO_NUMBERS),
+    }));
     return { rows, days: reset.finished };
   };
   const [live, season] = await Promise.all([liveRows(), seasonRows()]);
@@ -757,7 +788,7 @@ export function readCards(
       return page === null ? null : clockData(page);
     },
     goal: () => goalData(ctx, pages),
-    "rivals-watch": () => rivalsData(ctx, pages, totals),
+    "rivals-watch": () => rivalsData(ctx, pages),
     "heat-map": season,
     cutoffs: () => cutoffsData(ctx, pages),
     "season-graph": async () => {

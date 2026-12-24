@@ -93,7 +93,7 @@ def _current_history_season(
     }
 
 
-_SEASON_WEEKS_JOIN = """
+SEASON_WEEKS_JOIN = """
     CROSS JOIN LATERAL (
         SELECT array_agg(week_start ORDER BY week_start) AS starts,
                array_agg(league ORDER BY week_start) AS leagues,
@@ -108,13 +108,13 @@ _SEASON_WEEKS_JOIN = """
 def _season_weeks(
     connection: Any, player_id: int, season_start: datetime
 ) -> list[dict[str, Any]]:
-    return _weeks(*connection.execute(
-        f"SELECT weeks.* FROM players AS player {_SEASON_WEEKS_JOIN} WHERE player.id = %s",
+    return weekly_records(*connection.execute(
+        f"SELECT weeks.* FROM players AS player {SEASON_WEEKS_JOIN} WHERE player.id = %s",
         (season_start, season_start + SEASON_DURATION, player_id),
     ).fetchone())
 
 
-def _weeks(*columns: list[Any] | None) -> list[dict[str, Any]]:
+def weekly_records(*columns: list[Any] | None) -> list[dict[str, Any]]:
     """The weekly league record's rows for one Season, oldest first."""
     return [
         {
@@ -141,6 +141,53 @@ def _add_battle_details(connection: Any, requests: list[tuple[int | None, dict]]
         )}
     for source, event in requests:
         event["battle_time"], event["opponent_town_hall_level"] = details.get(source, (None, None))
+
+
+def current_season(
+    official: list[dict[str, Any]], weeks: list[dict[str, Any]], now: datetime, day: Any | None
+) -> tuple[dict[str, Any] | None, bool]:
+    """The Season a player's page counts its days in, or None, and whether the
+    official league history disagrees with the Legend day saved for ``now``.
+    ``day`` is that day's start, Season, number and time saved."""
+    context = _current_history_season(official, now)
+    if context is not None:
+        return context, day is not None and (
+            day[1] is None
+            or day[2] is None
+            or text_value(day[1]) != context["id"]
+            or int(day[2]) != context["current_day_number"]
+        )
+    if day is None:
+        newest_legend_week = max(
+            (week for week in weeks if week["league"] == "legend_i"),
+            key=lambda week: week["week_start"],
+            default=None,
+        )
+        if newest_legend_week is None:
+            return None, False
+        # A player who left Legend I before finishing any Season there has
+        # no league history row and no Legend day now. The weekly league
+        # record still says this Season held their Legend I days.
+        calendar = ranked_day_for(now)
+        return {
+            "id": calendar.official_season_id,
+            "current_day_number": calendar.day_number,
+            "start": calendar.season_start,
+            "end": calendar.season_end,
+            "anchor_source": "weekly_league_record",
+            "anchor_observed_at": newest_legend_week["decided_at"],
+        }, False
+    if day[1] is None or day[2] is None:
+        return None, False
+    season_start = day[0].astimezone(UTC) - timedelta(days=int(day[2]) - 1)
+    return {
+        "id": text_value(day[1]),
+        "current_day_number": int(day[2]),
+        "start": season_start,
+        "end": season_start + SEASON_DURATION,
+        "anchor_source": "daily_publication",
+        "anchor_observed_at": day[3].astimezone(UTC),
+    }, False
 
 
 def _latest_days(
@@ -292,7 +339,7 @@ def read_page_with_lookup(
         JOIN player_profile_versions AS profile
             ON profile.id = COALESCE(%s::bigint, player.current_profile_version_id)
         {metadata_join}
-        {_SEASON_WEEKS_JOIN}
+        {SEASON_WEEKS_JOIN}
         WHERE player.normalized_tag = %s
           AND (profile.source_contract_state = 'accepted'
                OR profile.id = %s::bigint)
@@ -335,50 +382,11 @@ def read_page_with_lookup(
     current_day = None if current_day_pair is None else current_day_pair[1]
     if official is None:
         official = official_history_rows(connection, normalized_tag)
-    season_context = _current_history_season(official, now_utc)
-    season_anchor_conflict = False
-    if season_context is not None and current_day_raw is not None:
-        season_anchor_conflict = (
-            current_day_raw[2] is None
-            or current_day_raw[3] is None
-            or text_value(current_day_raw[2]) != season_context["id"]
-            or int(current_day_raw[3]) != season_context["current_day_number"]
-        )
-    calendar = ranked_day_for(now_utc)
-    season_weeks = _weeks(*row[18:22])
-    newest_legend_week = max(
-        (week for week in season_weeks if week["league"] == "legend_i"),
-        key=lambda week: week["week_start"],
-        default=None,
+    season_weeks = weekly_records(*row[18:22])
+    season_context, season_anchor_conflict = current_season(
+        official, season_weeks, now_utc,
+        None if current_day_raw is None else (*current_day_raw[:1], *current_day_raw[2:4], current_day_raw[20]),
     )
-    if season_context is None and current_day_raw is None and newest_legend_week:
-        # A player who left Legend I before finishing any Season there has
-        # no league history row and no Legend day now. The weekly league
-        # record still says this Season held their Legend I days.
-        season_context = {
-            "id": calendar.official_season_id,
-            "current_day_number": calendar.day_number,
-            "start": calendar.season_start,
-            "end": calendar.season_end,
-            "anchor_source": "weekly_league_record",
-            "anchor_observed_at": newest_legend_week["decided_at"],
-        }
-    if season_context is None and (
-        current_day_raw is not None
-        and current_day_raw[2] is not None
-        and current_day_raw[3] is not None
-    ):
-        season_start = current_day_raw[0].astimezone(UTC) - timedelta(
-            days=int(current_day_raw[3]) - 1
-        )
-        season_context = {
-            "id": text_value(current_day_raw[2]),
-            "current_day_number": int(current_day_raw[3]),
-            "start": season_start,
-            "end": season_start + SEASON_DURATION,
-            "anchor_source": "daily_publication",
-            "anchor_observed_at": current_day_raw[20].astimezone(UTC),
-        }
     season_rows = []
     if season_context is not None and not season_anchor_conflict:
         # The 28 latest days hold every day from the oldest of them on. Only a

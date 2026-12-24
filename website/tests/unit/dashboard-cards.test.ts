@@ -511,18 +511,14 @@ function answer(url: URL): [status: number, body: unknown] {
       200,
       armies(url.searchParams.get("lens")!, Number(url.searchParams.get("days"))),
     ];
+  if (path === "/v1/players/rival-facts") {
+    const tags = url.searchParams.get("tags")!.split(",");
+    return [200, { kind: "rival-facts", players: tags.flatMap(rivalFacts) }];
+  }
   const page = python.pages[path.replace("/v1/players/", "")];
   if (path.startsWith("/v1/players/") && page) {
     const result = structuredClone(page) as ReturnType<typeof mainPage>;
-    if (path.endsWith(TUNDRA))
-      result.screen_ready.rival_season = {
-        reset_rank: 310,
-        hit_rate: 1,
-        offense: 320,
-        defense: -192,
-        net_per_day: 128,
-        finished_days: 8,
-      };
+    if (path.endsWith(TUNDRA)) result.screen_ready.rival_season = TUNDRA_SEASON;
     const goalRank = url.searchParams.get("goal_rank");
     if (goalRank) {
       const goals = cases.filter((c) => c.rule === "goal_plan");
@@ -583,6 +579,30 @@ function answer(url: URL): [status: number, body: unknown] {
     return [200, board];
   }
   return [404, { error: "not_found" }];
+}
+
+const TUNDRA_SEASON = {
+  reset_rank: 310,
+  hit_rate: 1,
+  offense: 320,
+  defense: -192,
+  net_per_day: 128,
+  finished_days: 8,
+};
+
+function rivalFacts(tag: string) {
+  const page = python.pages[tag] as ReturnType<typeof mainPage> | undefined;
+  if (!page) return [];
+  const { current_day_start, current_day_published_at, days, rival_season } =
+    page.screen_ready;
+  const today = days.find((day) => day.ranked_day_start === current_day_start);
+  return [
+    {
+      tag,
+      today: today ? { ...today, published_at: current_day_published_at } : null,
+      season: tag === TUNDRA ? TUNDRA_SEASON : rival_season,
+    },
+  ];
 }
 
 const ALL_CARDS = Object.keys(CARDS) as CardId[];

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import psycopg
 from domain_test_support import (
@@ -31,6 +32,7 @@ from first_battle_log_postgres_support import (
     _new_season_profile,
 )
 from frozen_board_locator_postgres_support import _rows_read
+from player_facts_postgres_support import served_player
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from reconciliation_postgres_support import _processor, _profile
 from snapshot_publication_postgres_support import _process_snapshot_and_analytics
@@ -250,6 +252,13 @@ def test_unplayed_players_rank_at_5000_until_their_first_battle(
                 }
         finally:
             api.close()
+        served = {}
+        for tag in (STARTER, ORDINARY, UNPLAYED):
+            served[tag] = served_player(
+                SimpleNamespace(connection_info=connection_info), tag,
+                DAY_4 + timedelta(hours=1), beside=served,
+            )
+        assert served[UNPLAYED]["screen_ready"]["rival_season"]["finished_days"] == 3
 
     # No Reset reading was rejected.
     assert rejected == []

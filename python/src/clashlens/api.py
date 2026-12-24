@@ -51,6 +51,7 @@ from .api_http import (
 )
 from .api_player_presentation import calendar_payload, season_bounds_payload
 from .api_player_view import read_player_view
+from .api_rival_facts import RIVAL_LIMIT, read_rival_facts
 from .army_analytics import (
     ArmyAnalyticsSelection,
     ArmyAnalyticsUnavailable,
@@ -382,6 +383,20 @@ def create_app(
                 ),
             },
         )
+
+    @app.get("/v1/players/rival-facts")
+    def rival_facts(
+        request: Request, tags: str = Query(min_length=1, max_length=400)
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        wanted = list(dict.fromkeys(safe_tag(tag) for tag in tags.split(",")))
+        if len(wanted) > RIVAL_LIMIT:
+            raise ApiError(422, "too_many_players")
+        now = current_time()
+        with production_database.pool.connection() as connection:
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            players = read_rival_facts(connection, wanted, now)
+        return JSONResponse(content={"kind": "rival-facts", "players": players})
 
     @app.get("/v1/players/{tag}")
     def player(

@@ -83,12 +83,15 @@ def _rate(days, top, bottom=lambda day: 1):
     return _ratio(sum(above for above, _ in known), sum(below for _, below in known))
 
 
-def rival_season(context: dict | None, recent: list[dict], season: list[dict], current: dict | None) -> dict:
+def rival_season(
+    context: dict | None, recent: list[dict], season: list[dict], current: dict | None, *, nets: bool = True
+) -> dict:
     """Season rival rates without battle arrays or day presentation.
 
     Hit rate pairs known triples and attacks. Each trophy average counts
     only known totals on days with a battle on that side, excluding shields.
-    Net a day counts days with any battle, as the Season cards do.
+    Net a day counts days with any battle, as the Season cards do; it alone
+    needs each day's battles checked, so without ``nets`` it is left out.
     """
     saved = {} if context is None else _season_days(context, recent, season, current)
     days = [
@@ -99,7 +102,7 @@ def rival_season(context: dict | None, recent: list[dict], season: list[dict], c
         "hit_rate": _rate(days, lambda day: day["attack_three_star_count"], lambda day: day["attack_count"]),
         "offense": _rate(days, lambda day: day["attack_gain"] if day["attack_count"] else None),
         "defense": _rate(days, lambda day: -day["defense_loss"] if day["defense_count"] and day["defense_loss"] is not None else None),
-        "net_per_day": _rate(days, lambda day: day_net(day) if day["attack_count"] or day["defense_count"] else None),
+        **({"net_per_day": _rate(days, lambda day: day_net(day) if day["attack_count"] or day["defense_count"] else None)} if nets else {}),
         "finished_days": None if context is None else context["current_day_number"] - 1,
         "reset_rank": None if context is None else saved.get(context["current_day_number"] - 1, {}).get("reset_rank"),
     }
