@@ -575,7 +575,11 @@ def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
     board still counts the last battle. LANDING's 18:45 reading lacks two
     defenses for 20, 45 and 37 minutes old, and its 04:05 one a defense for
     40. CREDITED_LATE's 19:00 reading lacks the credit of an hour-old attack
-    for 40, and its 04:05 and 05:04 ones that of the next."""
+    for 40, and its 04:05 and 05:04 ones that of the next.
+
+    The worker runs after each reading, as once a newer one is applied it
+    skips an older one still waiting, unless that was read in the day's
+    first 30 minutes (``ingestion.supersede_profile``)."""
     start, end = day(2), day(3)
 
     def told(*battles: tuple[int, int, int, int]) -> list[Battle]:
@@ -617,9 +621,6 @@ def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
         for at, tag, trophies in sorted((_told_at(*at), tag, trophies)
                                         for tag, read in readings.items() for *at, trophies in read):
             story.reads(at, {tag: trophies})
-            # Each on its own: once a newer reading is applied, the worker skips
-            # an older one still waiting, unless it was read in the day's first
-            # 30 minutes (``ingestion.supersede_profile``).
             story.run_worker()
         story.reset(end, {COINCIDED: (4978, SEASON), SKIPPED: (5417, SEASON),
                           LANDING: (4910, SEASON), CREDITED_LATE: (5000, SEASON)})
