@@ -1,9 +1,8 @@
 /* Home in the new look (HomeA.tsx): the logo, tagline and search written on
    the land, the Live top 10 as one sign and "Where will you finish?" as
-   another. Phones stack them. From 1000px the meadow take sets the logo
-   across the sky with the two signs side by side in the grass under it;
-   the green take sets logo, search and invitation down the left with the
-   board on the right, all on the first screen. */
+   another. Phones stack them. From 1000px the meadow sets the logo across
+   the sky with the two signs side by side in the grass under it. The other
+   three versions being chosen between are at the end of this file. */
 
 :root[data-look="a"] .home-a {
   padding: 0 0 1.5rem;
@@ -50,14 +49,6 @@
   line-height: 1.3;
   letter-spacing: -0.012em;
 }
-/* The green take has no sky to give the logo, so a phone keeps it small. */
-:root[data-look="a"][data-take="green"] .ha-lead {
-  padding: 0.75rem 0 0;
-}
-:root[data-look="a"][data-take="green"] .ha-logo {
-  width: clamp(132px, 36vw, 180px);
-}
-
 /* The search box: one field with the gold Find button inside it. */
 :root[data-look="a"] .ha-lead .search-form {
   position: relative;
@@ -223,6 +214,9 @@
   gap: var(--space);
   align-items: center;
   padding-inline: var(--row-pad);
+}
+:root[data-look="a"] .ha-guide-2 {
+  display: none;
 }
 :root[data-look="a"] .ha-guide {
   min-height: 34px;
@@ -619,25 +613,346 @@
   :root[data-look="a"] .ha-join h2 {
     font-size: 28px;
   }
+}
 
-  /* The green take: logo, search and invitation down the left, the board on
-     the right. */
-  :root[data-look="a"][data-take="green"] .ha-stage {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+/* ================= The versions being chosen between =================
+   Each changes the layout, the time of day (painted in land.ts) and how
+   the boards sit in the land. */
+
+/* ---------- Sundown: the board stands tall on the left ---------- */
+
+/* A tiled roof over each board, and both posts drawn as one piece. */
+:root[data-look="a"][data-take="sundown"] .lk-posts {
+  margin-top: calc(6 * var(--lk-px));
+}
+:root[data-look="a"][data-take="sundown"] .lk-posts::before {
+  top: calc(-6 * var(--lk-px));
+  right: calc(-4 * var(--lk-px));
+  left: calc(-4 * var(--lk-px));
+  z-index: 1;
+  width: auto;
+  height: calc(5 * var(--lk-px));
+  background:
+    linear-gradient(#ff8f49 0 var(--lk-px), transparent 0),
+    repeating-linear-gradient(
+      90deg,
+      #c7403d 0 calc(5 * var(--lk-px)),
+      #8f2d3a 0 calc(6 * var(--lk-px))
+    );
+  border: var(--lk-px) solid var(--lk-edge);
+  box-shadow: none;
+  clip-path: polygon(
+    calc(2 * var(--lk-px)) 0,
+    calc(100% - 2 * var(--lk-px)) 0,
+    calc(100% - 2 * var(--lk-px)) calc(2 * var(--lk-px)),
+    100% calc(2 * var(--lk-px)),
+    100% 100%,
+    0 100%,
+    0 calc(2 * var(--lk-px)),
+    calc(2 * var(--lk-px)) calc(2 * var(--lk-px))
+  );
+}
+:root[data-look="a"][data-take="sundown"] .lk-posts::after {
+  right: 0;
+  left: 0;
+  width: auto;
+  background: linear-gradient(
+    90deg,
+    transparent 12%,
+    var(--lk-edge) 0 calc(12% + var(--lk-px)),
+    var(--lk-lip) 0 calc(12% + 5 * var(--lk-px)),
+    var(--lk-edge) 0 calc(12% + 6 * var(--lk-px)),
+    transparent 0 calc(88% - 6 * var(--lk-px)),
+    var(--lk-edge) 0 calc(88% - 5 * var(--lk-px)),
+    var(--lk-lip) 0 calc(88% - var(--lk-px)),
+    var(--lk-edge) 0 88%,
+    transparent 0
+  );
+  box-shadow: none;
+}
+@media (min-width: 1000px) {
+  :root[data-look="a"][data-take="sundown"] .ha-stage {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
     grid-template-areas:
-      "lead live"
-      "join live";
+      "live lead"
+      "live join";
     grid-template-rows: auto 1fr;
-    gap: 1.75rem 2.25rem;
-    padding-top: 1.5rem;
+    gap: 1.5rem 2.25rem;
+    padding-top: 0.75rem;
   }
-  :root[data-look="a"][data-take="green"] .ha-lead {
+  :root[data-look="a"][data-take="sundown"] .ha-lead {
     max-width: none;
-    padding: 0;
-    text-align: left;
+    padding: 0.5rem 0 1.25rem;
   }
-  :root[data-look="a"][data-take="green"] .ha-logo {
-    width: clamp(200px, 16vw, 236px);
-    margin: 0;
+  :root[data-look="a"][data-take="sundown"] .ha-logo {
+    width: clamp(210px, 17vw, 250px);
+  }
+}
+
+/* ---------- Terraces: slabs stepping down walled lawns ---------- */
+
+:root[data-look="a"][data-take="terraces"] .lk-posts::before,
+:root[data-look="a"][data-take="terraces"] .lk-posts::after {
+  content: none;
+}
+:root[data-look="a"][data-take="terraces"] .ha-lead {
+  display: grid;
+  grid-template-columns: clamp(104px, 30vw, 150px) minmax(0, 1fr);
+  grid-template-areas:
+    "logo tag"
+    "search search";
+  gap: 0.6rem 0.9rem;
+  align-items: center;
+  max-width: none;
+  margin: 0;
+  /* Room under the search box for the village and its keep. */
+  padding: 0.25rem 0 4.25rem;
+  text-align: left;
+}
+:root[data-look="a"][data-take="terraces"] .ha-lead h1 {
+  grid-area: logo;
+}
+:root[data-look="a"][data-take="terraces"] .ha-logo {
+  width: 100%;
+  margin: 0;
+}
+:root[data-look="a"][data-take="terraces"] .ha-lead > p {
+  grid-area: tag;
+  margin: 0;
+}
+:root[data-look="a"][data-take="terraces"] .ha-lead > .player-search-panel {
+  grid-area: search;
+}
+@media (min-width: 1000px) {
+  :root[data-look="a"][data-take="terraces"] .ha-stage {
+    grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr);
+    gap: 1.25rem 2rem;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-lead {
+    grid-template-columns: 196px minmax(0, 34rem);
+    grid-template-areas:
+      "logo tag"
+      "logo search";
+    gap: 0.5rem 2rem;
+    justify-content: start;
+    padding: 0.25rem 0 1.25rem;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-lead > p {
+    align-self: end;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-lead > .player-search-panel {
+    align-self: start;
+  }
+  /* The board is two slabs, 1 to 5 and 6 to 10, each a step lower than the
+     one before it; the invitation is the third step. */
+  :root[data-look="a"][data-take="terraces"] .ha-live {
+    --cols: 36px minmax(0, 1fr) 30px 48px 76px;
+    --space: 8px;
+    --row-pad: 12px;
+    --slab-sides:
+      calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge), var(--lk-px) 0 0 0 var(--lk-edge);
+    --slab-foot:
+      0 var(--lk-px) 0 0 var(--lk-edge),
+      calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+      var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+      0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 2rem;
+    align-content: start;
+    background: none;
+    box-shadow: none;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-live-head {
+    grid-column: 1;
+    background: var(--lk-sheet);
+    box-shadow:
+      0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+      var(--slab-sides);
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board > li {
+    grid-column: 1;
+    box-shadow: var(--slab-sides);
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board > li:nth-child(n + 7) {
+    grid-column: 2;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board > li:nth-child(1) {
+    grid-row: 1;
+  }
+  :root[data-look="a"][data-take="terraces"]
+    .ha-board
+    > li:is(:nth-child(2), .ha-guide-2) {
+    grid-row: 2;
+  }
+  :root[data-look="a"][data-take="terraces"]
+    .ha-board
+    > li:is(:nth-child(3), :nth-child(7)) {
+    grid-row: 3;
+  }
+  :root[data-look="a"][data-take="terraces"]
+    .ha-board
+    > li:is(:nth-child(4), :nth-child(8)) {
+    grid-row: 4;
+  }
+  :root[data-look="a"][data-take="terraces"]
+    .ha-board
+    > li:is(:nth-child(5), :nth-child(9)) {
+    grid-row: 5;
+  }
+  :root[data-look="a"][data-take="terraces"]
+    .ha-board
+    > li:is(:nth-child(6), :nth-child(10)) {
+    grid-row: 6;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board > li:nth-child(11) {
+    grid-row: 7;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board > li.ha-guide-2 {
+    display: grid;
+    box-shadow:
+      0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+      var(--slab-sides);
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-board > li:nth-child(6) {
+    box-shadow: var(--slab-sides), var(--slab-foot);
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-live-foot {
+    grid-column: 2;
+    box-shadow: var(--slab-sides), var(--slab-foot);
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-empty {
+    grid-column: 1;
+    background: var(--lk-sheet);
+    box-shadow: var(--slab-sides), var(--slab-foot);
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-live .ha-clan {
+    display: none;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-live .ha-row {
+    font-size: 17px;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-live .ha-trophies {
+    font-size: 22px;
+  }
+  :root[data-look="a"][data-take="terraces"] .ha-join {
+    margin-top: 10rem;
+  }
+}
+
+/* ---------- Trail: each row a plank on the road to the keep ---------- */
+
+:root[data-look="a"][data-take="trail"] .home-a {
+  --lk-rim-ink: #d8f08a;
+}
+:root[data-look="a"][data-take="trail"][data-theme="dark"] .home-a {
+  --lk-rim-ink: #0c2a1b;
+}
+:root[data-look="a"][data-take="trail"] .ha-lead {
+  max-width: none;
+  padding: 0.25rem 0 0;
+  text-align: left;
+}
+:root[data-look="a"][data-take="trail"] .ha-lead h1 {
+  width: fit-content;
+  padding-bottom: 1.25rem;
+}
+:root[data-look="a"][data-take="trail"] .ha-logo {
+  width: clamp(132px, 36vw, 170px);
+  margin: 0;
+}
+:root[data-look="a"][data-take="trail"] .ha-live {
+  --plank:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge), var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge), 0 calc(2 * var(--lk-px)) 0 0 var(--lk-cast);
+  --plank-gap: calc(3 * var(--lk-px));
+  background: none;
+  box-shadow: none;
+}
+:root[data-look="a"][data-take="trail"] .ha-live::before,
+:root[data-look="a"][data-take="trail"] .ha-live::after {
+  content: none;
+}
+:root[data-look="a"][data-take="trail"] .ha-live-head {
+  margin-bottom: var(--lk-px);
+  background: var(--lk-sheet);
+  box-shadow: var(--plank);
+}
+:root[data-look="a"][data-take="trail"] .ha-board {
+  display: grid;
+  gap: var(--plank-gap);
+}
+:root[data-look="a"][data-take="trail"] .ha-board > li {
+  box-shadow: var(--plank);
+}
+:root[data-look="a"][data-take="trail"] .ha-board > li:nth-child(even) {
+  translate: 3px 0;
+}
+:root[data-look="a"][data-take="trail"] .ha-board > li:nth-child(3n) {
+  translate: -4px 0;
+}
+:root[data-look="a"][data-take="trail"] .ha-row {
+  min-height: 44px;
+}
+:root[data-look="a"][data-take="trail"] .ha-live-foot,
+:root[data-look="a"][data-take="trail"] .ha-empty {
+  margin-top: var(--plank-gap);
+  background: var(--lk-raised);
+  box-shadow: var(--plank);
+}
+@media (min-width: 1000px) {
+  :root[data-look="a"][data-take="trail"] .ha-stage {
+    grid-template-columns: minmax(0, 21.5rem) minmax(0, 1fr) minmax(0, 19.75rem);
+    grid-template-areas: "lead live join";
+    gap: 1.5rem;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-lead h1 {
+    padding-bottom: 1.75rem;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-logo {
+    width: 226px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-lead > p {
+    font-size: 18px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-lead .search-controls input {
+    font-size: 16px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-lead .search-form div.search-controls {
+    gap: 10px;
+    padding-left: 12px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-lead .search-controls button {
+    padding-inline: 16px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-live-head {
+    min-height: 46px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-guide {
+    min-height: 30px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-join h2 {
+    font-size: 25px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-sample-ranks b {
+    font-size: 21px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-hits {
+    font-size: 14px;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-live {
+    --cols: 40px minmax(0, 1.7fr) minmax(0, 1fr) 32px 58px 84px;
+    --space: 10px;
+    --row-pad: 14px;
+    margin-top: 10.25rem;
+  }
+  :root[data-look="a"][data-take="trail"] .ha-join {
+    margin-top: 10.25rem;
   }
 }

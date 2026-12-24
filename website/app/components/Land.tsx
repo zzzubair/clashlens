@@ -3,10 +3,10 @@ import { useLocation } from "react-router";
 
 import { landPitch, paintLand, type LandPlot, type LandTake } from "../lib/land";
 
-export const LAND_TAKES: readonly LandTake[] = ["meadow", "green"];
+export const LAND_TAKES: readonly LandTake[] = ["meadow", "sundown", "terraces", "trail"];
 
 export function landTake(value: string | null | undefined): LandTake {
-  return value === "green" ? "green" : "meadow";
+  return LAND_TAKES.find((take) => take === value) ?? "meadow";
 }
 
 export function Land() {
@@ -28,29 +28,64 @@ export function Land() {
       const height = document.body.offsetHeight;
       const at = (element: Element | null, edge: "top" | "bottom") =>
         element ? element.getBoundingClientRect()[edge] + window.scrollY : null;
-      const horizon = at(page.querySelector("[data-land='horizon']"), "bottom") ?? 0;
+      const take = landTake(root.dataset.take);
+      const horizon =
+        (take === "trail"
+          ? at(page.querySelector("[data-land-crest]"), "bottom")
+          : null) ??
+        at(page.querySelector("[data-land='horizon']"), "bottom") ??
+        0;
       const soil = at(document.querySelector(".page-footer"), "top") ?? height;
+      const box = (element: Element): LandPlot => {
+        const rect = element.getBoundingClientRect();
+        return {
+          x: rect.left + window.scrollX,
+          y: rect.top + window.scrollY,
+          w: rect.width,
+          h: rect.height,
+        };
+      };
       const plots: LandPlot[] = [
         ...page.querySelectorAll("[data-plot]"),
         ...document.querySelectorAll(".page-footer > *"),
-      ].map((element) => {
-        const box = element.getBoundingClientRect();
-        return {
-          x: box.left + window.scrollX,
-          y: box.top + window.scrollY,
-          w: box.width,
-          h: box.height,
-          open: element.getAttribute("data-plot") !== "",
-        };
+      ].flatMap((element) => {
+        const kind = element.getAttribute("data-plot");
+        if (kind !== "parts") return [{ ...box(element), open: kind !== "" }];
+        const columns = new Map<number, LandPlot>();
+        for (const part of element.querySelectorAll(":scope > *, :scope > ol > li")) {
+          if (part.tagName === "OL") continue;
+          const piece = box(part);
+          if (!piece.w || !piece.h) continue;
+          const column = columns.get(Math.round(piece.x));
+          if (!column) {
+            columns.set(Math.round(piece.x), { ...piece, road: true });
+            continue;
+          }
+          const foot = Math.max(column.y + column.h, piece.y + piece.h);
+          column.y = Math.min(column.y, piece.y);
+          column.w = Math.max(column.w, piece.w);
+          column.h = foot - column.y;
+        }
+        return [...columns.values()];
       });
-      const take = landTake(root.dataset.take);
+      const sunAt = page.querySelector("[data-land-sun]")?.getBoundingClientRect();
+      const sun = sunAt ? sunAt.left + sunAt.width / 2 + window.scrollX : null;
       const night = root.dataset.theme === "dark";
-      const key = JSON.stringify([take, night, width, height, horizon, soil, plots]);
+      const key = JSON.stringify([take, night, width, height, horizon, soil, sun, plots]);
       if (key === last) return;
       last = key;
       land.style.setProperty("--land-horizon", `${horizon}px`);
       land.style.setProperty("--land-pitch", `${landPitch(width)}px`);
-      paintLand(canvas, { take, night, width, height, horizon, soil: soil - 14, plots });
+      paintLand(canvas, {
+        take,
+        night,
+        width,
+        height,
+        horizon,
+        soil: soil - 14,
+        sun,
+        plots,
+      });
     };
     const queue = () => {
       if (!frame) frame = requestAnimationFrame(paint);
@@ -80,11 +115,6 @@ export function Land() {
         <Cloud className="land-cloud land-cloud-1" />
         <Cloud className="land-cloud land-cloud-2" />
         <Balloon />
-      </div>
-      <div className="land-shade">
-        <span />
-        <span />
-        <span />
       </div>
     </div>
   );
@@ -136,8 +166,7 @@ export function TakePicker({ take }: { take: LandTake }) {
       button.setAttribute("aria-pressed", String(button.dataset.take === next));
   };
   return (
-    <div className="take-picker" role="group" aria-label="Preview take">
-      <span>Take</span>
+    <div className="take-picker" role="group" aria-label="Preview version">
       {LAND_TAKES.map((name) => (
         <button
           key={name}
@@ -146,7 +175,8 @@ export function TakePicker({ take }: { take: LandTake }) {
           aria-pressed={name === take}
           onClick={() => choose(name)}
         >
-          {name === "meadow" ? "A Meadow" : "B Village green"}
+          {name[0]?.toUpperCase()}
+          {name.slice(1)}
         </button>
       ))}
     </div>
