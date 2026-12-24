@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import psycopg
-from domain_test_support import as_api_role, store_observation, text
+from domain_test_support import as_api_role, kept_database, store_observation, text
 from reconciliation_postgres_support import BATTLE_FIXTURE, PROFILE_FIXTURE, _processor
 
 from clashlens import (
@@ -29,6 +29,7 @@ from clashlens.db import Database
 from clashlens.domain import _ALLOCATION_THRESHOLDS
 from clashlens.job_contracts import SUPPORTED_WORK_TYPES
 from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
+from clashlens.worker import ObservationProcessor
 
 # The Season of the 12 October 2026 incident: Day 1 was Monday 5 October.
 SEASON = datetime(2026, 10, 5, 5, tzinfo=UTC)
@@ -319,67 +320,63 @@ class Story:
                 }]}).encode(),
             )
 
+    def _worker(self) -> tuple[Database, ObservationProcessor]:
+        """A freshly started worker on connections the story keeps open."""
+        return _processor(self.connection_info, self.archive_server,
+                          kept_database(self.connection_info))
+
     def run_worker(self) -> None:
         """Run the worker as production does: the weekly league record's
         decisions and the publication check, then every job due in its claim
         order, until nothing is left to do. A job sent to wait (a retry or a
         dependency) is made due again, as time passing would, for at most 20
         rounds."""
-        database, processor = _processor(self.connection_info, self.archive_server)
-        try:
-            for _ in range(20):
-                if self.decides:
-                    league_decider.decide_due(database)
-                boundary_publication.reevaluate_boundary_publications(database)
-                processed = processor.process_until_idle(owner="story", max_jobs=10_000)
-                boundary_publication.reevaluate_boundary_publications(database)
-                with database.pool.connection() as connection:
-                    waiting = connection.execute(
-                        """
-                        UPDATE python_processing_jobs SET due_at = now()
-                        WHERE status IN ('pending', 'waiting_retry', 'waiting_dependency')
-                          AND due_at > now()
-                        """
-                    ).rowcount
-                    undecided = self.decides and connection.execute(
-                        "SELECT count(*) FROM league_week_dirty").fetchone()[0]
-                if not processed and not waiting and not undecided:
-                    return
-        finally:
-            database.close()
+        database, processor = self._worker()
+        for _ in range(20):
+            if self.decides:
+                league_decider.decide_due(database)
+            boundary_publication.reevaluate_boundary_publications(database)
+            processed = processor.process_until_idle(owner="story", max_jobs=10_000)
+            boundary_publication.reevaluate_boundary_publications(database)
+            with database.pool.connection() as connection:
+                waiting = connection.execute(
+                    """
+                    UPDATE python_processing_jobs SET due_at = now()
+                    WHERE status IN ('pending', 'waiting_retry', 'waiting_dependency')
+                      AND due_at > now()
+                    """
+                ).rowcount
+                undecided = self.decides and connection.execute(
+                    "SELECT count(*) FROM league_week_dirty").fetchone()[0]
+            if not processed and not waiting and not undecided:
+                return
 
     def run_round(self, *, skip: tuple[str, ...] = ()) -> None:
         """Run the worker without letting time pass: the publication check
         and every job due now, except those of a work type in ``skip``, until
         nothing is left. A job sent to wait stays waiting."""
         kinds = tuple(kind for kind in SUPPORTED_WORK_TYPES if kind not in skip)
-        database, processor = _processor(self.connection_info, self.archive_server)
-        try:
-            for _ in range(20):
-                if self.decides:
-                    league_decider.decide_due(database)
-                boundary_publication.reevaluate_boundary_publications(database)
-                processed = 0
-                while processor.process_once(owner="story", work_types=kinds) is not None:
-                    processed += 1
-                boundary_publication.reevaluate_boundary_publications(database)
-                if not processed:
-                    return
-        finally:
-            database.close()
+        database, processor = self._worker()
+        for _ in range(20):
+            if self.decides:
+                league_decider.decide_due(database)
+            boundary_publication.reevaluate_boundary_publications(database)
+            processed = 0
+            while processor.process_once(owner="story", work_types=kinds) is not None:
+                processed += 1
+            boundary_publication.reevaluate_boundary_publications(database)
+            if not processed:
+                return
 
     def run_jobs(self, *job_ids: int) -> list[tuple[str, str | None]]:
         """Process exactly these jobs, in order: each one's outcome and its
         reason, such as ("retrying", "database_lock_busy")."""
-        database, processor = _processor(self.connection_info, self.archive_server)
-        try:
-            return [
-                (result.outcome, result.category) if result else None
-                for result in (processor.process_job(job_id, owner=f"story-{job_id}")
-                               for job_id in job_ids)
-            ]
-        finally:
-            database.close()
+        _, processor = self._worker()
+        return [
+            (result.outcome, result.category) if result else None
+            for result in (processor.process_job(job_id, owner=f"story-{job_id}")
+                           for job_id in job_ids)
+        ]
 
     def jobs(self, work_type: str) -> list[int]:
         """The IDs of the pending jobs of ``work_type``, oldest first."""
