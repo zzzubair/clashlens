@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 import pytest
-from domain_test_support import domain_database
+from domain_test_support import domain_database, shared_json
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from clashlens import (
@@ -556,8 +556,8 @@ def test_a_finished_week_gets_its_final_table_once(
 
 REAL_ANSWERS = {
     answer["name"]: answer
-    for answer in json.loads(
-        (Path(__file__).parents[1] / "testdata" / "league_group_answers_v1.json").read_text()
+    for answer in shared_json(
+        Path(__file__).parents[1] / "testdata" / "league_group_answers_v1.json"
     )["answers"]
 }
 

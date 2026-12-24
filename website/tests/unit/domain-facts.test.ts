@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import { mapGroupComparison } from "../../app/lib/group-comparison";
 import { mapGroups } from "../../app/lib/account-contracts";
 import { mapCrewList } from "../../app/lib/crew-contracts";

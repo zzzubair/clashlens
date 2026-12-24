@@ -37,7 +37,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
 import pytest
-from domain_test_support import DOMAIN_SCHEMA, domain_database
+from domain_test_support import DOMAIN_SCHEMA, domain_database, shared_json
 from psycopg.conninfo import make_conninfo
 from reset_settlement_collection_postgres_support import _collector, _players
 from test_promotion_recheck_postgres import PROFILE, _Provider, _provider
@@ -746,15 +746,12 @@ def test_monday_saves_the_final_tables_and_proof_beside_the_scan_which_stays_in_
 
 TESTDATA = Path(__file__).parents[1] / "testdata"
 CAPTURED = {
-    answer["name"]: answer for answer in json.loads(
-        (TESTDATA / "league_group_answers_v1.json").read_text()
-    )["answers"]
+    answer["name"]: answer
+    for answer in shared_json(TESTDATA / "league_group_answers_v1.json")["answers"]
 }
 PROFILES = {
     profile["body"]["tag"]: (profile["status"], json.dumps(profile["body"]).encode())
-    for profile in json.loads(
-        (TESTDATA / "league_group_profiles_v1.json").read_text()
-    )["profiles"]
+    for profile in shared_json(TESTDATA / "league_group_profiles_v1.json")["profiles"]
 }
 
 
