@@ -159,11 +159,11 @@ def test_the_whole_program_answers_any_other_check(tmp_path) -> None:
     ):
         check = _command(tmp_path, progress, *arguments)
         assert (check.returncode, check.stderr.splitlines()[-1]) == (exit_code, "loaded")
-    # A progress file that cannot be read at all fails without its path.
-    looped = tmp_path / "looped"
-    looped.symlink_to(looped)
-    check = _command(tmp_path, looped, *PODMANS_CHECK)
-    assert (check.returncode, check.stderr) == (1, "service command failed: OSError\nloaded\n")
+    unreadable = tmp_path / "unreadable"
+    unreadable.symlink_to(unreadable)
+    check = _command(tmp_path, unreadable, *PODMANS_CHECK)
+    without_its_path = "service command failed: OSError\nloaded\n"
+    assert (check.returncode, check.stderr) == (1, without_its_path)
 
 
 def test_starting_worker_proves_its_dependencies_without_the_spool_lock(
