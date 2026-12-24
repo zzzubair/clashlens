@@ -50,6 +50,7 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
     - The others start at 5,000 and gain 80. LATER_MISFIT and NEVER lose 80
       over 8 defenses: 5,000. LOSS_TAKEN and LOSS_DUE lose 60 over 6, 5,020,
       and the game's automatic loss for the 2 unused slots is 20: 5,000 too.
+      At 10:00 each reads 5,030, right after 5 of those defenses.
     - LATER_MISFIT attacks for 30 at 05:08, so its next day is saved from
       5,040 before its 05:22 reading of 5,030 corrects it. At 09:33 it reads
       5,053, 23 too high: a mismatch of the new day.
@@ -80,6 +81,8 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
         story.reset(start, {TAKEN_BACK: (5195, SEASON), **dict.fromkeys(simple, (5000, SEASON))})
         for at, trophies in BEFORE_RESET.items():
             story.reads(_at(at), {TAKEN_BACK: trophies})
+            if at == "06 06:50:17":
+                story.reads(_at("06 10:00:00"), dict.fromkeys(simple, 5030))
         story.reset(end, {TAKEN_BACK: (5164, SEASON), LATER_MISFIT: (5040, SEASON),
                           NEVER: (5040, SEASON), LOSS_TAKEN: (5060, SEASON),
                           LOSS_DUE: (5060, SEASON)})
@@ -108,6 +111,7 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
 
         story.reset(day(4), {TAKEN_BACK: (5105, SEASON)})
         next_day = story.saved_day(TAKEN_BACK, end)
+        story.wait(timedelta(hours=1))
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []
