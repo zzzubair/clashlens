@@ -798,7 +798,8 @@ def _reset_total(
         ) for item in contributions],
         battles_usable=coverage_complete and not DISPUTED_BATTLE_REASONS & set(failures) and all(
             item.battle_timestamp is not None and not item.disagreement for item in contributions),
-        old_reading=old, earlier_readings=before[:-1], end_proof=end_proof,
+        old_reading=old, earlier_readings=before[:-1],
+        day_effects=_effects(contributions, data.attack_ends), end_proof=end_proof,
         reading_proof=None if ledger is None else {
             "readings": _readings(data), "reset_at": data.ranked_day.end, **ledger,
             "unknown_from": data.first_unshown_report},
