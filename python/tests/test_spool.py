@@ -1146,9 +1146,7 @@ def test_finite_zero_floor_still_requires_one_inode(tmp_path: Path) -> None:
         assert spool.readiness() == (False, "degraded_free_inodes")
 
 
-def test_mountinfo_parsing_covers_root_nested_escaped_and_prefix_collision(
-    tmp_path: Path,
-) -> None:
+def test_mountinfo_parsing_covers_root_nested_escaped_and_prefix_collision() -> None:
     from clashlens.filesystem import (
         _is_prefix,
         _match_mount,

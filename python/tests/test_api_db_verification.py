@@ -22,7 +22,6 @@ from clashlens.collector_db import CollectorDatabase
 from clashlens.verification import KeyAction, VerificationOutcome
 
 NOW = datetime(2026, 8, 6, 12, 0, tzinfo=UTC)
-SUPPORT_ROLE = "clashlens_support_transfer"
 
 
 def create_account(database: ApiDatabase, subject: str, username: str) -> int:

@@ -53,7 +53,7 @@ SEASON_END = SEASON_START + timedelta(days=28)
 UNKNOWN_CODE = "h900p900e14_900u5x900-1x901s1x900i2x900-1x901"
 
 
-def test_raw_battle_reconciles_to_both_player_pages_and_analytics(database_url, archive_server, monkeypatch):
+def test_raw_battle_reconciles_to_both_player_pages_and_analytics(database_url, archive_server):
     with domain_database(database_url) as ci:
         database, processor = _real_processor(ci, archive_server)
         api = ApiDatabase(ci)
