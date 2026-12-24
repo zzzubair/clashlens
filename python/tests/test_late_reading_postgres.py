@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from domain_test_support import domain_database
 from reset_scenarios_postgres_support import (
+    PREVIOUS_SEASON,
     SEASON,
     Battle,
     Opposed,
@@ -116,6 +117,42 @@ def test_the_next_days_mismatch_leaves_a_proven_day_complete(
     assert late == proven
     assert (next_day["state"], next_day["residual"]) == ("Inconsistent", 23)
     assert finished == proven[0][SETTLED]
+
+
+AGREES, DISAGREES = "#2PP", "#QPP"
+
+
+def test_an_official_season_total_beside_a_late_profile_still_contradicts(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The game's official Season total is no profile reading, though Day 28
+    keeps the time of the Reset profile it replaces, here 06:25. Both
+    players end at 5,320 by battles and a 04:50 reading. DISAGREES's
+    official total is 5,290, as in ``test_season_end_reset_and_its_first_day``
+    with a Reset profile on time: its day is Inconsistent and the board
+    shows the official total, confirmed."""
+    day_28, day_1 = day(28, PREVIOUS_SEASON), day(1)
+    tags, finals = (AGREES, DISAGREES), {AGREES: 5320, DISAGREES: 5290}
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *tags)
+        for tag in tags:
+            story.players[tag].battles = attacks(day_28, 40, 40, 40) + defenses(
+                day_28, *[30] * 8)
+        story.reset(day_28, dict.fromkeys(tags, (5440, PREVIOUS_SEASON)))
+        story.reads(day_1 - timedelta(minutes=10), dict.fromkeys(tags, 5320), PREVIOUS_SEASON)
+        monkeypatch.setattr("reset_scenarios_postgres_support.READ_AFTER", timedelta(minutes=85))
+        story.reset(day_1, dict.fromkeys(tags, (5000, SEASON)))
+        story.history(day_1 + timedelta(hours=6), day_1, finals)
+        story.run_worker()
+        story.wait(timedelta(hours=1))
+        saved = {tag: story.saved_day(tag, day_28) for tag in tags}
+        board = _entries(story.served_board(day_1))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert {tag: (result["state"], result["end"]) for tag, result in saved.items()} == {
+        AGREES: ("Complete", 5320), DISAGREES: ("Inconsistent", 5320)}
+    assert board == {tag: (total, "confirmed") for tag, total in finals.items()}
 
 
 def _entries(board: dict[str, object] | None) -> dict[str, tuple[int, str]]:
