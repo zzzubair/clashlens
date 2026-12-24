@@ -237,8 +237,12 @@ def record(
     if outcome is AnchorOutcome.CONFLICT:
         connection.execute(
             """
-            UPDATE player_profile_versions
-            SET source_contract_state = 'conflict', season_anchor_state = 'conflict'
+            UPDATE player_profile_versions AS version
+            SET source_contract_state = 'conflict', season_anchor_state = 'conflict',
+                -- What the profile said before this keeps the same response,
+                -- read again, from becoming another version.
+                semantic_projection = COALESCE(
+                    semantic_projection, clashlens_profile_projection(version))
             WHERE id = %s
             """,
             (profile_version_id,),
