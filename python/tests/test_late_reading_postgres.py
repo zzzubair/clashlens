@@ -42,8 +42,8 @@ def test_the_next_days_mismatch_leaves_a_proven_day_complete(
 ) -> None:
     """Both days start at 5,000 after a day of 8 defenses for 10 each, and
     gain 80 over 2 attacks. SETTLED loses 80 over 8 defenses: 5,000.
-    LOSS_DUE loses 60 over 6, 5,020, and the game's automatic loss for the
-    2 unused slots is 20: the next day starts at 5,000. Their 05:04 Reset
+    LOSS_DUE loses 60 over 6, a Reset total of 5,020, and the game's
+    automatic loss for the 2 unused slots is 20: 5,000 too. Their 05:04 Reset
     readings, LOSS_DUE's taken before its loss landed, prove both days.
 
     - SETTLED attacks for 30 at 07:05. Its 07:33 reading of 5,053 is 23 too
@@ -110,7 +110,7 @@ def test_the_next_days_mismatch_leaves_a_proven_day_complete(
     states = {tag: (saved["state"], saved["end"], saved["next_start"], saved["automatic_loss"])
               for tag, saved in proven[0].items()}
     assert states == {SETTLED: ("Complete", 5000, 5000, None),
-                      LOSS_DUE: ("Complete", 5020, 5000, 20)}
+                      LOSS_DUE: ("Complete", 5000, 5000, 20)}
     assert proven[1] == {SETTLED: (5000, "confirmed"), LOSS_DUE: (5020, "confirmed")}
     assert (own_report, recalculated) == (0, dict.fromkeys(tags, True))
     assert late == proven
