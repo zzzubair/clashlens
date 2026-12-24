@@ -1,30 +1,93 @@
 import type { RequestListenerOptions } from "@react-router/node";
 import { createRequestListener } from "@react-router/node";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { constants } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants, gzip } from "node:zlib";
 import type { ServerBuild } from "react-router";
 import { loadPublicOrigin } from "./app/server/public-origin.server.ts";
+
+const MIN_COMPRESS_BYTES = 256;
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
 const serverRequire = createRequire(
   import.meta.resolve("@react-router/serve/package.json"),
 );
 const compression = serverRequire("compression") as (options: {
   threshold: number;
-  flush: number;
-  brotli: { flush: number };
+  flush?: number;
+  brotli?: { flush: number; params?: Record<number, number> };
 }) => (request: IncomingMessage, response: ServerResponse, next: () => void) => void;
-const compress = compression({
-  threshold: 0,
+const compressStream = compression({
+  threshold: MIN_COMPRESS_BYTES,
   flush: constants.Z_SYNC_FLUSH,
-  brotli: { flush: constants.BROTLI_OPERATION_FLUSH },
+  brotli: {
+    flush: constants.BROTLI_OPERATION_FLUSH,
+    params: {
+      [constants.BROTLI_PARAM_QUALITY]: 5,
+      [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+    },
+  },
 });
+
+function relayDrain(response: ServerResponse) {
+  const drains = new EventEmitter();
+  const compressedOn = response.on;
+  const removeListener = response.removeListener;
+  let relaying = false;
+  response.on = response.addListener = function (
+    this: ServerResponse,
+    event: string | symbol,
+    listener: (...args: unknown[]) => void,
+  ) {
+    if (event !== "drain") return compressedOn.call(this, event, listener);
+    if (!relaying) {
+      relaying = true;
+      compressedOn.call(this, "drain", () => drains.emit("drain"));
+    }
+    drains.on("drain", listener);
+    return this;
+  } as typeof response.on;
+  response.off = response.removeListener = function (
+    this: ServerResponse,
+    event: string | symbol,
+    listener: (...args: unknown[]) => void,
+  ) {
+    if (event !== "drain") return removeListener.call(this, event, listener);
+    drains.removeListener("drain", listener);
+    return this;
+  } as typeof response.removeListener;
+}
+
+const PRECOMPRESSED_EXTENSIONS = new Set([
+  ".webp",
+  ".woff2",
+  ".woff",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".avif",
+  ".ico",
+]);
+
+interface StaticFile {
+  path: string;
+  size: number;
+  etag: string;
+  contentType: string;
+  cacheControl: string;
+  br?: Buffer;
+  gzip?: Buffer;
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css",
@@ -62,9 +125,128 @@ Disallow: /resources/
 Sitemap: ${LIVE_ORIGIN.origin}/sitemap.xml
 `;
 const CLOSED_ROBOTS = "User-agent: *\nDisallow: /\n";
+const etagOfText = (text: string) =>
+  `"${createHash("sha256").update(text).digest("base64url").slice(0, 16)}"`;
+const LIVE_ROBOTS_ETAG = etagOfText(LIVE_ROBOTS);
+const CLOSED_ROBOTS_ETAG = etagOfText(CLOSED_ROBOTS);
 
 function contentSecurityPolicy(frameAncestors: "'none'" | "'self'"): string {
   return `frame-ancestors ${frameAncestors}; base-uri 'self'; object-src 'none'`;
+}
+
+function weakEtagValue(etag: string): string {
+  return etag.startsWith("W/") ? etag.slice(2) : etag;
+}
+
+function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const target = weakEtagValue(etag);
+  for (const token of header.match(/\s*(?:\*|(?:W\/)?"[^"]*")\s*(?=,|$)/g) ?? []) {
+    const value = token.trim();
+    if (value === "*" || weakEtagValue(value) === target) return true;
+  }
+  return false;
+}
+
+function parseQuality(params: string[]): number {
+  for (const param of params) {
+    const [key, value] = param.split("=", 2);
+    if (key?.trim().toLowerCase() === "q" && value !== undefined) {
+      const parsed = Number(value.trim());
+      return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : -1;
+    }
+  }
+  return 1;
+}
+
+function selectEncoding(
+  acceptEncoding: string | undefined,
+  file: Pick<StaticFile, "br" | "gzip">,
+): "br" | "gzip" | "identity" | undefined {
+  if (!acceptEncoding) return "identity";
+  const explicit = new Map<string, number>();
+  for (const entry of acceptEncoding.split(",")) {
+    const [rawCoding, ...params] = entry.split(";");
+    const rawName = rawCoding?.trim().toLowerCase();
+    if (!rawName) continue;
+    const coding = rawName === "x-gzip" ? "gzip" : rawName;
+    const quality = parseQuality(params);
+    if (quality < 0) continue;
+    explicit.set(coding, quality);
+  }
+  const wildcard = explicit.get("*") ?? 0;
+  const weight = (coding: "br" | "gzip") =>
+    explicit.has(coding) ? explicit.get(coding)! : wildcard;
+  const brWeight = file.br ? weight("br") : 0;
+  const gzipWeight = file.gzip ? weight("gzip") : 0;
+  const identityWeight = explicit.has("identity") ? explicit.get("identity")! : 0;
+  let best: "br" | "gzip" | "identity" = "identity";
+  let bestWeight = 0;
+  for (const [coding, q] of [
+    ["br", brWeight],
+    ["gzip", gzipWeight],
+    ["identity", identityWeight],
+  ] as const) {
+    if (q > bestWeight) {
+      best = coding;
+      bestWeight = q;
+    }
+  }
+  const identityRefused = explicit.has("identity")
+    ? explicit.get("identity") === 0
+    : explicit.get("*") === 0;
+  return best === "identity" && identityRefused ? undefined : best;
+}
+
+function refuseEncodings(response: ServerResponse) {
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("Vary", "Accept-Encoding");
+  response.writeHead(406).end();
+}
+
+async function loadStaticFile(
+  directory: string,
+  path: string,
+): Promise<[string, StaticFile]> {
+  const name = relative(directory, path);
+  const metadata = await stat(path);
+  const pathname = `/${name}`;
+  const extension = extname(path).toLowerCase();
+  const compressible =
+    !PRECOMPRESSED_EXTENSIONS.has(extension) && metadata.size >= MIN_COMPRESS_BYTES;
+  let br: Buffer | undefined;
+  let gz: Buffer | undefined;
+  if (compressible) {
+    const raw = await readFile(path);
+    const [brBuffer, gzBuffer] = await Promise.all([
+      brotliCompressAsync(raw, {
+        params: {
+          [constants.BROTLI_PARAM_QUALITY]: 11,
+          [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+          [constants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+        },
+      }),
+      gzipAsync(raw, { level: 9 }),
+    ]);
+    if (brBuffer.byteLength < raw.byteLength) br = brBuffer;
+    if (gzBuffer.byteLength < raw.byteLength) gz = gzBuffer;
+  }
+  return [
+    pathname,
+    {
+      path,
+      size: metadata.size,
+      etag: `W/"${metadata.size}-${metadata.mtimeMs}"`,
+      contentType: CONTENT_TYPES[extension] ?? "application/octet-stream",
+      cacheControl: pathname.startsWith("/assets/")
+        ? "public, max-age=31536000, immutable"
+        : pathname.startsWith("/fonts/") || pathname.startsWith("/images/")
+          ? "public, max-age=604800, stale-while-revalidate=86400"
+          : "public, max-age=3600",
+      br,
+      gzip: gz,
+    },
+  ];
 }
 
 export async function createWebsiteServer(
@@ -79,15 +261,18 @@ export async function createWebsiteServer(
   const live = origin?.origin === LIVE_ORIGIN.origin;
   // Only files found in the built public directory can be served. No request
   // pathname is ever resolved against the filesystem, and symlinks are excluded.
-  const files = new Map<string, string>();
   const directory = resolve(clientDirectory);
+  const filePaths: string[] = [];
   for (const item of await readdir(directory, { recursive: true, withFileTypes: true })) {
     const path = join(item.parentPath, item.name);
     const name = relative(directory, path);
     if (item.isFile() && !name.split("/").some((part) => part.startsWith("."))) {
-      files.set(`/${name}`, path);
+      filePaths.push(path);
     }
   }
+  const files = new Map<string, StaticFile>(
+    await Promise.all(filePaths.map((path) => loadStaticFile(directory, path))),
+  );
   const entry = build.entry.module as typeof build.entry.module & {
     getLoadContext: NonNullable<RequestListenerOptions["getLoadContext"]>;
   };
@@ -134,11 +319,21 @@ export async function createWebsiteServer(
     const indexable = live && host === LIVE_ORIGIN.host;
     if (!indexable) response.setHeader("X-Robots-Tag", "noindex, nofollow");
     if (pathname === "/robots.txt" && ["GET", "HEAD"].includes(request.method ?? "")) {
-      response.setHeader("Content-Type", "text/plain; charset=utf-8");
+      const body = indexable ? LIVE_ROBOTS : CLOSED_ROBOTS;
+      const etag = indexable ? LIVE_ROBOTS_ETAG : CLOSED_ROBOTS_ETAG;
       response.setHeader("Cache-Control", "public, max-age=3600");
-      response.end(
-        request.method === "HEAD" ? undefined : indexable ? LIVE_ROBOTS : CLOSED_ROBOTS,
-      );
+      response.setHeader("ETag", etag);
+      if (!selectEncoding(request.headers["accept-encoding"], {})) {
+        refuseEncodings(response);
+        return;
+      }
+      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+        response.writeHead(304).end();
+        return;
+      }
+      response.setHeader("Content-Type", "text/plain; charset=utf-8");
+      response.setHeader("Content-Length", Buffer.byteLength(body));
+      response.end(request.method === "HEAD" ? undefined : body);
       return;
     }
     // The OBS overlay's preview, which has nothing to click, shows inside its
@@ -149,28 +344,35 @@ export async function createWebsiteServer(
     }
     const file = files.get(pathname);
     if (!file || !["GET", "HEAD"].includes(request.method ?? "")) {
-      listener(request, response);
+      compressStream(request, response, () => {
+        relayDrain(response);
+        listener(request, response);
+      });
       return;
     }
     try {
-      const metadata = await stat(file);
-      const etag = `W/"${metadata.size}-${metadata.mtimeMs}"`;
-      const contentType = CONTENT_TYPES[extname(file)] ?? "application/octet-stream";
-      response.setHeader("Content-Type", contentType);
-      response.setHeader(
-        "Cache-Control",
-        pathname.startsWith("/assets/")
-          ? "public, max-age=31536000, immutable"
-          : pathname.startsWith("/fonts/") || pathname.startsWith("/images/")
-            ? "public, max-age=604800, stale-while-revalidate=86400"
-            : "public, max-age=3600",
-      );
-      response.setHeader("ETag", etag);
-      response.setHeader("Content-Length", metadata.size);
-      if (request.headers["if-none-match"] === etag) {
+      response.setHeader("Cache-Control", file.cacheControl);
+      response.setHeader("ETag", file.etag);
+      if (file.br || file.gzip) response.setHeader("Vary", "Accept-Encoding");
+      const encoding = selectEncoding(request.headers["accept-encoding"], file);
+      if (!encoding) {
+        refuseEncodings(response);
+        return;
+      }
+      if (matchesIfNoneMatch(request.headers["if-none-match"], file.etag)) {
         response.writeHead(304).end();
         return;
       }
+      response.setHeader("Content-Type", file.contentType);
+      const compressed =
+        encoding === "br" ? file.br : encoding === "gzip" ? file.gzip : undefined;
+      if (compressed) {
+        response.setHeader("Content-Encoding", encoding);
+        response.setHeader("Content-Length", compressed.byteLength);
+        response.end(request.method === "HEAD" ? undefined : compressed);
+        return;
+      }
+      response.setHeader("Content-Length", file.size);
       if (request.method === "HEAD") {
         response.end();
         return;
@@ -178,14 +380,12 @@ export async function createWebsiteServer(
       const onError = (error: NodeJS.ErrnoException | null) => {
         if (error) response.destroy();
       };
-      pipeline(createReadStream(file), response, onError);
+      pipeline(createReadStream(file.path), response, onError);
     } catch {
       response.writeHead(500).end();
     }
   };
-  return createServer((request, response) =>
-    compress(request, response, () => handleRequest(request, response)),
-  );
+  return createServer(handleRequest);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
