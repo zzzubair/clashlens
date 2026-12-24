@@ -77,6 +77,7 @@ def command_workspace(tmp_path):
         "'cwd': os.getcwd(), 'environment': {key: os.environ.get(key) for key in "
         "('UV_PROJECT_ENVIRONMENT', 'CLASHLENS_TEST_DATABASE_URL', 'PYTHONPATH', "
         "'CLASHLENS_TEST_GROUP')}}) + '\\n')\n"
+        "print(command, *args, file=sys.stderr, flush=True)\n"
         "if [command, *args] == json.loads(os.environ['FAIL_COMMAND']):\n"
         "    sys.exit(23)\n"
         "if command == 'npm' and (args[:1] == ['run'] or args == ['test']):\n"
@@ -84,7 +85,7 @@ def command_workspace(tmp_path):
         "    script = json.loads(Path('package.json').read_text())['scripts'][name]\n"
         "    extra = args[args.index('--') + 1 :] if '--' in args else []\n"
         "    script = ' '.join([script, *map(shlex.quote, extra)])\n"
-        "    sys.exit(subprocess.call(['bash', '-e', '-o', 'pipefail', '-c', script]))\n"
+        "    sys.exit(subprocess.call(['sh', '-c', script]))\n"
         "if command == 'podman' and args[:1] == ['run']:\n"
         "    os.chdir(Path(os.environ['GITHUB_WORKSPACE']) / 'python')\n"
         "    image = args.index('clashlens-python-check:ci')\n"
@@ -121,6 +122,8 @@ def command_workspace(tmp_path):
 
 
 def _run_step(step, command_workspace, job_environment=None, shard="1"):
+    """In the shell GitHub gives a step that names none, where a pipe reports
+    only its last command."""
     workspace, environment = command_workspace
     step_environment = {
         key: value.replace(
@@ -130,7 +133,7 @@ def _run_step(step, command_workspace, job_environment=None, shard="1"):
         for key, value in step.get("env", {}).items()
     }
     return subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+        ["bash", "-e", "-c", step["run"]],
         cwd=workspace / step.get("working-directory", "."),
         env={**environment, **(job_environment or {}), **step_environment},
         capture_output=True,
@@ -492,16 +495,23 @@ PACKAGED_OPERATIONS = [
 def test_any_failed_image_or_packaged_test_fails_the_container_step(
     command_workspace, failure
 ) -> None:
-    """And a failed test hides no other: all three still run and are reported."""
+    """And hides nothing: everything else still runs and every log is printed."""
     step = next(
         step
         for step in _workflow()["jobs"]["containers"]["steps"]
         if "Build production images" in step.get("name", "")
     )
+    assert "continue-on-error" not in step
     command_workspace[1]["FAIL_COMMAND"] = json.dumps(failure)
-    assert _run_step(step, command_workspace).returncode != 0
+    result = _run_step(step, command_workspace)
+    assert result.returncode != 0
     tests = [call["args"] for call in _calls(command_workspace) if call["command"] == "uv"]
     assert sorted(tests) == ([] if CHECK_BUILD == failure[1:] else PACKAGED_OPERATIONS)
+    logged = [PRODUCTION_DATABASE_BUILD, *tests]
+    if PRODUCTION_DATABASE_BUILD != failure[1:]:
+        logged.append(RELAY_BUILD)
+    for args in logged:
+        assert " ".join(args) in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -721,7 +731,7 @@ def test_browser_cleanup_only_removes_its_own_stack(tmp_path, exists) -> None:
         if "Clean up" in step.get("name", "")
     )
     subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+        ["bash", "-e", "-c", step["run"]],
         check=True,
         env=dict(
             os.environ,
