@@ -24,7 +24,6 @@ from snapshot_publication_postgres_support import (
 from clashlens import api_leaderboard, snapshots
 from clashlens.analytics import SNAPSHOT_ORDERING_RULE_VERSION
 from clashlens.api_db import ApiDatabase
-from clashlens.db import Database
 
 
 def _process_malformed_profile(
@@ -173,24 +172,20 @@ def _publish_snapshot_population(
             return original_execute(cursor, *args, **kwargs)
 
         monkeypatch.setattr(psycopg.Cursor, "execute", counted_execute)
-        database = Database(connection_info)
-        try:
-            before_pg = _snapshot_insert_calls(connection_info)
-            before_app = calls[0]
-            snapshots._publish_snapshot_kind(database,
-                connection,
-                snapshot_kind="frozen",
-                boundary_at=boundary,
-                ranked_day_version_id=None,
-                entries=entries,
-                coverage=1.0,
-                quality=quality,
-                input_hash=f"{count:064x}",
-                ordering_rule_version=SNAPSHOT_ORDERING_RULE_VERSION,
-            )
-            connection.commit()
-        finally:
-            database.close()
+        before_pg = _snapshot_insert_calls(connection_info)
+        before_app = calls[0]
+        snapshots._publish_snapshot_kind(
+            connection,
+            snapshot_kind="frozen",
+            boundary_at=boundary,
+            ranked_day_version_id=None,
+            entries=entries,
+            coverage=1.0,
+            quality=quality,
+            input_hash=f"{count:064x}",
+            ordering_rule_version=SNAPSHOT_ORDERING_RULE_VERSION,
+        )
+        connection.commit()
         after_pg = _snapshot_insert_calls(connection_info)
         return (
             calls[0] - before_app,

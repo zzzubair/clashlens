@@ -544,7 +544,7 @@ def _build_fact_population(
                     army_ingestion, "_refresh_army_season_summaries", measured_summary
                 )
                 with database.pool.connection() as connection:
-                    army_ingestion._build_army_facts(database, connection, DAY_START.isoformat())
+                    army_ingestion._build_army_facts(connection, DAY_START.isoformat())
                     connection.commit()
             after_app = calls[0] - summary_calls[0]
             after_pg = _fact_insert_calls(connection_info)
@@ -567,7 +567,7 @@ def _build_fact_population(
                     "UPDATE battle_army_decodes SET is_active = false WHERE id = %s",
                     (failed[0],),
                 )
-                army_ingestion._build_army_facts(database,
+                army_ingestion._build_army_facts(
                     connection,
                     DAY_START.isoformat(),
                     battle_ids=[int(failed[1])],
@@ -713,7 +713,6 @@ def test_frozen_build_counts_a_decode_saved_under_an_older_catalog(
                     (battle_id,),
                 ).fetchone()[0]
                 army_ingestion._build_army_facts(
-                    database,
                     connection,
                     DAY_START.isoformat(),
                     battle_ids=[battle_id],
@@ -821,9 +820,7 @@ def test_battle_moved_to_the_next_day_is_counted_once_in_the_season(
                     )
 
                 publish_log(DAY_START, 23)
-                army_ingestion._build_army_facts(
-                    database, connection, DAY_START.isoformat()
-                )
+                army_ingestion._build_army_facts(connection, DAY_START.isoformat())
                 # A correction moves the battle across the Reset to the next day.
                 connection.execute(
                     """
@@ -842,9 +839,7 @@ def test_battle_moved_to_the_next_day_is_counted_once_in_the_season(
                     (player_id, next_day, next_day + timedelta(days=1), SEASON_ID),
                 )
                 publish_log(next_day, 24)
-                army_ingestion._build_army_facts(
-                    database, connection, next_day.isoformat()
-                )
+                army_ingestion._build_army_facts(connection, next_day.isoformat())
                 connection.commit()
 
                 assert connection.execute(
@@ -1091,9 +1086,7 @@ def test_api_role_reads_current_season_army_analytics(
                         SEASON_ID,
                     ),
                 )
-                army_ingestion._build_army_facts(
-                    database, connection, DAY_START.isoformat()
-                )
+                army_ingestion._build_army_facts(connection, DAY_START.isoformat())
                 current_start = DAY_START - timedelta(days=22)
                 updated = connection.execute(
                     """

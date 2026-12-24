@@ -545,7 +545,7 @@ def _evaluate_reset_baseline(
         (f"reset-baseline:{work_id}",),
     )
     endpoints = {
-        endpoint: _load_reset_endpoint_evidence(database,
+        endpoint: _load_reset_endpoint_evidence(
             connection,
             endpoint=endpoint,
             work_id=int(work_id),
@@ -742,7 +742,6 @@ def load_reset_baseline_context(
 
 
 def _load_reset_endpoint_evidence(
-    database: Database,
     connection: Any,
     *,
     endpoint: str,
