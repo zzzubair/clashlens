@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import conftest
 import pytest
 import yaml
 
@@ -17,6 +18,7 @@ CI_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
 LOCKED_ENVIRONMENT = "/tmp/clashlens-ci-venv"
 TEST_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5432/clashlens"
 RUNTIME_REQUIREMENTS = "/tmp/clashlens-runtime-requirements.txt"
+THROWAWAY_DATABASE = "-c fsync=off -c full_page_writes=off -c synchronous_commit=off"
 
 
 def _workflow() -> dict:
@@ -77,7 +79,9 @@ def command_workspace(tmp_path):
         "'cwd': os.getcwd(), 'environment': {key: os.environ.get(key) for key in "
         "('UV_PROJECT_ENVIRONMENT', 'CLASHLENS_TEST_DATABASE_URL', 'PYTHONPATH', "
         "'CLASHLENS_TEST_GROUP')}}) + '\\n')\n"
-        "if [command, *args] == json.loads(os.environ['FAIL_COMMAND']):\n"
+        "group = os.environ.get('FAIL_GROUP', os.environ.get('CLASHLENS_TEST_GROUP'))\n"
+        "if ([command, *args] == json.loads(os.environ['FAIL_COMMAND'])\n"
+        "        and group == os.environ.get('CLASHLENS_TEST_GROUP')):\n"
         "    sys.exit(23)\n"
         "if command == 'npm' and (args[:1] == ['run'] or args == ['test']):\n"
         "    name = args[1] if args[0] == 'run' else 'test'\n"
@@ -120,12 +124,11 @@ def command_workspace(tmp_path):
     return workspace, environment
 
 
-def _run_step(step, command_workspace, job_environment=None, shard="1"):
+def _run_step(step, command_workspace, job_environment=None, shard="1", group="1"):
     workspace, environment = command_workspace
     step_environment = {
         key: value.replace(
-            "${{ matrix.group }}",
-            (job_environment or {}).get("CLASHLENS_TEST_GROUP", "1"),
+            "${{ matrix.group }}", group
         ).replace("${{ matrix.shard }}", shard)
         for key, value in step.get("env", {}).items()
     }
@@ -206,6 +209,7 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
         "POSTGRES_DB": "clashlens",
         "POSTGRES_PASSWORD": "postgres",
         "POSTGRES_USER": "postgres",
+        "POSTGRES_INITDB_ARGS": THROWAWAY_DATABASE,
     }
     assert postgres["ports"] == ["5432:5432"]
     for step in job["steps"]:
@@ -215,16 +219,14 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
                 assert step["if"] == "matrix.group == 1"
                 if group != "1":
                     continue
-            result = _run_step(
-                step, command_workspace, {**job["env"], "CLASHLENS_TEST_GROUP": group}
-            )
+            result = _run_step(step, command_workspace, job["env"], group=group)
             assert result.returncode == 0, result.stderr
     calls = _calls(command_workspace)
     assert [(call["command"], call["args"]) for call in calls] == [
         ("uv", ["sync", "--locked"]),
         ("uv", ["run", "ruff", "check", ".", "../development/test_fixtures.py"]),
         ("uv", ["run", "python", "-m", "compileall", "-q", "src"]),
-        ("uv", ["run", "pytest", "-q", "--durations=30"]),
+        *[("uv", ["run", "pytest", "-q", "--durations=30"])] * 4,
         *(
             [("uv", ["run", "pytest", "-q", "../development/test_fixtures.py"])]
             if group == "1"
@@ -235,23 +237,42 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
         assert call["cwd"] == str(command_workspace[0] / "python")
         assert call["environment"]["UV_PROJECT_ENVIRONMENT"] == LOCKED_ENVIRONMENT
         assert call["environment"]["CLASHLENS_TEST_DATABASE_URL"] == TEST_DATABASE_URL
-    assert calls[3]["environment"]["CLASHLENS_TEST_GROUP"] == group
+    assert _test_groups(calls) == _four_groups(group)
     if group == "1":
         assert calls[-1]["environment"]["PYTHONPATH"] == ".."
 
 
-def test_native_python_failure_stops_before_development_tests(
-    command_workspace,
+def _test_groups(calls) -> list[str]:
+    return sorted(
+        call["environment"]["CLASHLENS_TEST_GROUP"]
+        for call in calls
+        if call["args"] == ["run", "pytest", "-q", "--durations=30"]
+    )
+
+
+def _four_groups(job: str) -> list[str]:
+    """The four of the sixteen test groups that CI's Python job ``job`` runs."""
+    return sorted(f"{int(job) * 4 - offset}/16" for offset in range(4))
+
+
+@pytest.mark.parametrize("failing", ["1/16", "4/16"])
+@pytest.mark.parametrize(
+    ("job", "name"),
+    [("python-tests", "Tests"), ("packaged-python-tests", "Packaged tests")],
+)
+def test_one_failing_test_group_fails_its_job_and_the_others_still_finish(
+    command_workspace, job, name, failing
 ) -> None:
-    step = next(step for step in _python_job()["steps"] if step.get("name") == "Tests")
+    step = next(
+        step for step in _workflow()["jobs"][job]["steps"] if step.get("name") == name
+    )
     command_workspace[1]["FAIL_COMMAND"] = json.dumps(
         ["uv", "run", "pytest", "-q", "--durations=30"]
     )
-    result = _run_step(step, command_workspace, _python_job()["env"])
-    assert result.returncode == 23
-    assert [(call["command"], call["args"]) for call in _calls(command_workspace)] == [
-        ("uv", ["run", "pytest", "-q", "--durations=30"]),
-    ]
+    command_workspace[1]["FAIL_GROUP"] = failing
+    result = _run_step(step, command_workspace)
+    assert result.returncode != 0
+    assert _test_groups(_calls(command_workspace)) == _four_groups("1")
 
 
 RESULTS = ["success", "failure", "cancelled", "skipped"]
@@ -294,20 +315,20 @@ def test_one_required_check_rejects_any_failed_cancelled_or_missing_job(
     assert (completed.returncode == 0) == (result == expected(needed))
 
 
-def test_python_groups_collect_every_test_once() -> None:
+def test_python_groups_collect_every_test_once(monkeypatch) -> None:
     directory = CI_WORKFLOW.parents[2] / "python"
     environment = dict(os.environ)
     environment.pop("CLASHLENS_TEST_GROUP", None)
 
-    def collect(group=None):
+    def collect(**group):
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "--collect-only", "-q"],
             cwd=directory,
-            env={**environment, **({"CLASHLENS_TEST_GROUP": group} if group else {})},
+            env={**environment, **group},
             text=True,
             capture_output=True,
             check=True,
-            timeout=30,
+            timeout=60,
         )
         return [
             line
@@ -316,34 +337,45 @@ def test_python_groups_collect_every_test_once() -> None:
         ]
 
     full = collect()
-    groups = [collect(group) for group in ("1", "2", "3", "4")]
-    assert full and all(groups)
-    assert len(full) == len(set(full))
-    combined = [node for nodes in groups for node in nodes]
-    assert len(combined) == len(set(combined))
-    assert sorted(combined) == sorted(full)
+    assert len(full) == len(set(full)) > 1000
+
+    def select(group):
+        items = [
+            SimpleNamespace(nodeid=node, path=directory / node.split("::", 1)[0])
+            for node in full
+        ]
+        dropped = []
+        hook = SimpleNamespace(pytest_deselected=lambda items: dropped.extend(items))
+        monkeypatch.setenv("CLASHLENS_TEST_GROUP", group)
+        conftest.pytest_collection_modifyitems(SimpleNamespace(hook=hook), items)
+        assert len(items) + len(dropped) == len(full)
+        return [item.nodeid for item in items]
+
+    groups = [select(f"{number}/16") for number in range(1, 17)]
+    assert sorted(node for nodes in groups for node in nodes) == sorted(full)
+    assert collect(CLASHLENS_TEST_GROUP="3/16") == groups[2]
+
     durations = json.loads((directory / "tests" / "ci_test_durations.json").read_text())
     totals = [
         sum(
-            durations.get(file.removeprefix("tests/"), 1.0)
-            for file in {node.split("::", 1)[0] for node in nodes}
+            durations.get(name, 1.0)
+            for name in {
+                test if test in durations else test.split("::", 1)[0]
+                for test in (node.removeprefix("tests/") for node in nodes)
+            }
         )
         for nodes in groups
     ]
     assert max(totals) / min(totals) < 1.10
 
 
-def test_invalid_python_group_fails_instead_of_silently_omitting_tests() -> None:
-    completed = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q"],
-        cwd=CI_WORKFLOW.parents[2] / "python",
-        env={**os.environ, "CLASHLENS_TEST_GROUP": "5"},
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=30,
-    )
-    assert completed.returncode == pytest.ExitCode.USAGE_ERROR
+@pytest.mark.parametrize("group", ["5", "17/16", "0/16"])
+def test_invalid_python_group_fails_instead_of_silently_omitting_tests(
+    monkeypatch, group
+) -> None:
+    monkeypatch.setenv("CLASHLENS_TEST_GROUP", group)
+    with pytest.raises(pytest.UsageError):
+        conftest.pytest_collection_modifyitems(None, [])
 
 
 @pytest.mark.parametrize("shard", ["1", "2"])
@@ -593,6 +625,7 @@ def test_packaged_python_groups_run_the_full_packaged_suite_once(
         "POSTGRES_DB": "clashlens_test",
         "POSTGRES_PASSWORD": "clashlens-dev",
         "POSTGRES_USER": "clashlens",
+        "POSTGRES_INITDB_ARGS": THROWAWAY_DATABASE,
     }
     assert postgres["ports"] == ["5432:5432"]
     for step in job["steps"]:
@@ -602,12 +635,12 @@ def test_packaged_python_groups_run_the_full_packaged_suite_once(
             assert step["if"] == "matrix.group == 1"
             if group != "1":
                 continue
-        step = {**step, "run": step["run"].replace("${{ matrix.group }}", group)}
-        completed = _run_step(step, command_workspace)
+        completed = _run_step(step, command_workspace, group=group)
         assert completed.returncode == 0, completed.stderr
     operations = [(call["command"], call["args"]) for call in _calls(command_workspace)]
     image = "clashlens-python-check:ci"
-    assert [args for command, args in operations if command == "podman"] == [
+    *podman, tests = [args for command, args in operations if command == "podman"]
+    assert podman == [
         [
             "build",
             "--file",
@@ -636,25 +669,13 @@ def test_packaged_python_groups_run_the_full_packaged_suite_once(
             if group == "1"
             else []
         ),
-        [
-            "run",
-            "--rm",
-            "--network",
-            "host",
-            "--tmpfs",
-            "/tmp:rw,mode=1777",
-            "--env",
-            f"CLASHLENS_TEST_DATABASE_URL={PACKAGED_DATABASE_URL}",
-            "--env",
-            f"CLASHLENS_TEST_GROUP={group}",
-            image,
-            "uv",
-            "run",
-            "pytest",
-            "-q",
-            "--durations=30",
-        ],
     ]
+    assert tests[:-1] == [
+        "run", "--rm", "--network", "host", "--tmpfs", "/tmp:rw,mode=1777",
+        "--env", f"CLASHLENS_TEST_DATABASE_URL={PACKAGED_DATABASE_URL}",
+        "--env", "JOB", image, "sh", "-c",
+    ]
+    assert _test_groups(_calls(command_workspace)) == _four_groups(group)
     assert [args for command, args in operations if command == "uv"] == [
         *(
             [
@@ -665,21 +686,9 @@ def test_packaged_python_groups_run_the_full_packaged_suite_once(
             if group == "1"
             else []
         ),
-        ["run", "pytest", "-q", "--durations=30"],
+        *[["run", "pytest", "-q", "--durations=30"]] * 4,
     ]
     assert ("sudo", ["apt-get", "install", "-y", "podman"]) in operations
-
-
-def test_packaged_python_test_failure_fails_the_group(command_workspace) -> None:
-    step = next(
-        step
-        for step in _workflow()["jobs"]["packaged-python-tests"]["steps"]
-        if step.get("name") == "Packaged tests"
-    )
-    command_workspace[1]["FAIL_COMMAND"] = json.dumps(
-        ["uv", "run", "pytest", "-q", "--durations=30"]
-    )
-    assert _run_step(step, command_workspace).returncode == 23
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push", "workflow_dispatch"])

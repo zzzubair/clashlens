@@ -202,6 +202,8 @@ def test_reset_pair_with_production_parser_versions_publishes_army_day(
                             """
                             SELECT count(*) FROM pg_locks
                             WHERE locktype = 'advisory' AND NOT granted
+                              AND database = (SELECT oid FROM pg_database
+                                              WHERE datname = current_database())
                               AND objid = (hashtextextended(%s, 0) & 4294967295)::oid
                             """,
                             (lock_key,),

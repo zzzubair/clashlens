@@ -42,7 +42,7 @@ Every test runs on an InstaBox cloud machine made for that run and deleted when 
 - When the run ends, even after a failure or Ctrl-C, it deletes its own machine, by the ID InstaBox returned or the run's random name, and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run. If the shell is killed outright, the machine pauses after 10 idle or 60 running minutes, and InstaBox deletes it 3 hours after it was made; until then it still counts against the 8 vCPU and 16 GiB.
 - The output ends with the machine's peak memory use, sampled every 2 seconds.
 
-From your worktree's root, with your work committed, this runs group `N` (1 to 4) as CI does: `uv sync --locked`, Ruff, compile and the group's tests, and in group 1 the fake-service tests in `development/`. For a targeted test, repeat rounds or a replay, set `T` to the command to run from `python/` instead, such as `T='uv run --locked pytest -q tests/<file>.py'` or ten rounds with `T='for i in $(seq 10); do uv run --locked pytest -q tests/<file>.py || exit; done'`; no group filter applies then. A heavy replay sets `V=8` (8 vCPU, 16 GiB), so it runs alone.
+From your worktree's root, with your work committed, this runs group `N` (1 to 4) as CI does: `uv sync --locked`, Ruff, compile and that group's four sixteenths of the tests side by side, and in group 1 the fake-service tests in `development/`. For a targeted test, repeat rounds or a replay, set `T` to the command to run from `python/` instead, such as `T='uv run --locked pytest -q tests/<file>.py'` or ten rounds with `T='for i in $(seq 10); do uv run --locked pytest -q tests/<file>.py || exit; done'`; no group filter applies then. A heavy replay sets `V=8` (8 vCPU, 16 GiB), so it runs alone.
 
 ```sh
 N=3 T= V=4
@@ -76,6 +76,7 @@ t=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
 (while :; do awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int((t - a) / 1024)}' /proc/meminfo; sleep 2; done) >~/mem.log 2>&1 </dev/null & w=$!
 trap 'kill $w || :; echo "peak memory: $(sort -n ~/mem.log | tail -n 1) of $t MiB used"' EXIT
 sudo docker run -d --name pg -p 127.0.0.1:5432:5432 -e POSTGRES_DB=clashlens -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_INITDB_ARGS="-c fsync=off -c full_page_writes=off -c synchronous_commit=off" \
   mirror.gcr.io/library/postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336 >/dev/null
 python3 -m venv uv
 uv/bin/pip install -q uv==0.13.5
@@ -88,7 +89,10 @@ timeout 60 sh -c 'until sudo docker exec pg pg_isready -q -h 127.0.0.1 -U postgr
 [ -z "$T" ] || { bash -c "$T"; exit; }
 uv run --locked ruff check . ../development/*.py
 uv run --locked python -m compileall -q src
-CLASHLENS_TEST_GROUP=$N uv run --locked pytest -q --durations=30
+seq $((N * 4 - 3)) $((N * 4)) | xargs -P 4 -I{} sh -c \
+  'CLASHLENS_TEST_GROUP={}/16 uv run --locked pytest -q --durations=30 >tests-{}.log 2>&1' || f=1
+cat tests-*.log
+[ -z "$f" ]
 [ "$N" != 1 ] || PYTHONPATH=.. uv run --locked pytest -q ../development/test_fixtures.py
 SH
 )
