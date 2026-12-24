@@ -9,8 +9,6 @@ import {
   trackPageErrors,
 } from "./helpers/account";
 
-test.use({ extraHTTPHeaders: { "CF-Connecting-IP": "203.0.113.202" } });
-
 const KEPT = "#Q00V9";
 const UNLINKED = "#Q00VY";
 

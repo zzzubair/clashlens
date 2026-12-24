@@ -260,7 +260,7 @@ apply_migrations() {
   # One psql for every file, each in a session of its own as ./ops gives it.
   for migration in "$ROOT"/deploy/migrations/*.sql; do
     name=${migration##*/}
-    grep -qx "$((10#${name%%_*}))" <<<"$applied" && continue
+    [[ $'\n'"$applied"$'\n' == *$'\n'"$((10#${name%%_*}))"$'\n'* ]] && continue
     printf '\\warn Applying %s...\n\\connect -\n' "$name"
     cat "$migration"
     printf '\n'
