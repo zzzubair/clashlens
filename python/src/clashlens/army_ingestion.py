@@ -178,9 +178,11 @@ def _upsert_army_decodes(
     ]
     if not decoded_rows:
         return
-    # Write shared exact_armies rows in one fixed order so two battle logs that
-    # share armies cannot each hold one and wait for the other (deadlock).
-    decoded_rows.sort(key=lambda row: getattr(row[4], "identity_hash", None) or "")
+    # Write shared army rows in one fixed order so two battle logs that share
+    # armies or codes cannot each hold one and wait for the other (deadlock).
+    decoded_rows.sort(
+        key=lambda row: (getattr(row[4], "identity_hash", None) or "", row[3] or "")
+    )
     for battle_id, evidence_id, perspective, raw_code, decoded in decoded_rows:
         # Recheck under the locks: the job that held them may have saved it.
         active = connection.execute(
@@ -206,105 +208,20 @@ def _upsert_army_decodes(
             )
             supersedes = int(active[0])
         if isinstance(decoded, DecodedArmy):
-            existing = connection.execute(
-                "SELECT id FROM exact_armies WHERE identity_hash = %s",
-                (decoded.identity_hash,),
-            ).fetchone()
-            if existing is None:
-                troop_quantities: dict[str, int] = {}
-                for fact in decoded.home_troops:
-                    troop_quantities[fact.typed_id] = (
-                        troop_quantities.get(fact.typed_id, 0) + fact.quantity
-                    )
-                spell_quantities: dict[str, int] = {}
-                for fact in decoded.spells:
-                    spell_quantities[fact.typed_id] = (
-                        spell_quantities.get(fact.typed_id, 0) + fact.quantity
-                    )
-                heroes = [
-                    {
-                        "hero": h.hero_typed_id,
-                        "pet": h.pet_typed_id,
-                        "equipment": list(h.equipment_typed_ids),
-                    }
-                    for h in decoded.heroes
-                ]
-                inserted = connection.execute(
-                    """
-                    INSERT INTO exact_armies (identity_hash, decoder_version, catalog_version, catalog_hash, home_troops, spells, heroes)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (identity_hash) DO UPDATE SET identity_hash = EXCLUDED.identity_hash
-                    RETURNING id
-                    """,
-                    (
-                        decoded.identity_hash,
-                        decoded.decoder_version,
-                        CATALOG_VERSION,
-                        CATALOG_HASH,
-                        Jsonb(sorted(troop_quantities.items())),
-                        Jsonb(sorted(spell_quantities.items())),
-                        Jsonb(heroes),
-                    ),
-                ).fetchone()
-                assert inserted is not None
-                exact_army_id = int(inserted[0])
-                army_types.label_new_army(
-                    connection, exact_army_id, sorted(troop_quantities.items()),
-                    sorted(spell_quantities.items()), heroes,
-                )
-            else:
-                exact_army_id = int(existing[0])
+            contents_id, exact_army_id = _save_code_contents(connection, decoded)
             connection.execute(
                 """
-                INSERT INTO battle_army_decodes (battle_id, evidence_id, perspective, raw_code, decoder_version, catalog_version, catalog_hash, status, exact_army_id, identity_hash, home_troops, spells, home_spells, cc_spells, siege, cc_troops, heroes, raw_m, is_active, supersedes_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s)
+                INSERT INTO battle_army_decodes (battle_id, evidence_id, perspective, decoder_version, catalog_version, status, exact_army_id, contents_id, is_active, supersedes_id)
+                VALUES (%s, %s, %s, %s, %s, 'decoded', %s, %s, true, %s)
                 """,
                 (
                     battle_id,
                     evidence_id,
                     perspective,
-                    raw_code,
                     decoded.decoder_version,
                     CATALOG_VERSION,
-                    CATALOG_HASH,
-                    "decoded",
                     exact_army_id,
-                    decoded.identity_hash,
-                    Jsonb(
-                        [
-                            (f.typed_id, f.quantity, f.origin)
-                            for f in decoded.home_troops
-                        ]
-                    ),
-                    Jsonb([(f.typed_id, f.quantity, f.origin) for f in decoded.spells]),
-                    Jsonb(
-                        [
-                            (f.typed_id, f.quantity, f.origin)
-                            for f in decoded.home_spells_raw
-                        ]
-                    ),
-                    Jsonb(
-                        [
-                            (f.typed_id, f.quantity, f.origin)
-                            for f in decoded.cc_spells_raw
-                        ]
-                    ),
-                    Jsonb([(f.typed_id, f.quantity, f.origin) for f in decoded.siege]),
-                    Jsonb(
-                        [(f.typed_id, f.quantity, f.origin) for f in decoded.cc_troops]
-                    ),
-                    Jsonb(
-                        [
-                            {
-                                "hero": h.hero_typed_id,
-                                "pet": h.pet_typed_id,
-                                "equipment": list(h.equipment_typed_ids),
-                                "raw_m": h.raw_m,
-                            }
-                            for h in decoded.heroes
-                        ]
-                    ),
-                    Jsonb([h.raw_m for h in decoded.heroes if h.raw_m]),
+                    contents_id,
                     supersedes,
                 ),
             )
@@ -336,6 +253,111 @@ def _upsert_army_decodes(
             player_ids=sorted(player_ids),
             swept=day_start + timedelta(days=1) not in unswept,
         )
+
+
+def _save_code_contents(connection: Any, decoded: DecodedArmy) -> tuple[int, int]:
+    """The shared rows for a share code's contents and for its distinct army.
+
+    The first report of a code saves both. Every later battle side that used
+    the code names them instead of repeating them (migration 0170). They are
+    read back after the insert, because another job may have saved the code
+    first."""
+    key = (
+        hashlib.sha256(decoded.raw_code.encode()).digest(),
+        decoded.decoder_version,
+        CATALOG_VERSION,
+    )
+    find = """
+        SELECT id, exact_army_id FROM army_code_contents
+        WHERE code_hash = %s AND decoder_version = %s AND catalog_version = %s
+    """
+    saved = connection.execute(find, key).fetchone()
+    if saved is not None:
+        return int(saved[0]), int(saved[1])
+    exact_army_id = _save_exact_army(connection, decoded)
+    lists = [
+        Jsonb([(fact.typed_id, fact.quantity, fact.origin) for fact in facts])
+        for facts in (
+            decoded.home_troops, decoded.spells, decoded.home_spells_raw,
+            decoded.cc_spells_raw, decoded.siege, decoded.cc_troops,
+        )
+    ]
+    heroes = [
+        {
+            "hero": hero.hero_typed_id,
+            "pet": hero.pet_typed_id,
+            "equipment": list(hero.equipment_typed_ids),
+            "raw_m": hero.raw_m,
+        }
+        for hero in decoded.heroes
+    ]
+    connection.execute(
+        """
+        INSERT INTO army_code_contents (
+            code_hash, decoder_version, catalog_version, catalog_hash, raw_code,
+            exact_army_id, identity_hash, home_troops, spells, home_spells,
+            cc_spells, siege, cc_troops, heroes, raw_m
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (code_hash, decoder_version, catalog_version) DO NOTHING
+        """,
+        (
+            *key, CATALOG_HASH, decoded.raw_code, exact_army_id,
+            decoded.identity_hash, *lists, Jsonb(heroes),
+            Jsonb([hero.raw_m for hero in decoded.heroes if hero.raw_m]),
+        ),
+    )
+    saved = connection.execute(find, key).fetchone()
+    return int(saved[0]), int(saved[1])
+
+
+def _save_exact_army(connection: Any, decoded: DecodedArmy) -> int:
+    existing = connection.execute(
+        "SELECT id FROM exact_armies WHERE identity_hash = %s",
+        (decoded.identity_hash,),
+    ).fetchone()
+    if existing is not None:
+        return int(existing[0])
+    troop_quantities: dict[str, int] = {}
+    for fact in decoded.home_troops:
+        troop_quantities[fact.typed_id] = (
+            troop_quantities.get(fact.typed_id, 0) + fact.quantity
+        )
+    spell_quantities: dict[str, int] = {}
+    for fact in decoded.spells:
+        spell_quantities[fact.typed_id] = (
+            spell_quantities.get(fact.typed_id, 0) + fact.quantity
+        )
+    heroes = [
+        {
+            "hero": h.hero_typed_id,
+            "pet": h.pet_typed_id,
+            "equipment": list(h.equipment_typed_ids),
+        }
+        for h in decoded.heroes
+    ]
+    inserted = connection.execute(
+        """
+        INSERT INTO exact_armies (identity_hash, decoder_version, catalog_version, catalog_hash, home_troops, spells, heroes)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (identity_hash) DO UPDATE SET identity_hash = EXCLUDED.identity_hash
+        RETURNING id
+        """,
+        (
+            decoded.identity_hash,
+            decoded.decoder_version,
+            CATALOG_VERSION,
+            CATALOG_HASH,
+            Jsonb(sorted(troop_quantities.items())),
+            Jsonb(sorted(spell_quantities.items())),
+            Jsonb(heroes),
+        ),
+    ).fetchone()
+    exact_army_id = int(inserted[0])
+    army_types.label_new_army(
+        connection, exact_army_id, sorted(troop_quantities.items()),
+        sorted(spell_quantities.items()), heroes,
+    )
+    return exact_army_id
 
 
 def complete_army_analytics(database: Database, claim: Claim) -> None:

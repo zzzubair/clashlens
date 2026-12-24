@@ -572,7 +572,7 @@ def test_army_build_leaves_the_generation_unlocked_until_it_publishes(
                 assert read[1:] == tuple(
                     value if value is not None else []
                     for value in connection.execute(
-                        f"SELECT {armies} FROM battle_army_decodes WHERE id = %s",
+                        f"SELECT {armies} FROM battle_army_decodes_with_contents WHERE id = %s",
                         (read[0],),
                     ).fetchone()
                 )
@@ -754,7 +754,7 @@ def _resave_army(
                failure_category, failure_detail, exact_army_id, identity_hash,
                home_troops, spells, home_spells, cc_spells, siege, cc_troops,
                heroes, raw_m, unresolved_components, id
-        FROM battle_army_decodes WHERE id = %s
+        FROM battle_army_decodes_with_contents WHERE id = %s
         """,
         (code_suffix, old),
     )
@@ -800,7 +800,7 @@ def test_army_correction_compares_every_frozen_side_by_contents(
                        decode.catalog_version, decode.catalog_hash,
                        decode.status, decode.failure_category,
                        decode.exact_army_id, decode.identity_hash
-                FROM battle_army_decodes AS decode, defense
+                FROM battle_army_decodes_with_contents AS decode, defense
                 WHERE decode.is_active
                 """
             )
@@ -1053,7 +1053,7 @@ def test_army_frozen_after_a_merge_reads_the_moved_report(
                            decode.catalog_version, decode.catalog_hash,
                            decode.status, decode.failure_category,
                            decode.exact_army_id, decode.identity_hash
-                    FROM battle_army_decodes AS decode, defense
+                    FROM battle_army_decodes_with_contents AS decode, defense
                     WHERE decode.battle_id = %s AND decode.is_active
                 )
                 INSERT INTO battle_day_repairs (

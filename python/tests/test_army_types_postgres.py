@@ -25,6 +25,7 @@ from domain_test_support import (
     apply_migration,
     as_api_role,
     domain_database,
+    keep_own_army_contents,
     store_observation,
     text,
 )
@@ -235,6 +236,7 @@ def test_army_types_from_saved_battles_to_the_armies_page(
             # takes its variant from its saved heroes, counted or not.
             thrower_battle = battles[("#2PP", "#8PP")]
             with database.pool.connection() as connection:
+                keep_own_army_contents(connection)
                 connection.execute(
                     """
                     UPDATE battle_army_decodes

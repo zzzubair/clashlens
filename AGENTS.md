@@ -65,6 +65,7 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **InstaBox machine**: a throwaway cloud computer, rented from InstaBox for one test run or one website check, that is deleted when it ends.
 - **Reconciliation**: working out a player's real daily result when their battles and profile snapshots don't line up.
 - **Webhook**: a secret Discord URL the alert check posts messages to.
+- **Army contents**: the troops, spells, siege machine and heroes read from one army share code, saved once for every battle that used that code.
 - **Quadlet**: Podman's text-file way of running a container as a system service.
 - **Provider-outage pause**: a shared wait for all API keys after the Clash API keeps failing, with occasional test requests until it answers again.
 - **Season rule**: a start of 5,000 on a Season's Day 1, or on any Legend day a Legend I player begins at 5,000 before their first Legend battle of the Season or since their latest promotion into Legend I, or at a mid-Season Monday Reset to a player promoted into Legend I there, taken from the game's rule that every Legend I player starts a Season there, used when the Reset reading can't give the start itself.

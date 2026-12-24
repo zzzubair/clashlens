@@ -601,7 +601,7 @@ def board_transcript(connection_info: str, boundary: datetime) -> dict[str, list
                        entry.classification,
                        CASE WHEN manifest.artifact_kind = 'army' THEN to_jsonb(ARRAY(
                            SELECT coalesce(decode.raw_code, decode.status)
-                           FROM battle_army_decodes AS decode
+                           FROM battle_army_decodes_with_contents AS decode
                            WHERE decode.id IN (
                                SELECT jsonb_array_elements_text(
                                    entry.input_identity -> 'decode_ids')::bigint)

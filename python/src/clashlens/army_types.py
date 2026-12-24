@@ -501,7 +501,7 @@ def _facts(lens: str) -> str:
                     0) AS exact_army_id,
            fact.stars, fact.destruction_percentage, decode.raw_code
     FROM army_analytics_battle_facts AS fact
-    LEFT JOIN battle_army_decodes AS decode ON decode.id = fact.decode_id
+    LEFT JOIN battle_army_decodes_with_contents AS decode ON decode.id = fact.decode_id
     WHERE fact.is_current AND fact.lens = '{lens}'
       AND fact.official_season_id = %s
       AND fact.season_day_number = ANY(%s::integer[])
@@ -663,7 +663,7 @@ def read_type_rows(
         for decode_id, troops, unnamed, heroes in connection.execute(
             """
             SELECT id, home_troops, unresolved_components, heroes
-            FROM battle_army_decodes WHERE id = ANY(%s::bigint[])
+            FROM battle_army_decodes_with_contents WHERE id = ANY(%s::bigint[])
             """,
             (partial_ids,),
         ).fetchall()
@@ -832,7 +832,7 @@ def variant_examples(
     for decode_id, *saved in connection.execute(
         """
         SELECT id, home_troops, spells, heroes, unresolved_components
-        FROM battle_army_decodes WHERE id = ANY(%s::bigint[])
+        FROM battle_army_decodes_with_contents WHERE id = ANY(%s::bigint[])
         """,
         ([-army_id for army_id in used if army_id < 0],),
     ).fetchall():
@@ -908,7 +908,7 @@ def variant_examples(
     votes: Counter[tuple[int, str]] = Counter()
     for decode_id, army_id, code in connection.execute(
         """
-        SELECT id, COALESCE(exact_army_id, -id), raw_code FROM battle_army_decodes
+        SELECT id, COALESCE(exact_army_id, -id), raw_code FROM battle_army_decodes_with_contents
         WHERE id = ANY(%s::bigint[]) AND raw_code IS NOT NULL
           AND COALESCE(exact_army_id, -id) = ANY(%s::bigint[])
         """,
@@ -964,7 +964,7 @@ def read_type_outcomes(
                     THEN decode.unresolved_components END,
                fact.stars, fact.destruction_percentage, count(*)
         FROM army_analytics_battle_facts AS fact
-        LEFT JOIN battle_army_decodes AS decode ON decode.id = fact.decode_id
+        LEFT JOIN battle_army_decodes_with_contents AS decode ON decode.id = fact.decode_id
         LEFT JOIN army_package_types AS label
           ON label.exact_army_id = decode.exact_army_id
         WHERE fact.is_current AND fact.official_season_id = (SELECT %s::text)
@@ -1003,7 +1003,7 @@ def read_day_totals(
         FROM {counts_table} AS saved
         LEFT JOIN army_package_types AS label
           ON label.exact_army_id = saved.exact_army_id
-        LEFT JOIN battle_army_decodes AS decode ON decode.id = -saved.exact_army_id
+        LEFT JOIN battle_army_decodes_with_contents AS decode ON decode.id = -saved.exact_army_id
         WHERE saved.ranked_day_start = ANY(%s::timestamptz[])
         GROUP BY 1, 2, 3, 4
         """,
