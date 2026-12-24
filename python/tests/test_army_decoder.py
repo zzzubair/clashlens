@@ -4,7 +4,12 @@ import json
 from datetime import UTC, datetime
 
 from clashlens import catalog
-from clashlens.army_decoder import DECODER_VERSION, decode_army_share_code
+from clashlens.api_players import army_units
+from clashlens.army_decoder import (
+    DECODER_VERSION,
+    DecodedArmy,
+    decode_army_share_code,
+)
 from clashlens.battle import SOURCE_PARSER_VERSION, parse_battle_log
 
 
@@ -253,3 +258,33 @@ def test_minion_prince_portal_pendant_army_decodes_completely() -> None:
         "Portal Pendant",
         "Meteor Staff",
     }
+
+
+def test_a_page_names_exactly_the_units_of_the_armies_the_decoder_accepts() -> None:
+    codes = [
+        "u5x58-3x13i1x75s2x28-3x17d1x9h0p8e14_32-1p3e8_9-4e1",
+        "h2m1p3e4_5",
+        "u1x4h0-0",
+        "u1x5s",
+        "u0x6",
+        "h1e9_9",
+        "u1x7z",
+        None,
+    ]
+    for code in codes:
+        army = decode_army_share_code(code)
+        units = set()
+        if isinstance(army, DecodedArmy):
+            counted = (*army.home_troops, *army.cc_troops, *army.spells, *army.siege)
+            units = {fact.typed_id for fact in counted}
+            for hero in army.heroes:
+                units |= {hero.hero_typed_id, *hero.equipment_typed_ids}
+                units |= {hero.pet_typed_id} - {None}
+        assert set(army_units([code, code])) == units, code
+    assert army_units(codes).keys() == army_units(codes[:2]).keys()
+
+
+def test_a_repeated_hero_is_the_reason_saved_whatever_else_is_wrong_with_it() -> None:
+    for code in ("h1-1", "h1-1e2_2", "h1-1p10000001", "h1-1e_"):
+        assert decode_army_share_code(code).detail == "duplicate hero hero:1", code
+    assert decode_army_share_code("h1-2e3_3").detail == "duplicate equipment equipment:3"

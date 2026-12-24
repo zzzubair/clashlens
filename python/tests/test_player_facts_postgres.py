@@ -133,7 +133,7 @@ def test_day_one_goal_uses_5000_baseline(database_url, archive_server, monkeypat
         assert result["plan"]["pace"] == result["plan"]["drift"] == 80
         # A page without battles names no army, so it decodes none.
         decoded = []
-        monkeypatch.setattr(api_players, "decode_army_share_code", lambda code: decoded.append(code))
+        monkeypatch.setattr(api_players, "army_unit_ids", lambda code: decoded.append(code))
         totals = served_player(story, tag, day(2) + timedelta(hours=1), battles=False)["screen_ready"]
         assert "trophy_trends" not in totals
         assert totals["army_units"] == {} and decoded == []

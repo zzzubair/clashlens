@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 DECODER_VERSION = "army-decoder-v2"
@@ -84,6 +85,7 @@ class DecodeError(Exception):
         self.detail = detail
 
 
+_LEGAL_RE = re.compile(r"[0-9x_\-.husidpem]*")
 _QTY_ID_RE = re.compile(r"^\d+x\d+$")
 _SECTION_RE = re.compile(r"([husid])([^husid]*)")
 _HERO_RE = re.compile(r"^(\d+)(?:m(\d+))?(?:p(\d+))?(?:e([\d_]+))?$")
@@ -134,6 +136,23 @@ def _guard_int(s: str, label: str) -> int:
     return v
 
 
+@lru_cache(maxsize=8192)
+def _parse_entry(entry: str, ns: str) -> tuple[str, int]:
+    """One counted unit. Armies are all different but share their entries, so
+    the newest few thousand are kept; an entry always means the same."""
+    if not _QTY_ID_RE.fullmatch(entry):
+        for ch in entry:
+            if ch.isalpha() and ch != "x":
+                raise DecodeError("unknown_token", f"unknown char {ch} in {entry}")
+        raise DecodeError("malformed", f"malformed entry {entry}")
+    qty_s, id_s = entry.split("x", 1)
+    qty = _guard_int(qty_s, "quantity")
+    rid = _guard_int(id_s, "id")
+    if qty <= 0 or qty > 1000:
+        raise DecodeError("malformed", f"quantity {qty} out of range")
+    return f"{ns}:{rid}", qty
+
+
 def _parse_section(content: str, ns: str) -> list[tuple[str, int]]:
     if content == "":
         # An empty encoded section is structurally unsupported, never a usable
@@ -148,24 +167,14 @@ def _parse_section(content: str, ns: str) -> list[tuple[str, int]]:
     for entry in content.split("-"):
         if entry == "":
             raise DecodeError("malformed", f"empty entry in {ns}")
-        if not _QTY_ID_RE.fullmatch(entry):
-            for ch in entry:
-                if ch.isalpha() and ch != "x":
-                    raise DecodeError("unknown_token", f"unknown char {ch} in {entry}")
-            raise DecodeError("malformed", f"malformed entry {entry}")
-        qty_s, id_s = entry.split("x", 1)
-        qty = _guard_int(qty_s, "quantity")
-        rid = _guard_int(id_s, "id")
-        if qty <= 0 or qty > 1000:
-            raise DecodeError("malformed", f"quantity {qty} out of range")
-        out.append((f"{ns}:{rid}", qty))
+        out.append(_parse_entry(entry, ns))
     return out
 
 
-def _decode(raw: str) -> DecodedArmy:
+def _split_sections(raw: str) -> dict[str, str]:
     if len(raw) > 2000:
         raise DecodeError("malformed", "share code too long")
-    for ch in raw:
+    for ch in "" if _LEGAL_RE.fullmatch(raw) else raw:
         if ch.isalpha() and ch not in "husidpemx":
             raise DecodeError("unknown_token", f"unknown token {ch}")
         if ch not in "0123456789x_-.husidpem":
@@ -182,13 +191,73 @@ def _decode(raw: str) -> DecodedArmy:
         pos = m.end()
     if pos != len(raw):
         raise DecodeError("malformed", f"trailing {raw[pos:]}")
+    return sections
 
+
+@lru_cache(maxsize=8192)
+def _parse_hero(chip: str) -> HeroFact:
+    """One hero with its pet and equipment, kept as ``_parse_entry`` is."""
+    match = _HERO_RE.fullmatch(chip)
+    if not match:
+        for ch in chip:
+            if ch.isalpha() and ch not in "pme":
+                raise DecodeError(
+                    "unknown_token", f"unknown hero suffix {ch} in {chip}"
+                )
+        raise DecodeError("malformed", f"malformed hero {chip}")
+    hero_s, m_s, pet_s, equip_s = match.groups()
+    hero_typed = f"hero:{_guard_int(hero_s, 'hero')}"
+    pet_typed = None
+    if pet_s is not None:
+        pet_typed = f"pet:{_guard_int(pet_s, 'pet')}"
+    equip_list: list[str] = []
+    if m_s is not None:
+        _guard_int(m_s, "m")
+    if equip_s is not None:
+        if equip_s.startswith("_") or equip_s.endswith("_") or "__" in equip_s:
+            raise DecodeError("malformed", f"bad equipment {equip_s}")
+        parts = equip_s.split("_")
+        if len(parts) > 2:
+            raise DecodeError("malformed", "equipment exceeds two")
+        for part in parts:
+            eq_typed = f"equipment:{_guard_int(part, 'equipment')}"
+            if eq_typed in equip_list:
+                raise DecodeError("malformed", f"duplicate equipment {eq_typed}")
+            equip_list.append(eq_typed)
+    return HeroFact(
+        hero_typed, pet_typed, tuple(sorted(equip_list)),
+        None if m_s is None else f"m{m_s}",
+    )
+
+
+def _parse_heroes(h_content: str) -> list[HeroFact]:
+    """A repeated hero is refused as repeated, whatever else is wrong with it."""
+    if h_content == "":
+        raise DecodeError("structurally_unsupported", "empty hero section")
+    heroes: dict[str, HeroFact] = {}
+    for chip in h_content.split("-"):
+        if chip == "":
+            raise DecodeError("malformed", "empty hero entry")
+        try:
+            hero = _parse_hero(chip)
+            typed = hero.hero_typed_id
+        except DecodeError:
+            match = _HERO_RE.fullmatch(chip)
+            if not match or (typed := f"hero:{_guard_int(match[1], 'hero')}") not in heroes:
+                raise
+        if typed in heroes:
+            raise DecodeError("malformed", f"duplicate hero {typed}")
+        heroes[typed] = hero
+    return list(heroes.values())
+
+
+def _decode(raw: str) -> DecodedArmy:
+    sections = _split_sections(raw)
     home_troops: list[TroopFact] = []
     cc_troops: list[TroopFact] = []
     home_spells: list[SpellFact] = []
     cc_spells: list[SpellFact] = []
     siege: list[SiegeFact] = []
-    heroes: list[HeroFact] = []
 
     for letter, origin, troops in (
         ("u", "home", home_troops), ("i", "clan_castle", cc_troops)
@@ -208,56 +277,7 @@ def _decode(raw: str) -> DecodedArmy:
         for typed, qty in _parse_section(sections[letter], "spell"):
             spells.append(SpellFact(typed, qty, origin))
 
-    if "h" in sections:
-        h_content = sections["h"]
-        if h_content == "":
-            raise DecodeError("structurally_unsupported", "empty hero section")
-        seen_heroes: set[str] = set()
-        chips = h_content.split("-")
-        for chip in chips:
-            if chip == "":
-                raise DecodeError("malformed", "empty hero entry")
-            match = _HERO_RE.fullmatch(chip)
-            if not match:
-                for ch in chip:
-                    if ch.isalpha() and ch not in "pme":
-                        raise DecodeError(
-                            "unknown_token", f"unknown hero suffix {ch} in {chip}"
-                        )
-                raise DecodeError("malformed", f"malformed hero {chip}")
-            hero_s, m_s, pet_s, equip_s = match.groups()
-            hero_id = _guard_int(hero_s, "hero")
-            hero_typed = f"hero:{hero_id}"
-            if hero_typed in seen_heroes:
-                raise DecodeError("malformed", f"duplicate hero {hero_typed}")
-            seen_heroes.add(hero_typed)
-            pet_typed = None
-            if pet_s is not None:
-                pet_typed = f"pet:{_guard_int(pet_s, 'pet')}"
-            equip_list: list[str] = []
-            raw_m = f"m{m_s}" if m_s is not None else None
-            if m_s is not None:
-                _guard_int(m_s, "m")
-            if equip_s is not None:
-                if equip_s.startswith("_") or equip_s.endswith("_") or "__" in equip_s:
-                    raise DecodeError("malformed", f"bad equipment {equip_s}")
-                parts = equip_s.split("_")
-                if len(parts) > 2:
-                    raise DecodeError("malformed", "equipment exceeds two")
-                for part in parts:
-                    if part == "":
-                        raise DecodeError("malformed", "empty equipment")
-                    eid = _guard_int(part, "equipment")
-                    eq_typed = f"equipment:{eid}"
-                    if eq_typed in equip_list:
-                        raise DecodeError(
-                            "malformed", f"duplicate equipment {eq_typed}"
-                        )
-                    equip_list.append(eq_typed)
-            heroes.append(
-                HeroFact(hero_typed, pet_typed, tuple(sorted(equip_list)), raw_m)
-            )
-
+    heroes = _parse_heroes(sections["h"]) if "h" in sections else []
     pooled = tuple(sorted(home_spells + cc_spells, key=lambda x: x.typed_id))
 
     from collections import Counter
@@ -297,6 +317,27 @@ def _decode(raw: str) -> DecodedArmy:
         decoder_version=DECODER_VERSION,
         identity_hash=identity_hash,
     )
+
+
+_UNIT_SECTIONS = (("u", "troop"), ("i", "troop"), ("s", "spell"), ("d", "spell"))
+
+
+def army_unit_ids(raw_code: str) -> set[str]:
+    """Every unit in an army code: its troops, sieges, spells, heroes, pets
+    and equipment, or none for a code ``decode_army_share_code`` refuses."""
+    ids: set[str] = set()
+    try:
+        sections = _split_sections(raw_code)
+        for letter, kind in _UNIT_SECTIONS:
+            if letter in sections:
+                ids.update(unit for unit, _ in _parse_section(sections[letter], kind))
+        for hero in _parse_heroes(sections["h"]) if "h" in sections else ():
+            ids.update((hero.hero_typed_id, *hero.equipment_typed_ids))
+            if hero.pet_typed_id is not None:
+                ids.add(hero.pet_typed_id)
+    except DecodeError:
+        return set()
+    return ids
 
 
 # Where an old partial army kept each unnamed id, by army code section.
