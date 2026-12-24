@@ -244,6 +244,19 @@ def queue_for_season_rule_start(connection: Any, player_id: int, day_start: date
                id=player_id, before=before)
 
 
+def unread_profile(player: str, at: str, last_check: str, reset: str, ended: str) -> str:
+    """SQL, over SQL expressions: whether a profile read by ``at``, after the
+    player's last battle-log check and the latest Reset, can still change
+    the day from ``ended`` that ended there (``settled``). Needs the query's
+    ``%(rule)s``."""
+    return f"""EXISTS (SELECT 1 FROM collector_observations AS profile
+        WHERE profile.player_id = {player} AND profile.endpoint = 'profile'
+          AND profile.http_status BETWEEN 200 AND 299
+          AND profile.response_completed_at <= {at}
+          AND profile.response_completed_at > GREATEST({last_check}, {reset})
+          AND NOT {settled(player, ended, "profile.response_completed_at")})"""
+
+
 def queue_for_check(connection: Any, check: Any) -> None:
     """A successful unchanged battle-log check (``collector_db``) saves no log
     yet covers each profile read since the last check and the latest Reset:
@@ -257,16 +270,10 @@ def queue_for_check(connection: Any, check: Any) -> None:
         f"reconcile:check:{check.player_id}:{check.response_completed_at}",
         "battle_log_check",
         jobs=_COLLECTOR_JOBS,
-        only_if=f"""EXISTS (SELECT 1 FROM collector_observations AS profile
-            WHERE profile.player_id = %(reader)s AND profile.endpoint = 'profile'
-              AND profile.http_status BETWEEN 200 AND 299
-              AND profile.response_completed_at <= %(at)s
-              AND profile.response_completed_at > GREATEST((
-                  SELECT last_success_at FROM collector_response_state
-                  WHERE scope = %(scope)s AND identity_key = %(identity)s
-                    AND endpoint = 'battle_log'), %(reset)s)
-              AND NOT {settled("%(reader)s", "%(ended)s",
-                               "profile.response_completed_at")})""",
+        only_if=unread_profile("%(reader)s", "%(at)s", """(
+            SELECT last_success_at FROM collector_response_state
+            WHERE scope = %(scope)s AND identity_key = %(identity)s
+              AND endpoint = 'battle_log')""", "%(reset)s", "%(ended)s"),
         at=check.response_completed_at, reader=check.player_id,
         scope=check.scope, identity=check.identity_key, reset=reset,
         ended=reset - timedelta(days=1),

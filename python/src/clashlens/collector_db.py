@@ -1056,7 +1056,7 @@ class CollectorDatabase:
             ),
         )
         if handoff.profile_extras is not None:
-            profile_extras.store(connection, handoff)
+            profile_extras.store(connection, [handoff])
         if (
             handoff.endpoint == "battle_log"
             and 200 <= handoff.http_status < 300
