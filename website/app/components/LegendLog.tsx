@@ -690,6 +690,13 @@ function BattleList({
   );
 }
 
+const battleResult = ({
+  stars,
+  destructionPercentage,
+  trophyChange,
+}: RankedBattleEvent) =>
+  `${stars} stars, ${destructionPercentage}% destruction, ${formatSigned(trophyChange)} trophies`;
+
 function BattleRow({
   event,
   side,
@@ -718,13 +725,10 @@ function BattleRow({
     return (
       <li className={`battle-row battle-row-${side}`} id={`battle-${event.battleId}`}>
         <div className="battle-line">
-          <span className="sr-only">
-            {event.stars} stars, {event.destructionPercentage}% destruction,{" "}
-            {formatSigned(event.trophyChange)} trophies
-          </span>
+          <span className="sr-only">{battleResult(event)}</span>
           <span className="battle-score" aria-hidden="true">
             <Stars count={event.stars} />
-            <small>{event.destructionPercentage}%</small>
+            <small>{`${event.destructionPercentage}%`}</small>
           </span>
           <span className="battle-who">
             <Link
@@ -755,13 +759,10 @@ function BattleRow({
   return (
     <li className={`battle-row battle-row-${side}`} id={`battle-${event.battleId}`}>
       <div className="battle-line">
-        <span className="sr-only">
-          {event.stars} stars, {event.destructionPercentage}% destruction,{" "}
-          {formatSigned(event.trophyChange)} trophies
-        </span>
+        <span className="sr-only">{battleResult(event)}</span>
         <span className="battle-score" aria-hidden="true">
           <Stars count={event.stars} />
-          <small>{event.destructionPercentage}%</small>
+          <small>{`${event.destructionPercentage}%`}</small>
         </span>
         <span className="battle-who">
           <bdi className="battle-name">{opponent}</bdi>
@@ -789,31 +790,31 @@ function BattleRow({
         </button>
       </div>
       <div className="battle-more" id={`more-${event.battleId}`} hidden={!open}>
-        <p>
-          {event.opponent.name ? (
-            <span className="player-tag">{event.opponent.tag}</span>
-          ) : null}
-          <Link className="battle-link" to={theirLog} aria-label={logName}>
-            Their Legend log
-          </Link>
-          {open ? (
-            <a
-              className="battle-copy"
-              href={copyArmyLink(event.armyShareCode)}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Copy army from the battle against ${opponent}, opens in a new tab`}
-            >
-              Copy army
-            </a>
-          ) : null}
-        </p>
         {open ? (
-          <ArmyPortraits
-            id={`army-${event.battleId}`}
-            code={event.armyShareCode}
-            names={units}
-          />
+          <>
+            <p>
+              {event.opponent.name ? (
+                <span className="player-tag">{event.opponent.tag}</span>
+              ) : null}
+              <Link className="battle-link" to={theirLog} aria-label={logName}>
+                Their Legend log
+              </Link>
+              <a
+                className="battle-copy"
+                href={copyArmyLink(event.armyShareCode)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Copy army from the battle against ${opponent}, opens in a new tab`}
+              >
+                Copy army
+              </a>
+            </p>
+            <ArmyPortraits
+              id={`army-${event.battleId}`}
+              code={event.armyShareCode}
+              names={units}
+            />
+          </>
         ) : null}
       </div>
     </li>
