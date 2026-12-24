@@ -182,7 +182,7 @@ def complete_battle_log(
                     observation_id, player_id, parser_version, observed_at,
                     row_count, has_row_gap
                 ) VALUES (%s, %s, %s, %s, %s, %s)
-                ON CONFLICT (observation_id, parser_version) DO UPDATE SET
+                ON CONFLICT (observation_id, hashtextextended(parser_version, 0)) DO UPDATE SET
                     row_count = EXCLUDED.row_count,
                     has_row_gap = EXCLUDED.has_row_gap
                 RETURNING id
