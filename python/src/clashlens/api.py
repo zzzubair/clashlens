@@ -183,6 +183,7 @@ def create_app(
     operating_metrics = api_metrics or ApiMetrics()
     freshness_lock = Lock()
     live_board = api_leaderboard.LiveBoardCache()
+    compared_days = api_groups.KeptDays()
     dashboard_board = api_dashboard.DashboardBoard(live_board)
     dashboard_army_days = api_dashboard.ArmyDays()
     average_days = api_dashboard_legends.SharedRead(
@@ -1043,6 +1044,7 @@ def create_app(
                 days=days,
                 now=current_time(),
                 freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
+                kept_days=compared_days,
             )
         except api_groups.GroupTooLarge as error:
             raise ApiError(
@@ -1054,6 +1056,23 @@ def create_app(
         if result is None:
             raise ApiError(404, "group_not_found")
         return JSONResponse(status_code=200, content=result)
+
+    @app.get("/v1/account/comparisons")
+    def group_comparisons(request: Request, days: int = Query(default=7)) -> JSONResponse:
+        context = authorize(request, "groups.read", production_database)
+        assert production_database is not None and context.account is not None
+        if days not in api_groups.COMPARISON_DAYS:
+            raise ApiError(422, "invalid_request")
+        return JSONResponse(
+            content=api_groups.get_group_comparisons(
+                production_database,
+                context.account.internal_id,
+                days=days,
+                now=current_time(),
+                freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
+                kept_days=compared_days,
+            )
+        )
 
     @app.get("/v1/account/summary")
     def summary(request: Request) -> JSONResponse:

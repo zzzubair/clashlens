@@ -95,26 +95,22 @@ export async function loader({ request }: Route.LoaderArgs): Promise<GroupsLoade
     const { createPythonClient } = await import("../services/python.server");
     const { groups, season, calendar, limits } =
       await createPythonClient(identity).listGroups();
-    const { getGroupComparison } = await import("../services/group-comparison.server");
-    const comparisons = await Promise.all(
-      groups.map((group) =>
-        group.players.length === 0
-          ? null
-          : getGroupComparison(identity, group.groupId, 7).catch(() => null),
-      ),
+    const { getGroupComparisons } = await import("../services/group-comparison.server");
+    const comparisons = await getGroupComparisons(
+      identity,
+      groups.filter((group) => group.players.length > 0).map((group) => group.groupId),
+      7,
     );
     const loaded: GroupsLoaderData = {
       ...empty,
       groups,
       previews: Object.fromEntries(
-        groups.flatMap((group, index) => {
-          const comparison = comparisons[index];
-          return comparison == null ? [] : [[group.groupId, previewPlayers(comparison)]];
+        groups.flatMap(({ groupId }) => {
+          const comparison = comparisons.get(groupId);
+          return comparison ? [[groupId, previewPlayers(comparison)]] : [];
         }),
       ),
-      previewDays: dayRange(
-        comparisons.find((comparison) => comparison != null)?.dayStarts ?? [],
-      ),
+      previewDays: dayRange([...comparisons.values()][0]?.dayStarts ?? []),
       season,
       seasonEnd: calendar.season_end,
       limits,

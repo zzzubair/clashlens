@@ -28,6 +28,7 @@ import GroupCompareRoute, {
   loader,
   TrendBars,
 } from "../../app/routes/account.groups.$groupId";
+import { getGroupComparisons } from "../../app/services/group-comparison.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 import { worstComparison } from "../fixtures/worst-case-accounts";
 
@@ -119,6 +120,66 @@ describe("group comparison", () => {
     expect(comparison?.players[0].days.map((day) => day.net)).toEqual([null, 10, 40]);
     expect(comparison?.players[0].days[0].state).toBe("retired");
     expect(comparison?.players[0].vsGroup).toBeNull();
+  });
+
+  it("reads every watchlist in one call, each as its own comparison reads", async () => {
+    const facts: Record<string, unknown> = player();
+    delete facts.in_group;
+    delete facts.vs_group;
+    const shared: Record<string, unknown> = payload();
+    delete shared.group_id;
+    delete shared.name;
+    const listed = (group_id: string, name: string, players: unknown[]) => ({
+      group_id,
+      name,
+      players,
+    });
+    mocks.requestJson.mockResolvedValue({
+      ...shared,
+      kind: "group-comparisons",
+      players: [facts, { ...facts, tag: "#8PY", you: true }],
+      groups: [
+        listed(GROUP_ID, "Rivals", [
+          [facts.tag, true, 4.5],
+          ["#8PY", false, null],
+        ]),
+        listed("second", "Clan", [["#8PY", true, null]]),
+        listed("unreadable", "Broken", [["#NOT-SENT", true, null]]),
+      ],
+    });
+    const comparisons = await getGroupComparisons(IDENTITY, [GROUP_ID], 3);
+    expect(mocks.requestJson).toHaveBeenCalledExactlyOnceWith(
+      "/v1/account/comparisons?days=3",
+      { method: "GET", identity: IDENTITY },
+    );
+    expect([...comparisons.keys()]).toEqual([GROUP_ID, "second"]);
+    expect(comparisons.get(GROUP_ID)).toEqual(
+      mapGroupComparison(
+        payload([
+          player({ in_group: true, vs_group: 4.5 }),
+          player({ tag: "#8PY", you: true, in_group: false, vs_group: null }),
+        ]),
+      ),
+    );
+    expect(comparisons.get("second")?.players.map((p) => [p.tag, p.inGroup])).toEqual([
+      ["#8PY", true],
+    ]);
+  });
+
+  it("reads each watchlist alone when one call cannot, losing only the broken one", async () => {
+    const broken = "0b0c9a52-5a0e-4a7e-9d36-6f0f6f1f0f11";
+    mocks.requestJson.mockImplementation(async (path: string) => {
+      if (path.includes(`/groups/${GROUP_ID}/`)) return payload();
+      throw new PythonApiError(503, { error: "unavailable" });
+    });
+    const comparisons = await getGroupComparisons(IDENTITY, [broken, GROUP_ID], 3);
+    expect([...comparisons.keys()]).toEqual([GROUP_ID]);
+    expect(comparisons.get(GROUP_ID)).toEqual(mapGroupComparison(payload()));
+  });
+
+  it("asks for no comparison when no watchlist has a player", async () => {
+    expect(await getGroupComparisons(IDENTITY, [], 3)).toEqual(new Map());
+    expect(mocks.requestJson).not.toHaveBeenCalled();
   });
 
   it("keeps a player waiting for their Season reset without trophies", () => {
