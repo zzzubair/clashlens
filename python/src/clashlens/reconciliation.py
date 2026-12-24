@@ -1134,6 +1134,7 @@ def _readings(data: ReconciliationInput) -> tuple[reading_rule.Reading, ...]:
     if data.next_start_trophies is not None and (
             data.unreadable_from is None or read_at < data.unreadable_from):
         readings.append(reading_rule.Reading(read_at, data.next_start_trophies, reset_reading=True,
+                        official="official_final_trophies" in data.end_baseline_evidence,
                         uncovered=data.covered_until is not None and read_at > data.covered_until))
     return tuple(readings)
 

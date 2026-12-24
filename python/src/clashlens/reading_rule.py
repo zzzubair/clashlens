@@ -103,6 +103,10 @@ class Effect:
 
 @dataclass(frozen=True, slots=True)
 class Reading:
+    """One profile's trophies, or, when ``official``, the game's own Season
+    total in the Reset profile's place: that profile's time says nothing of
+    it, so ``decide`` never leaves it out as a late reading."""
+
     read_at: datetime
     trophies: int
     # A Legend I profile naming Season 0, which the game also sends to
@@ -118,6 +122,7 @@ class Reading:
     # When its request started: a battle reported from then on may or may
     # not show in it (``reset_total``).
     requested_at: datetime | None = None
+    official: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,7 +397,7 @@ def decide(
     verdict = _verdict(judged, ledger, **rest)
     settled_at = reset_at + SETTLE_WINDOW
     if verdict.outcome == "verified" or verdict.reading is None or (
-            verdict.reading.read_at < settled_at):
+            verdict.reading.official or verdict.reading.read_at < settled_at):
         return verdict
     proving = first_proof(readings, reset_at=reset_at, stale=stale, **ledger, **rest)
     if proving is None:
