@@ -22,6 +22,7 @@ from boundary_manifest_postgres_support import (
     seed_population,
 )
 from domain_test_support import domain_database, store_observation, text
+from freshness_metrics_postgres_support import seed_check
 
 from clashlens import boundary
 from clashlens.analytics import SNAPSHOT_ORDERING_RULE_VERSION
@@ -158,6 +159,8 @@ def _assert_every_case_seeded(
 def test_board_leaves_out_players_whose_profile_went_missing_before_the_reset(
     database_url: str,
 ) -> None:
+    """With the collector's own record of when each player was last not
+    found, which the freeze looks at first, for all but KURDiSTAN."""
     readings = [
         ("#PJ22PJPQJ", 5280, _october(5, 7, 51)),  # KURDiSTAN, 404 at 08:35
         ("#8LLLG2V99", 5277, _october(6, 6, 19)),  # Eason, 404 later that day
@@ -184,6 +187,10 @@ def test_board_leaves_out_players_whose_profile_went_missing_before_the_reset(
                 endpoint="profile", body=f"{status} {tag}".encode(),
                 observed_at=at, normalized_tag=tag, http_status=status,
             )
+        not_found = {tag: at for tag, status, at in responses if status == 404}
+        with psycopg.connect(connection_info) as connection:
+            for tag, _trophies, at in readings[1:]:
+                seed_check(connection, tag, "profile", at, not_found=not_found.get(tag))
         database = Database(connection_info)
         try:
             with database.pool.connection() as connection:

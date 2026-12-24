@@ -41,6 +41,7 @@ from . import (
     league_decider,
     league_tiers,
     live_board,
+    newest_profiles,
     projected_place,
     queue_refresh,
     reconciliation_db,
@@ -232,8 +233,9 @@ class TimedMaintenance:
     The publication checks also count the newest leaderboard's army rank-band
     totals, army types and the dashboard's projected-place examples once
     missing or stale, and every five minutes recount the Season's attacks the
-    Live Leaderboard orders equal trophies by. They run only in the worker
-    process holding the maintenance permit.
+    Live Leaderboard orders equal trophies by. They save the newest profile
+    readings of tracked players who have none saved (``newest_profiles``).
+    They run only in the worker process holding the maintenance permit.
 
     Given ``derived_turns``, the publication checks and correction sweep run
     only after taking a derived lane's turn, and stay due without one; queue
@@ -312,6 +314,7 @@ class TimedMaintenance:
                     ("projected_place", lambda: projected_place.refresh_remaining_changes(self.database)),
                     ("live_attacks", lambda: analytics.refresh_live_attack_tallies(self.database)),
                     ("live_unplayed", lambda: live_board.refresh_live_unplayed(self.database)),
+                    ("newest_profiles", lambda: newest_profiles.save_missing(self.database)),
                 )
                 for name, task in tasks:
                     self.progress()
