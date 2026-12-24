@@ -8,7 +8,13 @@ import type { Server } from "node:http";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { getDefaultHighWaterMark } from "node:stream";
-import { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  constants,
+  gunzipSync,
+  gzipSync,
+} from "node:zlib";
 import type { ServerBuild } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { action } from "../../app/routes/refresh";
@@ -36,6 +42,12 @@ const boardParts = Array.from({ length: 20 }, (_, part) =>
     const place = part * 1500 + row + 1;
     return `<tr><td>${place}</td><td>#${place.toString(36).toUpperCase()}PQ2</td><td>Clasher ${place}</td><td>${5800 - Math.floor(place / 9)}</td><td>${(row % 8) + 1}</td><td>${97 - (row % 13)}%</td></tr>`;
   }).join(""),
+);
+const piecesText = boardParts.slice(0, 3).join("");
+const reactWriteSize = 2048;
+const pieces = Array.from(
+  { length: Math.ceil(piecesText.length / reactWriteSize) },
+  (_, index) => piecesText.slice(index * reactWriteSize, (index + 1) * reactWriteSize),
 );
 const appAsset = "window.example = true;\n".repeat(40);
 const tinyAsset = "window.tiny = 1;";
@@ -130,6 +142,19 @@ beforeEach(async () => {
                   pull(controller) {
                     if (part < boardParts.length)
                       controller.enqueue(new TextEncoder().encode(boardParts[part++]));
+                    else controller.close();
+                  },
+                }),
+                { headers: { "Content-Type": "text/html" } },
+              );
+            }
+            if (params.kind === "pieces") {
+              const left = [...pieces];
+              return new Response(
+                new ReadableStream({
+                  pull(controller) {
+                    const piece = left.shift();
+                    if (piece) controller.enqueue(new TextEncoder().encode(piece));
                     else controller.close();
                   },
                 }),
@@ -336,6 +361,15 @@ it.each([
     }
   },
 );
+
+it("sends a page written in small pieces about as small as one written whole", async () => {
+  const response = await getResponse("/responses/pieces", "br");
+  expect(brotliDecompressSync(response.body).toString()).toBe(piecesText);
+  const whole = brotliCompressSync(piecesText, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
+  });
+  expect(response.body.length).toBeLessThan(whole.length * 1.05);
+});
 
 it("removes the original length when compressing and preserves existing encodings", async () => {
   const compressed = await getResponse("/responses/length");
