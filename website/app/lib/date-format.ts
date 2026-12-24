@@ -1,30 +1,26 @@
-const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const MONTHS =
+  "January February March April May June July August September October November December".split(
+    " ",
+  );
+const WEEKDAYS = "Sun Mon Tue Wed Thu Fri Sat".split(" ");
 
-function formatDate(options: Intl.DateTimeFormatOptions, value: string | number | Date) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Invalid Date";
-  const key = JSON.stringify(options);
-  let format = dateFormats.get(key);
-  if (!format) {
-    format = new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
-    dateFormats.set(key, format);
-  }
-  return format.format(date);
+export function utcMonth(value: string | number | Date): string {
+  return MONTHS[new Date(value).getUTCMonth()]?.slice(0, 3) ?? "Invalid Date";
 }
 
 export function utcDate(
   value: string | number | Date,
-  { weekday = false, year = false }: { weekday?: boolean; year?: boolean } = {},
+  {
+    weekday = false,
+    year = false,
+    longMonth = false,
+  }: { weekday?: boolean; year?: boolean; longMonth?: boolean } = {},
 ): string {
-  return formatDate(
-    {
-      ...(weekday ? { weekday: "short" } : {}),
-      day: "numeric",
-      month: "short",
-      ...(year ? { year: "numeric" } : {}),
-    },
-    value,
-  ).replace("Sept", "Sep");
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Invalid Date";
+  const month = longMonth ? MONTHS[date.getUTCMonth()] : utcMonth(date);
+  const day = `${date.getUTCDate()} ${month}${year ? ` ${date.getUTCFullYear()}` : ""}`;
+  return weekday ? `${WEEKDAYS[date.getUTCDay()]}${year ? "," : ""} ${day}` : day;
 }
 
 export function dayRange(starts: string[]): string | null {
@@ -32,9 +28,7 @@ export function dayRange(starts: string[]): string | null {
   const last = starts.at(-1);
   if (first === undefined || last === undefined) return null;
   const day = (start: string) => new Date(start).getUTCDate();
-  const month = (start: string) =>
-    formatDate({ month: "short" }, start).replace("Sept", "Sep");
-  return month(first) === month(last)
-    ? `${day(first)}–${day(last)} ${month(last)}`
-    : `${day(first)} ${month(first)} – ${day(last)} ${month(last)}`;
+  return utcMonth(first) === utcMonth(last)
+    ? `${day(first)}–${day(last)} ${utcMonth(last)}`
+    : `${day(first)} ${utcMonth(first)} – ${day(last)} ${utcMonth(last)}`;
 }

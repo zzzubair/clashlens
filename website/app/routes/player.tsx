@@ -85,6 +85,7 @@ import {
   type AutomaticRefresh,
   type LookupWait,
 } from "../lib/player-refresh";
+import { formatNumber } from "../lib/number-format";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
 import { gapLabel, inGap, logGaps, seasonDayDate } from "../lib/season-shape";
 import type { LiveClan } from "../services/live-clan.server";
@@ -617,7 +618,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
                   <span className="metric-label">Last Legend I trophies</span>
                   <strong className="player-trophy-count">
                     <TrophyMark />
-                    {leftOn.toLocaleString("en-GB")}
+                    {formatNumber(leftOn)}
                   </strong>
                   <span className="player-reset-note">
                     Left Legend I at the {seasonDayDate(shape, droppedRun.last + 1)} Reset
@@ -628,7 +629,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
                   <span className="metric-label">Trophies</span>
                   <strong className="player-trophy-count">
                     <TrophyMark />
-                    {lookup.profile.trophies.toLocaleString("en-GB")}
+                    {formatNumber(lookup.profile.trophies)}
                   </strong>
                 </div>
               )}
@@ -750,7 +751,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
                 </strong>
                 <span className="player-reset-note">
                   Last saved before the reset:{" "}
-                  {trackedPlayer.profile.trophies.toLocaleString("en-GB")}
+                  {formatNumber(trackedPlayer.profile.trophies)}
                 </span>
               </>
             ) : (
@@ -769,7 +770,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
                 ) : (
                   <TrophyMark />
                 )}
-                {trackedPlayer.profile.trophies.toLocaleString("en-GB")}
+                {formatNumber(trackedPlayer.profile.trophies)}
               </strong>
             )}
           </div>
@@ -1046,7 +1047,7 @@ function ago(seconds: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
   const days = Math.floor(hours / 24);
-  return `${days.toLocaleString("en-GB")} day${days === 1 ? "" : "s"} ago`;
+  return `${formatNumber(days)} day${days === 1 ? "" : "s"} ago`;
 }
 
 async function safeError(cause: unknown): Promise<WebsiteErrorResponse> {

@@ -1,4 +1,4 @@
-import { signedNumber } from "../lib/number-format";
+import { formatNumber, signedNumber } from "../lib/number-format";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -870,7 +870,7 @@ function Members({
                     <DayBars days={player.days} />
                     {player.net == null ? null : (
                       <span className="sr-only">
-                        , last 7 days {signedNumber(player.net, { locale: "en" })}
+                        , last 7 days {signedNumber(player.net)}
                       </span>
                     )}
                   </>
@@ -881,7 +881,7 @@ function Members({
                   ) : (
                     <>
                       <TrophyIcon />
-                      {player.trophies.toLocaleString("en")}
+                      {formatNumber(player.trophies)}
                       <span className="sr-only"> trophies</span>
                     </>
                   )}
@@ -913,7 +913,7 @@ function DayBars({ days }: { days: (number | null)[] }) {
 function Signed({ value }: { value: number }) {
   return (
     <span className={value > 0 ? "score-positive" : value < 0 ? "score-negative" : ""}>
-      {signedNumber(value, { locale: "en" })}
+      {signedNumber(value)}
     </span>
   );
 }
@@ -935,7 +935,7 @@ function MemberName({ player }: { player: GroupPlayer }) {
           ) : (
             <>
               <TrophyIcon />
-              <span className="score">{player.trophies.toLocaleString("en")}</span>
+              <span className="score">{formatNumber(player.trophies)}</span>
               <span className="sr-only"> trophies</span>
             </>
           )

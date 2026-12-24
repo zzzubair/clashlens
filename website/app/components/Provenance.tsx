@@ -1,13 +1,7 @@
 import { useEffect, useState } from "react";
 
-const utcTimestampFormatter = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
+import { utcDate } from "../lib/date-format";
+
 let localTimestampFormatter: Intl.DateTimeFormat | null = null;
 let localTimeFormatter: Intl.DateTimeFormat | null = null;
 
@@ -40,7 +34,7 @@ export function useServerTime(loadedAt: string | undefined) {
 export function formatTimestamp(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Unknown";
-  return `${utcTimestampFormatter.format(date).replace("Sept", "Sep")} UTC`;
+  return `${utcDate(date, { year: true })}, ${date.toISOString().slice(11, 16)} UTC`;
 }
 
 export function LocalTimestamp({

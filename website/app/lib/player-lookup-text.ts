@@ -1,3 +1,4 @@
+import { formatNumber } from "./number-format";
 import type {
   DayPresentation,
   DayStatus,
@@ -263,7 +264,7 @@ export function dayEnd(day: RankedDaySummary) {
   const c = end.conflict;
   const own = end.after_reset;
   const conflict = c
-    ? `Battles add up to ${c.battle_end.toLocaleString("en-GB")}${c.reset_kind ? `, which the ${c.reset_kind === "season" ? "Season" : "weekly"} reset takes to ${own!.toLocaleString("en-GB")}` : ""}; next day started at ${c.next_start.toLocaleString("en-GB")}.`
+    ? `Battles add up to ${formatNumber(c.battle_end)}${c.reset_kind ? `, which the ${c.reset_kind === "season" ? "Season" : "weekly"} reset takes to ${formatNumber(own!)}` : ""}; next day started at ${formatNumber(c.next_start)}.`
     : null;
   const evidence = dayPresentation(
     day.presentation!.is_current

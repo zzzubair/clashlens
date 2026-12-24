@@ -41,6 +41,7 @@ import {
 import { publicPageMeta } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import { seasonDates, unavailableSeasonDates } from "../lib/season-end";
+import { utcDate } from "../lib/date-format";
 import type { Route } from "./+types/army-analytics";
 
 export function links() {
@@ -406,7 +407,7 @@ const extraColumns: SortColumn[] = [
   "average-stars",
   "average-destruction",
 ];
-const nameOrder = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+let nameOrder: Intl.Collator | null = null;
 const FIRST_ROWS = 20;
 
 /** Other and unidentified armies are no army type of their own: last, with no rank. */
@@ -419,6 +420,11 @@ function shownRow(row: ArmyRow): ArmyRow {
   return row.key === "army-type:2" ? { ...row, label: "Army not identified" } : row;
 }
 
+function byName(left: string, right: string) {
+  nameOrder ??= new Intl.Collator("en", { sensitivity: "base", numeric: true });
+  return nameOrder.compare(left, right);
+}
+
 function sortedRows(rows: ArmyRow[], sort: TableSort) {
   const value = sortColumns[sort.column].value;
   return [...rows].sort((a, b) => {
@@ -426,12 +432,12 @@ function sortedRows(rows: ArmyRow[], sort: TableSort) {
     const right = value(b);
     const comparison =
       typeof left === "string" && typeof right === "string"
-        ? nameOrder.compare(left, right)
+        ? byName(left, right)
         : Number(left) - Number(right);
     return (
       Number(isLeftover(a)) - Number(isLeftover(b)) ||
       comparison * (sort.direction === "ascending" ? 1 : -1) ||
-      nameOrder.compare(a.label, b.label) ||
+      byName(a.label, b.label) ||
       a.key.localeCompare(b.key)
     );
   });
@@ -1463,9 +1469,5 @@ function dayList(days: number[]) {
 }
 
 function shortDate(value: string) {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
+  return utcDate(value).replace("Sep", "Sept");
 }

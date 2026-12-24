@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useRevalidator } from "react-router";
 
+import { utcDate } from "./date-format";
+
 /**
  * True once the `season` (its first Reset, in Unix seconds) has run its 28
  * Legend days, so trophies loaded during it are no longer current. A page left
@@ -39,18 +41,6 @@ export function expireSeasonTrophies<
 
 export const LAST_OLDER_SEASON_END = Date.parse("2026-09-07T05:00:00Z");
 
-const SEASON_DAY = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-const SEASON_DATE = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
 /**
  * A Season named by its first and last Legend days, such as "7 Sep – 4 Oct 2026",
  * or "29 Dec 2025 – 25 Jan 2026" across a new year. `season` is its first
@@ -71,9 +61,8 @@ export function seasonDates(
  */
 export function seasonRange(start: Date, end: Date): string {
   const last = new Date(end.getTime() - 86_400_000);
-  const first =
-    start.getUTCFullYear() === last.getUTCFullYear() ? SEASON_DAY : SEASON_DATE;
-  return `${first.format(start)} – ${SEASON_DATE.format(last)}`.replaceAll("Sept", "Sep");
+  const year = start.getUTCFullYear() !== last.getUTCFullYear();
+  return `${utcDate(start, { year })} – ${utcDate(last, { year: true })}`;
 }
 
 // Kept for wording only, where Python has no dates for a Season: the error when
