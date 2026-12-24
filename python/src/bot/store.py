@@ -136,13 +136,13 @@ class Store:
         Clash Lens has never heard of the tag."""
         with self.database.pool.connection() as connection:
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            page = api_players.read_player_page(
+            page, found = api_players.read_page_with_lookup(
                 connection,
                 tag,
                 now=now,
                 freshness_seconds=FRESHNESS_SECONDS,
-            )
-            lookup = api_player_lookup.read_lookup(connection, tag)
+            ) or (None, None)
+            lookup = api_player_lookup.read_lookup(connection, tag, page=found)
             if page is None:
                 if lookup["state"] == "unknown":
                     return None

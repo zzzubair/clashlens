@@ -5,7 +5,10 @@ vi.mock("../../app/services/leaderboard.server", () => ({
   },
 }));
 vi.mock("../../app/services/python-transport.server", () => ({
-  requestJson: mocks.requestJson,
+  requestJson: (target: string, ...rest: unknown[]) =>
+    target.endsWith("/view")
+      ? Promise.reject(new Error("each part is mocked below"))
+      : mocks.requestJson(target, ...rest),
 }));
 vi.mock("../../app/services/players.server", async (importOriginal) => {
   const actual =

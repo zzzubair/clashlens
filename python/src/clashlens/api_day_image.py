@@ -90,6 +90,9 @@ def register_day_image_route(
                 held.callback(picture.place())
                 with database.pool.connection(timeout=_left(until)) as connection:
                     connection.execute(
+                        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                    )
+                    connection.execute(
                         "SELECT set_config('transaction_timeout', %s, true)",
                         (f"{int(_left(until) * 1000)}ms",),
                     )

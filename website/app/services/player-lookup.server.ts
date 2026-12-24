@@ -21,13 +21,18 @@ export async function startPlayerLookup(
 }
 
 async function lookupRequest(tag: string, method: "GET" | "POST"): Promise<PlayerLookup> {
-  const payload = await requestJson<PlayerLookup>(
+  const payload = await requestJson<unknown>(
     `/v1/players/${encodeURIComponent(tag)}/lookup`,
     {
       method: method,
       requestId: method === "POST" ? globalThis.crypto.randomUUID() : undefined,
     },
   );
+  return mapPlayerLookup(payload, tag);
+}
+
+export function mapPlayerLookup(value: unknown, tag: string): PlayerLookup {
+  const payload = value as PlayerLookup | undefined;
   if (
     payload?.tag !== tag ||
     ![

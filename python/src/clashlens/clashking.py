@@ -135,35 +135,46 @@ def get_past_seasons(
     database: Any, normalized_tag: str, *, now: datetime
 ) -> dict[str, Any] | None:
     with database.pool.connection() as connection:
-        player = connection.execute(
-            """
-            SELECT player.id, history.fetched_at
-            FROM players AS player
-            LEFT JOIN clashking_history_fetches AS history
-                ON history.player_id = player.id
-            WHERE player.normalized_tag = %s
-            """,
-            (normalized_tag,),
-        ).fetchone()
-        if player is None:
-            return None
-        player_id, fetched_at = player
-        rows = connection.execute(
-            """
-            SELECT source_season, trophies, global_rank
-            FROM clashking_season_finishes
-            WHERE player_id = %s
-            """,
-            (player_id,),
-        ).fetchall()
-        official = page_history_rows(connection, normalized_tag)
+        return read_past_seasons(connection, normalized_tag, now=now)
+
+
+def read_past_seasons(
+    connection: Any,
+    normalized_tag: str,
+    *,
+    now: datetime,
+    history: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """``history`` is the player's ``page_history_rows`` when already read."""
+    rows = connection.execute(
+        """
+        SELECT fetches.fetched_at, finish.source_season, finish.trophies,
+               finish.global_rank
+        FROM players AS player
+        LEFT JOIN clashking_history_fetches AS fetches
+            ON fetches.player_id = player.id
+        LEFT JOIN clashking_season_finishes AS finish
+            ON finish.player_id = player.id
+        WHERE player.normalized_tag = %s
+        """,
+        (normalized_tag,),
+    ).fetchall()
+    if not rows:
+        return None
+    fetched_at = rows[0][0]
+    if history is None:
+        history = page_history_rows(connection, normalized_tag)
     finishes = parse_season_finishes(
-        [{"season": label, "trophies": trophies, "rank": rank} for label, trophies, rank in rows],
+        [
+            {"season": label, "trophies": trophies, "rank": rank}
+            for _, label, trophies, rank in rows
+            if label is not None
+        ],
         now=now,
     )
     show_source = season_lists.enabled()
     by_season = {finish.season_id: finish for finish in finishes}
-    for row in official:
+    for row in history:
         if row["season_end"] <= now:
             by_season[row["official_season_id"]] = SeasonFinish(
                 row["official_season_id"],

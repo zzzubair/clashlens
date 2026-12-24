@@ -252,7 +252,11 @@ describe("the player page header", () => {
       const clan = { name: "Titans3.0", tag: "#2CLAN" };
       return Promise.resolve(Response.json({ tag, live: true, clan }));
     });
-    vi.stubGlobal("fetch", clanReads);
+    vi.stubGlobal("fetch", (input: string) =>
+      String(input).endsWith("/view")
+        ? Promise.reject(new Error("each part is mocked above"))
+        : clanReads(input),
+    );
     tracked(page("Titans2.0", "#2CLAN"));
     try {
       const tags = ["#2PP", "#8PY", "#9PY", "#2QQ", "#2LL", "#2GG", "#2RR"];

@@ -12,6 +12,23 @@ from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
 
+def assert_one_call_page(client, tag):
+    """The player page's one read holds, byte for byte, what each of its parts
+    answers alone, and null for one that answers 404."""
+    path = f"/v1/players/%23{tag[1:]}"
+
+    def answer(part):
+        response = client.get(path + part, headers=signed_headers(path + part))
+        assert response.status_code in (200, 404), response.text
+        return response.text if response.status_code == 200 else "null"
+
+    assert answer("/view") == (
+        f'{{"kind":"player-view","tag":"{tag}","player":{answer("")}'
+        f',"lookup":{answer("/lookup")},"seasons":{answer("/seasons")}'
+        f',"past_seasons":{answer("/past-seasons")}}}'
+    )
+
+
 def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=True):
     api = ApiDatabase(as_api_role(story.connection_info))
     try:
@@ -22,6 +39,8 @@ def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=Tr
         target = f"/v1/players/%23{tag[1:]}" + (f"?{'&'.join(query)}" if query else "")
         with TestClient(app) as client:
             response = client.get(target, headers=signed_headers(target))
+            if battles:
+                assert_one_call_page(client, tag)
         assert response.status_code == 200, response.text
         result = response.json()
         import json
