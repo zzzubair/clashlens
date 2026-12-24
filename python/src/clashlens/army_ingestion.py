@@ -46,55 +46,57 @@ def _upsert_army_decodes(
     reset_baseline: tuple[int, int, datetime] | None = None,
     reset_lock_wait: str | None = None,
     skip_busy_battles: bool = False,
+    decode_again: bool = False,
 ) -> None:
+    """Save the army of each battle side whose newest report has none yet.
+
+    An army read by this decoder version from the same report and code is
+    not read again, unless ``decode_again``: a redecode job checks it too.
+    """
     if not battle_ids:
         return
     rows = connection.execute(
-        """
+        f"""
         SELECT b.id, p.evidence_id, p.perspective, e.army_share_code,
-               source_row.source_json
+               COALESCE(jsonb_typeof(source_row.source_json -> 'armyShareCode'),
+                        'null') IN ('null', 'string'),
+               b.ranked_day_start, b.attacker_player_id, b.defender_player_id,
+               saved.id, saved.evidence_id, saved.raw_code, saved.identity_hash,
+               saved.status, saved.failure_category
         FROM legend_battles AS b
         JOIN battle_perspectives AS p ON p.battle_id = b.id
         JOIN battle_evidence AS e ON e.id = p.evidence_id
         JOIN battle_source_rows AS source_row ON source_row.id = e.source_row_id
+        LEFT JOIN {CURRENT_DECODES} AS saved
+          ON saved.battle_id = b.id AND saved.perspective = p.perspective
         WHERE b.id = ANY(%s::bigint[])
+          AND (%s OR saved.id IS NULL OR saved.status = 'failed'
+               OR saved.evidence_id <> p.evidence_id
+               OR saved.raw_code IS DISTINCT FROM e.army_share_code)
         """,
-        (battle_ids,),
+        (DECODER_VERSION, battle_ids, battle_ids, decode_again),
     ).fetchall()
+    # Most battle logs repeat battles whose armies are already saved. Those
+    # change nothing a Reset publishes, so they skip the Reset locks below,
+    # which every battle log for the same Legend day would otherwise queue on.
+    if not rows:
+        return
     decoded_rows = []
-    for battle_id, evidence_id, perspective, raw_code, source_json in rows:
-        source_code = (
-            source_json.get("armyShareCode") if isinstance(source_json, dict) else None
-        )
-        if source_code is not None and not isinstance(source_code, str):
+    sides: dict[int, tuple[datetime, int, int]] = {}
+    for battle_id, evidence_id, perspective, raw_code, code_is_text, *battle in rows:
+        if not code_is_text:
             decoded: DecodedArmy | DecodeFailure = DecodeFailure(
                 None, "malformed", "armyShareCode must be text", DECODER_VERSION
             )
         else:
             decoded = decode_army_share_code(raw_code)
+        saved = None if battle[3] is None else battle[3:]
+        if decode_verdict(saved, evidence_id, raw_code, decoded) is DecodeVerdict.CURRENT:
+            continue
         decoded_rows.append(
             (battle_id, evidence_id, text_value(perspective), raw_code, decoded)
         )
-    current = {
-        (int(row[0]), text_value(row[1])): row[2:]
-        for row in connection.execute(
-            f"""
-            SELECT battle_id, perspective,
-                   id, evidence_id, raw_code, identity_hash, status, failure_category
-            FROM {CURRENT_DECODES} AS decode
-            """,
-            (DECODER_VERSION, battle_ids),
-        ).fetchall()
-    }
-    decoded_rows = [
-        row
-        for row in decoded_rows
-        if decode_verdict(current.get((row[0], row[2])), row[1], row[3], row[4])
-        is not DecodeVerdict.CURRENT
-    ]
-    # Most battle logs repeat battles whose decodes are already saved. Those
-    # change nothing a Reset publishes, so they skip the Reset locks below,
-    # which every battle log for the same Legend day would otherwise queue on.
+        sides[battle_id] = battle[:3]
     if not decoded_rows:
         return
     # Lock order everywhere: battle locks, then a Reset baseline's work lock,
@@ -121,13 +123,8 @@ def _upsert_army_decodes(
     if not decoded_rows:
         return
     players_by_day: dict[datetime, set[int]] = {}
-    for day_start, attacker_id, defender_id in connection.execute(
-        """
-        SELECT ranked_day_start, attacker_player_id, defender_player_id
-        FROM legend_battles WHERE id = ANY(%s::bigint[])
-        """,
-        (sorted({row[0] for row in decoded_rows}),),
-    ).fetchall():
+    for battle_id in {row[0] for row in decoded_rows}:
+        day_start, attacker_id, defender_id = sides[battle_id]
         players_by_day.setdefault(day_start.astimezone(UTC), set()).update(
             (int(attacker_id), int(defender_id))
         )
@@ -1389,7 +1386,7 @@ def _redecode_group(
                         SEASON_DETAIL_RETIRED,
                         f"season {season_id} detail is retired",
                     )
-            _upsert_army_decodes(database, connection, battle_ids)
+            _upsert_army_decodes(database, connection, battle_ids, decode_again=True)
             if finish:
                 claimed_jobs.finish_claim(
                     connection, claim, job, state="complete", outcome="processed"

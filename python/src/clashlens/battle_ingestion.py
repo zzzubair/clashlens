@@ -628,39 +628,40 @@ def _guard_battle_rows(connection: Any, rows: list[Any]) -> list[Any]:
                 previous_start + SEASON_DURATION,
             )
         )
-    days = {item.battle.ranked_day_start for item in rows if item.battle is not None}
-    for day in sorted(days):
-        canonical_ids = {
-            season_id
-            for season_id, start, end in canonical_bounds
-            if start <= day < end
-        }
-        seasons.update(canonical_ids)
-        # A ranked day always ends RANKED_DAY_DURATION after it starts. The
-        # range on ranked_day_end keeps the (ranked_day_end, id DESC) index as
-        # the only ordered path; an equality lets PostgreSQL walk the primary
-        # key backwards through every newer day's rows instead.
-        day_end = day + RANKED_DAY_DURATION
-        season_rows = connection.execute(
+    days = sorted({item.battle.ranked_day_start for item in rows if item.battle is not None})
+    seasons.update(
+        season_id
+        for season_id, start, end in canonical_bounds
+        if any(start <= day < end for day in days)
+    )
+    # A ranked day always ends RANKED_DAY_DURATION after it starts. The
+    # range on ranked_day_end keeps the (ranked_day_end, id DESC) index as
+    # the only ordered path; an equality lets PostgreSQL walk the primary
+    # key backwards through every newer day's rows instead.
+    seasons.update(
+        text_value(row[0])
+        for row in connection.execute(
             """
-            SELECT official_season_id FROM ranked_day_versions
-            WHERE ranked_day_end >= %s AND ranked_day_end <= %s
-              AND ranked_day_start = %s
-            ORDER BY ranked_day_end, id DESC LIMIT 1
+            SELECT saved.official_season_id
+            FROM unnest(%(starts)s::timestamptz[], %(ends)s::timestamptz[])
+                AS day (day_start, day_end)
+            CROSS JOIN LATERAL (
+                SELECT official_season_id FROM ranked_day_versions
+                WHERE ranked_day_end >= day.day_end AND ranked_day_end <= day.day_end
+                  AND ranked_day_start = day.day_start
+                ORDER BY ranked_day_end, id DESC LIMIT 1
+            ) AS saved
+            UNION
+            SELECT retired.official_season_id
+            FROM season_detail_retirements AS retired
+            JOIN unnest(%(starts)s::timestamptz[]) AS day (day_start)
+              ON retired.season_start <= day.day_start
+             AND retired.season_end > day.day_start
+            WHERE retired.status IN ('finalized', 'retired')
             """,
-            (day_end, day_end, day),
+            {"starts": days, "ends": [day + RANKED_DAY_DURATION for day in days]},
         ).fetchall()
-        seasons.update(text_value(row[0]) for row in season_rows)
-        retired_rows = []
-        retired_rows = connection.execute(
-            """
-            SELECT official_season_id FROM season_detail_retirements
-            WHERE status IN ('finalized', 'retired')
-              AND season_start <= %s AND season_end > %s
-            """,
-            (day, day),
-        ).fetchall()
-        seasons.update(text_value(row[0]) for row in retired_rows)
+    )
     for season_id in sorted(seasons):
         acquire_season_lock_shared(connection, season_id)
     # The first read only discovers lock keys. Re-read after blocking on

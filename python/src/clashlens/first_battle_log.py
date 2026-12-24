@@ -11,6 +11,7 @@ known exactly, while the other evidence still decides the day's confidence.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -41,6 +42,17 @@ def _first_log(connection: Any, player_id: int) -> tuple | None:
     ).fetchone()
 
 
+def _battle_times(rows: list[dict[str, Any]], parser_version: str) -> Iterator[datetime]:
+    """When each row's battle was fought, leaving out rows with no usable time."""
+    for source in rows:
+        try:
+            yield battle._parse_battle_timestamp(
+                battle._battle_timestamp_value(source, parser_version), parser_version
+            )
+        except battle.BattleLogParseError:
+            continue
+
+
 def coverage_start(
     database: Database, connection: Any, player_id: int, ranked_day: RankedDay
 ) -> tuple[int, bool] | None:
@@ -65,19 +77,21 @@ def coverage_start(
     window_start, window_end = domain.battle_window(ranked_day.start)
     if int(first[3]) >= BATTLE_LOG_MAX_ROWS:
         parser_version = text_value(first[4])
-        times = []
-        for (source,) in connection.execute(
-            "SELECT source_json FROM battle_log_observation_source_rows WHERE battle_log_observation_id = %s",
+        (oldest_first,) = connection.execute(
+            """
+            SELECT jsonb_agg(jsonb_build_object(
+                       'battleTimestamp', source_json -> 'battleTimestamp',
+                       'battleTime', source_json -> 'battleTime')
+                   ORDER BY source_row_index DESC)
+            FROM battle_log_observation_source_rows
+            WHERE battle_log_observation_id = %s
+            """,
             (first[0],),
-        ).fetchall():
-            try:
-                times.append(battle._parse_battle_timestamp(
-                    battle._battle_timestamp_value(source, parser_version),
-                    parser_version,
-                ))
-            except (AttributeError, battle.BattleLogParseError):
-                continue
-        if not times or min(times) >= window_start:
+        ).fetchone()
+        if not any(
+            fought < window_start
+            for fought in _battle_times(oldest_first or [], parser_version)
+        ):
             return None
     return int(first[1]), first[2] >= window_end
 
