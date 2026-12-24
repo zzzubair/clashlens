@@ -81,11 +81,18 @@ def _game(story: Story, failing: tuple[str, int] | None):
         server.server_close()
 
 
+def _due_at(connection_info: str, work_id: int) -> datetime:
+    with psycopg.connect(connection_info) as connection:
+        return connection.execute(
+            "SELECT due_at FROM collector_work WHERE id = %s", (work_id,)).fetchone()[0]
+
+
 def _read_in_order(story: Story, database: CollectorDatabase, origin: str, spool: Spool,
                    boundary: datetime, sweep_id: int) -> None:
-    """The collector's own Reset work, one player at a time two seconds apart.
-    Only two profiles are saved before battle logs may start, as on 23
-    December, when profiles were still owed until 05:12."""
+    """The collector's own Reset work, one player at a time. Only two profiles
+    are saved before battle logs may start, as on 23 December, when profiles
+    were still owed until 05:12. Two other players go before a failed one's
+    retry is due, however long the failed requests took."""
     def keys(label: str) -> KeyPool:
         return KeyPool([ApiKey(label, "secret")], starts_per_second=25, concurrency_per_key=6)
 
@@ -96,15 +103,23 @@ def _read_in_order(story: Story, database: CollectorDatabase, origin: str, spool
         archive_instance_id="fixture", collector_version="board-first-test",
         max_body_bytes=spool.max_body_bytes)
     at, saved = boundary + collector_reset.PROFILE_PASS_FROM, 0
-    while not database.reset_ready(sweep_id):
+    planned: list[datetime] = []
+    for _run in range(20):
+        if database.reset_ready(sweep_id):
+            break
         story._at(at)
-        owed = [intent for intent in database.pending_intents(100, at, interactive=False)
-                if intent.kind == "reset_baseline"]
-        if owed:
-            saved += asyncio.run(collector.intents.collect(owed[0])) == "profile_saved"
-        at += timedelta(seconds=2)
+        intent = next(intent for intent in database.pending_intents(100, at, interactive=False)
+                      if intent.kind == "reset_baseline")
+        ended = asyncio.run(collector.intents.collect(intent))
+        saved += ended == "profile_saved"
+        if ended == "retrying":
+            due_at = _due_at(story.connection_info, intent.work_id)
+            planned = [due_at - timedelta(seconds=1)] * 2 + [due_at]
+        at = planned.pop(0) if planned else at + timedelta(seconds=1)
         if saved == 2:
             at = max(at, boundary + collector_reset.BATTLE_LOG_PASS_FROM)
+    else:
+        pytest.fail("the Reset's work never finished")
     while upload := claim_upload(database, owner="uploader"):
         story.archive_server[3].objects[upload.spool_key] = spool.verify(upload.response_hash)
         complete_upload(database, upload, archive_reference=f"s3://evidence/{upload.spool_key}",

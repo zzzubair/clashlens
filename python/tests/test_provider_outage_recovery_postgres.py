@@ -525,6 +525,30 @@ def test_reset_failing_while_the_api_answers_settles_after_three_retries(
         ] == [TAG]
 
 
+def test_a_recovered_reset_profile_does_not_restart_the_retry_count(
+    database_url: str, tmp_path
+) -> None:
+    """Three runs fail on the profile while the battle log answers. Then the
+    profile answers and the log fails: the fourth failed run is the last."""
+    boundary = _latest_reset(datetime.now(UTC))
+    with (
+        domain_database(database_url) as connection_info,
+        _provider() as origin,
+    ):
+        database, sweep_id = _reset_work(connection_info, boundary)
+        collector = _collector(
+            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
+        )
+        collector.client.provider_outage = ProviderOutage(threshold=10**6)
+        _Provider.mode = "profile_unavailable"
+        for _ in range(3):
+            assert _collect_reset(collector, database) == "retrying"
+        _Provider.mode = "battle_log_unavailable"
+        assert _collect_reset(collector, database) == "profile_saved"
+        assert _collect_reset(collector, database) == "failed"
+        assert database.reset_ready(sweep_id) is True
+
+
 @pytest.fixture(autouse=True)
 def _fixed_wall_clock(fixed_clock, monkeypatch):
     import sys

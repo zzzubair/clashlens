@@ -17,8 +17,9 @@ last battle of the ended day ended by 05:03:38 and the first of the new day
 started at 05:07:20 or later, and the automatic defense loss showed in no
 profile before 05:07:38. So profiles go out from ``PROFILE_PASS_FROM`` and
 battle logs, which only need to come after their profile, from
-``BATTLE_LOG_PASS_FROM``, behind any profile still owed. A late profile
-asks for its log only at the log's own turn (``collector_intents``).
+``BATTLE_LOG_PASS_FROM``, behind any profile still owed. Once a late
+profile has a usable answer, its log waits for its own turn; after any other
+answer the log is fetched at once (``IntentExecutor._collect_late_pair``).
 
 Within each pass the ended day's board members go first: until its deadline
 (``board_deadline``) the Daily board waits for them, and the worker takes Reset

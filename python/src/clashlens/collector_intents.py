@@ -108,7 +108,6 @@ class IntentExecutor:
         ):
             outcomes = await self._collect_late_pair(work, endpoints)
             if outcomes is None:
-                self._retries_while_answering.pop(intent.work_id, None)
                 return "profile_saved"
         else:
             outcomes = await collector.collect_player(
@@ -157,6 +156,7 @@ class IntentExecutor:
         Its battle log and league history then wait their turn: fetched now,
         they would go ahead of every board member whose profile is saved.
         After any other answer no later turn is certain, so they follow now.
+        The pair keeps its count of failed runs until all of it has answered.
         """
         statuses: list[int] = []
         outcomes = await self.collector.collect_player(
