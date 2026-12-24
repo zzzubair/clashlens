@@ -62,6 +62,9 @@ def supersede_battle_log(
     report_hashes = sorted({_report_hash(battle_log, row) for row in battle_log.rows})
 
     def covered(connection: Any) -> bool:
+        # The lists are matched by battle alone and the player compared after,
+        # through IN. With the player inside an EXISTS, PostgreSQL walked the
+        # whole primary key for each battle once there were 14.9 million lists.
         row = connection.execute(
             """
             SELECT EXISTS (
@@ -75,10 +78,10 @@ def supersede_battle_log(
                     FROM battle_source_rows AS source
                     WHERE source.report_hash = wanted.report_hash
                       AND (
-                          EXISTS (
-                              SELECT 1 FROM battle_payload_row_lists AS list
+                          player.id IN (
+                              SELECT list.reporting_player_id
+                              FROM battle_payload_row_lists AS list
                               WHERE list.source_row_ids @> ARRAY[source.id]
-                                AND list.reporting_player_id = player.id
                           ) OR EXISTS (
                               SELECT 1 FROM battle_payload_rows AS member
                               WHERE member.source_row_id = source.id
