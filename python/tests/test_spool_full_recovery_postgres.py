@@ -205,8 +205,9 @@ def test_cleanup_deletes_the_same_responses_with_few_lookups(
         assert deletable_hashes(limit=2000) == []
 
 
+@pytest.mark.parametrize("full", [False, True])
 def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_collection(
-    database_url: str, tmp_path, monkeypatch
+    full: bool, database_url: str, tmp_path, monkeypatch
 ) -> None:
     # On 24 December 2026 PostgreSQL cancelled this lookup at 60 seconds three
     # times, and each time the collector ended with it.
@@ -216,7 +217,9 @@ def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_colle
     with domain_database(database_url) as connection_info:
         _archive_instance(connection_info)
         database = CollectorDatabase(connection_info)
-        spool = Spool(tmp_path / "spool", max_body_bytes=64 << 10)
+        spool = Spool(
+            tmp_path / "spool", max_body_bytes=64 << 10, **({"max_objects": 1} if full else {})
+        )
         digest = _save(connection_info, database, spool, TAGS[0])
         claim = claim_upload(database, owner="uploader")
         assert claim is not None
@@ -227,6 +230,10 @@ def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_colle
             archive_instance_id="fixture-instance",
         )
         collector = _collector(spool, database, None)  # type: ignore[arg-type]
+        if full:
+            with pytest.raises(SpoolError, match="degraded_capacity") as refused:
+                spool.reserve()
+            collector.spool_health.record_failure(refused.value)
         lookups: list[float] = []
         ended: list[tuple[float, str]] = []
         deletable_hashes = database.deletable_hashes
@@ -260,10 +267,12 @@ def test_a_cancelled_cleanup_is_tried_again_after_its_rest_and_never_stops_colle
             task = asyncio.create_task(collector._upload_loop(stop, 0.01))
             await until(lambda: collector.outcomes.get("spool_cleanup_timeout") == 1, task)
             assert spool.verify(digest) is not None
+            assert collector.spool_health.capacity_exhausted is full
             blocker.execute("DELETE FROM python_processing_jobs")  # The worker read it.
             blocker.commit()
             await until(lambda: spool.verify(digest) is None, task)
             assert lookups[1] - ended[0][0] >= rest
+            await until(lambda: not collector.spool_health.capacity_exhausted, task)
             # A stop's last cleanup cancelled the same way still ends cleanly.
             blocker.execute(lock)
             stop.set()

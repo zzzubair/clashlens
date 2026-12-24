@@ -4,10 +4,10 @@ Podman runs ``clashlens.cli ready`` every 30 s and kills the worker after six
 failures in a row. On 7 Oct 2026 that check waited on the spool lock and on a
 new database connection, so a slow lock holder got a working worker killed
 four times. Once the worker runs, each claim lane and the maintenance timer
-mark the time every time round their loops, the timer also before each task
-and each Reset of a round, and the progress file records each thread's last
-mark and limit. The check fails when one thread has not marked for its own
-limit, whether or not the others still do; until 8 Oct 2026 any one thread
+mark the time every time round their loops, the timer also before each task,
+each Reset and queue maintenance, and the progress file records each thread's
+last mark and limit. The check fails when one thread has not marked for its
+own limit, whether or not the others still do; until 8 Oct 2026 any one thread
 kept the whole worker healthy. A lone thread running a
 long build writes nothing until it comes round, so only a file that cannot be
 read falls back to its age: not written for STUCK_SECONDS. STUCK_SECONDS is longer than the worker's 15-minute database query

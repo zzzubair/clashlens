@@ -901,6 +901,9 @@ class Collector:
             else asyncio.create_task(self.uploads.run(self, stop_requested))
         )
         last_sweep, next_cleanup, loop = 0.0, 0.0, asyncio.get_running_loop()
+        # A full spool skips the rest after a short turn, never this one: a
+        # cancelled lookup would hold a slow database at its limit all the time.
+        retry_cancelled = 0.0
         try:
             while not stop_requested.is_set():
                 collector_liveness.mark(self, "uploads")
@@ -908,15 +911,17 @@ class Collector:
                     await wait_or_stop(stop_requested, max(1.0, idle_seconds))
                     continue
                 try:
-                    if self.spool_health.capacity_exhausted or loop.time() >= next_cleanup:
+                    if loop.time() >= retry_cancelled and (
+                        self.spool_health.capacity_exhausted or loop.time() >= next_cleanup
+                    ):
                         try:
                             _, found = await asyncio.to_thread(self.cleanup_uploaded)
+                            next_cleanup = loop.time() + _CLEANUP_IDLE_SECONDS * (
+                                found < _CLEANUP_BATCH_SIZE
+                            )
                         except psycopg.errors.QueryCanceled:
-                            found = 0
+                            retry_cancelled = loop.time() + _CLEANUP_IDLE_SECONDS
                             self._count("spool_cleanup_timeout")
-                        next_cleanup = loop.time() + _CLEANUP_IDLE_SECONDS * (
-                            found < _CLEANUP_BATCH_SIZE
-                        )
                     if time.monotonic() - last_sweep >= 60.0:
                         last_sweep = time.monotonic()
                         await asyncio.to_thread(self.spool.cleanup_stale, 60.0)

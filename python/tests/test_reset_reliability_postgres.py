@@ -51,7 +51,6 @@ from clashlens import (
     projected_place,
     queue_refresh,
     reconciliation_db,
-    reset_baselines,
     snapshots,
     worker_liveness,
 )
@@ -805,20 +804,20 @@ def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
     # The twice-daily recheck follows the real clock; it is not under test.
     monkeypatch.setattr(queue_refresh, "due_recheck_slot", lambda _connection, _now: None)
 
-    def slow(target, name: str, minutes: int) -> None:
+    def slow(target, name: str, minutes: int, oldest: int | None = None) -> None:
         step = getattr(target, name)
 
         def run(*args, **kwargs):
             result = step(*args, **kwargs)
-            now[0] += minutes * 60
+            now[0] += 60 * (oldest if oldest and args[-1] == DAY_START else minutes)
             checks.append((name, cli._run_ready(arguments)))
             return result
 
         monkeypatch.setattr(target, name, run)
 
-    # The first task's Resets take 63 minutes together, the whole round 308.
-    slow(reset_baselines, "settle_failed_reset_work", 5)
-    slow(boundary_publication, "_reevaluate_boundary", 29)
+    # The first task's two Resets take 64 minutes together, and any two
+    # steps in a row after them 70.
+    slow(boundary_publication, "_reevaluate_boundary", 29, oldest=35)
     for target, name in (
         (late_battle_sweep.LateBattleSweep, "run_when_due"),
         (queue_refresh.DailyRecheck, "run_when_due"),
@@ -827,6 +826,7 @@ def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
         (projected_place, "refresh_remaining_changes"),
         (analytics, "refresh_live_attack_tallies"),
         (live_board, "refresh_live_unplayed"),
+        (Database, "maintain_queue"),
     ):
         slow(target, name, 35)
 
@@ -848,10 +848,9 @@ def test_a_round_of_slow_steps_publishes_the_board_and_stays_healthy(
             assert _board(database) == (1, list(PLAYERS))
         finally:
             database.close()
-    assert [name for name, _ in checks[:3]] == [
-        "settle_failed_reset_work", "_reevaluate_boundary", "_reevaluate_boundary"]
-    assert [name for name, unhealthy in checks if unhealthy] == []
-    assert '"status": "failed"' not in capsys.readouterr().out
+    assert checks and [name for name, unhealthy in checks if unhealthy] == []
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [event for event in events if event.get("status") == "failed"] == []
 
 
 def _repair_lists(connection_info: str, state: str) -> None:

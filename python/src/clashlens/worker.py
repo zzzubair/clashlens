@@ -241,9 +241,10 @@ class TimedMaintenance:
     league record's decider on a thread of its own (``league_decider``), which
     ``close`` stops.
 
-    ``progress`` is called before each task and each Reset: on 24 Dec 2026 a
-    slow database took rounds past the health check's 60 minutes, and Podman
-    killed a working worker three times.
+    ``progress`` is called before each task, each Reset and queue maintenance,
+    so the health check's 60 minutes cover one of them: on 24 Dec 2026 a slow
+    database took whole rounds past them, and Podman killed a working worker
+    three times.
     """
 
     def __init__(
@@ -325,6 +326,7 @@ class TimedMaintenance:
         if current_time >= self.next_queue_maintenance_at:
             self.next_queue_maintenance_at = current_time + 10
             maintenance_started_at = monotonic()
+            self.progress()
             self.database.maintain_queue(max_jobs=100)
             self.stage_metrics.record(
                 "python_queue_maintenance", monotonic() - maintenance_started_at

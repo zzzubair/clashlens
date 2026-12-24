@@ -105,7 +105,7 @@ def reevaluate_boundary_publications(
         # every Reset's lock until the last one finished blocked them all.
         # A Reset that needed work only after the read above, or that a long
         # pass leaves, waits for the next pass, which again starts with the
-        # newest: a new Reset never waits for every older one.
+        # newest.
         handled, started = 0, monotonic()
         for boundary_at in boundaries:
             if monotonic() - started > PASS_SECONDS:
