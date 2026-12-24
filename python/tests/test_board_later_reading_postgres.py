@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -26,7 +26,7 @@ from reconciliation_postgres_support import _processor
 from reset_scenarios_postgres_support import (
     SEASON,
     Battle,
-    Player,
+    Opposed,
     Story,
     _even,
     _ranked,
@@ -293,10 +293,10 @@ def test_a_board_shows_the_stored_total_until_an_attackers_report_reaches_the_da
     defense_at, attack_ended_at = _at(4, 59, 25), _at(5, 2, 11)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch)
-        story.players[CROSSING] = _Opposed(CROSSING, [
+        story.players[CROSSING] = Opposed(CROSSING, [
             *attacks(start, 40, 40), *defenses(start, *[10] * 7),
             Battle(defense_at, -40, False)], against={defense_at: CROSSED_BY})
-        story.players[CROSSED_BY] = _Opposed(CROSSED_BY, [Battle(attack_ended_at, 40, True)],
+        story.players[CROSSED_BY] = Opposed(CROSSED_BY, [Battle(attack_ended_at, 40, True)],
                                              against={attack_ended_at: CROSSING})
         story.reset(start, {CROSSING: (5000, SEASON)})
         story.reads(_at(4, 50, 0), {CROSSING: 5010})
@@ -556,22 +556,6 @@ def test_a_reading_repeating_a_lagging_old_reading_proves_nothing(
 DEFENDER, ATTACKER, WAITED_FOR = "#2VV", "#8VV", "#9VV"
 
 
-@dataclass
-class _Opposed(Player):
-    """A player whose battles at these times are against these tracked
-    players, so both players' reports are of one battle."""
-
-    against: dict[datetime, str] = field(default_factory=dict)
-
-    def log(self, at: datetime) -> bytes:
-        body = json.loads(super().log(at))
-        against = {when.strftime("%Y%m%dT%H%M%S.000Z"): tag for when, tag in self.against.items()}
-        for item in body["items"]:
-            item["opponentPlayerTag"] = against.get(
-                item["battleTimestamp"], item["opponentPlayerTag"])
-        return json.dumps(body).encode()
-
-
 def test_an_attackers_late_report_refreshes_the_stored_reset_total(
     database_url: str, archive_server, monkeypatch
 ) -> None:
@@ -590,10 +574,10 @@ def test_an_attackers_late_report_refreshes_the_stored_reset_total(
     defense_at, attack_ended_at = _at(4, 59, 1), _at(5, 1, 27)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, WAITED_FOR)
-        story.players[DEFENDER] = _Opposed(DEFENDER, [
+        story.players[DEFENDER] = Opposed(DEFENDER, [
             *attacks(start, 40, 40, 40, 40), *defenses(start, *[10] * 7),
             Battle(defense_at, -26, False)], against={defense_at: ATTACKER})
-        story.players[ATTACKER] = _Opposed(ATTACKER, [Battle(attack_ended_at, 26, True)],
+        story.players[ATTACKER] = Opposed(ATTACKER, [Battle(attack_ended_at, 26, True)],
                                            against={attack_ended_at: DEFENDER})
         story.players[WAITED_FOR].battles = _even(start)
         story.reset(start, {DEFENDER: (5000, SEASON), WAITED_FOR: (5000, SEASON)})
@@ -720,8 +704,8 @@ def test_a_new_day_defense_lands_when_its_attack_ends(
     defense_at, attack_ended_at = _at(5, 8, 0), _at(5, 11, 0)
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, UNTRACKED)
-        story.players[ATTACKED] = _Opposed(ATTACKED, against={defense_at: ITS_ATTACKER})
-        story.players[ITS_ATTACKER] = _Opposed(
+        story.players[ATTACKED] = Opposed(ATTACKED, against={defense_at: ITS_ATTACKER})
+        story.players[ITS_ATTACKER] = Opposed(
             ITS_ATTACKER, [Battle(attack_ended_at, 30, True)], against={attack_ended_at: ATTACKED})
         tags = (ATTACKED, UNTRACKED)
         for tag in tags:
