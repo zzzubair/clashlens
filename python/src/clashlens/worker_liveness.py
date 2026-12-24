@@ -179,14 +179,21 @@ def running_readiness(spool_root: str) -> dict[str, Any] | None:
 
 
 def answer_health_check(argv: Sequence[str]) -> None:
-    """Answer Podman's ``clashlens.cli ready`` for a running worker and exit,
+    """Answer Podman's own ``ready`` command for a running worker and exit,
     before ``cli`` imports the rest of the program: loading it took 2.7 s of
     processor time every 30 s only to read a progress file (24 Dec 2026).
-    Returns when ``cli`` must answer instead: any other command, a spool
-    folder named as an argument, or a worker not running yet."""
-    if argv[:1] != ["ready"] or any(word.startswith("--spool-r") for word in argv):
+    Returns when ``cli`` must answer: a worker not running yet, other
+    arguments, or files that cannot be read. The settings need no second
+    check: the worker, started with the same ones, checked them."""
+    match argv:
+        case ["ready", "--expected-contract-version", version] if version.isdecimal():
+            pass
+        case _:
+            return
+    try:
+        payload = running_readiness(os.environ.get("CLASHLENS_SPOOL_ROOT", ""))
+    except OSError:
         return
-    payload = running_readiness(os.environ.get("CLASHLENS_SPOOL_ROOT", ""))
     if payload is not None:
         print(json.dumps(payload))
         raise SystemExit(0 if payload["status"] == "ready" else 1)
