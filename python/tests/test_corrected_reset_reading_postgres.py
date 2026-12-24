@@ -218,7 +218,8 @@ def test_readings_that_agree_set_a_start_the_day_cannot_explain(
     - ONCE reads 4,990 at 06:55 with no battle: nothing agrees with 4,981. It
       made no attack the day before, so no late credit could explain 4,981.
     - UNCREDITED reads 4,981 again with no battle since: both its attacks of
-      40 the day before could still be uncredited, on a start of 5,061.
+      40 the day before could still be uncredited, on a start of 5,061, as no
+      reading during that day came after them.
     - LOSS_TAKEN_LATE reads as AGREED does, but one unused defense slot makes
       an automatic loss of 10 due, which could explain a drop.
 
@@ -240,8 +241,7 @@ def test_readings_that_agree_set_a_start_the_day_cannot_explain(
                 *([] if tag in (ONCE, UNCREDITED) else [attack])]
         for boundary in (before, start):
             story.reset(boundary, {tag: (total, SEASON) for tag, total in begins.items()})
-        story.reads(start + timedelta(hours=5), {
-            tag: total + (0 if tag == ONCE else 80) - 50 for tag, total in begins.items()})
+        story.reads(start + timedelta(minutes=20), begins)
         story.reset(end, dict.fromkeys(story.players, (5021 + higher, SEASON)))
         starts = []
         for minutes, totals in ((20, dict.fromkeys(story.players, 4981)),
