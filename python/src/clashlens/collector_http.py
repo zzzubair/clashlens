@@ -31,6 +31,8 @@ from urllib3.exceptions import (
 )
 from urllib3.util import connection as urllib3_connection
 
+from .http_transport import UnpackedTooLarge, gunzip_capped
+
 MAX_REDIRECTS = 3
 LEAGUE_TIERS_PATH = "/v1/leaguetiers"
 SEASON_LIST_PATH = "/v1/leagues/29000022/seasons/"
@@ -730,6 +732,11 @@ class KeyPool:
     def keys(self) -> tuple[ApiKey, ...]:
         return tuple(state.key for state in self._states)
 
+    @property
+    def waiting(self) -> int:
+        """Requests queued because every usable key is at its cap."""
+        return sum(not waiter.done() for waiter in self._waiters)
+
     async def run(
         self, request: Callable[[ApiKey, StartRequest], Awaitable[T]]
     ) -> T:
@@ -1314,6 +1321,12 @@ class OfficialApiClient:
         loop: asyncio.AbstractEventLoop,
         start_request: StartRequest,
     ) -> tuple[int, bytes, dict[str, str]]:
+        """A gzip answer is unpacked, so the saved raw response and its hash are
+        the JSON itself however it was packed; Season pages keep their gzip
+        bytes (season_lists). An error answer whose gzip body cannot be
+        unpacked keeps its status and the bytes as received, marked with their
+        content encoding, so key pauses, restrictions and retries still follow
+        the status and the saved reply is the one the game sent."""
         if not deadline.begin():
             raise ProviderFailure("timeout", retryable=True)
         _request_context.deadline = deadline
@@ -1345,7 +1358,7 @@ class OfficialApiClient:
                             "Authorization": f"Bearer {key_value}",
                             "Accept": "application/json",
                             "User-Agent": "clashlens-python-collector/1",
-                            **({"Accept-Encoding": "gzip"} if season_page else {}),
+                            "Accept-Encoding": "gzip",
                         },
                         preload_content=False,
                         redirect=False,
@@ -1380,6 +1393,18 @@ class OfficialApiClient:
                     deadline.remaining()
                     if len(body) > limit:
                         raise ProviderFailure("response_too_large", retryable=False)
+                    if not season_page and (
+                        response.headers.get("Content-Encoding") or ""
+                    ).lower() in {"gzip", "x-gzip"}:
+                        try:
+                            body = gunzip_capped(body, limit)
+                        except ValueError as error:
+                            if not 200 <= status < 300:
+                                headers["content-encoding"] = "gzip"
+                            elif isinstance(error, UnpackedTooLarge):
+                                raise ProviderFailure("response_too_large", retryable=False) from error
+                            else:
+                                raise
                     response_complete = True
                     deadline.complete()
                     return status, body, headers

@@ -75,6 +75,9 @@ def test_due_players_are_claimed_while_a_worker_row_references_them(
 
         # A player row another transaction is changing is still skipped.
         assert [work.player_id for work in claimed] == [referenced]
+        assert claimed.held
+        released = database.claim_due_players(limit=10, now=NOW)
+        assert ([work.player_id for work in released], released.held) == ([changing], False)
 
 
 def test_due_claim_reuses_only_a_current_profile_before_the_first_successful_battle(
