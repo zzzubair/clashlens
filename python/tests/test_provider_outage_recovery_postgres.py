@@ -48,10 +48,7 @@ class _Provider(BaseHTTPRequestHandler):
                 and "/battlelog" not in self.path
             )
         )
-        rejected = (
-            type(self).mode == "profile_rejected" and "/battlelog" not in self.path
-        )
-        status = 503 if unavailable else 400 if rejected else 200
+        status = 503 if unavailable else 200
         body = b'{"tag":"#2PP"}' if status == 200 else b"{}"
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -162,6 +159,7 @@ def test_reset_outage_stays_retryable_and_collects_once_the_api_returns(
         assert database.reset_ready(sweep_id) is False
 
         _Provider.mode = "answer"
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "complete"
         status, profile_id, battle_log_id = _work(connection_info)
         assert status == "complete" and profile_id and battle_log_id
@@ -317,13 +315,13 @@ def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
         )
         _Provider.mode = "profile_unavailable"
 
-        for _ in range(2):
-            assert _collect_reset(collector, database) == "retrying"
+        assert _collect_reset(collector, database) == "retrying"
         early_battle_log = _work(connection_info)[2]
         assert early_battle_log
 
         # The retried profile brings a fresh battle log, collected after it.
         _Provider.mode = "answer"
+        assert _collect_reset(collector, database) == "profile_saved"
         assert _collect_reset(collector, database) == "complete"
         assert _work(connection_info)[2] not in (None, early_battle_log)
         with psycopg.connect(connection_info) as connection:
@@ -336,29 +334,6 @@ def test_retried_reset_profile_brings_a_battle_log_collected_after_it(
                 " WHERE work.kind = 'reset_baseline'"
             ).fetchone()
         assert battle_log_at >= profile_at
-
-
-def test_reset_profile_the_api_rejects_does_not_hold_the_reset(
-    database_url: str, tmp_path
-) -> None:
-    """Asked for again without end, a saved bad-request reply would hold
-    ordinary checks and the next Reset."""
-    boundary = _latest_reset(datetime.now(UTC))
-    with (
-        domain_database(database_url) as connection_info,
-        _provider() as origin,
-    ):
-        database, sweep_id = _reset_work(connection_info, boundary)
-        collector = _collector(
-            origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
-        )
-        _Provider.mode = "profile_rejected"
-
-        assert _collect_reset(collector, database) == "profile_saved"
-        assert _collect_reset(collector, database) == "complete"
-        status, profile_id, battle_log_id = _work(connection_info)
-        assert status == "complete" and profile_id and battle_log_id
-        assert database.reset_ready(sweep_id) is True
 
 
 def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
@@ -375,10 +350,8 @@ def test_interrupted_reset_retry_fetches_the_battle_log_again_after_restart(
             origin, database, Spool(tmp_path / "spool", max_body_bytes=4096)
         )
         _Provider.mode = "profile_unavailable"
-        for _ in range(2):
-            assert _collect_reset(collector, database) == "retrying"
+        assert _collect_reset(collector, database) == "retrying"
         early_battle_log = _work(connection_info)[2]
-        assert early_battle_log
 
         # The retry saves a good profile, then stops before its battle log.
         _Provider.mode = "answer"

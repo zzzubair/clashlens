@@ -562,7 +562,7 @@ class CollectorDatabase:
         intents = []
         for row in rows:
             profile, battle_log, league_history = collector_handover.required_endpoints(
-                row[1], str(row[6]), str(row[7]), *row[8:14], intent_time
+                row[1], str(row[7]), *row[8:14], intent_time
             )
             intents.append(CollectorIntent(
                 str(row[1]), row[2], None if row[3] is None else int(row[3]),

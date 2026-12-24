@@ -17,14 +17,16 @@ last battle of the ended day ended by 05:03:38 and the first of the new day
 started at 05:07:20 or later, and the automatic defense loss showed in no
 profile before 05:07:38. So profiles go out from ``PROFILE_PASS_FROM`` and
 battle logs, which only need to come after their profile, from
-``BATTLE_LOG_PASS_FROM``, behind any profile still owed.
+``BATTLE_LOG_PASS_FROM``, behind any profile still owed. A late profile
+asks for its log only at the log's own turn (``collector_intents``).
 
 Within each pass the ended day's board members go first: until its deadline
 (``board_deadline``) the Daily board waits for them, and the worker takes Reset
-responses in the order they arrive. A player the weekly league record already
-put below Legend I for the ended day's week is on no board
-(``boundary_members``) and goes last, in the same sweep. ``pending_intents``
-follows the order the pairs are inserted in, for a due retry too.
+responses in the order they arrive. A player whose weekly league record for the
+ended day's week says anything but Legend I is on no board
+(``boundary_members``) and goes last, in the same sweep; one with no record yet
+goes first. ``pending_intents`` follows the order the pairs are inserted in,
+for a due retry too.
 """
 
 from __future__ import annotations
@@ -150,7 +152,7 @@ def begin_reset(connection: Any, boundary_at: datetime) -> int | None:
             ORDER BY EXISTS (
                 SELECT 1 FROM player_league_weeks AS week
                 WHERE week.player_id = player.id AND week.week_start = %s
-                  AND week.league = 'below_legend_i'
+                  AND week.league <> 'legend_i'
             ), player.id
             """,
             (
@@ -189,18 +191,13 @@ def _schedule_settlement_checks(
     )
 
 
-def profile_pass(
-    kind: str, boundary_at: datetime | None, now: datetime, *, first_try: bool
-) -> bool:
+def profile_pass(kind: str, boundary_at: datetime | None, now: datetime) -> bool:
     """Whether Reset pair work fetches only its profile now: before
-    ``BATTLE_LOG_PASS_FROM``, or on the first try for its profile, its battle
-    log and any league history wait. A log fetched together with a late
-    profile would go ahead of every board member whose profile is saved. After
-    a failed or unusable answer they are fetched together, so a profile that
-    keeps failing neither costs the pair its log nor escapes the retry limit."""
-    return kind == "reset_baseline" and (
-        first_try
-        or (boundary_at is not None and now < boundary_at + BATTLE_LOG_PASS_FROM)
+    ``BATTLE_LOG_PASS_FROM`` its battle log and any league history wait."""
+    return (
+        kind == "reset_baseline"
+        and boundary_at is not None
+        and now < boundary_at + BATTLE_LOG_PASS_FROM
     )
 
 
