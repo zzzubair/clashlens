@@ -38,7 +38,7 @@ def _total(*readings: Reading, state: str = "Complete", failures: tuple[str, ...
     inputs: dict[str, Any] = {
         "reset_at": RESET, "day_start": DAY_START, "state": state, "failure_reasons": failures,
         "end_before_loss": 5020, "eod": 4990, "season_end": False, "official_final": None,
-        "battles": BATTLES, "battles_usable": True, "old_reading": old, "day_effects": EFFECTS,
+        "battles": BATTLES, "battles_usable": True, "old_reading": old,
         "end_proof": {"readings": readings, "reset_at": RESET, "start_proven": True, **LEDGER},
         "reading_proof": {"readings": readings, "reset_at": RESET, **LEDGER},
     }
@@ -217,13 +217,14 @@ def test_only_an_unbroken_difference_from_well_into_the_day_rules_lag_out() -> N
     """The 04:55 reading is 20 above the day's own end, as if it lagged the
     defense for 20 at 04:40. A reading of 5,020 at 15:00 the day before, 20
     above too, shows the difference is older. One of 5,000 at 21:00 shows it
-    had gone since, and one 30 minutes into the day may lag the day before's
-    automatic loss, so neither rules the lag out."""
+    had gone since, and an automatic loss of 20 from the day before may not
+    have landed by 15:00, so neither rules the lag out."""
     old = Reading(_at(4, 55), 5040, requested_at=_at(4, 55))
     older = Reading(DAY_START + timedelta(hours=10), 5020)
     gone = Reading(DAY_START + timedelta(hours=16), 5000)
-    early = Reading(DAY_START + timedelta(minutes=30), 5020)
+    rule = {"day_start": DAY_START, "reset_at": RESET, "start": 5000, "pending_loss": 0,
+            "day_effects": EFFECTS}
     values = [_total(state="Inconsistent", failures=("trophy_equation_mismatch",), old=old,
-                     earlier_readings=earlier).value
-              for earlier in ((older,), (older, gone), (early,))]
+                     earlier_readings=earlier, day_rule=rule | {"pending_loss": loss}).value
+              for earlier, loss in (((older,), 0), ((older, gone), 0), ((older,), 20))]
     assert values == [5040, 5020, 5020]
