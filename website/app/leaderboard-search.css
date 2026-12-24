@@ -427,6 +427,22 @@
     display: none;
   }
 
+  /* The search's matches take the whole row, under it and "You #130". */
+  .rankings-controls:has(.jump-to-me) .leaderboard-search {
+    display: contents;
+  }
+
+  .rankings-controls:has(.jump-to-me) .leaderboard-search > form {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+
+  .rankings-controls:has(.jump-to-me) .leaderboard-search > [aria-live] {
+    flex: 1 0 100%;
+    order: 1;
+    margin-top: -0.5rem;
+  }
+
   .rankings-controls:has(.jump-to-me) .search-controls {
     padding-left: 0.7rem;
   }

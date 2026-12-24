@@ -254,6 +254,27 @@ html {
     gap: 0.5rem;
     margin-top: 0.5rem;
   }
+  /* In a Watchlist's row they take a line of their own under the bars, clear
+     of the 44px band the bars take taps from. */
+  .compare-table .compare-change {
+    flex-wrap: wrap;
+    min-width: 10rem;
+  }
+  .compare-table tbody tr > td[data-label$="-day gain"] {
+    grid-row: 1 / 4;
+  }
+  .compare-table .graph-steps {
+    grid-row: 3;
+    gap: 0.25rem;
+    width: 100%;
+    margin-top: 0.625rem;
+  }
+  .compare-table .graph-steps button {
+    flex: 1;
+    padding-inline: 0;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
 }
 
 /* Dark surfaces cover the shared controls, data views, and account forms. */
