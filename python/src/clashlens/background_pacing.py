@@ -82,7 +82,6 @@ from enum import StrEnum
 from threading import Lock
 from typing import Any, NamedTuple
 
-from psycopg import ClientCursor
 from psycopg.errors import LockNotAvailable
 
 BACKGROUND_PERMIT_KEY = "background-work-permit"
@@ -297,6 +296,7 @@ def background_allowance(
     it reads every background claim committed before this one took the permit.
     """
     from .db import PYTHON_LIVE_PRIORITY, PYTHON_RESET_PRIORITY
+    from .db_rows import written
     from .job_contracts import PYTHON_BACKFILL_PRIORITY, supported_job_filter
 
     supported_filter, params = supported_job_filter("job", claim=True)
@@ -325,8 +325,8 @@ def background_allowance(
     # Its values never change, so they are written into it: from its sixth
     # run on a connection psycopg prepares it and PostgreSQL keeps its plan,
     # 0.4 ms a run instead of about 15 ms planning it with the permit held.
-    bulk, rechecks, waiting, strained, late, lock_wait = connection.execute(ClientCursor(
-        connection).mogrify(f"""
+    bulk, rechecks, waiting, strained, late, lock_wait = connection.execute(written(
+        connection, f"""
         SELECT count(*) FILTER (WHERE priority = %(backfill_priority)s),
                count(*) FILTER (WHERE priority = %(recheck_priority)s),
                {live_waiting("live_due")}, {live_waiting("live_strain")},

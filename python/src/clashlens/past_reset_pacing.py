@@ -97,10 +97,10 @@ def operator_generation(connection: Any, boundary_at: datetime, generation: Any)
     ).fetchone()[0]
 
 
-def operator_correction_waits(connection: Any) -> bool:
+def operator_correction_waits(connection: Any, now: datetime | None = None) -> bool:
     """Whether an operator correction, or its builds, must wait now."""
-    now = _now(connection).astimezone(UTC).time()
-    return OPERATOR_QUIET_START <= now < PAST_RESET_QUIET_END
+    at = (now or _now(connection)).astimezone(UTC).time()
+    return OPERATOR_QUIET_START <= at < PAST_RESET_QUIET_END
 
 
 def past_reset_build_waits(connection: Any, boundary_at: datetime) -> bool:
@@ -110,18 +110,25 @@ def past_reset_build_waits(connection: Any, boundary_at: datetime) -> bool:
     )
 
 
-def past_reset_build_hold(connection: Any) -> str | None:
+def past_reset_build_hold(connection: Any, now: datetime | None = None) -> str | None:
     """In the quiet window, the newest Reset as build jobs write it; else None.
 
     The worker claims no build for a Reset before this one, so a
     build queued before the window starts after it, with no attempt spent.
     """
-    if not _in_quiet_window(_now(connection)):
+    if not _in_quiet_window(now or _now(connection)):
         return None
     latest_reset = _latest_reset(connection)
     if latest_reset is None:
         return None
     return latest_reset.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_holds(connection: Any) -> tuple[str | None, bool]:
+    """``past_reset_build_hold`` and ``operator_correction_waits`` for one
+    claim, both at one reading of the clock."""
+    now = _now(connection)
+    return past_reset_build_hold(connection, now), operator_correction_waits(connection, now)
 
 
 class CorrectionPace(StrEnum):
