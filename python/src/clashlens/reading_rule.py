@@ -383,8 +383,11 @@ def decide(
     ledger = {"end_before_loss": end_before_loss, "loss_candidates": loss_candidates,
               "loss_certain": loss_certain, "day_effects": day_effects,
               "new_day_effects": new_day_effects, "floor": floor, "reset": reset}
+    readings = tuple(readings)
     return _verdict(_judged(readings, reset_at, ledger, stale), ledger, unknown_from=unknown_from,
-                    start_proven=start_proven, history=history, proof=proof)
+                    start_proven=start_proven, history=history, proof=proof,
+                    raw=tuple(judge(item, **ledger, stale=False) or _Judged(item, False, True)
+                              for item in readings if item.reset_reading))
 
 
 def _judged(readings: Iterable[Reading], reset_at: datetime, ledger: dict[str, Any],
@@ -404,8 +407,11 @@ def _trusted(item: _Judged, unknown_from: datetime | None) -> bool:
 def _verdict(
     items: list[_Judged | None], ledger: dict[str, Any], *, unknown_from: datetime | None,
     start_proven: bool, history: frozenset[Way] | None, proof: Reading | None,
+    raw: tuple[_Judged, ...] = (),
 ) -> Verdict:
-    """``decide``'s verdict from its readings, judged in time order."""
+    """``decide``'s verdict from its readings, judged in time order. ``raw``
+    is the Reset reading, judged even where the readings set it aside as
+    stale (``_corrected``)."""
     judged = [item for item in items if item is not None]
     end_before_loss, loss_candidates, loss_certain, floor = (
         ledger["end_before_loss"], ledger["loss_candidates"], ledger["loss_certain"], ledger["floor"])
@@ -432,8 +438,7 @@ def _verdict(
     trusted = [item for item in judged if _trusted(item, unknown_from)]
     misfit, settled = _settle(trusted, history)
     if misfit is not None:
-        return replace(misfit, corrected=_corrected(
-            trusted, ledger, history, [item for item in judged if item.reading.reset_reading]))
+        return replace(misfit, corrected=_corrected(trusted, ledger, history, raw))
     shown = max((shows(item) for item in settled if not floored(item)), default=0)
     matches = [item for item in settled if clean(item)]
     possible = bool(loss_candidates) and not loss_certain
@@ -494,7 +499,7 @@ def _verdict(
 
 def _corrected(
     trusted: list[_Judged], ledger: dict[str, Any], surviving: frozenset[Way] | None,
-    raw: list[_Judged],
+    raw: tuple[_Judged, ...],
 ) -> Verdict | None:
     """What the first readings in a row to explain a contradiction as a total
     the game took back say (``Verdict.corrected``): each fits the day's end,

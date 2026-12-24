@@ -133,20 +133,24 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
     assert (next_day["state"], next_day["start"], next_day["end"]) == ("Complete", 5124, 5105)
 
 
-@pytest.mark.parametrize("read_after, players", [
-    pytest.param(7, {
+@pytest.mark.parametrize("read_after, lost, players", [
+    pytest.param(7, defenses(day(2), *[10] * 8), {
         LATE_CREDIT: ({"05:08": 40, "05:10": -20}, [("05:30", 5020, 5040), ("05:50", 5060, 5040)]),
         LATE_THREE: ({"05:06": 40, "05:10": 30, "05:27": 40},
                      [("05:25", 5080, 5040), ("05:42", 5110, 5040), ("06:00", 5150, 5040)]),
         IN_FLIGHT: ({"05:18": -28, "05:33": -30}, [("05:20", 5000, 5040), ("05:35", 4972, 5000)]),
         IN_ORDER: ({"05:16": -10, "05:21": -20}, [("05:19", 5000, 5040), ("05:24", 4990, 5000)]),
     }, id="read at 05:07"),
-    pytest.param(17, {
+    pytest.param(17, defenses(day(2), *[10] * 8), {
         LATE_TWO: ({"05:06": 30, "05:20": 40}, [("05:35", 5070, 5040), ("05:50", 5110, 5040)]),
     }, id="read at 05:17"),
+    pytest.param(4, [*defenses(day(2), 10, 5, 5, 5, 5, 5, 5), Battle(day(3) - timedelta(minutes=30), -40, False)], {
+        LATE_TWO: ({"05:06": 30, "05:20": 40},
+                   [("05:17", 5040, 5040), ("05:35", 5070, 5040), ("05:50", 5110, 5040)]),
+    }, id="read at 05:04 after a late defense"),
 ])
 def test_a_total_that_battles_can_explain_corrects_nothing(
-    database_url: str, archive_server, monkeypatch, fixed_clock, read_after, players
+    database_url: str, archive_server, monkeypatch, fixed_clock, read_after, lost, players
 ) -> None:
     """Every player's battles end the day at 5,000 and each reads 5,040 at the
     Reset. Each has its new day's battles, then its readings: when, what it
@@ -158,6 +162,8 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
       5,020, LATE_THREE's 5,040 and 5,110 and LATE_TWO's 5,070 too.
       LATE_TWO's Reset reading lacks an attack 11 minutes old. No Reset
       battle log lists the 05:06 attack yet: it is served from the cache.
+      After a 04:30 defense of 40, LATE_TWO's 05:04 reading of 5,040 also
+      looks like the total before that defense, but stays a possible start.
     - IN_FLIGHT really has 5,000, as #202GJ8UCY's real readings show. Its
       5,000 is 5,028 less the 28 too, and its 4,972 is 5,000 less the 28,
       which nothing else fits, though each reading has a battle in flight.
@@ -170,7 +176,7 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
         for tag in players:
             story.players[tag].battles = [
                 *attacks(before, 40, 40), *defenses(before, *[10] * 8),
-                *attacks(start, 40, 40), *defenses(start, *[10] * 8)]
+                *attacks(start, 40, 40), *lost]
         for boundary, trophies in ((before, 5000), (start, 5000), (end, 5040)):
             story.reset(boundary, dict.fromkeys(players, (trophies, SEASON)))
         for tag, (new_day, _) in players.items():

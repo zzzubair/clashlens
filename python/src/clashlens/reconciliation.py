@@ -458,7 +458,9 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
         verdict = reading_rule.decide(end_before_loss=rule["end_before_loss"], **proof_rule) if (
             proof_rule is not None) else None
         contradicted = verdict is not None and verdict.outcome == "contradicted"
-        settling = verdict.corrected if contradicted else verdict
+        reset_unread = data.next_start_trophies is not None and proof_rule is not None and not any(
+            item.reset_reading for item in proof_rule["readings"])
+        settling = verdict if not contradicted else None if reset_unread else verdict.corrected
         if settling is not None and settling.outcome == "verified" and settling.loss in possible and (
                 data.boundary_kind != "season"):
             automatic_loss, automatic_state, final_trophies = settling.loss, LossEvidence.CALCULATED, final_trophies - settling.loss
