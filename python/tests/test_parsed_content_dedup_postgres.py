@@ -154,14 +154,9 @@ def test_one_observation_replays_under_both_parser_versions_without_domain_chang
 
             assert ingestion.get_player(database, "#2PP") == public_result
             with psycopg.connect(connection_info) as connection:
-                payloads = connection.execute(
-                    """
-                    SELECT endpoint, response_hash, parser_version
-                    FROM parsed_source_payloads
-                    WHERE endpoint = 'profile'
-                    ORDER BY parser_version
-                    """
-                ).fetchall()
+                assert connection.execute(
+                    "SELECT count(*) FROM parsed_source_payloads"
+                ).fetchone()[0] == 0
                 profile_counts = connection.execute(
                     """
                     SELECT count(DISTINCT profile.id), count(effect.id)
@@ -182,11 +177,6 @@ def test_one_observation_replays_under_both_parser_versions_without_domain_chang
                     """,
                     (observation_id,),
                 ).fetchall()
-            assert [tuple(text(value) for value in row) for row in payloads] == [
-                ("profile", payloads[0][1], "supercell-source-parser-v1"),
-                ("profile", payloads[1][1], "supercell-source-parser-v2"),
-            ]
-            assert payloads[0][1] == payloads[1][1]
             assert profile_counts == (1, 2)
             assert [tuple(text(value) for value in row) for row in outcomes] == [
                 ("supercell-source-parser-v1", "processed", None),
@@ -799,36 +789,19 @@ def test_duplicate_profiles_reuse_canonical_and_semantic_rows(
                         (SELECT count(*) FROM parsed_source_payloads),
                         (SELECT count(*) FROM player_profile_versions),
                         (SELECT count(*) FROM player_profile_effects),
-                        (SELECT count(*) FROM observation_processing_outcomes),
-                        (SELECT count(*) FROM player_profile_effects
-                         WHERE parsed_payload_id IS NOT NULL)
+                        (SELECT count(*) FROM observation_processing_outcomes)
                     """
                 ).fetchone()
                 timestamps = connection.execute(
                     """
-                    SELECT players.updated_at, players.current_observed_at,
-                           payload.created_at, payload.parsed_json
-                    FROM players
-                    JOIN parsed_source_payloads AS payload
-                      ON payload.endpoint = 'profile'
-                    WHERE players.normalized_tag = '#2PP'
+                    SELECT updated_at, current_observed_at
+                    FROM players WHERE normalized_tag = '#2PP'
                     """
                 ).fetchone()
-                with pytest.raises(psycopg.errors.RaiseException):
-                    connection.execute(
-                        """
-                        UPDATE parsed_source_payloads
-                        SET parsed_json = '{\"contradiction\": true}'::jsonb
-                        WHERE endpoint = 'profile'
-                        """
-                    )
-                connection.rollback()
-            assert counts == (2, 2, 3, 3, 3)
+            assert counts == (0, 2, 3, 3)
             assert timestamps is not None
             assert timestamps[0] > first_updated_at
             assert timestamps[1] > NOW
-            assert timestamps[2] is not None
-            assert timestamps[3] == {"representation": "player_profile_versions"}
             with psycopg.connect(connection_info) as connection:
                 profiles = connection.execute(
                     "SELECT name, trophies, profile_json FROM player_profile_versions ORDER BY id"
@@ -1151,6 +1124,25 @@ def test_duplicate_battles_and_rankings_reuse_source_rows(
                         (SELECT count(*) FROM official_top200_version_entries)
                     """
                 ).fetchone()
+                assert connection.execute(
+                    """
+                    SELECT saved.schema_version, saved.parsed_json, whole.schema_version,
+                           whole.parsed_json
+                    FROM parsed_source_payloads AS saved
+                    JOIN parsed_source_payloads_in_full AS whole USING (id)
+                    WHERE saved.endpoint = 'battle_log'
+                    """
+                ).fetchall() == [(None, None, "battle-log-schema-v1",
+                                  {"representation": "battle_payload_rows"})]
+                with pytest.raises(psycopg.errors.RaiseException):
+                    connection.execute(
+                        """
+                        UPDATE parsed_source_payloads
+                        SET parsed_json = '{"contradiction": true}'::jsonb
+                        WHERE endpoint = 'battle_log'
+                        """
+                    )
+                connection.rollback()
             battle_items = json.loads(BATTLE_FIXTURE.read_bytes())["items"]
             valid_battles = sum(item["battleType"] == "legend" for item in battle_items)
             assert counts == (

@@ -77,8 +77,8 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
         http_status,
         response_hash,
         _observed_at,
-        endpoint,
-        schema_version,
+        _endpoint,
+        _schema_version,
     ) = claimed_jobs.observation_source(claim)
     fingerprint = content_fingerprint(
         "profile", json.dumps(profile.profile_json).encode(),
@@ -89,16 +89,6 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
     with database.connection() as connection:
         with connection.transaction():
             job = claimed_jobs.lock_live_claim(connection, claim)
-            parsed_payload_id = source_storage.record_parsed_payload(
-                connection,
-                endpoint=endpoint,
-                response_hash=response_hash,
-                parser_version=profile.parser_version,
-                schema_version=schema_version,
-                parse_outcome="valid",
-                parsed_json=profile.profile_json,
-                representation="player_profile_versions",
-            )
             connection.execute(
                 """
                 INSERT INTO players (normalized_tag, active, eligibility_state)
@@ -146,12 +136,10 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
                         name, trophies, league_tier_id, league_tier_name,
                         eligibility_state, current_league_season_id,
                         previous_league_season_id, eligibility_reason,
-                        source_contract_state, season_anchor_state, profile_json,
-                        parsed_payload_id
+                        source_contract_state, season_anchor_state, profile_json
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     RETURNING id
                     """,
@@ -166,7 +154,6 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
                         profile.eligibility_reason, profile.source_contract_state,
                         profile.season_anchor_state,
                         Jsonb({"clan": {"name": projection["clan_name"], "tag": clan_tag}}),
-                        parsed_payload_id,
                     ),
                 ).fetchone()
                 assert profile_version is not None
@@ -198,22 +185,21 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
                     if anchor_outcome is AnchorOutcome.CONFLICT
                     else None
                 ),
-                parsed_payload_id=parsed_payload_id,
             )
             connection.execute(
                 """
                 INSERT INTO player_profile_effects (
                     profile_version_id, observation_id, effect_kind,
-                    parsed_payload_id, attempt_id, processing_outcome_id,
-                    observed_at, source_http_status, endpoint_version,
-                    schema_version, parser_version
-                ) VALUES (%s, %s, 'current_profile', %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (observation_id, parser_version, effect_kind) DO NOTHING
+                    attempt_id, processing_outcome_id, observed_at,
+                    source_http_status, endpoint_version, schema_version,
+                    parser_version
+                ) VALUES (%s, %s, 'current_profile', %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (observation_id, hashtextextended(parser_version, 0)) DO NOTHING
                 """,
                 (
-                    profile_version_id, observation_id, parsed_payload_id,
-                    claim.attempt_id, processing_id, profile.observed_at,
-                    http_status, profile.endpoint_version, profile.schema_version,
+                    profile_version_id, observation_id, claim.attempt_id,
+                    processing_id, profile.observed_at, http_status,
+                    profile.endpoint_version, profile.schema_version,
                     profile.parser_version,
                 ),
             )
