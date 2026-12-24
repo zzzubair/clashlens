@@ -73,7 +73,7 @@
 }
 .player-page .log-days .log-day + .log-day,
 .player-page .log-days > * + .log-older,
-.player-page .log-older > summary + * {
+.player-page .log-older > summary + :where(.log-day, .log-gap) {
   border-top: 1px solid var(--cl-card-line);
 }
 /* A long log's older days, behind the site's one Show all row (brand.css). */
@@ -1195,7 +1195,7 @@
   background: var(--cl-panel);
 }
 .player-page .log-days * + .log-gap,
-.player-page .log-days .log-gap + * {
+.player-page .log-days .log-gap + :where(.log-day, .log-gap, .log-older) {
   border-top: 1px dashed var(--cl-outline);
 }
 .player-page .log-gap-waiting {

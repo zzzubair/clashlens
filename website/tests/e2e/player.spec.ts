@@ -1417,3 +1417,40 @@ test("a Refresh that fails after an earlier one completed does not say Updated."
   await expect(refresh).toHaveCount(0);
   expect(submissions).toBe(2);
 });
+
+test("an accepted automatic Refresh does not read the page again before it ends", async ({
+  page,
+  request,
+}) => {
+  await serveWithAge(page, request, 120);
+  const work = refreshWork();
+  const keys: (string | null)[] = [];
+  await page.route("**/resources/players/*/refresh*", (route) => {
+    if (route.request().method() !== "POST")
+      return route.fulfill({
+        json: { ...work, kind: "refresh-status", state: "failed", player: null },
+      });
+    keys.push(new URLSearchParams(route.request().postData()!).get("idempotencyKey"));
+    return route.fulfill({
+      status: 202,
+      contentType: "text/x-script",
+      headers: { "X-Remix-Response": "yes" },
+      body: encodePageData({ data: work }),
+    });
+  });
+  const pageReads: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.url().includes("/players/%232PP.data")) pageReads.push(sent.url());
+  });
+
+  await page.goto("/players/%232PP");
+  await expect(page.getByRole("region", { name: "Player refresh" })).toContainText(
+    NOT_REFRESHED,
+  );
+  await page.waitForLoadState("networkidle");
+  expect(pageReads).toEqual([]);
+
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(() => keys.length).toBe(2);
+  expect(keys[1]).not.toBe(keys[0]);
+});
