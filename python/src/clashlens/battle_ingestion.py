@@ -16,8 +16,10 @@ from . import (
     reset_baselines,
     source_storage,
 )
+from .army_decoder import DECODER_VERSION
 from .battle import ParsedBattleLog, ParsedBattleRow
 from .battle_day_repair import refresh_disagreements
+from .catalog import CATALOG_VERSION
 from .db import (
     RESET_LOCK_WAIT,
     Claim,
@@ -213,6 +215,7 @@ def complete_battle_log(
             shared_state_changed_battle_ids: set[int] = set()
 
             discoveries: list[dict[str, int]] = []
+            repeated: set[int] = set()
             if valid_rows:
                 battles = []
                 for row in valid_rows:
@@ -225,6 +228,8 @@ def complete_battle_log(
                             "ranked_day_start": battle.ranked_day_start.isoformat(),
                             "attacker_player_id": attacker_id,
                             "defender_player_id": defender_id,
+                            "perspective": battle.perspective,
+                            "source_row_id": source_row_ids[row.source_row_index],
                         }
                     )
                     discoveries.append(
@@ -256,9 +261,25 @@ def complete_battle_log(
                     """,
                     (Jsonb(discoveries), observation_id, battle_log.observed_at),
                 )
-                canonical_ids = _save_battles(connection, battles)
+                repeated = _confirm_repeats(
+                    connection, reporter_id, battles, battle_log.observed_at
+                )
+            new_rows = [
+                row
+                for row in valid_rows
+                if source_row_ids[row.source_row_index] not in repeated
+            ]
+            if new_rows:
+                canonical_ids = _save_battles(
+                    connection,
+                    [
+                        battle
+                        for battle in battles
+                        if battle["source_row_id"] not in repeated
+                    ],
+                )
                 evidence_input = []
-                for row in valid_rows:
+                for row in new_rows:
                     battle = row.battle
                     assert battle is not None
                     attacker_id = player_ids[battle.attacker_tag]
@@ -345,7 +366,7 @@ def complete_battle_log(
                     """,
                     (
                         battle_log.observed_at,
-                        [source_row_ids[row.source_row_index] for row in valid_rows],
+                        [source_row_ids[row.source_row_index] for row in new_rows],
                         observation_id,
                     ),
                 ).fetchall()
@@ -517,6 +538,99 @@ def complete_battle_log(
             claimed_jobs.finish_claim(
                 connection, claim, job, state="complete", outcome=outcome
             )
+
+
+def _confirm_repeats(
+    connection: Any,
+    reporter_id: int,
+    battles: list[dict[str, Any]],
+    observed_at: datetime,
+) -> set[int]:
+    """The reports in this log whose battles need nothing saved again.
+
+    A battle is repeated when the report selected for the player's side of it
+    is the very one this log shows. Its battle, report and agreement were
+    saved with that report, so only when it was last confirmed changes: a
+    log read before this one but processed after it must not replace it. A
+    log no newer than that confirmation repeats nothing here.
+
+    A repeat whose armies may need saving is left out, so it is saved in full
+    under its battle's lock: the other player's correction then takes its turn
+    instead of finding the armies busy and leaving its own unsaved.
+
+    The player's logs take turns from here. Two of them could otherwise each
+    confirm a battle the other corrects, and wait for each other.
+    """
+    connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+        (f"battle-log-player:{reporter_id}",),
+    )
+    repeated = {
+        int(row[0]): int(row[1])
+        for row in connection.execute(
+            """
+            UPDATE battle_perspectives AS side
+            SET source_observed_at = %s, updated_at = clock_timestamp()
+            FROM jsonb_to_recordset(%s::jsonb) AS input (
+                ranked_day_start timestamptz, attacker_player_id bigint,
+                defender_player_id bigint, perspective text, source_row_id bigint
+            )
+            JOIN legend_battles AS battle
+              USING (ranked_day_start, attacker_player_id, defender_player_id)
+            JOIN battle_evidence AS report
+              ON report.source_row_id = input.source_row_id
+             AND report.observation_row_id IS NULL
+            WHERE side.battle_id = battle.id
+              AND side.perspective = input.perspective
+              AND side.evidence_id = report.id
+              AND side.source_observed_at < %s
+            RETURNING report.source_row_id, side.battle_id
+            """,
+            (observed_at, Jsonb(battles), observed_at),
+        ).fetchall()
+    }
+    unsaved = _battles_to_decode(connection, set(repeated.values()))
+    return {report for report, battle in repeated.items() if battle not in unsaved}
+
+
+def _battles_to_decode(connection: Any, battle_ids: set[int]) -> set[int]:
+    """Which of these battles have a side whose saved army is missing, belongs
+    to another report, or was saved by another decoder or unit list. Only
+    ``decode_verdict`` can tell whether an army from an older unit list still
+    stands: some were saved as failures it now reads.
+
+    Counting ``is_active`` instead of filtering on it lets PostgreSQL answer
+    from ``battle_army_decodes_public_lookup`` alone, not the far larger table.
+    """
+    if not battle_ids:
+        return set()
+    return {
+        int(row[0])
+        for row in connection.execute(
+            """
+            SELECT side.battle_id
+            FROM battle_perspectives AS side
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS active,
+                       count(*) FILTER (
+                           WHERE army.decoder_version = %s
+                             AND army.catalog_version = %s
+                       ) AS latest
+                FROM battle_army_decodes AS army
+                WHERE army.battle_id = side.battle_id
+                  AND army.perspective = side.perspective
+                  AND army.is_active
+            ) AS saved
+            WHERE side.battle_id = ANY(%s::bigint[])
+              AND (saved.latest = 0 OR saved.active <> (
+                  SELECT count(*) FILTER (WHERE army.is_active)
+                  FROM battle_army_decodes AS army
+                  WHERE army.evidence_id = side.evidence_id
+              ))
+            """,
+            (DECODER_VERSION, CATALOG_VERSION, sorted(battle_ids)),
+        ).fetchall()
+    }
 
 
 def _save_battles(
@@ -725,6 +839,21 @@ def _record_battle_sources(
     log_id: int,
     reporter_id: int,
 ) -> dict[int, int]:
+    """Each source row index's saved battle report id, saving the new ones.
+
+    A battle log repeats most of its rows from the player's last one, and
+    looking a report up by its hash reads a random part of a large index.
+    So one other log is checked: this player's newest other log with a
+    saved payload, of the same parser version. Only if that log has a row
+    list do the rows whose hash it holds reuse its ids, read by id. Every
+    other row, new or seen only in an older log, is looked up or saved by
+    hash. A report's hash names exactly one row, so a reused id is the one
+    a lookup by hash would find.
+
+    A list saved here is the list this log reads back, so the source row
+    view is read only when no list was saved: the payload was already
+    listed, or was first listed row by row before lists existed.
+    """
     rows = [
         {
             "source_row_index": row.source_row_index,
@@ -735,50 +864,96 @@ def _record_battle_sources(
         }
         for row in battle_log.rows
     ]
-    connection.execute(
-        """
-        WITH input AS (
-            SELECT * FROM jsonb_to_recordset(%s::jsonb) AS row_data (
-                source_row_index integer, outcome text, failure_category text,
-                source_json jsonb, report_hash text
+    known = {
+        text_value(row[0]): int(row[1])
+        for row in connection.execute(
+            """
+            WITH input AS (
+                SELECT * FROM jsonb_to_recordset(%s::jsonb) AS row_data (
+                    source_row_index integer, outcome text, failure_category text,
+                    source_json jsonb, report_hash text
+                )
+            ), known AS (
+                SELECT source.report_hash, source.id
+                FROM (
+                    SELECT log.parsed_payload_id FROM battle_log_observations AS log
+                    WHERE log.player_id = %s AND log.parser_version = %s
+                      AND log.id <> %s AND log.parsed_payload_id IS NOT NULL
+                    ORDER BY log.observed_at DESC, log.id DESC LIMIT 1
+                ) AS earlier
+                JOIN battle_payload_row_lists AS list
+                  ON list.parsed_payload_id = earlier.parsed_payload_id
+                 AND list.reporting_player_id = %s
+                CROSS JOIN LATERAL unnest(list.source_row_ids) AS member (id)
+                JOIN battle_source_rows AS source ON source.id = member.id
+                WHERE source.report_hash IS NOT NULL
+            ), saved AS (
+                INSERT INTO battle_source_rows (
+                    report_hash, source_row_index, outcome, failure_category,
+                    source_json
+                )
+                SELECT report_hash, 0, outcome, failure_category, source_json
+                FROM input
+                WHERE report_hash NOT IN (SELECT report_hash FROM known)
+                ORDER BY report_hash
+                ON CONFLICT (report_hash) WHERE report_hash IS NOT NULL DO NOTHING
             )
-        )
-        INSERT INTO battle_source_rows (
-            report_hash, source_row_index, outcome, failure_category, source_json
-        )
-        SELECT report_hash, 0, outcome, failure_category, source_json
-        FROM input ORDER BY report_hash
-        ON CONFLICT (report_hash) WHERE report_hash IS NOT NULL DO NOTHING
-        """,
-        (Jsonb(rows),),
-    )
+            SELECT report_hash, id FROM known
+            """,
+            (
+                Jsonb(rows),
+                reporter_id,
+                battle_log.parser_version,
+                log_id,
+                reporter_id,
+            ),
+        ).fetchall()
+    }
     # One row lists the whole log; array position N is source row N - 1.
     # A payload first listed per row, before the list table, stays so.
     assert [row["source_row_index"] for row in rows] == list(range(len(rows)))
-    connection.execute(
+    listed = connection.execute(
         """
         WITH input AS (
             SELECT * FROM jsonb_to_recordset(%s::jsonb) AS member (
-                source_row_index integer, report_hash text
+                source_row_index integer, report_hash text, source_row_id bigint
             )
         ), members AS (
             INSERT INTO battle_payload_row_lists (
                 parsed_payload_id, reporting_player_id, source_row_ids
             )
-            SELECT %s, %s, array_agg(source.id ORDER BY input.source_row_index)
-            FROM input LEFT JOIN battle_source_rows AS source USING (report_hash)
+            SELECT %s, %s, array_agg(
+                COALESCE(input.source_row_id, (
+                    SELECT source.id FROM battle_source_rows AS source
+                    WHERE source.report_hash = input.report_hash
+                ))
+                ORDER BY input.source_row_index
+            )
+            FROM input
             HAVING count(*) > 0 AND NOT EXISTS (
                 SELECT 1 FROM battle_payload_rows AS member
                 WHERE member.parsed_payload_id = %s
                   AND member.reporting_player_id = %s
             )
             ON CONFLICT (parsed_payload_id, reporting_player_id) DO NOTHING
+            RETURNING source_row_ids
+        ), updated AS (
+            UPDATE battle_log_observations SET parsed_payload_id = %s
+            WHERE id = %s
         )
-        UPDATE battle_log_observations SET parsed_payload_id = %s
-        WHERE id = %s
+        SELECT source_row_ids FROM members
         """,
         (
-            Jsonb(rows),
+            Jsonb(
+                [
+                    {
+                        "source_row_index": row["source_row_index"],
+                        "report_hash": row["report_hash"],
+                        "source_row_id": known.get(row["report_hash"]),
+                    }
+                    for row in rows
+                ]
+            ),
             payload_id,
             reporter_id,
             payload_id,
@@ -786,7 +961,13 @@ def _record_battle_sources(
             payload_id,
             log_id,
         ),
-    )
+    ).fetchone()
+    if listed is not None:
+        return {
+            index: int(source_row_id)
+            for index, source_row_id in enumerate(listed[0])
+            if source_row_id is not None
+        }
     return {
         int(row[0]): int(row[1])
         for row in connection.execute(
