@@ -879,6 +879,7 @@ def _run_worker(arguments: argparse.Namespace) -> int:
         if maintenance_database is database and maintenance.leads():
             maintenance.reevaluate()
         processor.stage_metrics = database.stage_metrics = stage_metrics
+        processor.release_database = maintenance_database
         processor.claim_batch = getattr(arguments, "claim_batch_size", 1)
         if process_index:
             processor.plan_share = (process_index, arguments.processes)
@@ -1002,9 +1003,10 @@ def _run_worker(arguments: argparse.Namespace) -> int:
             worker_metrics.record_outcome(result.outcome)
             print(json.dumps({"event": "job_result", **asdict(result)}), flush=True)
 
+        all_returned = True
         try:
             if concurrency > 1:  # no batches: see process_until_stopped
-                process_until_stopped(
+                all_returned = process_until_stopped(
                     processor,
                     concurrency=concurrency,
                     owner=arguments.owner,
@@ -1035,12 +1037,13 @@ def _run_worker(arguments: argparse.Namespace) -> int:
         # the heartbeat has joined: no late heartbeat write can overwrite
         # terminal evidence, and capture provably follows quiescence.
         terminal_file = getattr(arguments, "terminal_snapshot_file", "")
-        if terminal_file and heartbeat_stuck:
+        if (terminal_file and heartbeat_stuck) or not all_returned:
             stopped = {
                 "status": "stopped",
                 "processed_count": processed_count,
                 "results": [asdict(result) for result in recent_results],
-                "terminal_snapshot": "heartbeat_unfinished",
+                "terminal_snapshot": (
+                    "heartbeat_unfinished" if all_returned else "returns_unfinished"),
             }
             print(json.dumps(stopped))
             return 1

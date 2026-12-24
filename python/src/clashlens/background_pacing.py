@@ -68,6 +68,9 @@ and background work back for at most 45 minutes. Until ``RESET_RUSH_CAP``,
 Reset's battle logs finish sooner (owner decision, 10 Nov 2026): on 10 Nov
 the last finished at 05:34. Only the sweep's own responses are Reset work,
 so the 05:20 settlement checks and live updates share the fourth claim.
+Batches are full while the window is open, even with every lane busy: on
+22 Dec 2026 picking jobs one at a time took 14,711 of the lanes' seconds
+from 05:03:40 to 05:37 (``Database.claim_jobs``).
 """
 
 from __future__ import annotations
