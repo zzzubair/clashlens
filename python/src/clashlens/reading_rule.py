@@ -552,7 +552,9 @@ def _corrected(
 
 def _ends(item: _Judged, ledger: dict[str, Any]) -> set[int]:
     """Every end before the automatic loss that the reading could be showing,
-    each battle in flight read both ways and every attack credited in time."""
+    each battle in flight read both ways and every attack credited in time;
+    and, for the Reset reading, its own total, which the next day starts from
+    unless corrected, however many new-day credits it lacks."""
     at = item.reading.read_at
     end = item.reading.trophies - sum(
         effect.change for effect in ledger["new_day_effects"] if effect.lands_until <= at) + sum(
@@ -562,7 +564,8 @@ def _ends(item: _Judged, ledger: dict[str, Any]) -> set[int]:
               for effect in effects if effect.lands_from <= at < effect.lands_until]
     losses = item.losses if item.matched else {0, *ledger["loss_candidates"]}
     return {end + loss - sum(chosen) for loss in losses for count in range(len(flying) + 1)
-            for chosen in combinations(flying, count)}
+            for chosen in combinations(flying, count)} | {
+        item.reading.trophies + loss for loss in losses if item.reading.reset_reading}
 
 
 def first_proof(
