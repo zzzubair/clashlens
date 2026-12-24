@@ -123,13 +123,13 @@
 
 /* The page fills the screen between the header and the footer with its
    content in the middle, so the footer sits at the foot, not halfway up. */
-:root:has(main.sign-in-page) body {
+:root body:has(> main.sign-in-page) {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
 }
 
-:root:has(main.sign-in-page) body > main.sign-in-page {
+:root body:has(> main.sign-in-page) > main.sign-in-page {
   flex: 1 0 auto;
 }
 
