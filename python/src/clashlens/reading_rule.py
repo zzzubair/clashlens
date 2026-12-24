@@ -432,7 +432,8 @@ def _verdict(
     trusted = [item for item in judged if _trusted(item, unknown_from)]
     misfit, settled = _settle(trusted, history)
     if misfit is not None:
-        return replace(misfit, corrected=_corrected(trusted, ledger, history))
+        return replace(misfit, corrected=_corrected(
+            trusted, ledger, history, [item for item in judged if item.reading.reset_reading]))
     shown = max((shows(item) for item in settled if not floored(item)), default=0)
     matches = [item for item in settled if clean(item)]
     possible = bool(loss_candidates) and not loss_certain
@@ -493,12 +494,14 @@ def _verdict(
 
 def _corrected(
     trusted: list[_Judged], ledger: dict[str, Any], surviving: frozenset[Way] | None,
+    raw: list[_Judged],
 ) -> Verdict | None:
     """What the first readings in a row to explain a contradiction as a total
     the game took back say (``Verdict.corrected``): each fits the day's end,
-    and together they fit no other end: neither one a contradicting reading
-    could be showing, even with attacks it had not shown credited late, nor
-    one their own battles in flight allow (``_ends``). So a late credit, or a
+    and in order they fit no other end: neither one a contradicting reading,
+    or ``raw``, the Reset reading the next day starts from otherwise, could be
+    showing, even with attacks it had not shown credited late, nor one their
+    own battles in flight allow (``_ends``). So a late credit, or a
     new defense in flight worth what the game took back, corrects nothing
     until a reading tells them apart. A later contradiction belongs to the
     new day and undoes nothing, nor does any undo a loss a reading showed
@@ -516,11 +519,11 @@ def _corrected(
 
     def told_apart(telling: list[_Judged]) -> bool:
         return all(
-            _settle(fitting([item, *run], end))[0]
-            for item in taken_back for end in _ends(item, ledger)
+            end == ledger["end_before_loss"] or _settle(fitting([item, *run], end))[0]
+            for item in (*taken_back, *raw) for end in _ends(item, ledger)
         ) and all(
             end == ledger["end_before_loss"]
-            or any(not item.matched or item.lagged for item in fitting(run, end))
+            or any(item.lagged for item in fitting(run, end)) or _settle(fitting(run, end))[0]
             for item in telling for end in _ends(item, ledger)
         )
 

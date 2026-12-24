@@ -35,7 +35,7 @@ BEFORE_RESET = {"06 05:23:34": 5140, "06 05:46:43": 5100, "06 06:50:17": 5276,
                 "07 01:37:38": 5236, "07 02:59:25": 5204, "07 03:13:10": 5164}
 NEW_DAY = {"07 07:58:30": 5055, "07 08:06:09": 5032, "07 09:37:51": 5072, "07 10:47:28": 5048,
            "07 13:52:13": 5018, "07 14:04:20": 5032, "07 14:22:21": 5225}
-LATE_CREDIT, IN_FLIGHT = "#2QQ", "#8QQ"
+LATE_CREDIT, IN_FLIGHT, LATE_THREE, IN_ORDER = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
 QUIET_LOW, QUIET_HIGH = "#2QQ", "#8QQ"
 LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
 
@@ -134,7 +134,7 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
 def test_a_total_that_battles_can_explain_corrects_nothing(
     database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
-    """Both players' battles end the day at 5,000 and both read 5,040.
+    """Every player's battles end the day at 5,000 and each reads 5,040.
 
     - LATE_CREDIT really has 5,040. It attacks for 40 at 05:08 and loses 20
       at 05:10. At 05:30 its profile lacks the attack: 5,020, which 5,000
@@ -142,14 +142,24 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
     - IN_FLIGHT really has 5,000, as #202GJ8UCY's real readings show. It
       loses 28 at 05:18, and at 05:20 reads 5,000, which 5,028 less those 28
       is too. It loses 30 at 05:33, and at 05:35 reads 4,972: 5,000 less the
-      28, which nothing else fits, though each reading has a battle in flight."""
+      28, which nothing else fits, though each reading has a battle in flight.
+    - LATE_THREE really has 5,040 and gains 40 at 05:02, 30 at 05:10 and 40
+      at 05:27, each shown only once the next is in: 5,080 at 05:25, 5,110 at
+      05:42 and 5,150 at 06:00. Its 5,040 also fits 5,000 plus the first
+      gain, and its 5,110 fits 5,000 plus all three.
+    - IN_ORDER really has 5,000 and loses 10 at 05:16 and 20 at 05:21. At
+      05:19 it reads 5,000, or 5,010 less the 10; at 05:24 it reads 4,990,
+      or 5,010 less the 20 but not the 10 it had shown."""
     before, start, end = day(1), day(2), day(3)
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, LATE_CREDIT, IN_FLIGHT,
-                       wall_clock=fixed_clock)
+                       LATE_THREE, IN_ORDER, wall_clock=fixed_clock)
         for tag, new_day in (
             (LATE_CREDIT, [Battle(_at("07 05:08:00"), 40, True), Battle(_at("07 05:10:00"), -20, False)]),
             (IN_FLIGHT, [Battle(_at("07 05:18:00"), -28, False), Battle(_at("07 05:33:00"), -30, False)]),
+            (LATE_THREE, [Battle(_at("07 05:02:00"), 40, True), Battle(_at("07 05:10:00"), 30, True),
+                          Battle(_at("07 05:27:00"), 40, True)]),
+            (IN_ORDER, [Battle(_at("07 05:16:00"), -10, False), Battle(_at("07 05:21:00"), -20, False)]),
         ):
             story.players[tag].battles = [
                 *attacks(before, 40, 40), *defenses(before, *[10] * 8),
@@ -157,16 +167,22 @@ def test_a_total_that_battles_can_explain_corrects_nothing(
         for boundary, trophies in ((before, 5000), (start, 5000), (end, 5040)):
             story.reset(boundary, dict.fromkeys(story.players, (trophies, SEASON)))
         starts = []
-        for at, totals in (("07 05:20:00", {IN_FLIGHT: 5000}), ("07 05:30:00", {LATE_CREDIT: 5020}),
-                           ("07 05:35:00", {IN_FLIGHT: 4972}), ("07 05:50:00", {LATE_CREDIT: 5060})):
-            story.reads(_at(at), totals)
+        for at, tag, trophies in (
+            ("07 05:19:00", IN_ORDER, 5000), ("07 05:20:00", IN_FLIGHT, 5000),
+            ("07 05:24:00", IN_ORDER, 4990), ("07 05:25:00", LATE_THREE, 5080),
+            ("07 05:30:00", LATE_CREDIT, 5020), ("07 05:35:00", IN_FLIGHT, 4972),
+            ("07 05:42:00", LATE_THREE, 5110), ("07 05:50:00", LATE_CREDIT, 5060),
+            ("07 06:00:00", LATE_THREE, 5150)):
+            story.reads(_at(at), {tag: trophies})
             story.run_worker()
-            starts += [(tag, story.saved_day(tag, end)["start"]) for tag in totals]
+            starts.append((tag, story.saved_day(tag, end)["start"]))
         story.wait(timedelta(hours=1))
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []
-    assert starts == [(IN_FLIGHT, 5040), (LATE_CREDIT, 5040), (IN_FLIGHT, 5000), (LATE_CREDIT, 5040)]
+    assert starts == [
+        (IN_ORDER, 5040), (IN_FLIGHT, 5040), (IN_ORDER, 5000), (LATE_THREE, 5040), (LATE_CREDIT, 5040),
+        (IN_FLIGHT, 5000), (LATE_THREE, 5040), (LATE_CREDIT, 5040), (LATE_THREE, 5040)]
 
 
 def test_a_correction_keeps_the_loss_and_the_monday_raise_its_readings_show(
