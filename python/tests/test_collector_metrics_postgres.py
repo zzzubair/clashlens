@@ -784,8 +784,8 @@ def test_upload_wait_matches_the_old_count_without_reading_every_upload(
             connection.execute(
                 """
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state, next_attempt_at,
-                    lease_owner, lease_token, lease_expires_at, archive_reference,
+                    response_hash, saved_spool_key, byte_size, state, next_attempt_at,
+                    lease_owner, lease_token, lease_expires_at, saved_archive_reference,
                     archive_instance_id, completed_at, created_at
                 )
                 SELECT encode(sha256(n::text::bytea), 'hex'), 'sha256/' || n, 1,

@@ -740,7 +740,8 @@ class CollectorDatabase:
                     UPDATE collector_response_uploads
                     SET state = 'pending', upload_generation = %s,
                         lease_owner = NULL, lease_token = NULL,
-                        lease_expires_at = NULL, archive_reference = NULL,
+                        lease_expires_at = NULL, saved_archive_reference = NULL,
+                        archive_bucket = NULL,
                         archive_instance_id = NULL, completed_at = NULL,
                         settled_lease_token = NULL,
                         last_error_retryable = NULL,
@@ -763,7 +764,7 @@ class CollectorDatabase:
         row = connection.execute(
             """
             INSERT INTO collector_response_uploads (
-                response_hash, spool_key, byte_size, latest_sighting_at
+                response_hash, saved_spool_key, byte_size, latest_sighting_at
             ) VALUES (%s, %s, %s, %s)
             ON CONFLICT (response_hash) DO UPDATE
             SET local_deleted_at = NULL,

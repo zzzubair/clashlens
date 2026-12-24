@@ -214,7 +214,7 @@ def test_cleanup_lookup_reads_kept_uploads_from_the_index_in_order(
             connection.execute(
                 """
                 INSERT INTO collector_response_uploads (
-                    response_hash, spool_key, byte_size, state, archive_reference,
+                    response_hash, saved_spool_key, byte_size, state, saved_archive_reference,
                     archive_instance_id, completed_at, local_deleted_at,
                     latest_sighting_at
                 )

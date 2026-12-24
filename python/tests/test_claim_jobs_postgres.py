@@ -190,7 +190,7 @@ def test_replay_observation_claim_carries_source_metadata_and_processes(
                 INSERT INTO archive_catalogue (
                     response_hash, archive_reference, byte_size, archive_instance_id
                 ) VALUES (%s, %s, 0, 'fixture-instance')
-                ON CONFLICT (response_hash, archive_reference) DO NOTHING
+                ON CONFLICT (archive_reference) DO NOTHING
                 """,
                 (archive_server[2], archive_server[1]),
             )
