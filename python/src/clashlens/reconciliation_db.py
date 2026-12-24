@@ -1130,6 +1130,53 @@ def _publish_player_daily_log(
             )
 
 
+_LIVE_PROJECTION = f"""
+SELECT
+    battle.id,
+    p.perspective,
+    evidence.battle_timestamp,
+    evidence.stars,
+    evidence.destruction_percentage,
+    evidence.army_share_code,
+    evidence.reporter_trophies,
+    evidence.opponent_trophies,
+    evidence.attacker_gain,
+    evidence.defender_loss,
+    evidence.trophy_rule_version,
+    battle.disagreement_state,
+    source_row.outcome,
+    source_row.failure_category,
+    jsonb_build_object(
+        'tag', CASE evidence.parser_version
+            WHEN 'supercell-source-parser-v1'
+                THEN source_row.source_json -> 'opponent' -> 'tag'
+            ELSE source_row.source_json -> 'opponentPlayerTag'
+        END,
+        'name', CASE evidence.parser_version
+            WHEN 'supercell-source-parser-v1'
+                THEN source_row.source_json -> 'opponent' -> 'name'
+            ELSE source_row.source_json -> 'opponentName'
+        END
+    )
+FROM ({ranked_day_inputs.players_battles_sql("ranked_day_start = %(day)s")}) AS battle
+JOIN battle_perspectives AS p
+  ON p.battle_id = battle.id AND p.perspective = battle.side
+JOIN battle_evidence AS evidence ON evidence.id = p.evidence_id
+JOIN battle_source_rows AS source_row
+  ON source_row.id = evidence.source_row_id
+WHERE evidence.battle_timestamp >= %(since)s
+  AND evidence.battle_timestamp < %(until)s
+ORDER BY battle.id, p.perspective
+"""
+"""SQL: each saved report of the player ``%(player)s`` of a battle of the
+day ``%(day)s`` timed from ``%(since)s`` to before ``%(until)s``, with the
+battle's disagreement and the report's source row.
+
+With the player's attacks and defenses in one OR, PostgreSQL whose
+statistics knew no day after 16 December 2026 read all 94,182 battles of a
+day to return one player's 16, in 78 ms."""
+
+
 def _enqueue_live_reconciliation(
     connection: Any,
     *,
@@ -1147,58 +1194,10 @@ def _enqueue_live_reconciliation(
     if not bool(live[0]):
         return
     ranked_day_start_text = ranked_day_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+    since, until = domain.battle_window(ranked_day.start)
     rows = connection.execute(
-        """
-        SELECT
-            battle.id,
-            p.perspective,
-            evidence.battle_timestamp,
-            evidence.stars,
-            evidence.destruction_percentage,
-            evidence.army_share_code,
-            evidence.reporter_trophies,
-            evidence.opponent_trophies,
-            evidence.attacker_gain,
-            evidence.defender_loss,
-            evidence.trophy_rule_version,
-            battle.disagreement_state,
-            source_row.outcome,
-            source_row.failure_category,
-            jsonb_build_object(
-                'tag', CASE evidence.parser_version
-                    WHEN 'supercell-source-parser-v1'
-                        THEN source_row.source_json -> 'opponent' -> 'tag'
-                    ELSE source_row.source_json -> 'opponentPlayerTag'
-                END,
-                'name', CASE evidence.parser_version
-                    WHEN 'supercell-source-parser-v1'
-                        THEN source_row.source_json -> 'opponent' -> 'name'
-                    ELSE source_row.source_json -> 'opponentName'
-                END
-            )
-        FROM legend_battles AS battle
-        JOIN battle_perspectives AS p ON p.battle_id = battle.id
-        JOIN battle_evidence AS evidence ON evidence.id = p.evidence_id
-        JOIN battle_source_rows AS source_row
-          ON source_row.id = evidence.source_row_id
-        WHERE battle.ranked_day_start = %s
-          AND evidence.battle_timestamp >= %s
-          AND evidence.battle_timestamp < %s
-          AND (
-              (p.perspective = 'attacker'
-               AND battle.attacker_player_id = %s)
-              OR
-              (p.perspective = 'defender'
-               AND battle.defender_player_id = %s)
-          )
-        ORDER BY battle.id, p.perspective
-        """,
-        (
-            ranked_day.start,
-            *domain.battle_window(ranked_day.start),
-            player_id,
-            player_id,
-        ),
+        _LIVE_PROJECTION,
+        {"day": ranked_day.start, "player": player_id, "since": since, "until": until},
     ).fetchall()
     projection_rows = [
         {

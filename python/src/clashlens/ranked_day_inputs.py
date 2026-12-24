@@ -242,7 +242,7 @@ def load_coverage(
     )
 
 
-def _players_battles_sql(days: str) -> str:
+def players_battles_sql(days: str) -> str:
     """SQL: the ``id``, ``disagreement_state`` and ``side`` (``attacker`` or
     ``defender``) of each battle of the player ``%(player)s`` whose
     ``ranked_day_start`` meets ``days``.
@@ -300,7 +300,7 @@ def load_contributions(
                      AND source_row.source_json ->> 'battleTimestamp' IS NOT NULL
                     THEN source_row.source_json ->> 'battleTime'
             END
-        FROM ({_players_battles_sql(
+        FROM ({players_battles_sql(
             "ranked_day_start BETWEEN %(day)s::timestamptz - interval '1 day'"
             " AND %(day)s::timestamptz + interval '1 day'")}) AS b
         JOIN battle_perspectives AS p ON p.battle_id = b.id AND p.perspective = b.side
@@ -792,7 +792,7 @@ def load_unshown_reports(
         f"""
         SELECT max(evidence.battle_timestamp) FILTER (WHERE evidence.battle_timestamp < %(next)s),
                min(evidence.battle_timestamp) FILTER (WHERE evidence.battle_timestamp >= %(next)s)
-        FROM ({_players_battles_sql("ranked_day_start IN (%(day)s, %(next_day)s)")}) AS battle
+        FROM ({players_battles_sql("ranked_day_start IN (%(day)s, %(next_day)s)")}) AS battle
         JOIN battle_evidence AS evidence ON evidence.battle_id = battle.id
         WHERE evidence.battle_timestamp >= %(since)s
           AND evidence.battle_timestamp < %(next)s + interval '1 day'
@@ -817,7 +817,7 @@ def load_first_reports(
                    FILTER (WHERE evidence.battle_timestamp >= %(since)s),
                min(evidence.battle_timestamp)
                    FILTER (WHERE evidence.battle_timestamp >= %(new_day)s)
-        FROM ({_players_battles_sql(
+        FROM ({players_battles_sql(
             "ranked_day_start > LEAST(%(since)s, %(new_day)s) - interval '2 days'"
             " AND ranked_day_start < %(until)s")}) AS battle
         JOIN battle_evidence AS evidence ON evidence.battle_id = battle.id
