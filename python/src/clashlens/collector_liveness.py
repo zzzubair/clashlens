@@ -35,10 +35,10 @@ STUCK_SECONDS = 1200.0
 LOOPS = ("regular", "intents", "uploads")
 # The slowest collector statement of today's code from 1 to 8 Oct 2026 took
 # 11.5 s (claiming an upload; pg_stat_statements). One cancelled at the limit
-# fails like any database error: the call is retried, then its loop stops and
-# the collector restarts. Only older code waited longer: 10 minutes for a row
-# lock. The Reset sweep writes every member's work in one transaction, so it
-# has BULK_STATEMENT_TIMEOUT instead.
+# in retry_database is retried, then its loop stops and the collector restarts;
+# a cancelled spool clean-up or sweep is only counted, and tried again later.
+# Only older code waited longer: 10 minutes for a row lock. The Reset sweep
+# writes all its work in one transaction, so it has BULK_STATEMENT_TIMEOUT.
 STATEMENT_TIMEOUT = "60s"
 BULK_STATEMENT_TIMEOUT = "5min"
 
