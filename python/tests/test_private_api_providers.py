@@ -9,6 +9,7 @@ from api_migration_support import migrated_production_database
 from fastapi.testclient import TestClient
 from private_api_support import signed_headers
 
+from clashlens import api_accounts
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
@@ -316,6 +317,25 @@ def _removed_at(database: ApiDatabase, provider: str) -> int | None:
             (provider,),
         ).fetchone()
     return None if row is None else int(row[0])
+
+
+def test_checking_or_ending_a_login_reads_no_account(database_url: str, monkeypatch) -> None:
+    monkeypatch.setattr(
+        api_accounts, "resolve_account", lambda *_: pytest.fail("the account was read")
+    )
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as connection_info:
+        database = ApiDatabase(connection_info)
+        try:
+            with _app(database) as client:
+                answers = [
+                    _session_call(client, action, "s" * 43).json()["revoked"]
+                    for action in ("check", "revoke", "check")
+                ]
+        finally:
+            database.close()
+    assert answers == [False, True, True]
 
 
 def test_logout_ends_only_that_login_and_old_logouts_are_dropped(database_url: str) -> None:

@@ -83,6 +83,7 @@ def authorize(
     database: ApiDatabase | None,
     *,
     allow_unresolved_identity: bool = False,
+    needs_account: bool = True,
 ) -> AuthorizationContext:
     proof: VerifiedProof = request.state.proof
     if operation in _PUBLIC_OPERATIONS:
@@ -109,6 +110,8 @@ def authorize(
         or not proof.provider_subject
     ):
         raise ApiError(403, "caller_operation_not_authorized")
+    if not needs_account:
+        return AuthorizationContext(proof, None)
     account = api_accounts.resolve_account(database, proof.provider, proof.provider_subject)
     if account is None and not allow_unresolved_identity:
         raise ApiError(403, "account_not_found")
