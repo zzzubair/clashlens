@@ -92,7 +92,8 @@ def _read_in_order(story: Story, database: CollectorDatabase, origin: str, spool
     """The collector's own Reset work, one player at a time. Only two profiles
     are saved before battle logs may start, as on 23 December, when profiles
     were still owed until 05:12. Two other players go before a failed one's
-    retry is due, however long the failed requests took."""
+    retry is due, however long the failed requests took. Turns start two or
+    more seconds apart, so no reply is stamped earlier than the one before."""
     def keys(label: str) -> KeyPool:
         return KeyPool([ApiKey(label, "secret")], starts_per_second=25, concurrency_per_key=6)
 
@@ -114,8 +115,8 @@ def _read_in_order(story: Story, database: CollectorDatabase, origin: str, spool
         saved += ended == "profile_saved"
         if ended == "retrying":
             due_at = _due_at(story.connection_info, intent.work_id)
-            planned = [due_at - timedelta(seconds=1)] * 2 + [due_at]
-        at = planned.pop(0) if planned else at + timedelta(seconds=1)
+            planned = [due_at - timedelta(seconds=wait) for wait in (4, 2, 0)]
+        at = planned.pop(0) if planned else at + timedelta(seconds=2)
         if saved == 2:
             at = max(at, boundary + collector_reset.BATTLE_LOG_PASS_FROM)
     else:
