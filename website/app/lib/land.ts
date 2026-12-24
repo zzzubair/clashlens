@@ -303,8 +303,8 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
       disk(sx - R(sr * 0.1), sy + R(sr * 0.5), R(sr * 0.12), "#f2d79a");
     }
     if (take === "sundown") {
-      cloud(sx - R(sr * 1.7), sy - R(sr * 0.28), R(sr * 1.5), 3, ink);
-      cloud(sx + R(sr * 0.5), sy - R(sr * 0.62), R(sr * 1.3), 3, ink);
+      cloud(sx - R(sr * 1.7), sy - R(sr * 0.72), R(sr * 1.5), 3, ink);
+      cloud(sx + R(sr * 0.5), sy - R(sr * 0.52), R(sr * 1.3), 3, ink);
       for (const [dx, dy] of phone
         ? []
         : [
@@ -458,7 +458,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
     if (take === "terraces") {
       const lo = min(...signs.map((p) => p.x), W);
       const hi = max(...signs.map((p) => p.x + p.w), 0);
-      let last = hz + 30;
+      let last = hz + 76;
       for (const p of signs) {
         const foot = p.y + p.h;
         if (foot < hz + 4 || foot > soil - 14) continue;
@@ -485,15 +485,6 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
         }
       }
     }
-    if (take !== "terraces")
-      for (const p of plots) {
-        const foot = p.y + p.h;
-        if (p.open || p === road || foot < hz || foot > soil - 2) continue;
-        for (let x = p.x - 2; x < p.x + p.w + 2; x += 2) {
-          if (rand(3) === 0) continue;
-          rect(x, foot + 1, 1, 2 + rand(2), ink.shade);
-        }
-      }
     ground(soil, ink);
   }
 
