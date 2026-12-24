@@ -334,7 +334,7 @@ describe("player route historical independence", () => {
     expect(html.match(/>Show army</g)).toHaveLength(448);
     expect(html).not.toContain("army-portraits");
     expect(html).toContain("Synthetic Clasher 448");
-    expect(html).toContain("4 Oct 2026");
+    expect(html).toContain('4 Oct<span class="sr-only"> 2026</span>');
   });
 
   it("shows all nine attacks the game returned and why the day is partial", async () => {
