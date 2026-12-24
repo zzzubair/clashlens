@@ -13,7 +13,7 @@ import {
 } from "react-router";
 import { searchLeaderboard } from "../services/leaderboard-search.server";
 import { getTrackedLeaderboard } from "../services/leaderboard.server";
-import { getPublicUser } from "../services/public-user.server";
+import type { OwnPlace } from "../services/python.server";
 
 import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { useBackState } from "../components/BackLink";
@@ -90,18 +90,14 @@ export function meta({ location, matches }: Route.MetaArgs) {
   });
 }
 
-async function myPlace(request: Request): Promise<{ tag: string; rank: number } | null> {
+async function myPlace(request: Request): Promise<OwnPlace | null> {
   try {
     const { getWebsiteConfig } = await import("../server/config.server");
     const { readLoginIdentity } = await import("../server/actions.server");
     const identity = await readLoginIdentity(request, getWebsiteConfig());
     if (identity === null) return null;
     const { createPythonClient } = await import("../services/python.server");
-    const client = createPythonClient(identity);
-    const { username } = await client.getAccount();
-    const players = (await getPublicUser(username)).verifiedPlayers;
-    const lead = players.find((player) => player.state === "tracking") ?? players[0];
-    return lead?.rank ? { tag: lead.tag, rank: lead.rank } : null;
+    return await createPythonClient(identity).getOwnPlace();
   } catch {
     return null;
   }
