@@ -9,6 +9,7 @@ import type {
   SummarizedSeasonRef,
 } from "../lib/contracts";
 import { normalizePlayerTag } from "../lib/player-tag";
+import { sendPlayer } from "../lib/sent-player";
 import { isCanonicalUuid, MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import {
   mapHistoricalSeason,
@@ -121,7 +122,7 @@ export async function getRefreshStatus(
     throw new PythonApiError(409, { error: "conflict" });
   }
   if (status.state === "complete") {
-    return { ...status, player: await getPlayer(tag) };
+    return { ...status, player: sendPlayer(await getPlayer(tag)) };
   }
   return status;
 }
