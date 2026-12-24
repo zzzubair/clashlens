@@ -553,6 +553,80 @@ def test_a_reading_repeating_a_lagging_old_reading_proves_nothing(
     assert board == {REPEATING: (5053, "uncertain")}
 
 
+COINCIDED, SKIPPED, LAGS_TWICE = "#9QR", "#28P", "#2VC"
+
+
+def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The Daily board shows the trophies at exactly 05:00:00 UTC (AGENTS.md,
+    Reset total) when a reading only looks late.
+
+    COINCIDED is #9R8YPLCUJ, 12 December 2026: the day starts 57 too low, so
+    every reading is 57 above its battles, and the last two defenses before
+    its 03:20:47 reading, 32 and 25, happen to add up to 57. The board showed
+    4,921; the game's Nepal list and its 05:04:23 reading said 4,978.
+    SKIPPED is #28PRQVRCY, 24 December: from 12:18:11 the game left out a
+    defense for 40, taking it off only after the Reset, and the last defense
+    before its 03:08:18 reading was also for 40. The board showed 5,377; the
+    game's Brazil list and its 05:03:58 reading said 5,417.
+
+    LAGS_TWICE's 20:05 and 04:05 readings each come before the defense for 40
+    just before them shows: both are 40 above, but the 19:00 reading is not,
+    so the board still counts the last one, 5,000."""
+    start, end = day(2), day(3)
+
+    def told(*battles: tuple[int, int, int, int]) -> list[Battle]:
+        return [Battle(_told_at(*at), change, change > 0) for *at, change in battles]
+
+    def _told_at(hour: int, minute: int, second: int) -> datetime:
+        return _at(hour, minute, second) - timedelta(days=hour >= 5)
+
+    battles = {
+        COINCIDED: told(
+            (5, 21, 11, 31), (5, 24, 36, 25), (8, 4, 45, -40), (9, 7, 40, -24),
+            (14, 10, 58, -40), (17, 25, 6, 40), (17, 28, 33, 25), (17, 32, 54, 27),
+            (17, 39, 19, 28), (17, 46, 35, 23), (18, 36, 22, -29), (1, 40, 57, -30),
+            (3, 7, 55, -32), (3, 15, 3, -25), (4, 50, 55, -25)),
+        SKIPPED: [*told(
+            (5, 49, 52, -40), (9, 25, 40, -40), (10, 26, 9, -40), (12, 10, 20, -31),
+            (14, 55, 49, -13), (16, 9, 46, 28), (16, 12, 35, 21), (16, 15, 21, 40),
+            (16, 18, 9, 40), (16, 21, 19, 40), (16, 24, 58, 40), (16, 28, 18, 40),
+            (16, 31, 4, 40), (16, 33, 18, -22), (0, 31, 31, -40), (3, 1, 32, -40)),
+            Battle(_at(5, 16, 52), -40, False)],
+        LAGS_TWICE: [*attacks(start, *[40] * 8), *defenses(start, *[40] * 6),
+                     *told((20, 0, 0, -40), (4, 0, 0, -40))],
+    }
+    readings = {
+        COINCIDED: ((5, 27, 4, 5080), (9, 11, 40, 5016), (17, 51, 56, 5119), (18, 42, 24, 5090),
+                    (1, 44, 59, 5060), (3, 11, 52, 5028), (3, 20, 47, 5003)),
+        SKIPPED: ((9, 31, 40, 5274), (12, 18, 11, 5243), (15, 1, 11, 5230), (16, 39, 9, 5497),
+                  (0, 37, 39, 5457), (3, 8, 18, 5417)),
+        LAGS_TWICE: ((19, 0, 0, 5080), (20, 5, 0, 5080), (4, 5, 0, 5040)),
+    }
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *battles)
+        for tag, played in battles.items():
+            story.players[tag].battles = played
+        story.reset(start, {COINCIDED: (4967, SEASON), SKIPPED: (5354, SEASON),
+                            LAGS_TWICE: (5000, SEASON)})
+        for at, tag, trophies in sorted((_told_at(*at), tag, trophies)
+                                        for tag, read in readings.items() for *at, trophies in read):
+            story.reads(at, {tag: trophies})
+        story.reset(end, {COINCIDED: (4978, SEASON), SKIPPED: (5417, SEASON),
+                          LAGS_TWICE: (5040, SEASON)})
+        story.reads(_at(5, 20, 20), {COINCIDED: 4978, SKIPPED: 5377, LAGS_TWICE: 5000})
+        story.wait(timedelta(hours=1))
+        ends = {tag: story.saved_day(tag, start)["end"] for tag in battles}
+        board = _entries(story.served_board(end))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert ends == {COINCIDED: 4921, SKIPPED: 5377, LAGS_TWICE: 5000}
+    assert board == {COINCIDED: (4978, "confirmed"), SKIPPED: (5417, "confirmed"),
+                     LAGS_TWICE: (5000, "uncertain")}
+
+
 DEFENDER, ATTACKER, WAITED_FOR = "#2VV", "#8VV", "#9VV"
 
 

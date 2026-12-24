@@ -782,9 +782,9 @@ def _reset_total(
     when none was, and ``ledger`` what a reading may show from the end
     Reset on, ``None`` when the automatic loss is not known."""
     official = data.end_baseline_evidence.get("official_final_trophies")
-    old = max((reading for reading in data.readings if reading.read_at <= data.ranked_day.end
-               and not reading.confirm_only), key=lambda reading: reading.read_at,
-              default=data.older_reading)
+    before = sorted((reading for reading in data.readings if reading.read_at <= data.ranked_day.end
+                     and not reading.confirm_only), key=lambda reading: reading.read_at)
+    old = before[-1] if before else data.older_reading
     return reset_total.reset_total(
         reset_at=data.ranked_day.end, day_start=data.ranked_day.start, state=state,
         failure_reasons=failures,
@@ -798,7 +798,7 @@ def _reset_total(
         ) for item in contributions],
         battles_usable=coverage_complete and not DISPUTED_BATTLE_REASONS & set(failures) and all(
             item.battle_timestamp is not None and not item.disagreement for item in contributions),
-        old_reading=old, end_proof=end_proof,
+        old_reading=old, earlier_readings=before[:-1], end_proof=end_proof,
         reading_proof=None if ledger is None else {
             "readings": _readings(data), "reset_at": data.ranked_day.end, **ledger,
             "unknown_from": data.first_unshown_report},
