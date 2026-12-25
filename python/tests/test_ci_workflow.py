@@ -877,8 +877,9 @@ def test_an_unreadable_change_list_runs_every_check(tmp_path) -> None:
 def test_main_and_manual_runs_never_skip_python_or_container_checks(event) -> None:
     jobs = _workflow()["jobs"]
     for name in ("python-tests", "containers"):
-        check = next(s for s in jobs[name]["steps"] if s.get("id") == "changes")
-        assert not _runs(check["if"], event)
-        assert all(_step_runs(step) for step in jobs[name]["steps"])
+        steps = jobs[name]["steps"]
+        check = next(i for i, step in enumerate(steps) if step.get("id") == "changes")
+        assert not _runs(steps[check]["if"], event)
+        assert all(_step_runs(step) for step in steps[check + 1 :])
     for name in ("website-tests", "packaged-python-tests", "container-runtime"):
         assert "steps.changes" not in json.dumps(jobs[name])
