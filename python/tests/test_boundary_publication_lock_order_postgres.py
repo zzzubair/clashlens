@@ -25,6 +25,7 @@ from reconciliation_postgres_support import (
     _processor,
     _store_baseline_pair,
 )
+from reset_scenarios_postgres_support import SEASON, _story, attacks, day, defenses
 
 from clashlens import (
     army_ingestion,
@@ -421,6 +422,50 @@ def test_battle_logs_sharing_a_reset_when_its_sweep_is_saved_both_finish(
             db.close()
 
     assert results == {"#2PP": "saved", "#2PQ": "saved"}
+
+
+def test_a_board_being_begun_puts_off_no_players_battle_log(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Another job holds the Reset, as one beginning its Daily board does,
+    until a battle log has waited 0.4 s for it, or none will. The log waits
+    its turn and the board publishes. It gave up after 0.25 s before, came
+    back 30 s later, and the board waited for it."""
+    waited = """SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                AND clock_timestamp() - waitstart > interval '0.4 seconds'"""
+    tags = ("#2PP", "#8PP")
+    with domain_database(database_url) as ci:
+        story = _story(ci, archive_server, monkeypatch, *tags)
+        for tag in tags:
+            story.players[tag].battles = (
+                attacks(day(2), 40, 40) + defenses(day(2), 30, 30)
+                + attacks(day(3), 40) + defenses(day(3), 30))
+        story.reset(day(2), dict.fromkeys(tags, (5300, SEASON)))
+        story.reset(day(3), dict.fromkeys(tags, (5320, SEASON)))
+        story.reset(day(4), dict.fromkeys(tags, (5330, SEASON)), run=False)
+        held, worker_idle = threading.Event(), threading.Event()
+
+        def begin_a_board() -> None:
+            with psycopg.connect(ci) as holder, psycopg.connect(ci, autocommit=True) as watcher:
+                boundary.lock_boundary_publication(holder, day(4))
+                held.set()
+                while not watcher.execute(waited).fetchone()[0] and not worker_idle.wait(0.02):
+                    pass
+
+        other = threading.Thread(target=begin_a_board)
+        other.start()
+        assert held.wait(10)
+        try:
+            story.run_round()
+        finally:
+            worker_idle.set()
+            other.join()
+        board = story.served_board()
+
+    assert board is not None and board["boundary_at"] == day(4).isoformat()
+    assert [(entry["tag"], entry["trophies"]) for entry in board["entries"]] == [
+        ("#2PP", 5330), ("#8PP", 5330)]
 
 
 def test_redecode_after_its_evidence_check_keeps_a_later_correction(
