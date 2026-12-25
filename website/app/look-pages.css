@@ -107,6 +107,7 @@
   main:not(.look-a) h1 {
     font: 800 clamp(1.75rem, 1.15rem + 2.4vw, 3.125rem) / 1.06 var(--lk-title);
     letter-spacing: -0.02em;
+    text-shadow: inherit;
     overflow-wrap: anywhere;
   }
   :is(.page-hero, .hero, .compare-title-row, .page-head) :is(p, small) {
@@ -132,6 +133,20 @@
   main:not(.look-a) > p a:not(.button) {
     text-decoration: underline;
     text-underline-offset: 0.2em;
+  }
+  /* A link alone on its line takes a thumb; padding on a link in text moves
+     nothing around it. */
+  main:not(.look-a) > p a:not(.button),
+  .blog-list h2 a,
+  .crew-member-link,
+  .crew-accounts .crew-who a {
+    position: relative;
+    padding-block: 0.75rem;
+  }
+  /* The name's own box clips a long name, so it makes the room. */
+  .crew-who b:has(.crew-member-link) {
+    padding-block: 0.75rem;
+    margin-block: -0.75rem;
   }
 
   /* ---------- Signs ---------- */
