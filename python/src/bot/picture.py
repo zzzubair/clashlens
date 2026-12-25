@@ -5,6 +5,12 @@ a pixel-art lake with a castle, then its attacks and defences, newest first,
 on two metal trays. The lake is in daylight unless the Clasher chose dark, for
 Discord on the website's Discord alerts page, which shows it at night.
 
+The Sundown look, drawn only when `draw` is asked for it, is the website's
+evening meadow instead: its sky, sun, mountains and castles painted by the
+website's own land painter (website/app/lib/land.ts) into the `sundown-` scenes,
+the trays as wooden signs under red tiled roofs, words and figures in browns
+and creams, and the line under the signs in cream on the soil in both themes.
+
 Pillow draws with one font at a time, so text is split into the characters a
 reader sees, each drawn with the first font that has it: the style's own font
 (Rubik for names, Lilita One for everything else, both copied into `fonts`),
@@ -64,8 +70,17 @@ _MISSING = "\U0010fffd"
 _INVISIBLE = frozenset("\u200d\ufe0f\ufe0e\u200b\u200c\u2060")
 _FIGURES = ["tnum"] if features.check_feature("raqm") else None
 
+_TRAY = {"title": "#fcfcf7", "count": "#c6dcef", "gain": "#97fa9a", "loss": "#ffac96",
+         "none": "#bed3e4", "shadow": "#061629"}
+_SKINS = {
+    "trophy": ("#fff895", "#ffdc3d", "#ffb619", "#fa930c", "#cd5c08", "#793111", "#ffffdf"),
+    "rank": ("#ffffff", "#f5fcff", "#dcecff", "#c5dcf5", "#8cb2d8", "#446497", "#ffffff"),
+    "gain": ("#d1ff8b", "#a0ef66", "#65e570", "#40cc70", "#15975f", "#165844", "#f3ffcc"),
+    "loss": ("#ffc2a0", "#ff937a", "#ff605a", "#ff5546", "#da3645", "#811831", "#ffe4b5"),
+}
 _DAY = {
-    "theme": "light", "dark": False, "title": "#0f2c4a", "label": "#234160", "name": "#132840",
+    "look": "lake", "art": "light", "dark": False, "title": "#0f2c4a", "label": "#234160",
+    "name": "#132840",
     "pct": "#455c72", "good": "#05703e", "bad": "#ba2932", "new": "#8a4604",
     "ink": "#132c47", "secondary": "#2f5168", "rise": "#005432", "fall": "#9c1726",
     "ground": "#f4f6f2", "shade": "#e2ecee", "rule": "#cddadd", "light": "#ffffff",
@@ -74,9 +89,11 @@ _DAY = {
     "ridge": ("#edfaff", "#8eabc0"), "star_drop": "#7f4211", "star_rim": "#7f4211",
     "bevel": ("#9dc4e0", "#88aabf", "#395d7a", "#244662", "#23405f", "#385a72", "#5d839b",
               "#85aec8"),
+    "tray": _TRAY, "skins": _SKINS, "score_edge": "#0c1932", "roof": None,
 }
 _NIGHT = {
-    "theme": "dark", "dark": True, "title": "#f5fbff", "label": "#c7dafa", "name": "#edf6ff",
+    **_DAY, "art": "dark", "dark": True, "title": "#f5fbff", "label": "#c7dafa",
+    "name": "#edf6ff",
     "pct": "#b5cce4", "good": "#7bebb1", "bad": "#ff958d", "new": "#ffda71",
     "ink": "#f1f6ff", "secondary": "#bacde6", "rise": "#7bebb1", "fall": "#ff958d",
     "ground": "#172d4b", "shade": "#142741", "rule": "#0d2036", "light": "#253e5b",
@@ -86,15 +103,36 @@ _NIGHT = {
     "bevel": ("#6384a9", "#5681a9", "#274465", "#1c3958", "#1d3550", "#233f63", "#3a5c80",
               "#6383a4"),
 }
-_TRAY = {"title": "#fcfcf7", "count": "#c6dcef", "gain": "#97fa9a", "loss": "#ffac96",
-         "none": "#bed3e4", "shadow": "#061629"}
-_SKINS = {
-    "trophy": ("#fff895", "#ffdc3d", "#ffb619", "#fa930c", "#cd5c08", "#793111", "#ffffdf"),
-    "rank": ("#ffffff", "#f5fcff", "#dcecff", "#c5dcf5", "#8cb2d8", "#446497", "#ffffff"),
-    "gain": ("#d1ff8b", "#a0ef66", "#65e570", "#40cc70", "#15975f", "#165844", "#f3ffcc"),
-    "loss": ("#ffc2a0", "#ff937a", "#ff605a", "#ff5546", "#da3645", "#811831", "#ffe4b5"),
+_SUNDOWN_TRAY = {"title": "#fff3d6", "count": "#f6cf9c", "gain": "#a6f59a", "loss": "#ffb39a",
+                 "none": "#f0cfa4", "shadow": "#2a1008"}
+_SUNDOWN_SKINS = {**_SKINS, "rank": ("#ffffff", "#fffaf0", "#fbecd2", "#f2d8ae", "#d49a62",
+                                     "#7a4520", "#ffffff")}
+_SUNDOWN_DAY = {
+    **_DAY, "look": "sundown", "art": "sundown-light", "title": "#2a1708", "label": "#4a2a12",
+    "name": "#2a1708", "pct": "#6a4a2a", "good": "#17702f", "bad": "#b3261e", "new": "#9c3f08",
+    "ink": "#ffe9c4", "secondary": "#e6c49a", "rise": "#9df0a2", "fall": "#ffab96",
+    "ground": "#fff3d6", "shade": "#fbe4ba", "rule": "#e8c38c", "light": "#fffaf0",
+    "focus": ("#ffe7a6", "#ffd47a"), "socket": ("#ecd3a8", "#caa271", "#fffaf0"),
+    "head": ("#9a4a24", "#6a2c14"), "edge": "#3a1710", "rail": "#8a3f24",
+    "ridge": ("#ffcf9a", "#a8582c"),
+    "bevel": ("#c7743f", "#b0612f", "#6e2f18", "#5a2612", "#5a2612", "#6e2f18", "#9a4e26",
+              "#b8683a"),
+    "tray": _SUNDOWN_TRAY, "skins": _SUNDOWN_SKINS, "score_edge": "#2a1008",
+    "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#3a1710"),
 }
-_SCORE_EDGE = "#0c1932"
+_SUNDOWN_NIGHT = {
+    **_SUNDOWN_DAY, "art": "sundown-dark", "dark": True, "title": "#fff1d6", "label": "#f0cdb8",
+    "name": "#fff1d6", "pct": "#dcc09a", "good": "#74e08c", "bad": "#ff9382", "new": "#ffab5c",
+    "ink": "#f3dcc0", "secondary": "#d6b48e", "rise": "#74e08c", "fall": "#ff9382",
+    "ground": "#2a1712", "shade": "#241310", "rule": "#170b08", "light": "#3a2219",
+    "focus": ("#4e2e18", "#40251a"), "socket": ("#3e241b", "#26140e", "#5a3a2a"),
+    "head": ("#5a2e1a", "#3a1c10"), "edge": "#0c0504", "rail": "#47281d",
+    "ridge": ("#b07a50", "#4f2e1f"), "star_drop": "#120806", "star_rim": "#ffe38c",
+    "bevel": ("#7a4a30", "#6a3e27", "#2a1510", "#1e0f0b", "#1e0f0b", "#2a1510", "#4f2e1f",
+              "#6a4030"),
+    "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#0c0504"),
+}
+_LOOKS = {"lake": (_DAY, _NIGHT), "sundown": (_SUNDOWN_DAY, _SUNDOWN_NIGHT)}
 _STAR = ((50, 6), (63, 32), (94, 37), (72, 59), (77, 89), (50, 75), (23, 89), (28, 59), (6, 37),
          (37, 32))
 _FACETS = ("#ffd433", "#fff578", "#ffb00a", "#e96e09", "#ffcb15", "#ff8814", "#ffc526",
@@ -262,10 +300,10 @@ def _bevel(image: Image.Image, x: float, y: float, width: float, height: float, 
 
 
 @cache
-def _star(size: int, lit: bool, dark: bool) -> Image.Image:
+def _star(size: int, lit: bool, look: str, dark: bool) -> Image.Image:
     """A five-point star `size` across: gold with ten flat facets, glints
-    and a rim, or an empty socket in the theme's colours. Drawn 6 times
-    larger, then shrunk."""
+    and a rim, or an empty socket in the look and theme's colours. Drawn 6
+    times larger, then shrunk."""
     large = size * 6
     tile = Image.new("RGBA", (large, large))
     draw = ImageDraw.Draw(tile)
@@ -280,7 +318,7 @@ def _star(size: int, lit: bool, dark: bool) -> Image.Image:
             for x, y in corners:
                 draw.ellipse((x - reach, y - reach, x + reach, y + reach), colour)
 
-    colours = _NIGHT if dark else _DAY
+    colours = _LOOKS[look][dark]
     if not lit:
         face, shade, edge = colours["socket"]
         paint(_STAR, edge, 3, 4)
@@ -349,11 +387,13 @@ class _Canvas:
             left = x - self.width(text[1:], size, style)
             raised = baseline - round(size * 0.10)
             if depth:
-                self.text(left, raised + depth, "−", size, _TRAY["shadow"], style, anchor)
+                self.text(left, raised + depth, "−", size, self.colours["tray"]["shadow"], style,
+                          anchor)
             self.text(left, raised, "−", size, colour, style, anchor)
             text = text[1:]
         if depth:
-            self.text(x, baseline + depth, text, size, _TRAY["shadow"], style, anchor)
+            self.text(x, baseline + depth, text, size, self.colours["tray"]["shadow"], style,
+                      anchor)
         return self.text(x, baseline, text, size, colour, style, anchor)
 
     def name(self, x: float, middle: float, text: str, room: float, title: bool = False) -> float:
@@ -435,11 +475,12 @@ def _score(canvas: _Canvas, centre: float, baseline: float, text: str, size: flo
             draw.text((origin[0] + font.getlength("−"), origin[1]), text[1:], **letters)  # type: ignore[union-attr]
         else:
             draw.text(origin, text, **letters)
-    top, upper, lower, base, middle, side, shine = _SKINS[skin]
+    top, upper, lower, base, middle, side, shine = canvas.colours["skins"][skin]
     block = Image.new("RGBA", room)
     steps = canvas.s(depth)
     for step in range(steps + 1, -1, -2):
-        _paint(block, _moved(outline, round(lean * step / depth), step), _SCORE_EDGE)
+        _paint(block, _moved(outline, round(lean * step / depth), step),
+               canvas.colours["score_edge"])
     for step in range(steps, 0, -1):
         _paint(block, _moved(face, round(lean * step / depth), step),
                _mix(middle, side, step / steps))
@@ -497,6 +538,8 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) ->
     _cut(image, x + 10, y + 10, width - 20, band, 17,
          [(0, high), (34 / band, _mix(high, low, 0.30)), (40 / band, _mix(high, low, 0.57)),
           (76 / band, low), (1, low)])
+    if colours["roof"]:
+        _roof(canvas, x - 4, y - 28, width + 8)
     if not rows:
         return
     _cut(image, x + 10, y + 88, width - 20, rows * _ROW + 14, 12, colours["edge"])
@@ -516,6 +559,17 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) ->
     image.paste(block, (canvas.s(x + 14), canvas.s(y + 92)), mask)
 
 
+def _roof(canvas: _Canvas, x: float, y: float, width: float) -> None:
+    """A sign's red tiled roof as the website draws it, in art pixels 4 wide:
+    an outline, then a row of tiles each with a dark seam and a lit top."""
+    tile, seam, lit, edge = canvas.colours["roof"]
+    _cut(canvas.image, x, y, width, 32, 8, edge)
+    _cut(canvas.image, x + 4, y + 4, width - 8, 24, 4, tile)
+    for left in range(round(x) + 24, round(x + width) - 4, 24):
+        _cut(canvas.image, left, y + 4, 4, 24, 0, seam)
+    _cut(canvas.image, x + 4, y + 4, width - 8, 4, 0, lit)
+
+
 def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, Any]],
           attack: bool, count: int | None, total: int | None) -> None:
     """A tray of attacks or defences: its count, a dash when not known, and
@@ -523,17 +577,17 @@ def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, 
     shown = list(reversed(battles[-_BATTLES_PER_SIDE:]))
     _tray(canvas, x, top, len(shown),
           next((index for index, battle in enumerate(shown) if battle["new"]), None))
-    middle = top + 48
+    middle, tray = top + 48, canvas.colours["tray"]
     title = canvas.centred(x + 36, middle, "Attacks" if attack else "Defences", 52,
-                           _TRAY["title"], anchor="left", depth=3)
+                           tray["title"], anchor="left", depth=3)
     canvas.centred(x + 36 + title + 16, middle,
                    f"{'–' if count is None else count}/{_BATTLES_PER_SIDE}", 40,
-                   _TRAY["count"], anchor="left", depth=2)
+                   tray["count"], anchor="left", depth=2)
     if count == 0:
         canvas.centred(x + 744, middle, f"No {'attacks' if attack else 'defences'} yet", 40,
-                       _TRAY["none"], anchor="right", depth=2)
+                       tray["none"], anchor="right", depth=2)
     elif total is not None:
-        canvas.centred(x + 744, middle, _signed(total), 56, _TRAY["gain" if attack else "loss"],
+        canvas.centred(x + 744, middle, _signed(total), 56, tray["gain" if attack else "loss"],
                        anchor="right", depth=3)
     for index, battle in enumerate(shown):
         _row(canvas, x, top + 130 + _ROW * index, battle, attack)
@@ -548,7 +602,8 @@ def _row(canvas: _Canvas, x: float, middle: float, battle: Mapping[str, Any],
     if new:
         canvas.centred(x + 32 + named + 14, middle, "New", 36, colours["new"], anchor="left")
     for index in range(3):
-        canvas.image.alpha_composite(_star(38, index < battle["stars"], colours["dark"]),
+        canvas.image.alpha_composite(_star(38, index < battle["stars"], colours["look"],
+                                           colours["dark"]),
                                      (canvas.s(x + 400 + 42 * index), canvas.s(middle - 19)))
     canvas.centred(x + 636, middle, f"{battle['destruction']}%", 38, colours["pct"],
                    anchor="right")
@@ -684,29 +739,31 @@ def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False,
     return future
 
 
-def draw(day: Mapping[str, Any], dark: bool) -> bytes:
+def draw(day: Mapping[str, Any], dark: bool, look: str = "lake") -> bytes:
     """The PNG picture of `day` (`legend_day`): its Season day, the player,
     trophies, rank and net now, then each attack and defence, newest first
     with the new defence marked, and where the day started. The net and each
     side's count and total come from its battles unless `day` gives `net`,
     `attack_head` or `defense_head`, a (count, total) either of which may be
-    None. The bot and the private API draw only through `drawing`."""
+    None. The bot and the private API draw only through `drawing`, in the
+    lake look; `look` "sundown" draws the website's Sundown look instead."""
     out = io.BytesIO()
-    _drawn(day, dark).convert("RGB").save(out, "PNG", optimize=True)
+    _drawn(day, dark, look).convert("RGB").save(out, "PNG", optimize=True)
     return out.getvalue()
 
 
-def _drawn(day: Mapping[str, Any], dark: bool) -> Image.Image:
+def _drawn(day: Mapping[str, Any], dark: bool, look: str) -> Image.Image:
     """The scene with room for the day's rows: the lake for at most 4 rows a
     side, its castle above the trays; the harbor for 8 defences and no
     attacks, its castle lower, beside the empty attack tray; otherwise the
-    vista, its castle high up, under a shorter sky."""
+    vista, its castle high up, under a shorter sky. Sundown's scenes of the
+    same names leave the same room."""
     attacks, defences = day["attacks"], day["defenses"]
     rows = min(_BATTLES_PER_SIDE, max(len(attacks), len(defences)))
     layout = ("lake" if rows <= 4 else "harbor" if not attacks and rows == _BATTLES_PER_SIDE
               else "vista")
-    colours = _NIGHT if dark else _DAY
-    with Image.open(_ART / f"{colours['theme']}-{layout}.png") as art:
+    colours = _LOOKS[look][dark]
+    with Image.open(_ART / f"{colours['art']}-{layout}.png") as art:
         image = art.convert("RGBA").resize((WIDTH * _SCALE, HEIGHT * _SCALE),
                                            Image.Resampling.NEAREST)
     canvas = _Canvas(image, colours)
