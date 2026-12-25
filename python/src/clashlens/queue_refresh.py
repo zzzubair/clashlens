@@ -48,6 +48,7 @@ from .background_pacing import (
     LIVE_LAG_PAUSE_SECONDS,
     LIVE_WORK_TYPES,
 )
+from .reading_rule import SETTLE_WINDOW
 from .reconciliation import RECONCILIATION_RULE_VERSION
 from .season_lifecycle import SEASON_CLOSE_WAIT
 
@@ -55,7 +56,6 @@ EVIDENCE_REFRESH_WINDOW = timedelta(days=7)
 CHECK_INTERVAL_SECONDS = 600
 RECHECK_SPREAD = timedelta(hours=4)
 RESET_PROOF_WINDOW = timedelta(hours=1)
-SETTLE_WINDOW = timedelta(hours=1)
 RECHECK_ROOM = 5000
 NIGHT_PASS_DUE_BY = timedelta(hours=22)  # 03:00 UTC, counted from the Reset.
 _VERSIONS = {

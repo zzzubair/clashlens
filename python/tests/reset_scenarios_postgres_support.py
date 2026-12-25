@@ -154,6 +154,22 @@ class Player:
         return json.dumps({"items": items[::-1]}).encode()
 
 
+@dataclass
+class Opposed(Player):
+    """A player whose battles at these times are against these tracked
+    players, so both players' reports are of one battle."""
+
+    against: dict[datetime, str] = field(default_factory=dict)
+
+    def log(self, at: datetime) -> bytes:
+        body = json.loads(super().log(at))
+        against = {when.strftime("%Y%m%dT%H%M%S.000Z"): tag for when, tag in self.against.items()}
+        for item in body["items"]:
+            item["opponentPlayerTag"] = against.get(
+                item["battleTimestamp"], item["opponentPlayerTag"])
+        return json.dumps(body).encode()
+
+
 def _tag(number: int) -> str:
     alphabet, encoded = "0289PYLQGRJCUV", ""
     while number:
