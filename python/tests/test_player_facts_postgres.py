@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from api_db_public_ops_support import seed_league_history
 from crews_postgres_support import Site
-from domain_test_support import domain_database
+from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
 from player_facts_postgres_support import (
     day_at,
@@ -24,6 +25,7 @@ from reset_scenarios_postgres_support import (
 from bot.replies import season_days
 from clashlens import api_players
 from clashlens.api import create_app
+from clashlens.api_db import ApiDatabase
 
 
 def served_public_days(story, tag, now):
@@ -174,6 +176,49 @@ def test_season_rival_excludes_shields_from_real_worker_days(database_url, archi
                                          "net_per_day": 274 / 6, "finished_days": 8, "reset_rank": 1}
         assert "dashboard_season" not in ready and "battle_statistics" not in ready
         assert [story.saved_day(tag, day(number)) for number in range(1, 9)] == before
+
+        database = ApiDatabase(info)
+        try:
+            seed_league_history(
+                database, tag, str(int(SEASON.timestamp())), observed_at=day(1) + timedelta(hours=1))
+
+            def on_day_8():
+                return served_player(story, tag, day(9) - timedelta(hours=1), battles=False)["screen_ready"]
+
+            agreed = on_day_8()
+            assert agreed["season"]["anchor_source"] == "official_league_history"
+            assert agreed["rival_season"]["finished_days"] == 7
+            with database.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE api_player_daily_logs SET season_day_number = 7 WHERE ranked_day_start = %s",
+                    (day(8),),
+                )
+            disputed = on_day_8()
+            assert disputed["season"] is None and disputed["current_day_start"] is not None
+            assert disputed["rival_season"] != agreed["rival_season"]
+        finally:
+            database.close()
+
+
+def test_rival_facts_takes_twenty_real_tags(database_url):
+    tags = [f"#2{first}{second}" for first in "0289PYLQ" for second in "0289"]
+    with domain_database(database_url) as info:
+        api = ApiDatabase(as_api_role(info))
+        try:
+            app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
+                             clock=lambda: NOW_SECONDS, now=lambda: SEASON)
+            with TestClient(app) as client:
+                def ask(wanted):
+                    path = f"/v1/players/rival-facts?tags={wanted.replace('#', '%23')}"
+                    answer = client.get(path, headers=signed_headers(path))
+                    return answer.status_code, answer.json().get("players")
+
+                assert ask(",".join(tags[:20])) == (200, [])
+                assert ask(",".join([*tags[:20], tags[0]])) == (200, [])
+                for wrong in (",".join(tags[:21]), "", "#2PP,", "#2PP,hello"):
+                    assert ask(wrong) == (422, None)
+        finally:
+            api.close()
 
 
 def test_full_battles_profile_start_is_only_a_display_projection(database_url, archive_server, monkeypatch):

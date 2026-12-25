@@ -29,7 +29,27 @@ def assert_one_call_page(client, tag):
     )
 
 
-def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=True):
+def assert_rival_facts(client, pages):
+    """The Rivals card's one small answer holds what each player's own page
+    says of their day so far and their Season, and nothing of an unknown one."""
+    path = f"/v1/players/rival-facts?tags=%23QQQQ,{','.join(f'%23{tag[1:]}' for tag in pages)}"
+    response = client.get(path, headers=signed_headers(path))
+    assert response.status_code == 200, response.text
+    expected = []
+    for tag, page in pages.items():
+        ready = page["screen_ready"]
+        today = None
+        if ready["current_day_start"] is not None:
+            day = next(day for day in ready["days"] if day["ranked_day_start"] == ready["current_day_start"])
+            today = {**{key: day[key] for key in (
+                "attack_count", "attack_three_star_count", "attack_gain", "defense_count", "defense_loss",
+            )}, "published_at": ready["current_day_published_at"]}
+        season = {key: value for key, value in ready["rival_season"].items() if key != "net_per_day"}
+        expected.append({"tag": tag, "today": today, "season": season})
+    assert response.json() == {"kind": "rival-facts", "players": expected}
+
+
+def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=True, beside=None):
     api = ApiDatabase(as_api_role(story.connection_info))
     try:
         app = create_app(api, keys={("typescript-website", "current"): TS_CURRENT},
@@ -39,10 +59,12 @@ def served_player(story, tag, now, *, goal_rank=None, battles=True, dashboard=Tr
         target = f"/v1/players/%23{tag[1:]}" + (f"?{'&'.join(query)}" if query else "")
         with TestClient(app) as client:
             response = client.get(target, headers=signed_headers(target))
+            assert response.status_code == 200, response.text
+            result = response.json()
             if battles:
                 assert_one_call_page(client, tag)
-        assert response.status_code == 200, response.text
-        result = response.json()
+            if "rival_season" in result["screen_ready"]:
+                assert_rival_facts(client, {**(beside or {}), tag: result})
         import json
 
         ready = result["screen_ready"]
@@ -74,7 +96,9 @@ def day_at(page, start):
 def assert_wednesday_facts(story, tuesday, wednesday, tags):
     """Extend the existing Wednesday story, with all its saved-value assertions."""
     no_start, full_gap, ninth, gap, shield = tags
-    pages = {tag: served_player(story, tag, wednesday + timedelta(hours=2)) for tag in tags}
+    pages = {}
+    for tag in tags:
+        pages[tag] = served_player(story, tag, wednesday + timedelta(hours=2), beside=pages)
     days = {tag: day_at(page, tuesday) for tag, page in pages.items()}
     missing = days[no_start]
     assert missing["start_trophies"] is None
