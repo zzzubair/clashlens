@@ -1,5 +1,5 @@
 import { StandingsCells } from "../components/StandingsCells";
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import {
   data,
   Form,
@@ -247,6 +247,32 @@ export function headers() {
   return { "Cache-Control": "no-store" };
 }
 
+const BoardTime = createContext(0);
+
+function BoardClock({
+  loadedAt,
+  children,
+}: {
+  loadedAt: string | undefined;
+  children: ReactNode;
+}) {
+  return <BoardTime value={useCurrentTime(loadedAt)}>{children}</BoardTime>;
+}
+
+function useAge(observedAt: string) {
+  return Math.max(0, Math.floor((useContext(BoardTime) - Date.parse(observedAt)) / 1000));
+}
+
+function Ago({ observedAt }: { observedAt: string }) {
+  return `${shortAge(useAge(observedAt))} ago`;
+}
+
+function LivePip({ observedAt }: { observedAt: string }) {
+  return useAge(observedAt) <= OLD_UPDATE_SECONDS ? (
+    <span className="live-pip" aria-hidden="true" />
+  ) : null;
+}
+
 export default function TrackedLeaderboardRoute() {
   const {
     leaderboard: savedLeaderboard,
@@ -338,9 +364,6 @@ export default function TrackedLeaderboardRoute() {
   const showsDays = hasRecentDays(entries);
   const showsToday = hasToday(entries);
   const newestObservedAt = leaderboard?.sourceObservations?.newestObservedAt ?? null;
-  const now = useCurrentTime(leaderboard?.generatedAt);
-  const ageSeconds = (observedAt: string) =>
-    Math.max(0, Math.floor((now - Date.parse(observedAt)) / 1000));
   const isOld = (observedAt: string) =>
     view === "live" &&
     !!newestObservedAt &&
@@ -400,7 +423,7 @@ export default function TrackedLeaderboardRoute() {
     </nav>
   );
 
-  return (
+  const page = (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">
       <header className="page-hero rankings-header">
         <h1 id="leaderboard-title">
@@ -417,15 +440,13 @@ export default function TrackedLeaderboardRoute() {
           </p>
         ) : newestObservedAt ? (
           <p className="rankings-date">
-            {ageSeconds(newestObservedAt) <= OLD_UPDATE_SECONDS ? (
-              <span className="live-pip" aria-hidden="true" />
-            ) : null}
+            <LivePip observedAt={newestObservedAt} />
             Updated{" "}
             <span className="rankings-stamp">
               <LocalTimestamp value={newestObservedAt} /> ·{" "}
             </span>
             <span className="rankings-age">
-              {shortAge(ageSeconds(newestObservedAt))} ago
+              <Ago observedAt={newestObservedAt} />
             </span>
           </p>
         ) : null}
@@ -733,7 +754,7 @@ export default function TrackedLeaderboardRoute() {
                                 <span className="sr-only">Last updated </span>
                                 {view === "live" ? (
                                   <span className="update-words">
-                                    {shortAge(ageSeconds(entry.freshness.observedAt))} ago
+                                    <Ago observedAt={entry.freshness.observedAt} />
                                   </span>
                                 ) : (
                                   <LocalTimestamp
@@ -769,7 +790,7 @@ export default function TrackedLeaderboardRoute() {
                               data-old={isOld(entry.freshness.observedAt) || undefined}
                             >
                               <span className="update-words">
-                                {shortAge(ageSeconds(entry.freshness.observedAt))} ago
+                                <Ago observedAt={entry.freshness.observedAt} />
                               </span>
                               {isOld(entry.freshness.observedAt) ? oldNote : null}
                             </time>
@@ -828,4 +849,5 @@ export default function TrackedLeaderboardRoute() {
       )}
     </main>
   );
+  return <BoardClock loadedAt={leaderboard?.generatedAt}>{page}</BoardClock>;
 }

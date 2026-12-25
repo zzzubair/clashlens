@@ -176,6 +176,17 @@ it("expires and rereads on wake when the elapsed clock paused during sleep", () 
   expect(start("2026-10-05T09:00:00Z")).toBe(false);
 });
 
+it("hides an ended Season within 30 seconds of waking, before the next read", async () => {
+  start("2026-10-05T03:00:00Z");
+  await vi.advanceTimersByTimeAsync(10_000);
+  vi.setSystemTime(Date.now() + 3 * 3_600_000);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(mocks.expired).toHaveBeenCalledWith("2026-10-05T03:00:00Z");
+  expect(mocks.revalidate).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+});
+
 it("rereads on wake when the device clock moved back during sleep across Reset", async () => {
   // Slept 20 minutes with the elapsed clock paused; the device clock lost 30.
   start("2026-10-05T04:50:00Z");
