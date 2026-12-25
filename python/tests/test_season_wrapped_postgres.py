@@ -26,6 +26,18 @@ from domain_test_support import as_api_role, domain_database, store_observation,
 from fastapi.testclient import TestClient
 from player_season_summaries_postgres_support import _log, _player, _ranked
 from private_api_support import NOW, NOW_SECONDS, TS_CURRENT, signed_headers
+from reset_scenarios_postgres_support import (
+    PREVIOUS_SEASON,
+    SEASON,
+    _saturday,
+    _story,
+    attacks,
+    day,
+    defenses,
+)
+from reset_scenarios_postgres_support import (
+    _ranked as _board_totals,
+)
 from season_detail_retirement_postgres_support import (
     _assume_expanded_history,  # noqa: F401 - pytest fixture registration
     _ensure_canonical_anchor,
@@ -36,6 +48,7 @@ from test_season_lists_postgres import AUGUST, SWITCH, _reader
 from clashlens import army_rank_bands, army_types, boundary_publication, season_lists
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
+from clashlens.api_players import get_player_season_summary
 from clashlens.army_season_summaries import materialize_completed_army_season
 from clashlens.domain import allocate_trophies
 from clashlens.season_retirement import finalize_season_detail, retire_season_detail
@@ -364,8 +377,10 @@ def test_a_finished_season_with_its_battles_still_kept(
 
         detail = page["detail"]
         assert detail["attack_count"] == attacks
-        assert sum(detail["attack_hours_utc"]) == attacks
-        assert detail["attack_hours_utc"][21] == 22 * 3 + 3 + 3
+        times = [datetime.fromtimestamp(at, UTC) for at in detail["attack_times"]]
+        assert len(times) == attacks and times == sorted(times)
+        assert times[0] == SEASON_START + timedelta(hours=15)
+        assert sum(at.hour == 21 for at in times) == 22 * 3 + 3 + 3
         armies = page["armies"]
         assert [(row["name"], row["attacks"], row["share"]) for row in armies["offense"]] == [
             ("Thrower", 1, 0.5), ("Hydra", 1, 0.5),
@@ -467,12 +482,40 @@ def test_wrapped_waits_for_the_official_final_rank(database_url: str) -> None:
             database.close()
 
 
+def _season_history(ci: str, tag: str) -> tuple[int | None, int | None]:
+    """The official final rank and trophies the player page shows."""
+    database = ApiDatabase(as_api_role(ci))
+    try:
+        official = get_player_season_summary(database, tag, SEASON_ID)["official_history"]
+        return official["final_placement"], official["eod_trophies"]
+    finally:
+        database.close()
+
+
+def test_a_history_read_before_the_season_ended_is_no_finish(database_url: str) -> None:
+    with domain_database(database_url) as ci:
+        database = ApiDatabase(ci)
+        try:
+            _tracked_season(database, "#2PP", "#8PP")
+            for tag, read_after in (("#2PP", timedelta(hours=7)), ("#8PP", timedelta(hours=-1))):
+                seed_league_history(
+                    database, tag, str(int(SEASON_END.timestamp())),
+                    observed_at=SEASON_END + read_after,
+                )
+            finals = _wrapped(ci).json()["league"]["final_trophies"]
+            assert (finals["players"], finals["average"]) == (2, (5812 + 6280) / 2)
+        finally:
+            database.close()
+
+
 def test_wrapped_opens_from_the_games_final_list_as_season_history_does(
     database_url: str, tmp_path, monkeypatch
 ) -> None:
     """Season history fills a missing final rank from the game's published
     list, with the sweep of each player's own history deciding conflicts.
-    Wrapped must agree with it, for the player and for everyone compared."""
+    Wrapped must agree with it, for the player and for everyone compared.
+    Last, the game's 3rd place against the list's 2nd leaves no official
+    total, and battles missing from Day 28 leave no tracked one."""
     monkeypatch.setenv(SWITCH, "true")
     with domain_database(database_url) as ci, _reader(ci, tmp_path) as (reader, _):
         database = ApiDatabase(ci)
@@ -481,6 +524,7 @@ def test_wrapped_opens_from_the_games_final_list_as_season_history_does(
             page = _wrapped(ci).json()
             assert page["seasons"] == [] and len(page["waiting"]) == 1
             asyncio.run(season_lists.collect(reader, AUGUST))
+            assert _season_history(ci, "#2PP") == (1, 5856)
 
             page = _wrapped(ci).json()
             assert page["season"]["official_final_rank"] == 1
@@ -499,11 +543,110 @@ def test_wrapped_opens_from_the_games_final_list_as_season_history_does(
                     "UPDATE player_league_history_entries SET league_trophies = 5900, placement = 3"
                 )
                 connection.commit()
-            assert _wrapped(ci, tag="%23Q0002").json()["season"]["final_trophies"] == 5900
+            assert _season_history(ci, "#Q0002") == (3, 5900)
+            season = _wrapped(ci, tag="%23Q0002").json()["season"]
+            assert (season["official_final_rank"], season["final_trophies"]) == (3, 5900)
             finals = _wrapped(ci).json()["league"]["final_trophies"]
             assert (finals["average"], finals["beats_percent"]) == ((5856 + 5900) / 2, 0)
+
+            with database.pool.connection() as connection:
+                player_id = connection.execute(
+                    "UPDATE player_league_history_entries SET league_trophies = NULL"
+                    " RETURNING player_id"
+                ).fetchone()[0]
+                connection.commit()
+            assert _season_history(ci, "#Q0002") == (3, None)
+            finals = _wrapped(ci).json()["league"]["final_trophies"]
+            assert (finals["players"], finals["average"]) == (2, (5856 + 6280) / 2)
+            with database.pool.connection() as connection:
+                connection.execute(
+                    """
+                    UPDATE api_player_daily_logs SET state = 'Partial', coverage = 'partial',
+                           partial_reasons = '["battle_log_overlap_gap"]'::jsonb
+                    WHERE player_id = %s AND season_day_number = 28
+                    """,
+                    (player_id,),
+                )
+                materialize_player_season(connection, player_id, SEASON_ID)
+                connection.commit()
+            season = _wrapped(ci, tag="%23Q0002").json()["season"]
+            assert (season["official_final_rank"], season["final_trophies"]) == (3, None)
+            finals = _wrapped(ci).json()["league"]["final_trophies"]
+            assert (finals["players"], finals["average"]) == (1, 5856)
         finally:
             database.close()
+
+
+PLAYED, RESTED, UNPROVEN = "#2PP", "#8PP", "#9PP"
+
+
+def test_wrapped_tells_the_finish_the_worker_published_on_the_boards(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Saved game responses in, the real worker's days, summaries and Daily
+    boards out: Wrapped's ranks, EODs and comparison match the boards.
+    PLAYED ends Day 27 at 5,440 and Day 28 at 5,320; RESTED sits at 5,400.
+    UNPROVEN is first read 8 hours into Day 28 and has no official total, so
+    the 5,044 it reads at the end is no proven finish."""
+    day_27, day_28 = day(27, PREVIOUS_SEASON), day(28, PREVIOUS_SEASON)
+    season_id = str(int(PREVIOUS_SEASON.timestamp()))
+    with domain_database(database_url) as ci:
+        story = _story(ci, archive_server, monkeypatch, PLAYED, RESTED, UNPROVEN)
+        story.players[PLAYED].battles = (
+            _saturday(day_27) + attacks(day_28, 40, 40, 40) + defenses(day_28, *[30] * 8)
+        )
+        story.players[UNPROVEN].battles = (
+            attacks(day_28, *[40] * 6) + defenses(day_28, *[30] * 5)
+        )
+        for reset, played in ((day_27, 5600), (day_28, 5440)):
+            story.reset(reset, {PLAYED: (played, PREVIOUS_SEASON), RESTED: (5400, PREVIOUS_SEASON)})
+        story.read(UNPROVEN, day_28 + timedelta(hours=8), 5044, PREVIOUS_SEASON)
+        story.read(UNPROVEN, day_28 + timedelta(hours=8, minutes=1))
+        story.reads(SEASON - timedelta(minutes=10),
+                    {PLAYED: 5320, RESTED: 5400, UNPROVEN: 5044}, PREVIOUS_SEASON)
+        story.reset(SEASON, {tag: (5000, SEASON) for tag in story.players}, run=False)
+        story.history(SEASON + timedelta(minutes=34), SEASON,
+                      {PLAYED: 5320, RESTED: 5400}, {PLAYED: 812, RESTED: 700})
+        story.run_worker()
+        story.reads(SEASON + timedelta(minutes=20), {tag: 5000 for tag in story.players})
+        story.wait(timedelta(hours=1))
+        assert story.unfinished_jobs() == []
+        day_27_board = _board_totals(story.served_board(day_28))
+        last_board = _board_totals(story.served_board(SEASON))
+        with psycopg.connect(ci) as connection:
+            player_id = connection.execute(
+                "SELECT id FROM players WHERE normalized_tag = %s", (UNPROVEN,)
+            ).fetchone()[0]
+            materialize_player_season(connection, player_id, season_id)
+            connection.commit()
+            assert connection.execute(
+                "SELECT end_trophies FROM player_season_summaries WHERE player_id = %s",
+                (player_id,),
+            ).fetchone() == (5044,)
+        pages = {
+            tag: _wrapped(ci, tag=tag.replace("#", "%23")).json() for tag in (PLAYED, RESTED)
+        }
+
+    assert list(day_27_board.items()) == [(PLAYED, 5440), (RESTED, 5400)]
+    assert list(last_board.items()) == [(RESTED, 5400), (PLAYED, 5320), (UNPROVEN, 5044)]
+    for tag, official_rank, final_rank, before in ((PLAYED, 812, 2, 1), (RESTED, 700, 1, 2)):
+        season = pages[tag]["season"]
+        assert season["official_season_id"] == season_id
+        assert season["official_final_rank"] == official_rank
+        assert season["tracked_final_rank"] == final_rank
+        assert season["final_trophies"] == season["tracked_end_trophies"] == last_board[tag]
+        day_27_shown, day_28_shown = season["days"][26:]
+        assert (day_27_shown["reset_rank"], day_27_shown["eod"]) == (before, day_27_board[tag])
+        assert (day_28_shown["reset_rank"], day_28_shown["eod"]) == (final_rank, last_board[tag])
+        finals = pages[tag]["league"]["final_trophies"]
+        assert (finals["players"], finals["average"]) == (2, 5360)
+    played = pages[PLAYED]["season"]["days"][27]
+    assert (played["state"], played["net_change"]) == ("played", -120)
+    assert (played["attack_count"], played["defense_count"]) == (3, 8)
+    assert pages[RESTED]["season"]["days"][27]["state"] == "unplayed"
+    assert pages[PLAYED]["detail"]["attack_count"] == 5
+    assert [pages[tag]["league"]["final_trophies"]["beats_percent"]
+            for tag in (PLAYED, RESTED)] == [0, 50]
 
 
 def test_players_without_a_finished_season(database_url: str) -> None:

@@ -273,13 +273,6 @@ export function SlideContent({
                 : ` vs ${percent(top.leagueThreeStarRate)} for ${top.name} in the Top 10,000`),
           ].join(" · ")}
         >
-          {top.variant ? (
-            <p className="wr-note">
-              Variant used most: {top.variant.name}, {counted(top.variant.attacks)} of{" "}
-              {counted(top.attacks)} {top.name} {top.attacks === 1 ? "attack" : "attacks"}
-              .
-            </p>
-          ) : null}
           {armies!.offense.length > 1 ? (
             <ol className="wr-armies">
               {armies!.offense.map((army) => (
@@ -292,6 +285,13 @@ export function SlideContent({
                 </li>
               ))}
             </ol>
+          ) : null}
+          {top.variant ? (
+            <p className="wr-note">
+              Variant used most: {top.variant.name}, {counted(top.variant.attacks)} of{" "}
+              {counted(top.attacks)} {top.name} {top.attacks === 1 ? "attack" : "attacks"}
+              .
+            </p>
           ) : null}
           {armies!.toughestDefense ? (
             <p className="wr-note">
