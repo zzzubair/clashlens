@@ -203,7 +203,7 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
     command_workspace, group
 ) -> None:
     job = _python_job()
-    assert "if" not in job
+    assert _runs(job["if"], "pull_request")
     assert job["strategy"] == {"fail-fast": False, "matrix": {"group": [1, 2, 3, 4]}}
     assert job["env"]["CLASHLENS_TEST_DATABASE_URL"] == TEST_DATABASE_URL
     postgres = job["services"]["postgres"]
@@ -766,6 +766,9 @@ def test_full_container_runtime_runs_only_on_main_pushes_and_manual_runs(
     selected = _runs(job["if"], event)
     assert selected == (event != "pull_request")
     assert _runs(workflow["jobs"]["packaged-python-tests"]["if"], event) == selected
+    # Each run tests the Python suite once: unpackaged for a pull request,
+    # packaged for main and manual runs.
+    assert _runs(workflow["jobs"]["python-tests"]["if"], event) != selected
     if selected:
         for step in job["steps"]:
             if "run" in step:
