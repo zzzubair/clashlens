@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
+from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
 from . import (
@@ -215,8 +216,12 @@ def read_player_page(
     """A player's page. Without ``battles``, each day keeps its totals but
     lists none of its battles, and no army is named. Only ``dashboard``,
     or a ``goal_rank``, adds the Dashboard's Season, window and rival facts.
-    On a connection that has read nothing yet, every part is of one moment."""
-    if connection.info.transaction_status is TransactionStatus.IDLE:
+    On a database connection that has read nothing yet, every part is of one
+    moment."""
+    if (
+        isinstance(connection, Connection)
+        and connection.info.transaction_status is TransactionStatus.IDLE
+    ):
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     read = read_page_with_lookup(
         connection, normalized_tag, now=now, freshness_seconds=freshness_seconds,
