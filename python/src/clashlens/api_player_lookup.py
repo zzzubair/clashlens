@@ -247,7 +247,9 @@ def newest_profile_id_sql(versions: str) -> str:
 
 def _newest_profile_sql(first: str = "") -> str:
     """Only a Season 0 profile of a Legend I player says whether they have a
-    battle this Season; reading that for everyone opened every saved day."""
+    battle this Season; reading that for everyone opened every saved day.
+    OFFSET 0 keeps one indexed lookup per player: without it, a list of 100 or
+    more could read every saved profile and day instead."""
     return f"""
         SELECT {first}profile.current_league_season_id, profile.eligibility_reason,
                profile.eligibility_state, profile.source_contract_state,
@@ -264,12 +266,14 @@ def _newest_profile_sql(first: str = "") -> str:
                              SELECT 1 FROM api_player_daily_logs AS newer
                              WHERE newer.player_id = day.player_id
                                AND newer.ranked_day_start = day.ranked_day_start
-                               AND newer.version > day.version)) END,
+                               AND newer.version > day.version)
+                       OFFSET 0) END,
                profile.league_tier_name, profile.profile_json->'clan'->>'tag'
         FROM players AS player
         CROSS JOIN LATERAL (
             SELECT * FROM player_profile_versions AS version
             WHERE version.id = {newest_profile_id_sql("version.player_id = player.id")}
+            OFFSET 0
         ) AS profile
         WHERE player.id = ANY(%s)
         """
