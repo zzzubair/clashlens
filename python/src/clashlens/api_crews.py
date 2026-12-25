@@ -294,7 +294,12 @@ def _players(
         """,
         (opening, opening, ranked_day_for(now).season_start, *params),
     ).fetchall()
-    known = [group_player(connection, row[1:8], now) for row in rows]
+    lookups = api_player_lookup.read_lookups(
+        connection, [text_value(row[1]) for row in rows if not row[2]], now
+    )
+    known = [
+        group_player(connection, row[1:8], now, lookups.get(text_value(row[1]))) for row in rows
+    ]
     left = left_legend_i(
         connection,
         [int(row[9]) for row, player in zip(rows, known, strict=True)

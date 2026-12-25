@@ -728,8 +728,7 @@ def player_cards(
     ranks: bool = True,
 ) -> list[dict[str, Any]]:
     """Each player's current trophies, Live Leaderboard position and today's
-    battles so far. Initial profile and day reads are batched; lookup evidence
-    is read separately for each player. Without ``ranks`` the caller fills
+    battles so far, each read for all of them at once. Without ``ranks`` the caller fills
     the positions with ``rank_cards``.
 
     ``players`` holds (player id, tag, name, clan, league). Every card carries the
@@ -773,7 +772,8 @@ def player_cards(
             (ids, ranked_day_for(now).start),
         ).fetchall()
     }
-    lookups = [api_player_lookup.read_lookup(connection, player[1], now) for player in players]
+    found = api_player_lookup.read_lookups(connection, [player[1] for player in players], now)
+    lookups = [found[player[1]] for player in players]
     outside = {
         player[0] for player, lookup in zip(players, lookups, strict=True)
         if lookup["state"] in ("not_in_legend", "uncertain")
@@ -1368,7 +1368,10 @@ MEMBER_JOINS = """
 
 
 
-def group_player(connection: Any, row: Any, now: datetime) -> dict[str, Any]:
+def group_player(
+    connection: Any, row: Any, now: datetime, lookup: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """``row`` as an answer. ``lookup`` is the player's when already read."""
     tag, active, name, trophies, season_id, frozen_trophies, day_battles = row
     pending = trophies is not None and awaits_season_reset(
         None if season_id is None else text_value(season_id),
@@ -1384,7 +1387,7 @@ def group_player(connection: Any, row: Any, now: datetime) -> dict[str, Any]:
         "season_reset_pending": pending,
         "state": "tracking"
         if active
-        else api_player_lookup.read_lookup(connection, text_value(tag))["state"],
+        else (lookup or api_player_lookup.read_lookup(connection, text_value(tag)))["state"],
     }
 
 

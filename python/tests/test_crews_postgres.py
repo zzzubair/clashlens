@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 import psycopg
+import pytest
 from api_db_verification_support import (
     call_support_transfer,
     support_connection,
@@ -126,6 +127,8 @@ def test_only_players_outside_legend_i_are_asked_when_they_left(site: Site, monk
         asked.append(player_ids)
         return {player_id: {"left": player_id} for player_id in player_ids}
 
+    monkeypatch.setattr(api_player_lookup, "read_lookup",
+                        lambda *_: pytest.fail("a player was looked up alone"))
     monkeypatch.setattr(api_crews, "left_legend_i", left)
     monkeypatch.setattr(api_players, "left_legend_i", left)
     [member] = site.crew(account, crew)["members"]
