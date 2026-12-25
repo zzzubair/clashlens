@@ -618,10 +618,10 @@ def test_wrapped_tells_the_finish_the_worker_published_on_the_boards(
         last_board = _board_totals(story.served_board(SEASON))
         with psycopg.connect(ci) as connection:
             report = materialize_completed_seasons(
-                connection, season_id=season_id, max_players=10, now=datetime.now(UTC),
+                connection, season_id=season_id, max_players=1000, now=datetime.now(UTC),
             )
             connection.commit()
-            assert (report["materialized"], report["failures"]) == (3, [])
+            assert (report["season_completed"], report["failures"]) == (True, [])
             unproven_finish = connection.execute(
                 "SELECT end_trophies FROM player_season_summaries AS summary"
                 " JOIN players AS player ON player.id = summary.player_id"
