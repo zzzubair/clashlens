@@ -154,7 +154,9 @@ test("the story moves by tap, key, swipe, progress bar and skip", async ({ page 
   await expect(page.getByRole("button", { name: "Pause story" })).toHaveCount(0);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await at(2);
-  await expect(slide(page)).toContainText("Your highest place on the Clash Lens board");
+  await expect(slide(page)).toContainText(
+    "Your highest recorded place on the Clash Lens board",
+  );
 
   const stage = await page.locator(".wr-stage").boundingBox();
   const tap = (share: number) =>
