@@ -765,6 +765,35 @@
   .linked-player-cards {
     gap: 2.25rem;
   }
+  /* Three numbers share a phone's width: each keeps to its own column, and
+     "since Reset" drops whole to the next line. */
+  .linked-player-rank > span > [aria-hidden] {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.25em;
+  }
+  @media (max-width: 26rem) {
+    .linked-player-stats {
+      column-gap: 0.6rem;
+    }
+    .linked-player-today strong {
+      font-size: 1.35rem;
+    }
+  }
+  @media (max-width: 23.4375rem) {
+    .linked-player-stat strong.linked-player-trophies {
+      gap: 0.2rem;
+      font-size: 1.5rem;
+    }
+    .linked-player-badge {
+      height: 1.7rem;
+    }
+  }
+  @media (max-width: 21.875rem) {
+    .linked-player-today strong {
+      display: block;
+    }
+  }
   .word-sign > :first-child > h2:first-child,
   .word-sign > h2:first-child {
     margin-top: 0;
