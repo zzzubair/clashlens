@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -254,3 +255,15 @@ def test_first_day_trophies_from_before_the_reset_await_the_season_reset(
     waiting: bool,
 ) -> None:
     assert awaits_season_reset(season_id, trophies, frozen, battles, at) is waiting
+
+
+def test_a_repeated_clock_hour_keeps_each_times_own_legend_day() -> None:
+    """Halifax sets its clocks back at the Reset, so 01:30 comes twice on
+    1 November 2026: 30 minutes before it and 30 minutes after. Python calls
+    the two equal, yet they are on different Legend days."""
+    before = datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/Halifax"))
+    after = before.replace(fold=1)
+    reset = datetime(2026, 11, 1, 5, tzinfo=UTC)
+
+    assert before == after
+    assert (ranked_day_for(before).end, ranked_day_for(after).start) == (reset, reset)
