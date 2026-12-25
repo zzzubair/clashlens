@@ -909,7 +909,8 @@ for (const status of [400, 429]) {
 }
 
 test("season navigation clears refresh state for the same player", async ({ page }) => {
-  // Only the manual Refresh below may spend the shared allowance.
+  // Only the manual Refresh below is real, and it has an address of its own.
+  await page.setExtraHTTPHeaders({ "CF-Connecting-IP": "203.0.113.204" });
   let manual = false;
   await refuseRefreshes(page, () => {
     const allowed = manual;

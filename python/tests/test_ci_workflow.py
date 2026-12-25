@@ -116,6 +116,7 @@ def command_workspace(tmp_path):
         COMMAND_LOG=str(calls),
         FAIL_COMMAND="[]",
         GITHUB_WORKSPACE=str(workspace),
+        RUNNER_TEMP=str(tmp_path),
     )
     return workspace, environment
 
