@@ -78,6 +78,7 @@ const SEASON = {
   attack_stars: { "0": 3, "1": 5, "2": 44, "3": 142 },
   defense_stars: { "0": 52, "1": 66, "2": 45, "3": 31 },
   rhythm: {
+    partial: true,
     best_day: { day: 20, net_change: 298 },
     worst_day: { day: 15, net_change: -224 },
     longest_positive_streak: 12,
@@ -292,6 +293,6 @@ export const wrappedPayload = () =>
     persona: {
       key: "brick_wall",
       name: "Brick Wall",
-      reason: "You lost 16.2 trophies a defense, fewer than 90% of players.",
+      reason: "You lost 16.2 trophies a recorded defense, fewer than 90% of players.",
     },
   });

@@ -9,6 +9,7 @@ import {
   knownStars,
   localHours,
   percent,
+  recorded,
   seasonMonth,
   signed,
   storyArc,
@@ -83,6 +84,7 @@ export function SlideContent({
 }) {
   const { season, league, detail, armies, persona } = story;
   const rhythm = season.rhythm;
+  const saved = recorded(season);
   switch (slide) {
     case "opening": {
       const { attackCount, defenseCount } = season.totals;
@@ -100,15 +102,18 @@ export function SlideContent({
             {wrapped.clan ? <bdi>{wrapped.clan}</bdi> : null}
           </p>
           <p className="wr-after wr-step-3">
-            {rhythm.playedDays} Legend days
-            {battles === null ? "" : `. ${counted(battles)} battles`}. Let&apos;s relive
-            how your Season unfolded.
+            {rhythm.playedDays} {saved}Legend days
+            {battles === null ? "" : `. ${counted(battles)} ${saved}battles`}. Let&apos;s
+            relive how your Season unfolded.
           </p>
         </>
       );
     }
     case "arc": {
       const arc = storyArc(season);
+      const unranked = season.days.some(
+        (day) => day.state !== "outside" && day.resetRank === null,
+      );
       const strip = (
         <RhythmStrip
           days={season.days}
@@ -118,9 +123,9 @@ export function SlideContent({
       );
       const days = [
         rhythm.bestDay &&
-          `Best day ${signed(rhythm.bestDay.netChange)} (Day ${rhythm.bestDay.day})`,
+          `Best ${saved}day ${signed(rhythm.bestDay.netChange)} (Day ${rhythm.bestDay.day})`,
         rhythm.worstDay &&
-          `worst ${signed(rhythm.worstDay.netChange)} (Day ${rhythm.worstDay.day})`,
+          `worst ${saved}${signed(rhythm.worstDay.netChange)} (Day ${rhythm.worstDay.day})`,
         rhythm.longestPositiveStreak > 1 &&
           `${rhythm.longestPositiveStreak} gaining days in a row`,
       ]
@@ -141,7 +146,7 @@ export function SlideContent({
       if (arc.kind === "peak")
         return (
           <Beat
-            setup={`Your highest place on the Clash Lens board came on Day ${arc.day}.`}
+            setup={`Your highest ${unranked ? "recorded " : ""}place on the Clash Lens board came on Day ${arc.day}.`}
             big={`#${counted(arc.rank)}`}
             bigLabel="at its best"
             after={days || null}
@@ -153,12 +158,12 @@ export function SlideContent({
         <Beat
           setup={
             arc.kind === "best-day"
-              ? `Your best Legend day was Day ${arc.day}.`
-              : "Here is every Legend day of your Season."
+              ? `Your best ${saved}Legend day was Day ${arc.day}.`
+              : `Here is every ${saved}Legend day of your Season.`
           }
           big={arc.kind === "best-day" ? signed(arc.netChange) : counted(arc.playedDays)}
           bigLabel={
-            arc.kind === "best-day" ? "trophies in one day" : "Legend days played"
+            arc.kind === "best-day" ? "trophies in one day" : `${saved}Legend days played`
           }
           after={days || null}
         >
@@ -197,62 +202,61 @@ export function SlideContent({
         </Beat>
       );
     case "offense": {
-      const threes = season.attackStars[3];
-      const rate = league.offense?.yours;
+      const threes = season.attackStars[3]!;
+      const known = knownStars(season.attackStars);
       const perfect = rhythm.perfectDays.length;
       return (
         <Beat
           setup={
-            season.totals.attackCount !== null
-              ? `Across ${counted(season.totals.attackCount)} attacks, you landed…`
-              : "On the attack, you landed…"
+            season.totals.attackCount === known
+              ? `Across ${counted(known)} ${saved}attacks, you landed…`
+              : `Across ${counted(known)} attacks with known stars, you landed…`
           }
-          big={threes != null ? counted(threes) : percent(rate!)}
-          bigLabel={threes != null ? "three-star attacks" : "three-star rate"}
+          big={counted(threes)}
+          bigLabel="three-star attacks"
           after={[
-            threes != null && rate != null
-              ? `${percent(rate)} of ${counted(knownStars(season.attackStars))} attacks with known stars`
-              : null,
+            `${percent(threes / known)} of ${counted(known)} attacks with known stars`,
             beatsLine(league.offense, "offense"),
             perfect
-              ? `Including ${perfect} perfect +320 ${perfect === 1 ? "day" : "days"}!`
+              ? `Including ${perfect} ${saved}perfect +320 ${perfect === 1 ? "day" : "days"}!`
               : null,
           ]
             .filter(Boolean)
             .join(" · ")}
         >
-          <StarSplit stars={season.attackStars} label="Your attacks" />
+          <StarSplit stars={season.attackStars} label="Your attacks with known stars" />
         </Beat>
       );
     }
     case "defense": {
       const held = league.held?.yours;
       const loss = league.defense?.yours;
+      const known = knownStars(season.defenseStars);
       const best = rhythm.bestDefenseDay;
       return (
         <Beat
           setup="When Legend I came knocking…"
           big={held != null ? percent(held) : `−${perDefense(loss!)}`}
           bigLabel={
-            held != null ? "of defenses held from three stars" : "trophies a defense"
+            held != null
+              ? "of defenses held from three stars"
+              : `trophies a ${saved}defense`
           }
           after={[
+            known ? `${counted(known)} defenses with known stars` : null,
             held != null && loss != null
-              ? `${counted(knownStars(season.defenseStars))} defenses with known stars`
-              : null,
-            held != null && loss != null
-              ? `${perDefense(loss)} trophies lost a defense`
+              ? `${perDefense(loss)} trophies lost a ${saved}defense`
               : null,
             beatsLine(league.defense, "defense"),
           ]
             .filter(Boolean)
             .join(" · ")}
         >
-          <StarSplit stars={season.defenseStars} label="Stars attackers took" />
+          <StarSplit stars={season.defenseStars} label="Your defenses with known stars" />
           {best ? (
             <p className="wr-note">
-              Best brick-wall day: only {counted(best.trophiesLost)} lost in 8 defenses on
-              Day {best.day}.
+              Best {saved}brick-wall day: only {counted(best.trophiesLost)} lost in 8
+              defenses on Day {best.day}.
             </p>
           ) : null}
         </Beat>
@@ -298,7 +302,8 @@ export function SlideContent({
               Toughest on your defense: {armies!.toughestDefense.name},{" "}
               {counted(armies!.toughestDefense.trophiesLost)} trophies in{" "}
               {counted(armies!.toughestDefense.defenses)}{" "}
-              {armies!.toughestDefense.defenses === 1 ? "defense" : "defenses"}.
+              {armies!.toughestDefense.defenses === 1 ? "defense" : "defenses"} with a
+              known army.
             </p>
           ) : null}
         </Beat>

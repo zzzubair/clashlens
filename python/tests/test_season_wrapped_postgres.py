@@ -357,6 +357,7 @@ def test_a_finished_season_with_its_battles_still_kept(
         assert rhythm["best_day"] == {"day": 20, "net_change": 298}
         assert rhythm["worst_day"] == {"day": 15, "net_change": -224}
         assert rhythm["unplayed_days"] == 1 and rhythm["missing_days"] == 1
+        assert rhythm["partial"] is True
         assert rhythm["best_defense_day"] == {
             "day": 20, "defenses": 8, "trophies_lost": 8 * _loss(0, 30),
         }
@@ -398,7 +399,7 @@ def test_a_finished_season_with_its_battles_still_kept(
         }
         assert page["persona"] == {
             "key": "brick_wall", "name": "Brick Wall",
-            "reason": "You lost 16.2 trophies a defense, fewer than 90% of players.",
+            "reason": "You lost 16.2 trophies a recorded defense, fewer than 90% of players.",
         }
 
 
