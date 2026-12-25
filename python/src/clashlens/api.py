@@ -23,6 +23,7 @@ from . import (
     api_dashboard_legends,
     api_dashboard_peers,
     api_dashboard_review,
+    api_dashboard_setups,
     api_discord_alerts,
     api_groups,
     api_leaderboard,
@@ -194,6 +195,9 @@ def create_app(
         "dashboard_field_movers", api_dashboard_legends.FieldDays().read
     )
     peer_bands = api_dashboard_peers.PeerBands()
+    setup_days = api_dashboard_legends.SharedRead(
+        "dashboard_setups", api_dashboard_setups.SetupDays().read
+    )
     known_players = api_players.KnownPlayerNames()
     live_clans = api_live_clan.LiveClans(
         database,
@@ -556,6 +560,37 @@ def create_app(
             raise ApiError(422, "invalid_request")
         result = api_dashboard_peers.peers_payload(
             peer_bands, production_database, safe_tag(tag), days=days, now=current_time()
+        )
+        if result is None:
+            raise ApiError(404, "player_not_found")
+        return JSONResponse(content=json_safe(result))
+
+    @app.get("/v1/dashboard/armies/{part}")
+    def dashboard_field_setups(
+        part: Literal["pairs", "setups"], request: Request, days: int = Query()
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        if days not in api_dashboard_legends.MOVER_DAYS:
+            raise ApiError(422, "invalid_request")
+        return JSONResponse(content=json_safe(
+            api_dashboard_setups.field_payload(
+                setup_days, production_database, part, days, current_time()
+            )
+        ))
+
+    @app.get("/v1/players/{tag}/armies/setups")
+    def player_army_setups(
+        tag: str, request: Request, days: int | Literal["season"] = Query()
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        if days not in api_dashboard.OFFENSE_ARMY_DAYS:
+            raise ApiError(422, "invalid_request")
+        result = api_dashboard_setups.get_player_setups(
+            production_database, safe_tag(tag), days=days, now=current_time()
         )
         if result is None:
             raise ApiError(404, "player_not_found")
