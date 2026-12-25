@@ -38,6 +38,7 @@ from clashlens import (
     day_recalculation,
     db,
     queue_refresh,
+    ranked_day_inputs,
     reconciliation_db,
     reset_baselines,
     snapshots,
@@ -587,10 +588,13 @@ def test_jobs_leased_for_stuck_threads_are_given_back_with_no_try_used(
         _assert_nothing_lost(story)
 
 
-def _run_one_lane(story: Story, archive_server, spool_root, batch: int) -> None:
+def _run_one_lane(
+    story: Story, archive_server, spool_root, batch: int, lanes: tuple[tuple[str, ...], ...] = (
+        RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS, POPULATION_BUILD_WORK_TYPES),
+) -> None:
     """One worker thread takes ``batch`` jobs at a time, responses, then
-    results, then builds, until idle. It reads responses from this machine's
-    disk, as production's worker does."""
+    results, then builds, or only ``lanes``, until idle. It reads responses
+    from this machine's disk, as production's worker does."""
     database, processor = _processor(story.connection_info, story.archive_server)
     processor.claim_batch = batch
     processor.archive = SpoolFirstReader(
@@ -602,7 +606,7 @@ def _run_one_lane(story: Story, archive_server, spool_root, batch: int) -> None:
         while finished:
             boundary_publication.reevaluate_boundary_publications(database)
             finished = False
-            for kinds in (RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS, POPULATION_BUILD_WORK_TYPES):
+            for kinds in lanes:
                 while processor.process_once(
                         owner="story.lane-9", work_types=kinds, others=[]) is not None:
                     finished = True
@@ -780,3 +784,55 @@ def test_jobs_out_of_time_together_lose_no_try(
         assert tries == [(0,)] * 4
         assert _published(story.connection_info)
         _assert_nothing_lost(story)
+
+
+@pytest.mark.parametrize("batch", [1, 8])
+def test_a_day_calculated_while_the_day_before_is_saved_starts_from_its_result(
+    database_url: str, archive_server, monkeypatch, tmp_path, batch: int,
+) -> None:
+    """One worker calculating Day 4 has just read that Day 3 has no result
+    when another saves each player's Day 3 at its Reset. Neither sees what the
+    other saves, yet every day ends as it does when Day 3 is saved first."""
+    usual, _ = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=batch)
+    read, day_3_saved, before = ranked_day_inputs.load_previous_day, threading.Event(), []
+
+    @stepped
+    def slow_after_reading(connection, player_id, ranked_day):
+        previous = yield from read.steps(connection, player_id, ranked_day)
+        if threading.current_thread() is not threading.main_thread() and not before:
+            before.append((ranked_day.start, previous))
+            assert day_3_saved.wait(60)
+        return previous
+
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+
+        def later(which: str) -> None:
+            with psycopg.connect(story.connection_info) as connection:
+                connection.execute(
+                    f"""UPDATE python_processing_jobs_worker
+                    SET due_at = now() + ({which})::integer * interval '1 day'
+                    WHERE work_type = 'reconcile_ranked_day' AND state IN ('pending', 'waiting_retry')""",
+                    {"day_3": f"{day(3):%Y-%m-%dT%H:%M:%SZ}"})
+
+        _run_one_lane(story, archive_server, tmp_path, batch, lanes=(RESPONSE_WORK_TYPES,))
+        later("input_json ->> 'ranked_day_start' = %(day_3)s")
+        monkeypatch.setattr(ranked_day_inputs, "load_previous_day", slow_after_reading)
+        other = threading.Thread(target=_run_one_lane, args=(story, archive_server, tmp_path, batch),
+                                 kwargs={"lanes": (DERIVED_WITHOUT_BUILDS,)})
+        other.start()
+        assert _until(lambda: bool(before))
+        later("input_json ->> 'ranked_day_start' <> %(day_3)s")
+        _run_one_lane(story, archive_server, tmp_path, batch, lanes=(DERIVED_WITHOUT_BUILDS,))
+        day_3_saved.set()
+        other.join(60)
+        assert not other.is_alive()
+        later("FALSE")
+        _run_one_lane(story, archive_server, tmp_path, batch)
+        story.run_worker()
+        saved = _saved_results(story)
+        _assert_nothing_lost(story)
+
+    assert before == [(RESET, None)]
+    assert saved["days"] == usual["days"]
+    assert saved["board"] == usual["board"] == BOARD
