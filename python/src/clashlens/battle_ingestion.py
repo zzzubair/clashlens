@@ -164,6 +164,7 @@ def complete_battle_logs(
         acquire_retirement_reader(connection)
         live = claimed_jobs.lock_live_claims(connection, [claim for claim, _ in logs])
         metrics = getattr(database, "stage_metrics", None)
+        reset_baselines.lock_reset_pairs(connection, live)
         outcomes = in_step(connection, [
             steps_of(
                 _save_battle_log, database, connection, claim, battle_log, Laps(metrics, len(live)))

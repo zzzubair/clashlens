@@ -91,6 +91,7 @@ def complete_profiles(
     done, less any whose lease was lost. An error undoes them all."""
     with database.connection() as connection, connection.transaction():
         live = claimed_jobs.lock_live_claims(connection, [claim for claim, _ in profiles])
+        reset_baselines.lock_reset_pairs(connection, live)
         in_step(connection, [
             steps_of(_save_profile, database, connection, claim, profile)
             for claim, profile in sorted(profiles, key=lambda item: item[1].normalized_tag)

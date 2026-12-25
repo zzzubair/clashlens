@@ -918,12 +918,14 @@ class ObservationProcessor:
         return self._process_claim(claim, lease_seconds=lease_seconds)
 
     def _can_go_in_step(self, claims: list[Claim]) -> bool:
-        """Whether each claim is a different player's work: one day each, or
-        Reset profiles and battle logs. Only a worker that reads responses
-        from this machine's disk, not from the archive, runs any together."""
+        """Whether each claim is the same work for a different player: one
+        day, or a Reset's profile or battle log. Only a worker that reads
+        responses from this machine's disk, not from the archive, runs any
+        together."""
         return getattr(self.archive, "spool", None) is not None and (
             reconciliation_db.are_single_days(claims)
-            or len({(claim.endpoint, claim.normalized_tag) for claim in claims}) == len(claims)
+            or len({claim.normalized_tag for claim in claims}) == len(claims)
+            and len({claim.endpoint for claim in claims}) == 1
             and all(claim.work_type == "process_observation" and claim.priority == PYTHON_RESET_PRIORITY
                     and claim.endpoint in {"profile", "battle_log"} and claim.response_hash is not None
                     and claim.normalized_tag is not None and claim.observed_at is not None
@@ -931,26 +933,22 @@ class ObservationProcessor:
                     and claim_contract_error(claim) is None for claim in claims))
 
     def _process_in_step(self, claims: list[Claim], lease_seconds: int) -> list[ProcessResult]:
-        """Run claims ``_can_go_in_step`` allows together, profiles before
-        battle logs. An error undoes its whole group: each job in it then
-        runs on its own, which handles its own fault. A time limit may have
-        outlasted the group's leases, so it hands them back instead, using
-        none of their tries."""
+        """Run claims ``_can_go_in_step`` allows together. An error undoes
+        them all: each then runs on its own, which handles its own fault. A
+        time limit may have outlasted their leases, so it hands them back
+        instead, using none of their tries."""
         results: dict[int, ProcessResult] = {}
-        for endpoint in (None, "profile", "battle_log") if len(claims) > 1 else ():
-            together = [claim for claim in claims if claim.endpoint == endpoint]
-            if len(together) < 2:
-                continue
+        if len(claims) > 1:
             try:
-                with (self.stage_metrics.measure(WORKER_JOB_STAGES[together[0].work_type], len(together))
+                with (self.stage_metrics.measure(WORKER_JOB_STAGES[claims[0].work_type], len(claims))
                       if self.stage_metrics is not None else nullcontext()):
-                    results.update(self._complete_together(endpoint, together))
+                    results = self._complete_together(claims[0].endpoint, claims)
             except Exception as error:  # noqa: BLE001 - each job meets it again on its own
                 timed_out = isinstance(error, (QueryCanceled, *SESSION_ENDED, *POOL_BUSY))
                 print(json.dumps({"event": "jobs_in_step", "status": "handed_back" if timed_out else "run_one_by_one",
-                                  "jobs": len(together), "error": type(error).__name__}), flush=True)
+                                  "jobs": len(claims), "error": type(error).__name__}), flush=True)
                 if timed_out:
-                    results.update((claim.job_id, self._hand_back(claim, "database_timeout")) for claim in together)
+                    return [self._hand_back(claim, "database_timeout") for claim in claims]
         return [results.get(claim.job_id) or self._process_waiting(claims[place:], lease_seconds)
                 for place, claim in enumerate(claims)]
 

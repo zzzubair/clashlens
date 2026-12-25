@@ -22,7 +22,7 @@ from .domain import (
     ranked_day_for,
     season_is_current,
 )
-from .in_step import Ask, Save, Steps, stepped, steps_of
+from .in_step import Ask, Save, Steps, in_step, stepped, steps_of
 from .job_contracts import (
     ANALYTICS_RULE_VERSION,
     DOMAIN_RULE_VERSION,
@@ -514,6 +514,32 @@ def settle_failed_reset_work(database: Database, *, max_works: int = 100) -> int
 
 
 @stepped
+def lock_reset_pair(
+    connection: Any, observation_id: int | None, work_id: int | None = None
+) -> Steps:
+    """``load_reset_baseline_context``, with the pair locked until the
+    transaction ends."""
+    context = yield from steps_of(load_reset_baseline_context, connection, observation_id, work_id)
+    # The profile and battle-log jobs of one Reset pair often run at the same
+    # time. Lock before reading so the later job sees the earlier job's
+    # committed result instead of each recording only its own endpoint.
+    yield [None if context is None else Ask(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", "text",
+        (f"reset-baseline:{context[0]}",),
+    )]
+    return context
+
+
+def lock_reset_pairs(connection: Any, claims: list[Claim]) -> None:
+    """Lock the Reset pairs of several players' responses, in tag order, before
+    any is saved: in step, one with new content reaches its lock later than
+    the others, and two groups could wait for each other in a circle."""
+    in_step(connection, [
+        steps_of(lock_reset_pair, connection, claim.observation_id)
+        for claim in sorted(claims, key=lambda claim: str(claim.normalized_tag))])
+
+
+@stepped
 def _evaluate_reset_baseline(
     database: Database,
     connection: Any,
@@ -536,17 +562,10 @@ def _evaluate_reset_baseline(
     are rebuilt oldest first in one transaction, including later saved days
     in ``recalculate_season``.
     """
-    context = yield from steps_of(load_reset_baseline_context, connection, observation_id, work_id)
+    context = yield from steps_of(lock_reset_pair, connection, observation_id, work_id)
     if context is None:
         return [], []
     work_id, player_id, normalized_tag, sweep_id, boundary_at = context
-    # The profile and battle-log jobs of one Reset pair often run at the same
-    # time. Lock before reading so the later job sees the earlier job's
-    # committed result instead of each recording only its own endpoint.
-    yield [Ask(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", "text",
-        (f"reset-baseline:{work_id}",),
-    )]
     endpoints = {}
     for endpoint in ("profile", "battle_log"):
         endpoints[endpoint] = yield from steps_of(
