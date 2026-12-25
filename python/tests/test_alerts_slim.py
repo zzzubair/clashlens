@@ -450,22 +450,37 @@ def test_slow_checks_run_each_quarter_hour_and_keep_their_reading_between(
     assert "recovered" in rt.posts[1]["content"]
 
 
-@pytest.mark.parametrize("argument", ["--completeness", "--battle-day"])
-def test_an_unreadable_slow_check_is_retried_every_minute(runtime, argument):
+@pytest.mark.parametrize(
+    ("argument", "condition", "bad"),
+    [("--completeness", "completeness", ""), ("--battle-day", "battle_day", ""),
+     ("--unnamed-armies", "unnamed_armies", ""),
+     ("--unnamed-armies", "unnamed_armies", '[["Top 1,000", 7895, "many", 8, "Witch"]]'),
+     ("--unnamed-armies", "unnamed_armies", '[["Top 1,000", 0, 0, 0, "none"]]')],
+)
+def test_an_unreadable_slow_check_is_retried_every_minute(runtime, argument, condition, bad):
     rt = runtime
-    start = rt.now
-    rt.completeness = rt.battle_day = ""
+    start, good = rt.now, getattr(rt, condition)
+    setattr(rt, condition, bad)
     for seconds in range(0, 600, 60):
         assert at(rt, seconds, start) == 1
     assert slow_probe_runs(rt, argument) == 10
     assert not rt.posts
     assert at(rt, 600, start) == 1
     assert len(monitoring(rt)) == 1
-    rt.completeness = rt.battle_day = "0"
+    setattr(rt, condition, good)
     assert at(rt, 660, start) == 0
     assert at(rt, 720, start) == 0
     assert slow_probe_runs(rt, argument) == 12
     assert "recovered" in rt.posts[1]["content"]
+
+
+def test_a_malformed_army_reading_does_not_stop_another_alert(runtime):
+    rt = runtime
+    rt.unnamed_armies = '[["Top 1,000", 0, 0, 0, "none"]]'
+    rt.battle_day = "1"
+    assert rt.run() == 1
+    [post] = rt.posts
+    assert alerts.CONDITIONS["battle_day"][0] in post["content"]
 
 
 def test_old_state_works_and_saved_state_stays_bounded(runtime, capsys):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -152,6 +152,7 @@ class ReconciliationInput:
     next_day_start: int | None = None
     attack_ends: Mapping[str, datetime] = field(default_factory=dict)
     older_reading: reading_rule.Reading | None = None
+    listed: Callable[[], reading_rule.Reading | None] = lambda: None
 
     def __post_init__(self) -> None:
         if self.boundary_kind not in {None, "weekly", "season"}:
@@ -403,16 +404,19 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
     raised = previous and (previous.final_trophies or 5000) < 5000 == start_trophies
     unraised = _settled_start(replace(data, weekly_raise=False))[0] if data.weekly_raise else None
     earlier = _deduplicate_contributions(data.previous_day_contributions)[0] if previous else ()
-    during, history, proof = reading_rule.contradiction_during_day(
-        data.readings, day_start=data.ranked_day.start, reset_at=data.ranked_day.end,
-        start=unraised if unraised is not None else previous.final_trophies if raised else reset or start_trophies,
-        pending_loss=previous.automatic_loss if previous and data.start_charged is not StartCharge.NOT_CHARGED else 0,
-        reset=bool(reset),
-        day_effects=_effects(contributions), earlier=_effects(earlier),
-        floor=5000 if raised or reset or data.ranked_day.start.weekday() == 0 else None,
-        unshown=data.day_unshown_report, stale=stale,
-    ) if ended and coverage_complete and start_trophies is not None and start_available and not (
-        malformed_evidence or inconsistent_evidence) else (None, None, None)
+    day_rule: dict[str, Any] | None = {
+        "day_start": data.ranked_day.start, "reset_at": data.ranked_day.end,
+        "start": unraised if unraised is not None else previous.final_trophies if raised else reset or start_trophies,
+        "pending_loss": previous.automatic_loss if (
+            previous and data.start_charged is not StartCharge.NOT_CHARGED) else 0,
+        "reset": bool(reset),
+        "day_effects": _effects(contributions), "earlier": _effects(earlier),
+        "floor": 5000 if raised or reset or data.ranked_day.start.weekday() == 0 else None,
+        "unshown": data.day_unshown_report,
+    } if ended and coverage_complete and start_trophies is not None and start_available and not (
+        malformed_evidence or inconsistent_evidence) else None
+    during, history, proof = (None, None, None) if day_rule is None else (
+        reading_rule.contradiction_during_day(data.readings, **day_rule, stale=stale))
     automatic_value_known = automatic_state is not LossEvidence.UNKNOWN
     possible = loss_rule.possible_losses(data, attack_count, defense_count, defense_loss)
     ledger: dict[str, Any] = {
@@ -457,11 +461,17 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
                 **ledger}
         verdict = reading_rule.decide(end_before_loss=rule["end_before_loss"], **proof_rule) if (
             proof_rule is not None) else None
-        if verdict is not None and verdict.outcome == "verified" and verdict.loss in possible and (
-                data.boundary_kind == "weekly" and final_trophies - verdict.loss <= 5000):
-            automatic_loss, automatic_state, final_trophies = verdict.loss, LossEvidence.CALCULATED, final_trophies - verdict.loss
-            net_trophy_change, boundary_adjustment, boundary_type = final_trophies - start_trophies, 5000 - final_trophies, "weekly_reset"
-            expected_next, end_hidden_by_reset = 5000, True
+        contradicted = verdict is not None and verdict.outcome == "contradicted"
+        reset_unread = data.next_start_trophies is not None and proof_rule is not None and not any(
+            item.reset_reading for item in proof_rule["readings"])
+        settling = verdict if not contradicted else None if reset_unread else verdict.corrected
+        if settling is not None and settling.outcome == "verified" and settling.loss in possible and (
+                data.boundary_kind != "season"):
+            automatic_loss, automatic_state, final_trophies = settling.loss, LossEvidence.CALCULATED, final_trophies - settling.loss
+            net_trophy_change = final_trophies - start_trophies
+            if data.boundary_kind == "weekly" and final_trophies <= 5000:
+                boundary_adjustment, boundary_type, end_hidden_by_reset = 5000 - final_trophies, "weekly_reset", True
+            expected_next = final_trophies + boundary_adjustment
         if end_available and data.next_start_trophies is not None:
             residual = data.next_start_trophies - expected_next
             reset = next((item for item in _readings(data) if item.reset_reading), None)
@@ -472,16 +482,10 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
                 observed_trophy_change = next_start_trophies - start_trophies
         if end_hidden_by_reset and verdict is not None and verdict.outcome != "contradicted":
             end_reading_evidence = reading_rule.unraised_end(verdict) if data.boundary_kind == "weekly" else None
-            verdict = None
-        if verdict is not None and verdict.outcome == "verified":
-            assert verdict.reading is not None
-            if verdict.loss in possible:
-                automatic_loss = verdict.loss
-                automatic_state = LossEvidence.CALCULATED
-                final_trophies -= verdict.loss
-                net_trophy_change = final_trophies - start_trophies
-                expected_next = final_trophies + boundary_adjustment
-            if automatic_loss in rule["loss_candidates"] and not verdict.loss:
+            verdict = settling = None
+        if settling is not None and settling.outcome == "verified":
+            assert settling.reading is not None
+            if automatic_loss in rule["loss_candidates"] and not settling.loss:
                 unsettled_loss = automatic_loss
             next_start_trophies = expected_next
             observed_trophy_change = next_start_trophies - start_trophies
@@ -489,14 +493,21 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
                 reading_correction = (
                     expected_next + unsettled_loss - data.next_start_trophies
                 )
-            if verdict.reading.reset_reading:
-                battles_after_reading = verdict.missed
+            if settling.reading.reset_reading:
+                battles_after_reading = settling.missed
             else:
-                later_reading_at = verdict.reading.read_at
+                later_reading_at = settling.reading.read_at
             residual = 0
             failures = [reason for reason in failures if reason != "missing_end_baseline"]
             end_available = True
-        elif verdict is not None and verdict.outcome == "contradicted":
+            if contradicted:
+                failures.append("trophy_equation_mismatch")
+        elif contradicted:
+            assert verdict is not None
+            if verdict.confirmed is not None and data.next_start_trophies is not None and not reset_unread:
+                next_start_trophies, later_reading_at = verdict.confirmed[0], verdict.confirmed[1].read_at
+                reading_correction = next_start_trophies - data.next_start_trophies
+                observed_trophy_change = next_start_trophies - start_trophies
             residual = next_start_trophies - expected_next if next_start_trophies is not None else None
             failures = [reason for reason in failures if reason != "missing_end_baseline"]
             failures.append("trophy_equation_mismatch")
@@ -674,7 +685,7 @@ def _reconcile(data: ReconciliationInput, *, stale: bool) -> ReconciliationResul
         data, contributions, state=state, failures=unique_failures, coverage_complete=coverage_complete,
         final_trophies=final_trophies, end_before_loss=end_before_loss,
         end_proof=None if during is not None and during.reading is not None else proof_rule,
-        ledger=ledger if automatic_value_known else None,
+        ledger=ledger if automatic_value_known else None, day_rule=day_rule,
     )
 
     return ReconciliationResult(
@@ -768,16 +779,18 @@ def _reset_total(
     data: ReconciliationInput, contributions: tuple[BattleContribution, ...], *, state: DayState,
     failures: tuple[str, ...], coverage_complete: bool, final_trophies: int | None,
     end_before_loss: int | None, end_proof: dict[str, Any] | None, ledger: dict[str, Any] | None,
+    day_rule: dict[str, Any] | None,
 ) -> reset_total.ResetTotal:
     """The ended day's Reset total (``reset_total``), from its counted
     battles and its newest trustworthy reading at or before the Reset;
     ``end_proof`` is the rule the day's own end was judged by, ``None``
     when none was, and ``ledger`` what a reading may show from the end
-    Reset on, ``None`` when the automatic loss is not known."""
+    Reset on, ``None`` when the automatic loss is not known; ``day_rule``
+    is the rule the readings during the day were judged by."""
     official = data.end_baseline_evidence.get("official_final_trophies")
-    old = max((reading for reading in data.readings if reading.read_at <= data.ranked_day.end
-               and not reading.confirm_only), key=lambda reading: reading.read_at,
-              default=data.older_reading)
+    before = sorted((reading for reading in data.readings if reading.read_at <= data.ranked_day.end
+                     and not reading.confirm_only), key=lambda reading: reading.read_at)
+    old = before[-1] if before else data.older_reading
     return reset_total.reset_total(
         reset_at=data.ranked_day.end, day_start=data.ranked_day.start, state=state,
         failure_reasons=failures,
@@ -791,7 +804,8 @@ def _reset_total(
         ) for item in contributions],
         battles_usable=coverage_complete and not DISPUTED_BATTLE_REASONS & set(failures) and all(
             item.battle_timestamp is not None and not item.disagreement for item in contributions),
-        old_reading=old, end_proof=end_proof,
+        old_reading=old, earlier_readings=before[:-1], listed=data.listed,
+        day_rule=day_rule, end_proof=end_proof,
         reading_proof=None if ledger is None else {
             "readings": _readings(data), "reset_at": data.ranked_day.end, **ledger,
             "unknown_from": data.first_unshown_report},

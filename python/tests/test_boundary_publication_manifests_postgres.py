@@ -460,7 +460,6 @@ def test_army_correction_during_publication_keeps_each_frozen_battle(
                 # the build instead of disappearing from a completed day.
                 with pytest.raises(ValueError, match="frozen army evidence missing"):
                     army_ingestion._build_army_facts(
-                        database,
                         connection,
                         DAY_START.isoformat(),
                         member_ids=[frozen["player_id"]],

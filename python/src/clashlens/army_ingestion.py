@@ -500,7 +500,6 @@ def complete_army_analytics(database: Database, claim: Claim) -> None:
                 official_season_id=str(season_id),
             )
             _build_army_facts(
-                database,
                 connection,
                 str(ranked_day_str),
                 manifest_id=manifest_id if generation_row is not None else None,
@@ -623,7 +622,6 @@ def _ensure_army_day_dependency(
 
 
 def _build_army_facts(
-    database: Database,
     connection: Any,
     ranked_day_str: str,
     *,
@@ -639,11 +637,10 @@ def _build_army_facts(
     active_keys: set[tuple[int, str]] = set()
     if manifest_id is not None:
         _build_manifest_army_facts(
-            database, connection, ranked_day_start, manifest_id, active_keys
+            connection, ranked_day_start, manifest_id, active_keys
         )
     else:
         _build_listed_army_facts(
-            database,
             connection,
             ranked_day_start,
             active_keys,
@@ -654,13 +651,10 @@ def _build_army_facts(
             daily_log_ids=daily_log_ids,
             battle_ids=battle_ids,
         )
-    _finish_army_fact_day(
-        database, connection, ranked_day_start, ranked_version_ids, active_keys
-    )
+    _finish_army_fact_day(connection, ranked_day_start, ranked_version_ids, active_keys)
 
 
 def _build_manifest_army_facts(
-    database: Database,
     connection: Any,
     ranked_day_start: datetime,
     manifest_id: int,
@@ -734,7 +728,6 @@ def _build_manifest_army_facts(
 
 
 def _build_listed_army_facts(
-    database: Database,
     connection: Any,
     ranked_day_start: datetime,
     active_keys: set[tuple[int, str]],
@@ -831,7 +824,6 @@ _DAY_FACT_INPUT_HASH = """
 
 
 def _finish_army_fact_day(
-    database: Database,
     connection: Any,
     ranked_day_start: datetime,
     ranked_version_ids: list[int] | None,
@@ -917,7 +909,7 @@ def _finish_army_fact_day(
         # skipped when digests match).
         # Each lens refreshes in a savepoint so a projection failure
         # warns without rolling back the day facts/marker above.
-        _refresh_army_season_summaries(database, connection, text_value(marker_day[0]))
+        _refresh_army_season_summaries(connection, text_value(marker_day[0]))
 
 
 def _build_army_fact_batch(
@@ -1231,7 +1223,7 @@ def _build_army_fact_batch(
         )
 
 
-def _refresh_army_season_summaries(database, connection: Any, season_id: str) -> None:
+def _refresh_army_season_summaries(connection: Any, season_id: str) -> None:
     """Refresh whole-season army summaries without risking the caller.
 
     The caller is the enclosing day build: its facts and completion

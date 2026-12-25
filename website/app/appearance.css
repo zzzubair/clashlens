@@ -72,7 +72,6 @@ body {
   --cl-negative-soft: #3a1d19;
   --cl-card-line: rgb(255 226 200 / 0.09);
   --cl-card-drop: 0 1px 0 rgb(0 0 0 / 0.5), 0 24px 48px -30px rgb(0 0 0 / 0.95);
-  --cl-glass: rgb(26 19 15 / 0.62);
   --cl-glass-strong: rgb(24 18 14 / 0.94);
   --cl-glass-edge: rgb(255 226 200 / 0.1);
   /* No ring: every pop-up draws its own 1px edge, and a ring outside it

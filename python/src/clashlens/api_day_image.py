@@ -107,7 +107,7 @@ def register_day_image_route(
                 day |= _card_numbers(page, start)
                 day["rank"] = board.positions([normalized_tag]).get(normalized_tag)
                 drawing = picture.drawing(
-                    day, theme == "dark", held=held.pop_all().close, until=until
+                    day, theme == "dark", look="lake", held=held.pop_all().close, until=until
                 )
             try:
                 png = drawing.result(max(0.0, until - time.monotonic()))

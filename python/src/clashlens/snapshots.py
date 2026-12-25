@@ -697,7 +697,7 @@ def complete_snapshot(database: Database, claim: Claim) -> None:
                 ).encode("utf-8")
             ).hexdigest()
             frozen_snapshot_id, frozen_snapshot_version = (
-                _publish_snapshot_kind(database,
+                _publish_snapshot_kind(
                     connection,
                     snapshot_kind="frozen",
                     boundary_at=boundary_at,
@@ -713,7 +713,7 @@ def complete_snapshot(database: Database, claim: Claim) -> None:
                     ordering_rule_version=ordering_rule_version,
                 )
             )
-            _publish_snapshot_kind(database,
+            _publish_snapshot_kind(
                 connection,
                 snapshot_kind="live",
                 boundary_at=boundary_at,
@@ -774,7 +774,6 @@ def complete_snapshot(database: Database, claim: Claim) -> None:
 
 
 def _publish_snapshot_kind(
-    database: Database,
     connection: Any,
     *,
     snapshot_kind: str,

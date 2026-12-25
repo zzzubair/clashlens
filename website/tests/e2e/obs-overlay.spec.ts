@@ -18,12 +18,7 @@ test("a streamer sets up the Stream overlay, OBS shows it live at stream size, a
 }) => {
   test.setTimeout(150_000);
   const errors = trackPageErrors(page);
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", "fixture-google-subject-3301");
-    await route.continue({ url: url.href });
-  });
-  await signIn(page);
+  await signIn(page, "3301");
   await ensureAccount(page, "lensstream", "Lens Stream");
 
   await page.goto("/account/verify-player");

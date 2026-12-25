@@ -9,20 +9,20 @@ from api_migration_support import (
     migrated_production_database,
     text,
 )
-from domain_test_support import apply_migration
+from domain_test_support import (
+    MIGRATIONS,
+    apply_migration,
+    domain_database,
+    migrations_lock,
+)
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
 
 
 def test_shared_key_rate_upgrade_preserves_state_and_outstanding_permissions(
     database_url: str,
 ) -> None:
-    with migrated_production_database(database_url) as connection_info:
+    with domain_database(database_url, through=40) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            for migration in sorted((ROOT / "deploy/migrations").glob("*.sql")):
-                version = int(migration.name.split("_", 1)[0])
-                if 9 <= version <= 40:
-                    connection.execute(migration.read_text(encoding="utf-8"))
             connection.execute(
                 """
                 INSERT INTO shared_api_credentials
@@ -77,7 +77,14 @@ def test_shared_key_rate_upgrade_preserves_state_and_outstanding_permissions(
 def test_python_production_migration_is_reentrant_and_enforces_identity_uniqueness(
     database_url: str,
 ) -> None:
-    with migrated_production_database(database_url) as connection_info:
+    with domain_database(database_url, through=1) as connection_info:
+        with (
+            migrations_lock(database_url),
+            psycopg.connect(connection_info, autocommit=True) as connection,
+        ):
+            for version in (2, *range(2, 9)):
+                (migration,) = MIGRATIONS.glob(f"{version:04}_*.sql")
+                connection.execute(migration.read_text(encoding="utf-8"))
         with psycopg.connect(connection_info) as connection:
             first_account = connection.execute(
                 """
@@ -388,28 +395,24 @@ def test_provider_identities_permit_discord_once_per_account_and_subject(
 
 
 def test_each_migration_records_exactly_its_filename_version(database_url: str) -> None:
-    schema = f"python_api_migration_versions_{uuid4().hex}"
-    with psycopg.connect(database_url, autocommit=True) as admin:
-        admin.execute(f'CREATE SCHEMA "{schema}"')
-    connection_info = make_conninfo(database_url, options=f"-c search_path={schema}")
-    try:
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            versions: set[int] = set()
-            for migration in sorted((ROOT / "deploy/migrations").glob("*.sql")):
-                version = int(migration.name.split("_", 1)[0])
-                assert version not in versions, migration.name
-                apply_migration(connection, migration.read_text(encoding="utf-8"))
-                recorded_versions = {
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT version FROM clash_lens_schema_migrations"
-                    )
-                }
-                assert recorded_versions == versions | {version}, migration.name
-                versions = recorded_versions
-    finally:
-        with psycopg.connect(database_url, autocommit=True) as admin:
-            admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+    with (
+        domain_database(database_url, through=0) as connection_info,
+        migrations_lock(database_url),
+        psycopg.connect(connection_info, autocommit=True) as connection,
+    ):
+        versions: set[int] = set()
+        for migration in sorted(MIGRATIONS.glob("*.sql")):
+            version = int(migration.name.split("_", 1)[0])
+            assert version not in versions, migration.name
+            apply_migration(connection, migration.read_text(encoding="utf-8"))
+            recorded_versions = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT version FROM clash_lens_schema_migrations"
+                )
+            }
+            assert recorded_versions == versions | {version}, migration.name
+            versions = recorded_versions
 
 
 def test_privileged_functions_pin_search_path_with_pg_temp_last(database_url: str) -> None:
@@ -527,10 +530,11 @@ def test_the_discord_bot_role_reads_what_the_bot_shows_and_writes_only_its_deliv
             )
             assert granted() == expected
             # Running the migration again changes nothing.
-            apply_migration(
-                connection,
-                (ROOT / "deploy/migrations/0146_discord_bot_role.sql").read_text(encoding="utf-8"),
-            )
+            with migrations_lock(database_url):
+                apply_migration(
+                    connection,
+                    (MIGRATIONS / "0146_discord_bot_role.sql").read_text(encoding="utf-8"),
+                )
             assert granted() == expected
 
             # As the bot, a change to what a Clasher set up on the website is refused.

@@ -15,27 +15,16 @@ import { websiteOrigin } from "../fixtures/test-values";
 const CAPTAIN_TAGS = ["#Q00UU", "#Q00UV"];
 const MATE_TAGS = ["#Q00V0", "#Q00V2", "#Q00V8"];
 
-/**
- * A fresh browser signed in as its own Google account, from its own address so
- * its links do not share the website's six a minute per address.
- */
+/** A fresh browser signed in as its own Google account. */
 async function clasher(
   browser: Browser,
   subject: string,
   username: string,
   name: string,
 ) {
-  const context = await browser.newContext({
-    baseURL: websiteOrigin,
-    extraHTTPHeaders: { "CF-Connecting-IP": `203.0.113.${subject.slice(-3)}` },
-  });
+  const context = await browser.newContext({ baseURL: websiteOrigin });
   const page = await context.newPage();
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", `fixture-google-subject-${subject}`);
-    await route.continue({ url: url.href });
-  });
-  await signIn(page);
+  await signIn(page, subject);
   await ensureAccount(page, username, name);
   return { context, page, errors: trackPageErrors(page) };
 }
@@ -51,7 +40,7 @@ const account = (page: Page, tag: string) =>
 test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks inside, one is kicked, and places stay above those in use", async ({
   browser,
 }) => {
-  // Five links, 11 seconds apart.
+  // Five links share the game's one verification per second with other tests.
   test.setTimeout(200_000);
   const captain = await clasher(browser, "3101", "crewcaptain", "Crew Captain");
   const mate = await clasher(browser, "3102", "crewmate", "Crew Mate");

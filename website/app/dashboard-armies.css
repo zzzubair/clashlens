@@ -223,6 +223,7 @@
 
 :is(.army-defense-row, .army-offense-row) .dash-name {
   font-weight: 500;
+  white-space: normal;
 }
 
 .army-offense-row b {
@@ -373,10 +374,7 @@
 
   .army-defense-row .dash-name,
   .army-defense-row.is-all > :first-child {
-    overflow: hidden;
     font-size: 0.875rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 }
 

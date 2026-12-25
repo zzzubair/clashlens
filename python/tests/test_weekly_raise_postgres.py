@@ -11,7 +11,7 @@ raise still cannot be followed by an unraised one.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import psycopg
 import reset_scenarios_postgres_support as scenarios
@@ -57,6 +57,47 @@ def _loss_states(connection_info: str, start) -> dict[str, str]:
                 (start,),
             ).fetchall()
         }
+
+
+def test_a_reading_before_the_raise_does_not_hide_a_late_attack_credit(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The Daily board shows the trophies at exactly 05:00:00 UTC (AGENTS.md,
+    Reset total). Sunday ends at 4,960 and the 05:45 reading does not show
+    Monday's raise to 5,000 yet, 40 below. From 5,000, 8 defenses and an
+    attack for 40 at 04:00 end Monday at 4,960; its 04:05 and 05:04 readings
+    lack that attack's credit, also 40 below, and the 05:20 one shows it.
+    The raise explains the first difference, so it is no proof that the
+    last is not the attack's."""
+    season = PREVIOUS_SEASON
+    sunday, monday, tuesday = (day(number, season) for number in (21, 22, 23))
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, LATE_RAISE)
+        story.players[LATE_RAISE].battles = [
+            *attacks(sunday, 40), *defenses(sunday, *[10] * 8),
+            *defenses(monday + timedelta(hours=1), *[10] * 8),
+            *attacks(tuesday - timedelta(hours=2), 40)]
+
+        def read(at: datetime, trophies: int) -> None:
+            story.reads(at, {LATE_RAISE: trophies}, season)
+            story.run_worker()
+
+        story.reset(sunday, {LATE_RAISE: (5000, season)})
+        read(monday - timedelta(minutes=10), 4960)
+        story.reset(monday, {LATE_RAISE: (4960, season)})
+        read(monday + timedelta(minutes=45), 4960)
+        read(tuesday - timedelta(minutes=55), 4920)
+        story.reset(tuesday, {LATE_RAISE: (4920, season)})
+        read(tuesday + timedelta(minutes=20), 4960)
+        story.wait(timedelta(hours=1))
+        saved = story.saved_day(LATE_RAISE, monday)
+        board = [(entry["trophies"], entry["confidence"])
+                 for entry in story.served_board(tuesday)["entries"]]
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert (saved["start"], saved["end"]) == (5000, 4960)
+    assert board == [(4960, "confirmed")]
 
 
 def test_monday_reset_reading_before_the_weekly_raise(

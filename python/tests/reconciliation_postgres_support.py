@@ -41,9 +41,9 @@ def _battle_log(*, empty: bool = False) -> bytes:
 
 
 def _processor(
-    connection_info: str, archive_server
+    connection_info: str, archive_server, database: Database | None = None
 ) -> tuple[Database, ObservationProcessor]:
-    database = Database(connection_info)
+    database = database or Database(connection_info)
     return database, ObservationProcessor(
         database,
         S3ArchiveReader(

@@ -499,7 +499,7 @@ def test_refresh_failure_warns_and_keeps_day_durable(
                 with pytest.warns(
                     RuntimeWarning, match="army_season_summary_refresh_failed"
                 ):
-                    army_ingestion._refresh_army_season_summaries(database, connection, SEASON)
+                    army_ingestion._refresh_army_season_summaries(connection, SEASON)
                 marker = connection.execute(
                     """
                     SELECT fact_input_hash FROM army_analytics_completed_days
@@ -529,7 +529,7 @@ def test_refresh_failure_warns_and_keeps_day_durable(
                     """,
                     (SEASON,),
                 )
-                army_ingestion._refresh_army_season_summaries(database, connection, SEASON)
+                army_ingestion._refresh_army_season_summaries(connection, SEASON)
                 connection.commit()
             with database.pool.connection() as connection:
                 assert _row(connection)["unit_usage"] == [
@@ -629,9 +629,7 @@ def test_first_materialization_serializes_with_correction(
                             ),
                         )
                         correction_entered.set()
-                        army_ingestion._refresh_army_season_summaries(database,
-                            connection, SEASON
-                        )
+                        army_ingestion._refresh_army_season_summaries(connection, SEASON)
                         connection.commit()
                 except BaseException as exc:  # noqa: BLE001 - re-raised below
                     errors.append(exc)

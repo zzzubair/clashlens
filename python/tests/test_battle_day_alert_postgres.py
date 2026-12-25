@@ -140,14 +140,20 @@ def _battle_history(connection):
 
 
 @pytest.mark.parametrize(
-    ("probe", "condition", "expected"),
-    [(alerts.battle_day_probe, "battle_day", 2), (alerts.completeness_probe, "completeness", 11)],
+    ("probe", "condition", "expected", "most_reads"),
+    [(alerts.battle_day_probe, "battle_day", 2, 48),
+     (alerts.completeness_probe, "completeness", 11, 48 * 10)],
 )
 def test_monitor_alerts_without_reading_battle_history(
-    database_url, tmp_path, monkeypatch, capsys, runtime, probe, condition, expected
+    database_url, tmp_path, monkeypatch, capsys, runtime, probe, condition, expected,
+    most_reads
 ):
     """The monitoring fix must still alert without scanning all saved days,
-    battles or reports. Count both table rows and index entries read."""
+    battles or reports. Count both table rows and index entries read. The
+    battle-day check, which ran past the alert's 25-second limit in
+    production in December 2026 while it read every recent saved day and
+    report, must read fewer than 48 rows, one Legend day's battles, from
+    each table and its indexes, counted per table."""
     reads = {}
     connect = psycopg.connect
 
@@ -182,4 +188,4 @@ def test_monitor_alerts_without_reading_battle_history(
         assert runtime.run() == 0
         assert len(runtime.posts) == 1
         assert alerts.CONDITIONS[condition][0] in runtime.posts[0]["content"]
-        assert 0 < max(reads.values()) < 48 * 10, reads
+        assert 0 < max(reads.values()) < most_reads, reads

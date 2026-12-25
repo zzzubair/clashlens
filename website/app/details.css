@@ -1,10 +1,4 @@
 /* Player and army-analysis presentation. Route-scoped by design. */
-[data-theme="dark"] :is(.player-page, .analytics-page) {
-  --detail-positive: #72ddb1;
-  --detail-negative: #ff97a5;
-  --detail-gold: #e5bd62;
-}
-
 :is(.player-page, .analytics-page) :is(.army-row, .army-castle, .army-hero) {
   display: flex;
   flex-wrap: wrap;

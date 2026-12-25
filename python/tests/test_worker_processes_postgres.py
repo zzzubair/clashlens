@@ -132,7 +132,7 @@ def test_claims_given_back_unstarted_keep_their_attempts_and_run_at_once(
 
 
 def test_only_one_build_runs_across_worker_processes(
-    database_url: str, archive_server
+    database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
         _queue_builds(connection_info, 3)
@@ -161,7 +161,7 @@ def test_only_one_build_runs_across_worker_processes(
 
 
 def test_a_claim_overlapping_a_build_claim_sees_its_committed_lease(
-    database_url: str, archive_server
+    database_url: str,
 ) -> None:
     # The first process's claim leases a build and holds its transaction
     # open. The second process's permit check starts while it does, and is
@@ -402,7 +402,7 @@ def test_each_process_plans_its_own_share_of_the_newest_jobs(
 
 
 def test_a_batched_claim_that_waited_half_its_lease_is_renewed_before_it_starts(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server
 ) -> None:
     with domain_database(database_url) as connection_info:
         _queue_profiles(connection_info, archive_server, TAGS[:3])

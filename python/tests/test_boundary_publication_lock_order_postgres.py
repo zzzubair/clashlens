@@ -37,7 +37,6 @@ from clashlens.db import Database
 
 
 def _run_rebuild_while_build_runs(
-    database: Database,
     connection_info: str,
     rebuild: Callable[[psycopg.Connection], None],
     build: Callable[[], None] | None = None,
@@ -180,7 +179,6 @@ def test_snapshot_analytics_build_does_not_deadlock_with_rebuilds(
                     )
 
             _run_rebuild_while_build_runs(
-                database,
                 connection_info,
                 rebuild,
                 lambda: boundary_publication.complete_analytics(database, claim),
@@ -258,7 +256,6 @@ def test_army_build_does_not_deadlock_with_day_result_rebuild(
             assert claim is not None
 
             _run_rebuild_while_build_runs(
-                database,
                 connection_info,
                 _record_correction(database, players[0], version_id),
                 lambda: army_ingestion.complete_army_analytics(database, claim),
@@ -355,7 +352,7 @@ def test_publication_can_point_at_a_result_while_a_rebuild_replaces_it(
                 )
 
             _run_rebuild_while_build_runs(
-                database, connection_info, rebuild, publish=publish
+                connection_info, rebuild, publish=publish
             )
             with database.pool.connection() as connection:
                 assert connection.execute(

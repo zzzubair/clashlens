@@ -44,8 +44,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
-  // One worker keeps mutations against the shared development database ordered.
-  workers: 1,
+  // Tests share one development stack, so each signs in as a Clasher of its own.
+  workers: 3,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: websiteOrigin,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import itertools
 import json
 import threading
 import time
@@ -265,15 +264,27 @@ def test_monday_recheck_waits_for_06_00_late_live_players_and_settlement(
 
 
 def test_requests_go_out_paced_and_only_while_a_key_is_idle(
-    database_url: str, tmp_path: Path
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Paced: counted from the first, no request reaches the API before its
+    turn. A busy machine delivers some late, so gaps between two may be shorter."""
+    turns: list[float] = []
+
+    class Admission(promotion_recheck.Admission):
+        async def __call__(self) -> bool:
+            turns.append(time.monotonic())
+            return await super().__call__()
+
     with domain_database(database_url) as connection_info, _provider({}) as origin:
         _seed(connection_info)
         now = MONDAY + timedelta(minutes=70)
-        # After an idle stretch, requests still reach the API a twentieth of a second apart.
-        assert _check(origin, connection_info, tmp_path, now, rate=20.0)["asked"] == 4
-        gaps = [b - a for a, b in itertools.pairwise(_Provider.started)]
-        assert len(gaps) == 3 and min(gaps) >= 0.04
+        # After an idle stretch, requests still take turns a twentieth of a second apart.
+        with monkeypatch.context() as patch:
+            patch.setattr(promotion_recheck, "Admission", Admission)
+            assert _check(origin, connection_info, tmp_path, now, rate=20.0)["asked"] == 4
+        arrivals = sorted(_Provider.started)
+        assert len(arrivals) == 4
+        assert all(at >= turns[0] + turn / 20 for turn, at in enumerate(arrivals))
 
         with psycopg.connect(connection_info) as connection:
             connection.execute(

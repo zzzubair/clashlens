@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,35 +15,40 @@ from discord_bot_support import store  # noqa: F401 - shared pytest fixture
 from ops_keep_running_support import stack  # noqa: F401 - shared pytest fixture
 
 FIXTURE = Path(__file__).parents[1] / "testdata" / "legend_i_profile_v1.json"
-TEST_GROUPS = ("1", "2", "3", "4")
 
 
 def pytest_collection_modifyitems(config, items) -> None:
+    """Keep only one of N equal groups of tests: CLASHLENS_TEST_GROUP=3/16.
+
+    A file stays together unless ci_test_durations.json times one of its
+    tests on its own. The longest go first, each to the group with the least
+    work so far, and a file it does not list still runs once.
+    """
     group = os.environ.get("CLASHLENS_TEST_GROUP")
     if group is None:
         return
-    if group not in TEST_GROUPS:
-        raise pytest.UsageError("CLASHLENS_TEST_GROUP must be 1, 2, 3 or 4")
+    wanted = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", group)
+    if wanted is None or int(wanted[1]) > int(wanted[2]):
+        raise pytest.UsageError("CLASHLENS_TEST_GROUP must be one of N groups, such as 3/16")
 
-    # Keep each file together. Assign the longest measured files first to
-    # whichever group currently has less work. New files still run once.
-    test_directory = Path(__file__).parent
     durations = json.loads(
-        (test_directory / "ci_test_durations.json").read_text(encoding="utf-8")
+        Path(__file__).with_name("ci_test_durations.json").read_text(encoding="utf-8")
     )
-    files = {item.path.relative_to(test_directory).as_posix() for item in items}
-    totals = [0.0] * len(TEST_GROUPS)
-    assignments = {}
-    for file in sorted(files, key=lambda file: (-durations.get(file, 1.0), file)):
-        target = min(range(len(TEST_GROUPS)), key=lambda index: totals[index])
-        assignments[file] = str(target + 1)
-        totals[target] += durations.get(file, 1.0)
-    selected, deselected = [], []
-    for item in items:
-        file = item.path.relative_to(test_directory).as_posix()
-        (selected if assignments[file] == group else deselected).append(item)
-    items[:] = selected
-    config.hook.pytest_deselected(items=deselected)
+
+    def unit(item) -> str:
+        test = item.nodeid.removeprefix("tests/")
+        return test if test in durations else item.path.name
+
+    totals = [0.0] * int(wanted[2])
+    assigned = {}
+    for name in sorted({unit(item) for item in items},
+                       key=lambda name: (-durations.get(name, 1.0), name)):
+        assigned[name] = totals.index(min(totals))
+        totals[assigned[name]] += durations.get(name, 1.0)
+    mine = int(wanted[1]) - 1
+    config.hook.pytest_deselected(
+        items=[item for item in items if assigned[unit(item)] != mine])
+    items[:] = [item for item in items if assigned[unit(item)] == mine]
 
 
 class _FixtureS3Handler(BaseHTTPRequestHandler):
@@ -141,7 +147,7 @@ def worker_progress_file(tmp_path, monkeypatch) -> None:
     )
 
 
-@pytest.fixture()
+@pytest.fixture(scope="session")
 def database_url() -> str:
     value = os.environ.get("CLASHLENS_TEST_DATABASE_URL")
     if not value:

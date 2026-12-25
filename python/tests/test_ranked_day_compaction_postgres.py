@@ -479,7 +479,7 @@ def _late_copy(connection: psycopg.Connection, copy_id: int, day) -> None:
 
 
 def test_late_corrections_to_an_older_day_do_not_keep_later_days_waiting(
-    database_url: str, archive_server, monkeypatch: pytest.MonkeyPatch
+    database_url: str, archive_server
 ) -> None:
     # On 2026-10-04 late corrections kept restarting the cleanup of September
     # 30 and October 1, and October 2 and 3 were never reached.

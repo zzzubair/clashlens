@@ -242,9 +242,7 @@ def profile_payload(tag: str, index: int) -> dict[str, object]:
     }
 
 
-def battle_log_payload(
-    tag: str, index: int, population: tuple[str, ...]
-) -> dict[str, object]:
+def battle_log_payload(index: int, population: tuple[str, ...]) -> dict[str, object]:
     opening_attack_at = season_opening_attack_time()
     if opening_attack_at is None:
         return {
@@ -527,7 +525,7 @@ class ClashHandler(QuietHandler):
         elif battle_log:
             tag = tag.upper()
             type(self).record_trial_request("battle_log", tag)
-            payload = battle_log_payload(tag, index, self.population)
+            payload = battle_log_payload(index, self.population)
             mutation = type(self).mutation_for(tag, "battle_log")
             battle_at = completed_legend_battle_time() + timedelta(minutes=30)
             if mutation == "relevant":

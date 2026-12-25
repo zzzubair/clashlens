@@ -55,6 +55,9 @@ def runtime(tmp_path, monkeypatch):
         database="healthy 0",
         completeness="0",
         battle_day="0",
+        unnamed_armies=(
+            '[["Top 1,000", 7895, 9, 8, "Electro Titan + Witch"],'
+            ' ["All tracked players", 95276, 571, 99, "Furnace + Rocket Balloon"]]'),
         reconcile="1 0 0 0 2 2 2 0 1 3",
         health_streaks={},
         site_status=200,
@@ -190,6 +193,8 @@ def runtime(tmp_path, monkeypatch):
             code, output = 0, rt.completeness
         elif "--battle-day" in args:
             code, output = 0, rt.battle_day
+        elif "--unnamed-armies" in args:
+            code, output = 0, rt.unnamed_armies
         elif "--reconcile-pass" in args:
             code, output = 0, rt.reconcile
         elif "inspect" in args:

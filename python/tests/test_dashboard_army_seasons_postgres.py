@@ -1,10 +1,11 @@
 """End-to-end: a player's own attack armies this Season beside last Season,
-from saved battle logs through the Daily boards to the private API.
+and the Armies cards' day windows early in a Season, from saved battle logs
+through the Daily boards to the private API.
 
-Asked for as a data read before anything is shown: each side has to say which
-Legend days it covers, because on 23 December 2026 the worker's saved counts
-covered only 20 of last Season's 28. The other 8 had been rebuilt after the
-new Season began, when the worker no longer counted them again.
+The first was asked for as a data read before anything is shown: each side has
+to say which Legend days it covers, because on 23 December 2026 the worker's
+saved counts covered only 20 of last Season's 28. The other 8 had been rebuilt
+after the new Season began, when the worker no longer counted them again.
 """
 
 from __future__ import annotations
@@ -50,8 +51,9 @@ def _client(api: ApiDatabase, now: list[datetime]) -> TestClient:
     ))
 
 
-def _read(client: TestClient, tag: str = A, status: int = 200) -> dict:
-    target = f"/v1/players/{tag.replace('#', '%23')}/armies/seasons"
+def _read(client: TestClient, tag: str = A, status: int = 200,
+          path: str = "armies/seasons") -> dict:
+    target = f"/v1/players/{tag.replace('#', '%23')}/{path}"
     response = client.get(target, headers=_signed_headers(target))
     assert response.status_code == status, response.text
     return response.json()
@@ -190,6 +192,106 @@ def test_own_armies_this_season_beside_last_season(
     assert _side(next_season, "last_season") == ("2026-10-05", 28, *this_season[2:])
     assert _rows(next_season) == [("Hydra", None, _counts(2, 1, 51))]
     assert unknown == {"error": "player_not_found"}
+
+
+def test_armies_windows_stop_at_day_1(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Issue 736: early in a Season, the Armies cards' windows counted last
+    Season's last days. A plays last Season's Days 27 and 28 and this Season's
+    Days 1 to 3, one attack and 8 defenses of 30 a day. B defends the same
+    against an army no type names, which only the Legends total counts. Last
+    Season's two days stay saved and counted throughout."""
+    old, new = PREVIOUS_SEASON, SEASON
+    day_27, day_28 = day(27, old), day(28, old)
+    day_1, day_2 = day(1), day(2)
+
+    def windows(client, *sizes: int) -> dict:
+        return {
+            (lens, days): _read(client, path=f"armies?lens={lens}&days={days}")
+            for lens, days in (*(("defense", size) for size in sizes),
+                               ("offense", 3), ("offense", 7))
+        }
+
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, A, B)
+        story.players[A].battles = [
+            battle
+            for start, gain, army in (
+                (day_27, 40, THROWER), (day_28, 26, HYDRA), (day_1, 40, THROWER),
+                (day_2, 29, HYDRA), (DAY_3, 40, HYDRA))
+            for battle in (*attacks(start, gain, army=army), *_defended(start))
+        ]
+        story.players[B].battles = [
+            battle for start in (day_27, day_28, day_1, day_2, DAY_3)
+            for battle in _even(start)
+        ]
+        story.reset(day_27, {A: (5600, old), B: (5500, old)})
+        story.reset(day_28, {A: (5400, old), B: (5500, old)})
+        now = [day_28 + NOON]
+        api = ApiDatabase(as_api_role(info))
+        try:
+            with _client(api, now) as client:
+                story.count_armies(now[-1])
+                on_day_28 = windows(client, 7)
+
+                ends = {A: 5186, B: 5500}
+                story.reads(day_1 - timedelta(minutes=10), ends, old)
+                story.reset(day_1, {A: (5000, new), B: (5000, new)})
+                story.history(day_1 + timedelta(hours=6), day_1, ends)
+                story.run_worker()
+                now.append(day_1 + NOON)
+                story.count_armies(now[-1])
+                on_day_1 = windows(client, 1, 3, 7, 28)
+                last_season = _read(client)["last_season"]
+
+                story.reset(day_2, {A: (4800, new), B: (5000, new)})
+                now.append(day_2 + NOON)
+                story.count_armies(now[-1])
+                on_day_2 = windows(client, 1, 3, 7, 28)
+
+                story.reset(DAY_3, {A: (4589, new), B: (5000, new)})
+                story.reset(DAY_4, {A: (4389, new), B: (5000, new)})
+                now.append(DAY_4 + NOON)
+                story.count_armies(now[-1])
+                on_day_4 = windows(client, 1, 2, 3, 7, 28)
+                boards = [_ranked(story.served_board(end)) for end in (day_1, DAY_4)]
+                unfinished = story.unfinished_jobs()
+        finally:
+            api.close()
+
+    assert unfinished == []
+    assert boards == [{B: 5500, A: 5186}, {B: 5000, A: 4389}]
+    for answers in (on_day_28, on_day_1, on_day_2, on_day_4):
+        assert [answer["days"] for answer in answers.values()] == [
+            days for _lens, days in answers]
+
+    def covered(answers: dict) -> dict:
+        return {window: answer["covered_days"] for window, answer in answers.items()}
+
+    assert covered(on_day_28) == {key: [day_27.isoformat()] for key in on_day_28}
+
+    assert last_season["covered_days"] == [day_27.isoformat(), day_28.isoformat()]
+    assert covered(on_day_1) == {key: [] for key in on_day_1}
+    for answer in on_day_1.values():
+        assert (answer["rows"], answer["total"]) == ([], _counts(0, 0, 0))
+
+    assert covered(on_day_2) == {key: [day_1.isoformat()] for key in on_day_2}
+    assert on_day_2["defense", 7]["total"] == _counts(8, 0, 240)
+    assert on_day_2["offense", 7]["total"] == _counts(1, 1, 40)
+
+    season = [start.isoformat() for start in (day_1, day_2, DAY_3)]
+    assert covered(on_day_4) == {
+        ("defense", 1): season[2:], ("defense", 2): season[1:],
+        ("defense", 3): season, ("defense", 7): season, ("defense", 28): season,
+        ("offense", 3): season, ("offense", 7): season,
+    }
+    assert on_day_4["defense", 28]["total"] == _counts(24, 0, 720)
+    assert on_day_4["defense", 28]["legends_total"] == _counts(48, 0, 1440)
+    assert [
+        (row["name"], row["battles"], row["three_stars"], row["trophies"])
+        for row in on_day_4["offense", 7]["rows"]
+    ] == [("Hydra", 2, 1, 69), ("Thrower", 1, 1, 40)]
 
 
 def test_reads_only_the_players_attacks_while_statistics_predate_the_season(

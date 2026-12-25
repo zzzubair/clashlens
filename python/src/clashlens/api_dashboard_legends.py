@@ -32,7 +32,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from threading import Lock
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 from . import army_rank_bands, army_types
 from .api_db import ApiDatabase
@@ -190,48 +190,65 @@ class _FieldDay(NamedTuple):
     troops: dict[str, _Counts]
 
 
+class CountedDays[Day]:
+    """This Season's newest counted days, each kept as ``read_day`` read it
+    from the day's own board until the worker counts that day again. A day it
+    reads as None is left out and read again next time."""
+
+    def __init__(
+        self, read_day: Callable[[Any, RankedDay, int, int], Day | None]
+    ) -> None:
+        self._read_day = read_day
+        self._days: dict[tuple[str, int], tuple[tuple[int, str], Day]] = {}
+
+    def newest(self, connection: Any, today: RankedDay, count: int) -> dict[int, Day]:
+        """The counted ones of the ``count`` days ending with the newest
+        counted day, by day number."""
+        season = today.official_season_id
+        boards = army_rank_bands.counted_boards(connection, season)
+        counted = {
+            int(number): (boards[int(number)][0], text_value(marker))
+            for number, _start, marker in connection.execute(
+                _COUNTED_DAYS_SQL, (season,)
+            ).fetchall()
+            if boards.get(int(number), (None, None, None))[2] == text_value(marker)
+        }
+        newest = max(counted, default=0)
+        kept = {}
+        for number in range(max(1, newest - count + 1), newest + 1):
+            if number not in counted:
+                continue
+            source = counted[number]
+            day = self._days.get((season, number))
+            if day is None or day[0] != source:
+                read = self._read_day(connection, today, number, source[0])
+                if read is None:
+                    continue
+                day = (source, read)
+            kept[(season, number)] = day
+            self._days[(season, number)] = day
+        self._days = kept
+        return {number: day for (_season, number), (_source, day) in kept.items()}
+
+
 class FieldDays:
-    """The Top 10,000's attacks on each counted day the windows need, kept
-    until the worker counts that day again. One read sees one moment of the
-    database, so a day corrected meanwhile keeps the troops and army types of
-    the same attacks."""
+    """The Top 10,000's attacks on each counted day the windows need. One read
+    sees one moment of the database, so a day corrected meanwhile keeps the
+    troops and army types of the same attacks."""
 
     def __init__(self) -> None:
-        self._days: dict[tuple[str, int], tuple[tuple[int, str], _FieldDay]] = {}
+        self._days = CountedDays(_field_day)
 
     def read(self, database: ApiDatabase, now: datetime) -> dict[str, Any] | None:
-        today = ranked_day_for(now)
-        season = today.official_season_id
         with database.pool.connection() as connection, connection.transaction():
             connection.execute(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             )
             if not army_types.rules_ready(connection):
                 return None
-            boards = army_rank_bands.counted_boards(connection, season)
-            counted = {
-                int(number): (boards[int(number)][0], text_value(marker))
-                for number, _start, marker in connection.execute(
-                    _COUNTED_DAYS_SQL, (season,)
-                ).fetchall()
-                if boards.get(int(number), (None, None, None))[2] == text_value(marker)
-            }
-            newest = max(counted, default=0)
-            kept = {}
-            for number in range(max(1, newest - 2 * max(MOVER_DAYS) + 1), newest + 1):
-                if number not in counted:
-                    continue
-                source = counted[number]
-                day = self._days.get((season, number))
-                if day is None or day[0] != source:
-                    read = _field_day(connection, today, number, source[0])
-                    if read is None:
-                        continue
-                    day = (source, read)
-                kept[(season, number)] = day
-                self._days[(season, number)] = day
-        self._days = kept
-        days = {number: day for (_season, number), (_source, day) in kept.items()}
+            days = self._days.newest(
+                connection, ranked_day_for(now), 2 * max(MOVER_DAYS)
+            )
         return {str(size): _movers(days, size) for size in MOVER_DAYS}
 
 
@@ -275,6 +292,30 @@ def _field_day(
     )
 
 
+class ReadableDay(Protocol):
+    @property
+    def readable(self) -> int: ...
+
+
+def windows[Day: ReadableDay](
+    days: dict[int, Day], size: int
+) -> tuple[dict[int, Day], dict[int, Day] | None]:
+    """The newest ``size`` of ``days`` and the ``size`` before them; None for
+    those before unless every day of both is there and both have a readable
+    army."""
+    last = max(days)
+    first = max(1, last - size + 1)
+    now = {number: days[number] for number in range(first, last + 1) if number in days}
+    earlier = range(first - size, first)
+    before = {number: days[number] for number in earlier if number in days}
+    comparable = (
+        earlier.start >= 1
+        and len(now) == len(before) == size
+        and all(any(day.readable for day in side.values()) for side in (now, before))
+    )
+    return now, before if comparable else None
+
+
 def _movers(days: dict[int, _FieldDay], size: int) -> dict[str, Any] | None:
     """The newest ``size`` counted days beside the ``size`` before them. A
     side with no readable army leaves them alone, and a side with no type but
@@ -283,19 +324,7 @@ def _movers(days: dict[int, _FieldDay], size: int) -> dict[str, Any] | None:
     without a change."""
     if not days:
         return None
-    last = max(days)
-    first = max(1, last - size + 1)
-    now = {number: days[number] for number in range(first, last + 1) if number in days}
-    earlier = range(first - size, first)
-    before = {number: days[number] for number in earlier if number in days}
-    if (
-        earlier.start < 1
-        or not len(now) == len(before) == size
-        or not all(
-            any(day.readable for day in window.values()) for window in (now, before)
-        )
-    ):
-        before = None
+    now, before = windows(days, size)
     unreadable = f"army-type:{army_types.UNREADABLE}"
     typed = before is not None and all(
         any(day.armies.keys() - {unreadable} for day in window.values())

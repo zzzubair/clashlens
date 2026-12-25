@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Any
 
-from . import battle, domain, reading_rule, reset_total
+from . import battle, domain, game_rankings, reading_rule, reset_total
 from .day_result import shield_run_length
 from .db import Database
 from .db_rows import text_value
@@ -706,6 +706,17 @@ def load_older_reading(
     ).fetchone()
     return None if row is None or row[1] is None else reading_rule.Reading(
         row[0], int(row[1]), requested_at=row[2])
+
+
+def load_listed(
+    connection: Any, tag: str, ranked_day: RankedDay,
+) -> reading_rule.Reading | None:
+    """The player's total in the game's country list pulled at 17:00 UTC
+    during an ended day, for ``reset_total``; ``None`` when no kept list has
+    a reliable one (``game_rankings.midday_row``), as 28 days later."""
+    found = game_rankings.midday_row(connection, ranked_day.start, tag)
+    return None if found is None else reading_rule.Reading(
+        found[0], found[1].trophies, requested_at=found[0])
 
 
 def load_attack_ends(

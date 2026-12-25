@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
@@ -63,8 +67,19 @@ async function signInWith(page: Page, provider: "Google" | "Discord"): Promise<v
   }
 }
 
+export async function useIdentity(page: Page, identity: string): Promise<void> {
+  const address = `203.0.${identity.slice(0, 2)}.${Number(identity.slice(2))}`;
+  await page.context().setExtraHTTPHeaders({ "CF-Connecting-IP": address });
+  await page.route("**/authorize?*", async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("login_hint", `fixture-google-subject-${identity}`);
+    await route.continue({ url: url.href });
+  });
+}
+
 /** Complete the local Google sign-in flow against the loopback provider. */
-export async function signIn(page: Page): Promise<void> {
+export async function signIn(page: Page, identity?: string): Promise<void> {
+  if (identity) await useIdentity(page, identity);
   await signInWith(page, "Google");
 }
 
@@ -95,29 +110,66 @@ export async function ensureAccount(
   ).toBeVisible();
 }
 
-// When it was this test run's last attempt to link a player.
-let lastLinkAttempt = 0;
+const LINK_TURN_PORT = 21_173;
+
+async function takeLinkTurn(): Promise<() => void> {
+  const deadline = performance.now() + 30_000;
+  for (;;) {
+    const turn = createServer().listen(LINK_TURN_PORT, "127.0.0.1");
+    try {
+      await once(turn, "listening");
+      return () => turn.close();
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) {
+        throw error;
+      }
+      if (performance.now() >= deadline) throw error;
+      await sleep(100);
+    }
+  }
+}
 
 /**
  * Link a fake player on the open Link page, which the fixture verifies by its
- * token, and wait to land on `done`. The game's verify call has a small budget
- * a second that the collector shares, so a busy second is tried again. Every
- * attempt counts toward six a minute per account and per address, so attempts
- * across all tests stay 11 seconds apart.
+ * token, and wait to land on `done`. The game answers one verify call a second
+ * for the whole stack, and a refused one leaves a console error behind, so
+ * browser workers link in turn and keep the turn a second past the answer. The
+ * turn is a loopback port, which the system takes back from a killed worker.
+ * Each attempt counts toward six a minute per account and per address, and each
+ * identity has an address of its own, so a third try waits 11 seconds. A retry
+ * first looks whether the last try linked late, and no step waits long, so one
+ * slow link cannot hold the turn while the other workers wait for it.
  */
 export async function linkPlayer(
   page: Page,
   tag: string,
   done: RegExp | string = /\?linked=/,
 ): Promise<void> {
+  const step = { timeout: 3_000 };
+  let tried = false;
+  let turnFailure: unknown;
   await expect(async () => {
-    await page.waitForTimeout(Math.max(0, lastLinkAttempt + 11_000 - Date.now()));
-    await page.getByLabel("Player tag").fill(tag);
-    await page.getByLabel("API token", { exact: true }).fill(`VERIFY-${tag.slice(1)}`);
-    lastLinkAttempt = Date.now();
-    await page.getByRole("button", { name: "Link player" }).click();
-    await expect(page).toHaveURL(done, { timeout: 3_000 });
-  }).toPass({ timeout: 90_000 });
+    if (tried && (await page.getByLabel("Player tag").count()) === 0) {
+      await expect(page).toHaveURL(done, step);
+      return;
+    }
+    tried = true;
+    const endTurn = await takeLinkTurn().catch((error: unknown) => {
+      turnFailure = error;
+    });
+    if (!endTurn) return;
+    try {
+      await page.getByLabel("Player tag").fill(tag, step);
+      await page
+        .getByLabel("API token", { exact: true })
+        .fill(`VERIFY-${tag.slice(1)}`, step);
+      await page.getByRole("button", { name: "Link player" }).click(step);
+      await expect(page).toHaveURL(done, step);
+    } finally {
+      setTimeout(endTurn, 1_000);
+    }
+  }).toPass({ intervals: [1_000, 11_000], timeout: 90_000 });
+  if (turnFailure) throw turnFailure;
 }
 
 export async function expectNoSeriousAccessibilityViolations(page: Page): Promise<void> {

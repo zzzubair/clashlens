@@ -17,7 +17,7 @@
     "format:write": "prettier --write app tests scripts *.ts *.js *.json",
     "test:unit": "vitest run",
     "test:e2e": "npm run build:verify && playwright test",
-    "test": "npm run typecheck && npm run lint && npm run format && npm run test:unit",
+    "test": "printf '%s\\n' typecheck lint format test:unit | xargs -P 4 -I{} npm run {}",
     "check:browser-assets": "node ./scripts/check-browser-assets.mjs",
     "podman:build": "podman build --file Containerfile --tag clashlens-website:prototype ."
   },

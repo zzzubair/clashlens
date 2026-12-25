@@ -52,7 +52,8 @@ def test_the_image_is_the_players_legend_day_now(
     PLAYER attacks for 40 and loses 20, and the profile, last read before
     both, still says 4,960: like the card, the image shows those 4,960, up
     20, one battle a side with its total, and 2nd now as at the Reset, light
-    or dark as asked. IDLE, last read on Day 2, has no Day 3 to show, and an
+    or dark as asked, in the lake look the website keeps until it moves to
+    Sundown, while Discord already has it (owner, 25 December 2026). IDLE, last read on Day 2, has no Day 3 to show, and an
     unknown player none at all; neither is drawn. The worker and the database
     share the story's clock, as a day under way is saved only while it
     lasts."""
@@ -78,11 +79,10 @@ def test_the_image_is_the_players_legend_day_now(
         story.read(PLAYER, day_3 + timedelta(hours=2))
         story.run_worker()
 
-        drawn: list[tuple[dict, bool]] = []
+        drawn: list[tuple[dict, bool, str]] = []
         draw = picture.draw
-        monkeypatch.setattr(
-            picture, "draw", lambda day, dark: drawn.append((day, dark)) or draw(day, dark)
-        )
+        monkeypatch.setattr(picture, "draw",
+                            lambda *asked: drawn.append(asked) or draw(*asked))
         database = ApiDatabase(as_api_role(connection_info))
         app = create_app(database, keys={("typescript-website", "current"): KEY},
                          clock=lambda: SIGNED_AT, now=lambda: now, dashboard_enabled=True)
@@ -104,7 +104,7 @@ def test_the_image_is_the_players_legend_day_now(
     assert [(answer.status_code, answer.headers["content-type"]) for answer in (light, dark)] == [
         (200, "image/png")
     ] * 2, light.text[:200]
-    assert drawn == [(shown, False), (shown, True)]
+    assert drawn == [(shown, False, "lake"), (shown, True, "lake")]
     assert [theme(light.content), theme(dark.content)] == [LIGHT, DARK]
     assert [(answer.status_code, answer.json()["error"]) for answer in missing] == [
         (404, "day_not_found"), (404, "player_not_found"),
@@ -161,7 +161,7 @@ def drawn(monkeypatch) -> list[dict]:
     """The days drawn, from an idle drawing thread on, each as an empty picture."""
     settle_drawings()
     days: list[dict] = []
-    monkeypatch.setattr(picture, "draw", lambda day, _dark: days.append(day) or b"")
+    monkeypatch.setattr(picture, "draw", lambda day, _dark, _look: days.append(day) or b"")
     return days
 
 

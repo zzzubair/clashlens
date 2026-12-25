@@ -118,7 +118,9 @@ def test_an_attack_the_worker_saves_sends_one_dm_with_the_attackers_hit_rate(
     the one /stats shows for them, with their live rank and clan; an
     attacker Clash Lens never read is named as DEFENDER's log names them,
     and not tracked yet. The round after, each alert gets the picture of
-    DEFENDER's Day 3 with both defenses, its own marked new, drawn light."""
+    DEFENDER's Day 3 with both defenses, its own marked new, drawn light,
+    and it and the /stats picture are in the Sundown look, as the owner asked
+    for Discord (25 December 2026)."""
     day_1, day_2, day_3 = day(1), day(2), day(3)
     # The fixture names each log row's opponent by its place in the log, so
     # DEFENDER's second defense is by the player tagged _tag(2), and the
@@ -159,11 +161,10 @@ def test_an_attack_the_worker_saves_sends_one_dm_with_the_attackers_hit_rate(
             assert _switch(api, mine, DEFENDER, True) == 200
             store = Store(bot)
             discord = FakeDiscord()
-            drawn: list[tuple[dict, bool]] = []
+            drawn: list[tuple[dict, bool, str]] = []
             draw = picture.draw
-            monkeypatch.setattr(
-                "bot.picture.draw", lambda day, dark: drawn.append((day, dark)) or draw(day, dark)
-            )
+            monkeypatch.setattr("bot.picture.draw",
+                                lambda *asked: drawn.append(asked) or draw(*asked))
             loop = AlertLoop(
                 AlertStore(bot, store), discord, SITE,
                 now=lambda: day_3 - timedelta(minutes=1),
@@ -221,8 +222,9 @@ def test_an_attack_the_worker_saves_sends_one_dm_with_the_attackers_hit_rate(
     # drawn after its reads.
     [stats_picture] = [card.picture for card in stats.cards if card.picture is not None]
     stats_picture.result(5)
-    *drawn, (stats_day, _) = drawn
-    assert (stats_day["day_number"], stats_day["date"]) == (2, day_3 - timedelta(days=1))
+    *drawn, (stats_day, _, stats_look) = drawn
+    assert (stats_day["day_number"], stats_day["date"], stats_look) == (
+        2, day_3 - timedelta(days=1), "sundown")
     # Each picture is added to the alert it was drawn for: DEFENDER's Day 3
     # from 4,980, both defenses named as the player page names them, from
     # DEFENDER's log, the one that alert is about marked new.
@@ -230,16 +232,16 @@ def test_an_attack_the_worker_saves_sends_one_dm_with_the_attackers_hit_rate(
     assert [theme(png) for _, png in discord.pictures] == [LIGHT, LIGHT]
     assert {
         tuple((battle["name"], battle["trophies"], battle["new"]) for battle in day["defenses"])
-        for day, _dark in drawn
+        for day, _dark, _look in drawn
     } == {
         (("Opponent", -30, True), ("Opponent", -20, False)),
         (("Opponent", -30, False), ("Opponent", -20, True)),
     }
     assert {
         (day["name"], day["day_number"], day["date"], day["start_trophies"], day["trophies"],
-         len(day["attacks"]), dark)
-        for day, dark in drawn
-    } == {(NAME, 3, day_3, 4980, 4930, 0, False)}
+         len(day["attacks"]), dark, look)
+        for day, dark, look in drawn
+    } == {(NAME, 3, day_3, 4980, 4930, 0, False, "sundown")}
     # Every message about the account's first linked player has its colour,
     # and each alert opens its battle on that Legend day.
     assert {card.colour for _, reply in discord.sent for card in reply.cards} == {

@@ -484,7 +484,7 @@ def test_secure_file_handling(database_url: str, tmp_path) -> None:
 
 
 def test_worker_role_can_execute_bootstrap_statements(
-    database_url: str, tmp_path
+    database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
         tags = [_tag(81), _tag(82)]

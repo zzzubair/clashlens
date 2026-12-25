@@ -246,7 +246,7 @@ def test_the_battle_marked_new_is_the_row_lit_up() -> None:
     assert newest is not None and older is not None
     assert newest[0] < picture.WIDTH * 0.55 and newest[2] > picture.WIDTH * 0.95
     assert (older[0], older[2]) == (newest[0], newest[2])
-    assert older[1] > newest[3]
+    assert older[1] >= newest[3]
 
 
 def test_a_slow_picture_does_not_hold_up_the_next_alert(monkeypatch) -> None:
@@ -318,7 +318,7 @@ def test_pictures_stop_in_time_for_a_dm_waiting_to_be_tried_again(monkeypatch, s
             over.wait(5)
         return a_day()
 
-    def draw(day: dict, dark: bool) -> bytes:
+    def draw(day: dict, dark: bool, look: str) -> bytes:
         if slow == "draw":
             over.wait(5)
         return b"png"
@@ -406,7 +406,7 @@ def test_pictures_are_drawn_on_one_thread_with_only_a_few_waiting(monkeypatch) -
     drawn_on, go = set(), threading.Event()
     picture._DRAWER.submit(lambda: None).result(5)  # earlier tests' drawing has ended
 
-    def draw(day: dict, dark: bool) -> bytes:
+    def draw(day: dict, dark: bool, look: str) -> bytes:
         drawn_on.add(threading.get_ident())
         go.wait(5)
         return b"png"

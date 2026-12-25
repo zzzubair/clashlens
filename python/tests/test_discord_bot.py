@@ -428,7 +428,7 @@ def test_stats_pictures_waiting_to_be_drawn_leave_the_read_slots_free(store, mon
     store.pages["#8QQ"] = page("#8QQ", "Lens", [])
     go = threading.Event()
 
-    def draw(day: dict, dark: bool) -> bytes:
+    def draw(day: dict, dark: bool, look: str) -> bytes:
         go.wait(5)
         return b"png"
 

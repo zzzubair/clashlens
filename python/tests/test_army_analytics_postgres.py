@@ -11,7 +11,9 @@ from domain_test_support import (
     _processor as _real_processor,
 )
 from domain_test_support import (
+    count_insert_statements,
     domain_database,
+    insert_statements,
     store_observation,
 )
 from fastapi.testclient import TestClient
@@ -402,25 +404,6 @@ def _mark_day_complete(database: Database, *, trophies: int = 6000) -> None:
         connection.commit()
 
 
-def _fact_insert_calls(connection_info: str) -> int | None:
-    try:
-        with psycopg.connect(connection_info) as connection:
-            return int(
-                connection.execute(
-                    """
-                    SELECT COALESCE(sum(calls), 0)::bigint
-                    FROM pg_stat_statements
-                    WHERE query ILIKE '%INSERT INTO army_analytics_battle_facts%'
-                    """
-                ).fetchone()[0]
-            )
-    except (
-        psycopg.errors.ObjectNotInPrerequisiteState,
-        psycopg.errors.UndefinedTable,
-    ):
-        return None
-
-
 def _build_fact_population(
     database_url: str,
     archive_server,
@@ -525,7 +508,7 @@ def _build_fact_population(
                 return original_execute(cursor, *args, **kwargs)
 
             monkeypatch.setattr(psycopg.Cursor, "execute", counted_execute)
-            before_pg = _fact_insert_calls(connection_info)
+            count_insert_statements(connection_info, "army_analytics_battle_facts")
             before_app = calls[0]
             summary_calls = [0]
             refresh_summary = army_ingestion._refresh_army_season_summaries
@@ -544,10 +527,10 @@ def _build_fact_population(
                     army_ingestion, "_refresh_army_season_summaries", measured_summary
                 )
                 with database.pool.connection() as connection:
-                    army_ingestion._build_army_facts(database, connection, DAY_START.isoformat())
+                    army_ingestion._build_army_facts(connection, DAY_START.isoformat())
                     connection.commit()
             after_app = calls[0] - summary_calls[0]
-            after_pg = _fact_insert_calls(connection_info)
+            inserts = insert_statements(connection_info)
 
             with psycopg.connect(connection_info) as connection:
                 facts = connection.execute(
@@ -567,7 +550,7 @@ def _build_fact_population(
                     "UPDATE battle_army_decodes SET is_active = false WHERE id = %s",
                     (failed[0],),
                 )
-                army_ingestion._build_army_facts(database,
+                army_ingestion._build_army_facts(
                     connection,
                     DAY_START.isoformat(),
                     battle_ids=[int(failed[1])],
@@ -586,7 +569,7 @@ def _build_fact_population(
             assert failed_fact is not None
             return (
                 after_app - before_app,
-                None if before_pg is None or after_pg is None else after_pg - before_pg,
+                inserts,
                 int(facts),
                 failed_fact,
             )
@@ -599,10 +582,12 @@ def test_army_fact_statements_are_bounded_and_pinned_failed_decodes_survive(
     archive_server,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    small_app, small_postgres, small_facts, _small_failed = _build_fact_population(
+    """One INSERT saves the new army facts of one batch of players, however many
+    battles they fought (issue 71)."""
+    small_app, small_inserts, small_facts, _small_failed = _build_fact_population(
         database_url, archive_server, 1, monkeypatch
     )
-    large_app, large_postgres, large_facts, failed_fact = _build_fact_population(
+    large_app, large_inserts, large_facts, failed_fact = _build_fact_population(
         database_url, archive_server, 2, monkeypatch
     )
     assert small_app <= 9 and large_app <= 9
@@ -612,15 +597,7 @@ def test_army_fact_statements_are_bounded_and_pinned_failed_decodes_survive(
     assert failed_fact[0] == "missing_army_share_code"
     assert failed_fact[1:7] == ([], [], [], [], [], [])
     assert failed_fact[7] is not None
-    if small_postgres is not None:
-        assert small_postgres <= 1
-    if large_postgres is not None:
-        assert large_postgres <= 1
-    if small_postgres is None or large_postgres is None:
-        pytest.skip(
-            "pg_stat_statements is unavailable; PostgreSQL statement ceilings not asserted"
-        )
-    assert large_postgres <= small_postgres + 1
+    assert (small_inserts, large_inserts) == (1, 1)
 
 
 # A Reset frozen during the catalogue v3 re-read could select no army for a
@@ -713,7 +690,6 @@ def test_frozen_build_counts_a_decode_saved_under_an_older_catalog(
                     (battle_id,),
                 ).fetchone()[0]
                 army_ingestion._build_army_facts(
-                    database,
                     connection,
                     DAY_START.isoformat(),
                     battle_ids=[battle_id],
@@ -821,9 +797,7 @@ def test_battle_moved_to_the_next_day_is_counted_once_in_the_season(
                     )
 
                 publish_log(DAY_START, 23)
-                army_ingestion._build_army_facts(
-                    database, connection, DAY_START.isoformat()
-                )
+                army_ingestion._build_army_facts(connection, DAY_START.isoformat())
                 # A correction moves the battle across the Reset to the next day.
                 connection.execute(
                     """
@@ -842,9 +816,7 @@ def test_battle_moved_to_the_next_day_is_counted_once_in_the_season(
                     (player_id, next_day, next_day + timedelta(days=1), SEASON_ID),
                 )
                 publish_log(next_day, 24)
-                army_ingestion._build_army_facts(
-                    database, connection, next_day.isoformat()
-                )
+                army_ingestion._build_army_facts(connection, next_day.isoformat())
                 connection.commit()
 
                 assert connection.execute(
@@ -1091,9 +1063,7 @@ def test_api_role_reads_current_season_army_analytics(
                         SEASON_ID,
                     ),
                 )
-                army_ingestion._build_army_facts(
-                    database, connection, DAY_START.isoformat()
-                )
+                army_ingestion._build_army_facts(connection, DAY_START.isoformat())
                 current_start = DAY_START - timedelta(days=22)
                 updated = connection.execute(
                     """

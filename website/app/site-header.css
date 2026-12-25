@@ -162,10 +162,6 @@
 
 /* Wide screens show the tabs and Discord in the top bar; the bottom bar and
    its More sheet hold copies for narrow ones. */
-.site-nav-wide {
-  display: contents;
-}
-
 .bottom-tabs {
   display: none;
 }
@@ -361,8 +357,7 @@
     gap: 0.25rem;
   }
 
-  .primary-nav,
-  .site-nav-wide {
+  .primary-nav {
     display: none;
   }
 

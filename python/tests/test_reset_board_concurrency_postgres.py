@@ -26,7 +26,6 @@ from boundary_publication_postgres_support import (
 from claim_jobs_postgres_support import (
     _insert_job,
     _insert_observation,
-    _production_database,
 )
 from domain_test_support import domain_database
 
@@ -207,6 +206,8 @@ def test_reset_replay_keeps_the_result_it_waited_for(database_url: str) -> None:
                 while not errors and not observer.execute(
                     "SELECT count(*) FROM pg_locks"
                     " WHERE NOT granted AND locktype IN ('transactionid', 'tuple')"
+                    " AND pid IN (SELECT pid FROM pg_stat_activity"
+                    "             WHERE datname = current_database())"
                 ).fetchone()[0]:
                     assert time.monotonic() < deadline, "the replay never waited"
                     time.sleep(0.02)
@@ -231,7 +232,7 @@ def test_ended_day_work_has_reset_priority() -> None:
 
 
 def test_collector_queues_reset_readings_at_reset_priority(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             priorities = {}
             for kind in ("reset_baseline", "reset_settlement", None):
@@ -258,7 +259,7 @@ def test_collector_queues_reset_readings_at_reset_priority(database_url: str) ->
 
 
 def test_reset_work_goes_before_recent_live_work(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             jobs = {
                 key: _insert_job(
@@ -310,7 +311,7 @@ def test_reset_work_goes_before_recent_live_work(database_url: str) -> None:
 
 
 def test_planned_claim_yields_to_waiting_reset_work(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             jobs = {
                 key: _insert_job(
@@ -350,7 +351,7 @@ def test_reset_priority_jobs_are_claimable_alongside_unlimited_work(
     database_url: str,
 ) -> None:
     # A Reset day result is claimed by a lane limited to derived work.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             job_id = _insert_job(
                 connection,
@@ -382,7 +383,7 @@ def test_reset_backlog_and_live_work_take_turns_in_every_lane(
     # Reset backlog finishes, and live work never waits more than one turn per
     # lane behind it, even on the lane that first checks for a build and finds
     # none.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             classes: dict[int, str] = {}
             for work_type, count in (

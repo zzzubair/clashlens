@@ -142,8 +142,8 @@ for (const theme of ["light", "dark"] as const) {
   test(`private group Add player box has a visible border in ${theme} mode`, async ({
     page,
   }) => {
-    await signIn(page);
-    await ensureAccount(page, "lensscout", "Lens Scout");
+    await signIn(page, theme === "light" ? "3601" : "3602");
+    await ensureAccount(page, `borders${theme}`, "Lens Borders");
     await page.goto("/account/watchlists");
     if (await page.getByRole("heading", { name: "No watchlists yet" }).isVisible()) {
       await page.getByLabel("Watchlist name").first().fill("War plan");

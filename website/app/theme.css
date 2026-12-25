@@ -36,7 +36,6 @@
      is picked, what to press and the projected place. */
   --cl-meter: #b56d2b;
   --cl-action-hover: #ffa040;
-  --cl-action-shade: #b3261e;
   --cl-on-action: #1a1206;
   --cl-action-text: #a63c08;
   --cl-action-soft: rgb(255 138 31 / 0.11);
@@ -72,7 +71,6 @@
   --cl-card-radius: 14px;
   --cl-card-drop:
     0 1px 2px rgb(170 100 40 / 0.08), 0 10px 24px -14px rgb(190 110 40 / 0.26);
-  --cl-glass: rgb(255 252 248 / 0.72);
   --cl-glass-strong: rgb(255 252 248 / 0.94);
   --cl-glass-edge: rgb(90 50 20 / 0.1);
   --cl-font: Archivo, system-ui, -apple-system, "Segoe UI", sans-serif;

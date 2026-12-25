@@ -964,6 +964,8 @@ def test_reset_battle_log_and_baseline_writer_take_locks_in_one_order(
                         """
                         SELECT count(*) FROM pg_locks
                         WHERE locktype = 'advisory' AND NOT granted
+                          AND database = (SELECT oid FROM pg_database
+                                          WHERE datname = current_database())
                           AND objid = (hashtextextended(%s, 0) & 4294967295)::oid
                         """,
                         (baseline_key,),

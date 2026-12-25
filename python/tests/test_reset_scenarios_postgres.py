@@ -22,7 +22,12 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from domain_test_support import as_api_role, domain_database, store_observation
+from domain_test_support import (
+    as_api_role,
+    close_kept_databases,
+    domain_database,
+    store_observation,
+)
 from fastapi.testclient import TestClient
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from reset_scenarios_postgres_support import (
@@ -134,6 +139,7 @@ def test_monday_reset_of_12_october_2026(
         noon = monday + timedelta(hours=7)
         story.count_armies(noon)
         armies = story.served_armies(STEADY, noon)
+        others = story.served_armies(P39803153, noon)
         army_types_view = story.served_army_types(noon)
 
     assert unfinished == []
@@ -168,6 +174,8 @@ def test_monday_reset_of_12_october_2026(
     ] == [("Thrower", 8, 0, 240, {"battles": 14, "three_stars": 4, "trophies": 423})]
     assert armies["total"] == {"battles": 8, "three_stars": 0, "trophies": 240}
     assert armies["legends_total"] == {"battles": 17, "three_stars": 4, "trophies": 484}
+    assert others is not None and others["rows"] == []
+    assert others["total"] == {"battles": 3, "three_stars": 0, "trophies": 61}
     # Thrower's two attacks won 26 and 40. The other 16 attacks, by Other
     # armies, won 573: P41426's 184, P39803153's 69 and STEADY's 320.
     assert army_types_view is not None
@@ -777,7 +785,8 @@ def _seed_population(connection_info: str) -> None:
 
 def _battle_reads(connection_info: str) -> tuple[int, int]:
     """Rows of the battles table read by full scans so far, and its size,
-    once every closed connection has reported its reads."""
+    once every connection is closed and has reported its reads."""
+    close_kept_databases(connection_info)
     counts = None
     for _ in range(50):
         with psycopg.connect(connection_info) as connection:
@@ -1041,6 +1050,12 @@ DRAGON_SQUADS = ("h1p9e48_17-2m1p16e4_34-6p17e49_43-7p4e52_60i1x8-1x76d2x70"
                  "u4x205-1x188-1x23-2x1s3x120-1x2-3x5-1x9-1x98")
 MINER_SQUADS = ("h0p4e14_32-1p11e16_48-2p8e4_5-4p10e40_50i1x75-12x11d1x53-1x70"
                 "u1x5-1x203-3x202-1x201-1x28-4x57s2x9-3x35-1x2-1x1-2x5")
+PEKKA_TITAN_SQUADS = ("h0p8e63_32-1p9e48_39-2p7e19_4-7p4e59_60i1x12-2x109d1x2-1x70"
+                      "u1x200-1x75-2x28-1x58-4x204-1x203-1x97s2x109-3x98-1x5-2x120")
+HOG_SQUADS = ("h1p9e17_48-2p7e4_34-4p10e40_50-7p4e53_59i1x135-1x6-2x123-1x56d1x1-1x9-1x5"
+              "u2x195-6x201-1x97-2x82-2x1s3x10-3x120-3x5-1x70")
+BARCH_SQUADS = ("h0p8e14_8-1p9e48_17-2p7e5_19-7p11e57_53i1x135-2x80d1x10-1x120-1x70"
+                "u23x195-3x4-1x1s1x10-5x35-1x2-1x9-2x5")
 
 
 @pytest.mark.parametrize(
@@ -1050,13 +1065,24 @@ MINER_SQUADS = ("h0p4e14_32-1p11e16_48-2p8e4_5-4p10e40_50i1x75-12x11d1x53-1x70"
         (DRAGON_SQUADS, "Hydra",
          {"Dragon Squad": 4, "Baby Dragon": 4, "Archer": 4},
          {"troop:205": "Dragon Squad"}, "troop:65"),
-        # Other by the Squads' 30 Miners, who lead but name no type.
-        (MINER_SQUADS, "Other",
+        # Hybrid by the Squads' 30 Miners and 12 Hog Riders.
+        (MINER_SQUADS, "Hybrid",
          {"Miner Squad": 4, "Hog Rider Squad": 4, "Healer Squad": 4,
           "Rocket Balloon": 4, "Super Wall Breaker": 4, "Balloon": 4},
          {"troop:202": "Miner Squad", "troop:201": "Hog Rider Squad"}, "troop:24"),
+        (PEKKA_TITAN_SQUADS, "P.E.K.K.A Titan",
+         {"P.E.K.K.A Titan Squad": 4, "Healer Squad": 4, "Golem Witch Squad": 4,
+          "Super Wall Breaker": 4, "Ice Golem": 4, "Apprentice Warden": 4},
+         {"troop:204": "P.E.K.K.A Titan Squad"}, "troop:95"),
+        (HOG_SQUADS, "Hog Rider",
+         {"Hog Rider Squad": 4, "Barch Squad": 4, "Apprentice Warden": 4, "Headhunter": 4,
+          "Archer": 4},
+         {"troop:201": "Hog Rider Squad"}, "troop:11"),
+        (BARCH_SQUADS, "Barch", {"Barch Squad": 4, "Wall Breaker": 4, "Archer": 4},
+         {"troop:195": "Barch Squad"}, "troop:0"),
     ],
-    ids=["dragon-squads", "miner-and-hog-rider-squads"],
+    ids=["dragon-squads", "miner-and-hog-rider-squads", "pekka-titan-squads",
+         "hog-rider-squads", "barch-squads"],
 )
 def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
     database_url: str, archive_server, monkeypatch, code, army_type, units, shown, member
@@ -1065,7 +1091,8 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
     of troops, saved under its own id. A day of attacks with Squads goes
     through the worker to the Monday board. The Armies view types them by
     the Squads' members, while Unit usage and the player's battles show
-    each Squad itself, never its members."""
+    each Squad itself, never its members. The player's Armies on defense card
+    names the same armies when they attack the player."""
     sunday, monday = day(7), day(8)
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, STEADY)
@@ -1074,7 +1101,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         story.players[STEADY].battles = (
             attacks(sunday + timedelta(hours=8), 40, 40, 32, 40, army=code)
             + attacks(sunday + timedelta(hours=12), *[40] * 4, army=THROWER)
-            + defenses(sunday, *[30] * 8)
+            + defenses(sunday, *[30] * 8, army=code)
         )
         story.reset(sunday, {STEADY: (5300, SEASON)})
         story.reset(monday, {STEADY: (5372, SEASON)})
@@ -1083,6 +1110,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         noon = monday + timedelta(hours=7)
         story.count_armies(noon)
         army_types_view = story.served_army_types(noon)
+        defended = story.served_armies(STEADY, noon)
         api = ApiDatabase(as_api_role(info))
         try:
             unit_usage = api_analytics.get_army_analytics(
@@ -1104,6 +1132,8 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         (row["label"], row["usage_count"], row["average_trophies"])
         for row in army_types_view["rows"]
     ] == [("Thrower", 4, 40.0), (army_type, 4, 38.0)]
+    assert defended is not None and defended["total"]["battles"] == 8
+    assert [(row["name"], row["battles"]) for row in defended["rows"]] == [(army_type, 8)]
     assert unit_usage is not None
     assert {row["label"]: row["usage_count"] for row in unit_usage["rows"]} == {
         **units, "Thrower": 4, "Healer": 4,

@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import psycopg
-from domain_test_support import apply_migration
-from psycopg.conninfo import make_conninfo
 
 from clashlens.archive import S3ArchiveReader
 from clashlens.db import (
@@ -40,27 +35,6 @@ CURRENT_ANALYTICS_INPUT = {
     "manifest_id": 1,
     "manifest_digest": "a" * 64,
 }
-
-
-@contextmanager
-def _production_database(
-    database_url: str, *, include_army_migrations: bool = False
-) -> Iterator[str]:
-    schema = f"claim_jobs_{uuid4().hex}"
-    with psycopg.connect(database_url, autocommit=True) as admin:
-        admin.execute(f'CREATE SCHEMA "{schema}"')
-    connection_info = make_conninfo(database_url, options=f"-c search_path={schema}")
-    try:
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            from pathlib import Path
-
-            root = Path(__file__).parents[2]
-            for migration in sorted((root / "deploy/migrations").glob("*.sql")):
-                apply_migration(connection, migration.read_text(encoding="utf-8"))
-        yield connection_info
-    finally:
-        with psycopg.connect(database_url, autocommit=True) as admin:
-            admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 
 
 def _insert_observation(connection: psycopg.Connection, *, occurrence_key: str) -> int:

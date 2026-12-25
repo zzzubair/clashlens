@@ -211,3 +211,69 @@ def test_an_unproven_reading_side_counts_the_battles_its_reading_lags() -> None:
     late = Reading(_at(4, 52), 5000, requested_at=_at(4, 52))
     assert _total(**{**contradicted, "old": late}) == ResetTotal(5000, False, "reading_side",
                                                                  reading_at=_at(4, 52))
+
+
+def test_only_an_unbroken_difference_from_well_into_the_day_rules_lag_out() -> None:
+    """The 04:55 reading is 20 above the day's own end, as if it lagged the
+    defense for 20 at 04:40. A reading of 5,020 at 15:00 the day before, 20
+    above too, shows the difference is older. One of 5,000 at 21:00 shows it
+    had gone since, and an automatic loss of 20 from the day before may not
+    have landed by 15:00, so neither rules the lag out."""
+    old = Reading(_at(4, 55), 5040, requested_at=_at(4, 55))
+    older = Reading(DAY_START + timedelta(hours=10), 5020)
+    gone = Reading(DAY_START + timedelta(hours=16), 5000)
+    rule = {"day_start": DAY_START, "reset_at": RESET, "start": 5000, "pending_loss": 0,
+            "day_effects": EFFECTS}
+    values = [_total(state="Inconsistent", failures=("trophy_equation_mismatch",), old=old,
+                     earlier_readings=earlier, day_rule=rule | {"pending_loss": loss}).value
+              for earlier, loss in (((older,), 0), ((older, gone), 0), ((older,), 20))]
+    assert values == [5040, 5020, 5020]
+
+
+def test_only_a_reading_hours_after_the_last_battle_rules_lag_out() -> None:
+    """The board follows a Reset reading that still shows the old total over
+    six hours after the last battle (#QC90LQJY, 24 December 2026), but the
+    game's lists showed one of 16 December (#GG88GU9V) still late after 111
+    minutes. Here a reading at 05:04 repeats an old one that lacks the day's
+    last defense, for 20. It rules nothing out when it may show the weekly
+    raise or, after a battle at 05:03 only its opponent reported, that one's
+    trophies, or, when it lacks an attack for 20, the automatic loss for 20: later battles and losses are no
+    part of the day's Reset total."""
+    def shown(last: datetime, floor: int | None = None,
+              unknown_from: datetime | None = None,
+              change: int = -20, loss: int = 30) -> int | None:
+        battles = (Battle(40, last - timedelta(hours=1), False), Battle(change, last, change < 0))
+        effects = (Effect("attack", 40, last - timedelta(hours=1)), Effect("last", change, last))
+        repeated = Reading(_after(4), 5020 - change)
+        return _total(state="Inconsistent", failures=("trophy_equation_mismatch",),
+                      old=Reading(last + timedelta(minutes=5), 5020 - change), battles=battles,
+                      end_proof=None, reading_proof={
+                          "readings": (repeated,), "reset_at": RESET, "unknown_from": unknown_from,
+                          **(LEDGER | {"day_effects": effects, "floor": floor,
+                                      "loss_candidates": (loss,)})}).value
+
+    assert [shown(RESET - timedelta(hours=6)), shown(RESET - timedelta(minutes=107)),
+            shown(RESET - timedelta(hours=6), floor=5040),
+            shown(RESET - timedelta(hours=6), unknown_from=_after(3)),
+            shown(RESET - timedelta(hours=6), unknown_from=_after(5)),
+            shown(RESET - timedelta(hours=6), change=20),
+            shown(RESET - timedelta(hours=6), change=20, loss=20)] == [
+                5040, 5020, 5020, 5020, 5040, 5000, 5020]
+
+
+def test_the_country_lists_are_read_only_when_nothing_else_settles_a_late_reading() -> None:
+    """A day's country lists hold about 22 MB, so unpacking them for every
+    day of a player's Season would unpack about 616 MB. They are read once
+    for a reading that looks late with nothing else to judge it by, and not
+    at all for one that fits the day or that an earlier reading settles."""
+    rule = {"day_start": DAY_START, "reset_at": RESET, "start": 5000, "pending_loss": 0,
+            "day_effects": EFFECTS}
+    late = Reading(_at(4, 55), 5040, requested_at=_at(4, 55))
+    settling = Reading(DAY_START + timedelta(hours=10), 5020)
+    reads = []
+    for old, earlier in ((OLD, ()), (late, (settling,)), (late, ())):
+        asked: list[None] = []
+        _total(state="Inconsistent", failures=("trophy_equation_mismatch",), old=old,
+               earlier_readings=earlier, day_rule=rule, listed=lambda asked=asked: asked.append(None))
+        reads.append(len(asked))
+    assert reads == [0, 0, 1]

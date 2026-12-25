@@ -77,6 +77,7 @@ from .api_player_presentation import (
     screen_events,
     season_bounds_payload,
 )
+from .army_decoder import DECODER_VERSION
 from .db_rows import text_value
 from .domain import (
     CHAIN_BREAK_REASONS,
@@ -995,7 +996,7 @@ class _ArmyDay(NamedTuple):
     marker: str
 
 
-def _covered_army_days(
+def covered_army_days(
     connection: Any,
     player_id: int,
     window: list[datetime],
@@ -1006,8 +1007,11 @@ def _covered_army_days(
     """The Legend days of ``window``, oldest first, whose army records are
     complete, with ``counted`` also counted by the worker, and whose newest
     saved daily log for this player is Complete with complete coverage, with
-    ``matched`` also showing exactly the attacks in the army records; none
-    until every saved army has its type under the current rules."""
+    ``matched`` also showing exactly the attacks in the army records, each
+    with the army code its newest saved army has: a report repeated with the
+    same code changes nothing, one with another code or none waits for the
+    rebuild.
+    None until every saved army has its type under the current rules."""
     if not army_types.rules_ready(connection):
         return []
     return [
@@ -1042,7 +1046,20 @@ def _covered_army_days(
                                    AND fact.season_day_number = day.season_day_number
                                    AND fact.population_player_id = daily.player_id
                              ) AS saved USING (battle_id, stars, destruction_percentage)
+                             LEFT JOIN battle_army_decodes AS used
+                               ON used.id = saved.decode_id
                              WHERE logged.battle_id IS NULL OR saved.battle_id IS NULL
+                                OR EXISTS (
+                                    SELECT 1
+                                    FROM (
+                                        SELECT raw_code FROM battle_army_decodes
+                                        WHERE battle_id = saved.battle_id
+                                          AND perspective = 'attacker'
+                                          AND is_active AND decoder_version = %s
+                                        ORDER BY id DESC LIMIT 1
+                                    ) AS newest
+                                    WHERE newest.raw_code IS DISTINCT FROM used.raw_code
+                                )
                          ))
                   FROM api_player_daily_logs AS daily
                   WHERE daily.player_id = %s
@@ -1052,7 +1069,7 @@ def _covered_army_days(
               )
             ORDER BY day.ranked_day_start
             """,
-            (window, counted, matched, player_id),
+            (window, counted, matched, DECODER_VERSION, player_id),
         ).fetchall()
     ]
 
@@ -1118,8 +1135,10 @@ def get_player_armies(
     now: datetime,
 ) -> dict[str, Any] | None:
     """One player's attacks or defenses per army type over the last ``days``
-    finished Legend days, or with "season" this Season's finished days,
-    beside every tracked player's with each type; None for an unknown tag.
+    finished Legend days of this Season, or with "season" all of them, beside
+    every tracked player's with each type; None for an unknown tag. A number
+    of ``days`` comes back as asked, even when fewer have finished; "season"
+    comes back as how many have.
 
     Only days whose army records are complete, for attacks also counted by
     the worker, and whose newest saved daily log for this player is Complete
@@ -1134,8 +1153,11 @@ def get_player_armies(
     """
     ranked_day = ranked_day_for(now)
     today = ranked_day.start
-    span = ranked_day.day_number - 1 if days == "season" else days
-    window = [today - timedelta(days=offset) for offset in range(span, 0, -1)]
+    finished = ranked_day.day_number - 1
+    span = finished if days == "season" else days
+    window = [
+        today - timedelta(days=offset) for offset in range(min(span, finished), 0, -1)
+    ]
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         player = connection.execute(
@@ -1144,7 +1166,7 @@ def get_player_armies(
         if player is None:
             return None
         player_id = int(player[0])
-        covered = _covered_army_days(
+        covered = covered_army_days(
             connection, player_id, window, counted=lens == "offense"
         )
         mine = _own_totals(connection, player_id, covered, lens)
@@ -1207,7 +1229,7 @@ def get_player_army_seasons(
     rebuilt more than 7 days later, once a new Season has begun, is never
     counted again (8 of 28 days on 23 December 2026). And a corrected day waits
     until its army records are rebuilt: the attacks in them must be the ones in
-    the player's newest saved daily log.
+    the player's newest saved daily log, with their newest saved armies.
 
     ``days`` is how many days have finished and ``covered_days`` names those
     that count. A side without one has None, never zeros, for its total and in
@@ -1228,7 +1250,7 @@ def get_player_army_seasons(
         if player is None:
             return None
         for side, (start, days) in finished.items():
-            covered[side] = _covered_army_days(
+            covered[side] = covered_army_days(
                 connection, int(player[0]),
                 [start + offset * RANKED_DAY_DURATION for offset in range(days)],
                 counted=False, matched=True,
