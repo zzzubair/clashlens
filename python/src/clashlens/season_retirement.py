@@ -677,10 +677,18 @@ def _delete_battles(connection: Any, battle_ids: list[int]) -> int:
             WHERE list.base_payload_id IS NOT NULL
               AND whole.parsed_payload_id = list.parsed_payload_id
               AND whole.reporting_player_id = list.reporting_player_id
-              AND (list.saved_row_ids && %(ids)s::bigint[] OR list.base_payload_id IN (
-                  SELECT base.parsed_payload_id FROM battle_payload_row_lists AS base
+              AND (list.parsed_payload_id, list.reporting_player_id) IN (
+                  SELECT own.parsed_payload_id, own.reporting_player_id
+                  FROM battle_payload_row_lists AS own
+                  WHERE own.saved_row_ids && %(ids)s::bigint[]
+                  UNION
+                  SELECT short.parsed_payload_id, short.reporting_player_id
+                  FROM battle_payload_row_lists AS base
+                  JOIN battle_payload_row_lists AS short
+                    ON short.base_payload_id = base.parsed_payload_id
+                   AND short.reporting_player_id = base.reporting_player_id
                   WHERE base.saved_row_ids && %(ids)s::bigint[]
-              ))
+              )
             """,
             {"ids": unreferenced},
         )
@@ -688,6 +696,7 @@ def _delete_battles(connection: Any, battle_ids: list[int]) -> int:
             """
             DELETE FROM battle_payload_row_lists AS list
             WHERE list.saved_row_ids && %(ids)s::bigint[]
+              AND list.base_payload_id IS NULL
               AND NOT EXISTS (
                   SELECT 1 FROM unnest(list.saved_row_ids) AS member (id)
                   WHERE member.id <> ALL(%(ids)s::bigint[])

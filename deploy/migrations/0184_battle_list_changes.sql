@@ -63,6 +63,7 @@ CREATE FUNCTION clashlens_shorten_row_list(
 ) LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 #variable_conflict use_column
 DECLARE
+    this record;
     base record;
     total integer := cardinality(ids);
     start integer := 1;
@@ -72,15 +73,16 @@ BEGIN
     saved_row_ids := ids;
     PERFORM pg_advisory_xact_lock_shared(
         hashtextextended('battle-row-lists:' || player, 0));
+    SELECT parser_version, observed_at INTO this
+    FROM battle_log_observations WHERE id = log AND player_id = player;
+    -- With this log's own values known, the index leads straight to the previous
+    -- log; a join would read all of the player's earlier ones.
     SELECT whole.parsed_payload_id AS id, whole.saved_row_ids AS ids INTO base
     FROM (
-        SELECT earlier.parsed_payload_id
-        FROM battle_log_observations AS this
-        JOIN battle_log_observations AS earlier
-          ON earlier.player_id = this.player_id
-         AND earlier.parser_version = this.parser_version
-         AND (earlier.observed_at, earlier.id) < (this.observed_at, this.id)
-        WHERE this.id = log AND this.player_id = player
+        SELECT earlier.parsed_payload_id FROM battle_log_observations AS earlier
+        WHERE earlier.player_id = player
+          AND earlier.parser_version = this.parser_version
+          AND (earlier.observed_at, earlier.id) < (this.observed_at, log)
           AND earlier.parsed_payload_id IS NOT NULL
         ORDER BY earlier.observed_at DESC, earlier.id DESC LIMIT 1
     ) AS previous
@@ -113,9 +115,10 @@ END $$;
 
 -- Lists saved before this stay whole until an operator shortens them, a batch at
 -- a time and while everything runs:
---   SELECT clashlens_shorten_row_lists(0, 5000);
+--   SELECT clashlens_shorten_row_lists(0, 500);
 -- and again with the id it returns, until it returns NULL. A list whose player is
--- being saved at that moment stays as it is.
+-- being saved at that moment stays as it is. A batch holds one lock for each of
+-- its players until it ends, so keep it at 500.
 CREATE FUNCTION clashlens_shorten_row_lists(after_payload bigint, max_rows integer)
 RETURNS bigint LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE
@@ -137,11 +140,12 @@ BEGIN
         last_payload := list.parsed_payload_id;
         CONTINUE WHEN list.base_payload_id IS NOT NULL OR list.log IS NULL
             OR NOT pg_try_advisory_xact_lock(
-                hashtextextended('battle-row-lists:' || list.reporting_player_id, 0))
-            OR EXISTS (
-                SELECT FROM battle_payload_row_lists AS other
-                WHERE other.base_payload_id = list.parsed_payload_id
-                  AND other.reporting_player_id = list.reporting_player_id);
+                hashtextextended('battle-row-lists:' || list.reporting_player_id, 0));
+        -- On its own, so it sees what was saved until the lock was free.
+        CONTINUE WHEN EXISTS (
+            SELECT FROM battle_payload_row_lists AS other
+            WHERE other.base_payload_id = list.parsed_payload_id
+              AND other.reporting_player_id = list.reporting_player_id);
         UPDATE battle_payload_row_lists AS saved
         SET saved_row_ids = short.saved_row_ids, base_payload_id = short.base_payload_id,
             own_before = short.own_before, base_from = short.base_from, base_to = short.base_to
@@ -150,6 +154,7 @@ BEGIN
             list.parsed_payload_id) AS short
         WHERE saved.parsed_payload_id = list.parsed_payload_id
           AND saved.reporting_player_id = list.reporting_player_id
+          AND saved.saved_row_ids = list.saved_row_ids
           AND short.base_payload_id IS NOT NULL;
     END LOOP;
     RETURN last_payload;
