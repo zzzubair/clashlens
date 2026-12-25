@@ -19,6 +19,7 @@ collector stops it or goes away.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import multiprocessing
 import queue
@@ -468,6 +469,43 @@ class UploaderProcess:
         self.restarts = 0
         self.state = UploaderProcessState.STOPPED
         self._reported_at: float | None = None
+        self._first: tuple[Any, Any, Any] | None = None
+        self._tell: Any = None
+
+    def prepare_first(self) -> None:
+        """Start the first process as a copy of this one, waiting for ``run``.
+
+        A copy shares the loaded program, about 30 MB, where a fresh process
+        loads its own. Only a process with one thread and no connection may
+        copy itself, so the collector does this before it opens anything, and
+        a restart starts a fresh process, as ``run`` does if copying fails.
+        """
+        if threading.active_count() > 1:
+            return
+        gc.collect()
+        gc.freeze()
+        context = multiprocessing.get_context("fork")
+        try:
+            told, self._tell = context.Pipe(duplex=False)
+            receiver, sender, process = self._new_process(
+                context, _run_when_told, told, self._tell
+            )
+            process.start()
+        except OSError as error:
+            print(json.dumps({"event": "uploader_copy", "error": type(error).__name__}))
+            return
+        sender.close()
+        told.close()
+        self._first = receiver, sender, process
+
+    def _new_process(self, context: Any, target: Any, *more: Any) -> tuple[Any, Any, Any]:
+        receiver, sender = context.Pipe(duplex=False)
+        return receiver, sender, context.Process(
+            target=target,
+            args=(self.arguments, sender, *more),
+            name="clashlens-uploader",
+            daemon=True,
+        )
 
     async def run(self, collector: Any, stop_requested: asyncio.Event) -> None:
         delay = RESTART_SECONDS / 2
@@ -493,14 +531,10 @@ class UploaderProcess:
         self, collector: Any, stop_requested: asyncio.Event
     ) -> int | None:
         """Run the process until it exits, goes silent or the collector stops."""
-        context = multiprocessing.get_context("spawn")
-        receiver, sender = context.Pipe(duplex=False)
-        process = context.Process(
-            target=run_process,
-            args=(self.arguments, sender),
-            name="clashlens-uploader",
-            daemon=True,
+        receiver, sender, process = self._first or self._new_process(
+            multiprocessing.get_context("spawn"), run_process
         )
+        self._first = None
         loop = asyncio.get_running_loop()
         reports: asyncio.Queue[bytes | None] = asyncio.Queue()
 
@@ -515,8 +549,12 @@ class UploaderProcess:
         stopping = asyncio.create_task(stop_requested.wait())
         self.state = UploaderProcessState.STARTING
         try:
-            process.start()
-            sender.close()
+            if process.pid is None:
+                process.start()
+                sender.close()
+            else:
+                self._tell.send_bytes(b"run")
+                self._tell.close()
             loop.add_reader(receiver.fileno(), readable)
             self.state = UploaderProcessState.RUNNING
             while True:
@@ -586,6 +624,17 @@ class UploaderProcess:
                     f"clashlens_uploader_step_p95_upper_ms{{{labels}}} {values['p95_upper_ms']}"
                 )
         return lines
+
+
+def _run_when_told(arguments: Any, sender: Any, told: Any, tell: Any) -> None:
+    """Upload nothing before the collector has recovered its saved responses,
+    and end if it goes away first."""
+    tell.close()
+    try:
+        told.recv_bytes()
+    except EOFError:
+        return
+    run_process(arguments, sender)
 
 
 def run_process(arguments: Any, sender: Any) -> None:
