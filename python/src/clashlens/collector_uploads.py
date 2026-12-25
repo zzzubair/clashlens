@@ -332,6 +332,12 @@ def complete_upload(
                 and row.completed_at is not None
             ):
                 return
+            if row is None and connection.execute(
+                "SELECT 1 FROM archive_catalogue WHERE archive_reference = %s"
+                " AND (response_hash, byte_size, archive_instance_id) = (%s, %s, %s)",
+                (archive_reference, claim.response_hash, claim.byte_size, archive_instance_id),
+            ).fetchone():
+                return
             row = _require_live(
                 row, claim, owner=owner or claim.owner, now=complete_time
             )

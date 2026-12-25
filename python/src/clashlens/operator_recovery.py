@@ -740,7 +740,10 @@ def _retry_upload(connection: Any, *, upload_hash: str, apply: bool) -> dict[str
         .fetchone()
     )
     if row is None:
-        return _refused("archive_upload_not_found")
+        ended = connection.execute(
+            "SELECT 1 FROM archive_catalogue WHERE response_hash = %s", (upload_hash,)
+        ).fetchone()
+        return _refused("archive_upload_is_complete" if ended else "archive_upload_not_found")
     item = _upload_item(row)
     if _text(row["state"]) != "failed":
         return _refused(f"archive_upload_is_{_text(row['state'])}", item)

@@ -50,7 +50,7 @@ from clashlens.api_players import (
 )
 from clashlens.boundary import queue_board_rebuilds
 from clashlens.collector_db import CollectorDatabase
-from clashlens.collector_uploads import claim_upload, complete_upload
+from clashlens.collector_uploads import claim_upload
 from clashlens.db import Database
 from clashlens.domain import SEASON_DURATION
 from clashlens.league_history import LEAGUE_HISTORY_PARSER_VERSION
@@ -375,7 +375,7 @@ def _tracked(connection_info: str, tag: str) -> bool:
 
 def _saved_again(connection_info: str, tag: str, body: bytes, at: datetime) -> int | None:
     """The collector's save of a profile answer read at ``at``, the same as
-    the player's last saved one, through its own save and upload path: the
+    the player's last saved one, through its own save path: the
     new response's id, or None when it was not saved."""
     digest = hashlib.sha256(body).hexdigest()
     with psycopg.connect(connection_info) as connection:
@@ -401,11 +401,8 @@ def _saved_again(connection_info: str, tag: str, body: bytes, at: datetime) -> i
             _handoff(occurrence_key=f"{tag}-again", response_hash=digest,
                      player_id=player_id, tag=tag, completed_at=at),
             byte_size=len(body)))
-        # The uploader stores it in the archive, where it already is.
-        claim = claim_upload(database, owner="uploader")
-        assert claim is not None and claim.response_hash == digest
-        complete_upload(database, claim, archive_reference=f"s3://evidence/sha256/"
-                        f"{digest[:2]}/{digest}", archive_instance_id="fixture-instance")
+        # The archive already has these bytes, so nothing is uploaded again.
+        assert claim_upload(database, owner="uploader") is None
     finally:
         database.close()
     return saved.observation_id

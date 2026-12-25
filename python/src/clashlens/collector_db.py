@@ -761,11 +761,30 @@ class CollectorDatabase:
 
     @staticmethod
     def _upsert_upload(connection: Any, handoff: ResponseHandoff) -> str | None:
+        """Bytes archived before, whose upload row ended with their local file
+        (migration 0183), get a complete row again from their newest copy."""
         row = connection.execute(
             """
             INSERT INTO collector_response_uploads (
-                response_hash, saved_spool_key, byte_size, latest_sighting_at
-            ) VALUES (%s, %s, %s, %s)
+                response_hash, saved_spool_key, byte_size, latest_sighting_at,
+                state, attempt_count, upload_generation,
+                saved_archive_reference, archive_instance_id, completed_at
+            )
+            SELECT new.hash, new.spool_key, new.byte_size, new.seen_at,
+                   CASE WHEN copy IS NULL THEN 'pending' ELSE 'complete' END,
+                   CASE WHEN copy IS NULL THEN 0 ELSE 1 END,
+                   COALESCE(substring(copy.archive_reference
+                                      FROM '/generation/([0-9a-f]{32})$'), ''),
+                   copy.archive_reference, copy.archive_instance_id,
+                   copy.first_verified_at
+            FROM (VALUES (%s, %s, %s::bigint, %s::timestamptz))
+                AS new (hash, spool_key, byte_size, seen_at)
+            LEFT JOIN LATERAL (
+                SELECT archive_reference, archive_instance_id, byte_size, first_verified_at
+                FROM archive_catalogue WHERE response_hash = new.hash
+                ORDER BY first_verified_at DESC, archive_reference DESC LIMIT 1
+            ) AS copy ON true
+            WHERE copy IS NULL OR copy.byte_size = new.byte_size
             ON CONFLICT (response_hash) DO UPDATE
             SET local_deleted_at = NULL,
                 latest_sighting_at = GREATEST(
@@ -1109,8 +1128,9 @@ class CollectorDatabase:
         # which a day's precision serves. Marked ones never pass.
         at = handoff.response_completed_at
         sighted, deadline = connection.execute(
-            """SELECT EXISTS (SELECT FROM collector_response_uploads WHERE response_hash = %(h)s
-                AND clashlens_season_retire_after(latest_sighting_at) >= clashlens_season_retire_after(%(at)s)),
+            """SELECT COALESCE(
+                (SELECT clashlens_season_retire_after(latest_sighting_at) >= clashlens_season_retire_after(%(at)s)
+                 FROM collector_response_uploads WHERE response_hash = %(h)s), %(r)s::text IS NOT NULL),
             (SELECT availability = 'verified' AND retire_after >= clashlens_season_retire_after(%(at)s)
                 FROM archive_catalogue WHERE response_hash = %(h)s AND archive_reference = %(r)s)""",
             {"h": retained[0], "r": retained[1], "at": at},
@@ -1141,10 +1161,10 @@ class CollectorDatabase:
         # Ignored duplicates still extend the deadline: retention follows raw sightings.
         if moves_deadline:
             connection.execute(
-                """UPDATE archive_catalogue SET retire_after = clashlens_season_retire_after(%s)
+                """UPDATE archive_catalogue SET retire_after = clashlens_season_retire_after(%s), latest_sighting_at = %s
                 WHERE response_hash = %s AND archive_reference = %s AND availability = 'verified'
                   AND retire_after < clashlens_season_retire_after(%s)""",
-                (at, *retained, at),
+                (at, at, *retained, at),
             )
         return True
 
@@ -1389,10 +1409,5 @@ class CollectorDatabase:
                 with ThreadPoolExecutor(_SPOOL_DELETE_THREADS) as pool:
                     removed = list(pool.map(delete, candidates))
                 deleted = [h for h, gone in zip(candidates, removed) if gone]
-                connection.execute(
-                    "UPDATE collector_response_uploads SET local_deleted_at ="
-                    " clock_timestamp(), updated_at = clock_timestamp()"
-                    " WHERE response_hash = ANY(%s)",
-                    (deleted,),
-                )
+                connection.execute("SELECT clashlens_finish_uploads(%s, true)", (deleted,))
         return len(deleted)

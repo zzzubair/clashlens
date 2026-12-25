@@ -444,14 +444,16 @@ def test_reader_saves_each_group_every_half_hour_asking_with_the_next_member(
         assert _everything_else(connection_info) == untouched
 
 
+@pytest.mark.parametrize("ended", [False, True])
 def test_an_answer_seen_before_adds_no_copy_unless_its_copy_is_retiring(
-    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: bool
 ) -> None:
     """A group whose members never play answers the same bytes, whoever asks,
     with no battles: a repeat on a later day adds a read and moves the
     archived copy's deadline, with no new upload, file or standings; once the
     copy is being retired, a repeat uploads the bytes again, so a read never
-    relies on a copy about to go."""
+    relies on a copy about to go. The same once cleanup has ended the upload's
+    row (migration 0183)."""
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         (tag, group_id), = _groups(connection_info, WEEK, 201).items()
@@ -461,6 +463,8 @@ def test_an_answer_seen_before_adds_no_copy_unless_its_copy_is_retiring(
             "attackLogs": [], "defenseLogs": [],
         }).encode()
         response_hash = hashlib.sha256(_Game.fixed[tag]).hexdigest()
+        spooled = tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash
+        address = immutable_reference("evidence", response_hash)
 
         def reads(count: int) -> Callable[[], bool]:
             return lambda: _count(connection_info, "league_group_reads") == count
@@ -469,9 +473,11 @@ def test_an_answer_seen_before_adds_no_copy_unless_its_copy_is_retiring(
             return _rows(
                 connection_info,
                 """
-                SELECT u.state, u.latest_sighting_at, c.retire_after
+                SELECT u.state, GREATEST(u.latest_sighting_at, c.latest_sighting_at),
+                       c.retire_after
                 FROM collector_response_uploads AS u
-                LEFT JOIN archive_catalogue AS c USING (response_hash, archive_reference)
+                FULL JOIN archive_catalogue AS c USING (response_hash, archive_reference)
+                ORDER BY u.state NULLS LAST
                 """,
             )[0]
 
@@ -482,16 +488,23 @@ def test_an_answer_seen_before_adds_no_copy_unless_its_copy_is_retiring(
             assert claim is not None
             complete_upload(
                 collector.database, claim,
-                archive_reference=immutable_reference("evidence", response_hash),
-                archive_instance_id="fixture-instance",
+                archive_reference=address, archive_instance_id="fixture-instance",
             )
-            (tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash).unlink()
+            if ended:
+                assert collector.database.delete_spool_if_deletable(
+                    [response_hash], lambda _hash: spooled.unlink() is None) == 1
+            else:
+                spooled.unlink()
 
             clock.now = WEDNESDAY + timedelta(days=1)
             async with _reading(collector, clock):
                 await _until(reads(2))
-            assert upload() == ("complete", clock.now, datetime(2027, 1, 10, tzinfo=UTC))
-            assert not (tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash).exists()
+            assert upload() == (
+                None if ended else "complete", clock.now, datetime(2027, 1, 10, tzinfo=UTC))
+            assert not spooled.exists()
+            league_group_store.link_archives(collector.database)
+            assert _rows(connection_info, "SELECT archive_reference FROM league_group_reads") == [
+                (address,)] * 2
 
             with psycopg.connect(connection_info) as connection:
                 connection.execute(
@@ -502,7 +515,7 @@ def test_an_answer_seen_before_adds_no_copy_unless_its_copy_is_retiring(
             async with _reading(collector, clock):
                 await _until(reads(3))
             assert upload()[0] == "pending"
-            assert (tmp_path / "spool" / "sha256" / response_hash[:2] / response_hash).read_bytes() == _Game.fixed[tag]
+            assert spooled.read_bytes() == _Game.fixed[tag]
 
         asyncio.run(scenario())
         assert [read[3] for read in _reads(connection_info, group_id)] == [response_hash] * 3
