@@ -22,9 +22,26 @@ RUN CGO_ENABLED=0 GOEXPERIMENT=jsonv2 go build -mod=readonly -p=2 -trimpath \
     -ldflags='-s -w -X github.com/wal-g/wal-g/cmd/pg.walgVersion=v3.0.9' \
     -o /wal-g ./main/pg
 
-# Fixture releases stop here; only production backups need wal-g.
+# PostgreSQL without its just-in-time compiler, which Clash Lens runs with
+# switched off (jit=off): 200 MB of the base image's 305.
 # postgres:18-alpine
-FROM docker.io/library/postgres@sha256:ff64c9e3bdf8e2120107d3559de8db314e8305f7e38c5105903c6295876738ff AS fixture
+FROM docker.io/library/postgres@sha256:ff64c9e3bdf8e2120107d3559de8db314e8305f7e38c5105903c6295876738ff AS postgres
+RUN rm -rf /usr/lib/libLLVM* /usr/lib/llvm* /usr/local/lib/postgresql/bitcode \
+    /usr/local/lib/postgresql/llvmjit*
+
+# One layer from what is left, with the base image's own settings: a layer over
+# the base would only hide what it removes.
+# When the digest changes, compare the settings below with the new base image's.
+# Fixture releases stop here; only production backups need wal-g.
+FROM scratch AS fixture
+COPY --from=postgres / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=en_US.utf8 PG_MAJOR=18 PGDATA=/var/lib/postgresql/18/docker
+VOLUME ["/var/lib/postgresql"]
+ENTRYPOINT ["docker-entrypoint.sh"]
+STOPSIGNAL SIGINT
+EXPOSE 5432
+CMD ["postgres"]
 COPY pg_hba.conf /etc/clashlens/pg_hba.conf
 
 FROM fixture AS production
