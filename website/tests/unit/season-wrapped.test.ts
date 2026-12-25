@@ -251,7 +251,7 @@ describe("the Wrapped page", () => {
     expect(html).toContain('class="wr-deck look-a"');
     expect(html).toContain("Your July Season");
     expect(html).toMatch(/<button[^>]*>Start<\/button>/);
-    expect(html).toContain("26 Legend days. 388 battles.");
+    expect(html).toContain("26 recorded Legend days. 388 recorded battles.");
     expect(
       [...html.matchAll(/aria-label="Slide (\d+) of 8: ([^"]+)"/g)].map((m) => m[2]),
     ).toEqual([
@@ -280,19 +280,22 @@ describe("the Wrapped page", () => {
       "#1,234",
       "official final rank",
       "8,893 trophies · Higher than 90% of players",
-      "Your highest place on the Clash Lens board came on Day",
+      "Your highest recorded place on the Clash Lens board came on Day",
+      "Best recorded day +298 (Day 20) · worst recorded −224 (Day 15)",
+      "Across 194 recorded attacks, you landed…",
       "142",
       "three-star attacks",
-      "Including 1 perfect +320 day!",
-      "Best brick-wall day: only 0 lost in 8 defenses on Day 20.",
+      "Including 1 recorded perfect +320 day!",
+      "Best recorded brick-wall day: only 0 lost in 8 defenses on Day 20.",
       "73% of 194 attacks with known stars",
+      "194 defenses with known stars · 16.2 trophies lost a recorded defense",
       "your most used army type",
       "50% of 2 attacks with a known army · 100% three stars vs 50% for Thrower in the Top 10,000",
       "Variant used most: Revenge Thrower, 1 of 1 Thrower attack.",
       "Your danger hour",
       "Of 194 attacks with a saved time, 24% came after midnight and 24% in the last 3 hours before Reset.",
       "Brick Wall",
-      "You lost 16.2 trophies a defense, fewer than 90% of players.",
+      "You lost 16.2 trophies a recorded defense, fewer than 90% of players.",
       "Copy link",
       "Download image",
       "Play the story",
@@ -305,6 +308,58 @@ describe("the Wrapped page", () => {
     expect(html).not.toContain("no longer kept");
     expect(html).not.toMatch(/tracked (Legends|players)/);
     expect(html).toContain("on Clash Lens&#x27;s last Daily board.");
+  });
+
+  it("calls figures recorded only while a day or its battles are missing", async () => {
+    const payload = wrappedPayload();
+    const words = async (partial: boolean) => {
+      payload.season.rhythm.partial = partial;
+      mocks.requestJson.mockResolvedValue(payload);
+      const data = await load();
+      const { ribbon } = posterFacts(data.wrapped!, data.wrapped!.story!);
+      const html = await renderRoute(data, "?view=all");
+      return `${html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")} ${ribbon.join(" · ")}`;
+    };
+    payload.persona.reason = "Played 26 Legend days this Season.";
+    for (const day of payload.season.days) day.reset_rank = 40 - (day.day as number);
+    const whole = await words(false);
+    expect(whole).not.toMatch(/recorded/i);
+    for (const text of [
+      "26 Legend days. 388 battles.",
+      "Best day +298 (Day 20) · worst −224 (Day 15)",
+      "Across 194 attacks, you landed…",
+      "−16.2 a defense · +298 best day",
+    ])
+      expect(whole).toContain(text);
+    expect(await words(true)).toContain("26 recorded Legend days. 388 recorded battles.");
+  });
+
+  it("counts three stars only among attacks whose stars are known", async () => {
+    const none = { "0": 0, "1": 0, "2": 0, "3": 0 };
+    const payload = wrappedPayload();
+    Object.assign(payload.season.totals, { attack_count: 8, defense_loss: null });
+    payload.season.attack_stars = none;
+    Object.assign(payload.league.offense, { yours: null, beats_percent: null });
+    Object.assign(payload.league.defense, { yours: null, beats_percent: null });
+    mocks.requestJson.mockResolvedValue(payload);
+    const unknown = await renderRoute(await load(), "?view=all");
+    expect(unknown).not.toContain("three-star attacks");
+    expect(unknown).not.toContain("On the attack");
+    expect(unknown).toContain("194 defenses with known stars");
+
+    payload.season.attack_stars = { ...none, "2": 2, "3": 3 };
+    const some = await renderRoute(await load(), "?view=all");
+    expect(some).toContain("Across 5 attacks with known stars, you landed…");
+    expect(some).toContain("60% of 5 attacks with known stars");
+  });
+
+  it("says the end bars also hold every finish beyond them", async () => {
+    mocks.requestJson.mockResolvedValue(wrappedPayload());
+    const html = await renderRoute(await load(), "?view=all");
+    expect(html).toMatch(/>Under 5,200<\/text>.*>8,800 and up<\/text>/s);
+    expect(html).toContain(
+      "The first bar is everyone under 5,200, the last everyone on 8,800 and up.",
+    );
   });
 
   it("drops only the detail slides once battle detail is retired", async () => {
@@ -484,7 +539,12 @@ describe("Wrapped numbers", () => {
       rank: "#1,234",
       trophies: "8,893",
       top: "Top 10% of players",
-      ribbon: ["73% 3★ of 194", "−16.2 a defense", "+298 best day", "Thrower"],
+      ribbon: [
+        "73% 3★ of 194",
+        "−16.2 a recorded defense",
+        "+298 best recorded day",
+        "Thrower",
+      ],
     });
     expect(facts.days).toHaveLength(story.season.days.length);
     expect(facts.days.filter((day) => day.best)).toHaveLength(1);

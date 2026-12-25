@@ -207,6 +207,7 @@ function story(payload: Record<string, unknown>): WrappedStory {
         return days.length === 28 ? days : malformed();
       })(),
       rhythm: {
+        partial: typeof rhythm.partial === "boolean" ? rhythm.partial : malformed(),
         bestDay: nullable(rhythm.best_day, dayResult),
         worstDay: nullable(rhythm.worst_day, dayResult),
         longestPositiveStreak: count(rhythm.longest_positive_streak),

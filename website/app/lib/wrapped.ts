@@ -49,6 +49,7 @@ export interface WrappedSeason extends WrappedSeasonRef {
   defenseStars: (number | null)[];
   days: WrappedDay[];
   rhythm: {
+    partial: boolean;
     bestDay: { day: number; netChange: number } | null;
     worstDay: { day: number; netChange: number } | null;
     longestPositiveStreak: number;
@@ -155,6 +156,10 @@ export function knownStars(stars: (number | null)[]): number {
   return stars.reduce<number>((sum, count) => sum + (count ?? 0), 0);
 }
 
+export function recorded(season: WrappedSeason): string {
+  return season.rhythm.partial ? "recorded " : "";
+}
+
 export function busiestHour(hours: number[]): number | null {
   let best: number | null = null;
   hours.forEach((count, hour) => {
@@ -239,7 +244,7 @@ export function storySlides(story: WrappedStory): SlideKey[] {
     "opening",
     "arc",
     "finish",
-    (league.offense?.yours != null || season.attackStars[3] != null) && "offense",
+    season.attackStars[3] != null && knownStars(season.attackStars) > 0 && "offense",
     (league.defense?.yours != null || league.held?.yours != null) && "defense",
     !!armies?.offense[0] && "army",
     !!detail && detail.attackCount > 0 && "clock",

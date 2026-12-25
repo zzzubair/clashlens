@@ -1,6 +1,7 @@
 import {
   knownStars,
   percent,
+  recorded,
   signed,
   type Wrapped,
   type WrappedDayState,
@@ -49,8 +50,10 @@ export function posterFacts(wrapped: Wrapped, story: WrappedStory): PosterFacts 
         : `${percent(league.offense.yours)} 3★ of ${counted(knownStars(season.attackStars))}`,
       league.defense?.yours == null
         ? null
-        : `−${league.defense.yours.toFixed(1)} a defense`,
-      best && best.netChange > 0 ? `${signed(best.netChange)} best day` : null,
+        : `−${league.defense.yours.toFixed(1)} a ${recorded(season)}defense`,
+      best && best.netChange > 0
+        ? `${signed(best.netChange)} best ${recorded(season)}day`
+        : null,
       army?.name ?? null,
     ].filter((item): item is string => item !== null),
     days: season.days.map((day) => ({
@@ -69,7 +72,7 @@ export function posterDescription(facts: PosterFacts): string {
     facts.trophies ? ` on ${facts.trophies} trophies.` : ".",
     facts.top ? ` ${facts.top}.` : "",
     facts.ribbon.length ? ` ${facts.ribbon.join(", ")}.` : "",
-    " The setting sun's 28 rays show each Legend day's gain or loss.",
+    " The setting sun's 28 rays show each Legend day's gain or loss, where it was recorded.",
   ].join("");
 }
 

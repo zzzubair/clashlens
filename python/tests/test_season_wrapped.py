@@ -137,10 +137,34 @@ def test_only_days_with_evidence_count_and_only_supported_ones_earn_highlights()
 def _season(stars: tuple[int, int]) -> dict:
     below, three = stars
     return {
-        "rhythm": {"full_attack_days": 0, "played_days": 28}, "days": [], "start_trophies": None,
+        "rhythm": {"full_attack_days": 0, "played_days": 28, "partial": False}, "days": [], "start_trophies": None,
         "totals": {"attack_count": 224, "defense_count": 224},
         "attack_stars": {"0": 0, "1": 0, "2": below, "3": three},
     }
+
+
+def test_a_season_with_battles_missing_calls_its_figures_recorded() -> None:
+    """VISION.md: a missing battle stays missing. A day outside Legend I is no
+    gap; a day without a saved result, or whose trophies its battles do not
+    add up to, is one."""
+    whole = [_saved(number, 8, 8, 10) for number in range(1, 29)]
+    without_two = [day for day in whole if day["season_day_number"] != 2]
+    league = {"defense": {"yours": 16.25, "beats_percent": 90}}
+    wall = "You lost 16.3 trophies a defense, fewer than 90% of players."
+    recorded_wall = "You lost 16.3 trophies a recorded defense, fewer than 90% of players."
+    for entries, day_two, full_days, defended in (
+        (whole, "legend", "All 8 attacks on 28 of 28 Legend days.", wall),
+        (without_two, "outside", "All 8 attacks on 27 of 28 Legend days.", wall),
+        (without_two, "legend", "All 8 attacks on 27 recorded Legend days.", recorded_wall),
+        ([*whole[:27], _saved(28, 8, 8, None)], "legend",
+         "All 8 attacks on 27 recorded Legend days.", recorded_wall),
+        (whole[:5], "legend", "Played 5 recorded Legend days this Season.", recorded_wall),
+    ):
+        kinds = ["legend", day_two, *["legend"] * 26]
+        days = _days({"season_shape": {"kinds": kinds}, "daily_entries": entries})
+        season = {**_season((100, 100)), "days": days, "rhythm": _rhythm(days)}
+        assert _persona(season, {}, None, None)["reason"] == full_days
+        assert _persona(season, league, None, None)["reason"] == defended
 
 
 def test_a_personas_percent_is_rounded_down_and_names_its_known_sample() -> None:

@@ -363,7 +363,9 @@ def _days(summary: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _rhythm(days: list[dict[str, Any]]) -> dict[str, Any]:
     """The Season's highlights, only from played days whose trophies are
-    supported: a day with battles missing from its log earns none."""
+    supported: a day with battles missing from its log earns none. ``partial``
+    says a day or some of its battles is missing, so every total, average and
+    best or worst here is only the recorded one."""
     known = [day for day in days if day["state"] == "played" and day["net_change"] is not None]
     best = max(known, key=lambda day: (day["net_change"], -day["day"]), default=None)
     worst = min(known, key=lambda day: (day["net_change"], day["day"]), default=None)
@@ -380,6 +382,10 @@ def _rhythm(days: list[dict[str, Any]]) -> dict[str, Any]:
         full_defense, key=lambda day: (day["defense_loss"], day["day"]), default=None
     )
     return {
+        "partial": any(
+            day["state"] == "missing" or (day["state"] == "played" and day["net_change"] is None)
+            for day in days
+        ),
         "best_day": None if best is None else {"day": best["day"], "net_change": best["net_change"]},
         "worst_day": None if worst is None or worst is best
         else {"day": worst["day"], "net_change": worst["net_change"]},
@@ -531,6 +537,7 @@ def _persona(
 ) -> dict[str, Any]:
     """The first playstyle the Season's numbers earn, with the numbers that earned it."""
     rhythm = season["rhythm"]
+    recorded = "recorded " if rhythm["partial"] else ""
     attacks = _star_total(season["attack_stars"]) or 0
     defenses = season["totals"]["defense_count"] or 0
     offense = league.get("offense") or {}
@@ -545,7 +552,7 @@ def _persona(
                               f"attacks with a known army used {top['name']}."}
     if def_beats is not None and def_beats >= 85 and defenses >= PERSONA_BATTLES:
         return {"key": "brick_wall", "name": "Brick Wall",
-                "reason": f"You lost {_one_decimal(defense['yours'])} trophies a defense, "
+                "reason": f"You lost {_one_decimal(defense['yours'])} trophies a {recorded}defense, "
                           f"fewer than {def_beats}% of players."}
     if off_beats is not None and off_beats >= 85 and attacks >= PERSONA_BATTLES:
         return {"key": "offense_machine", "name": "Offense Machine",
@@ -574,11 +581,12 @@ def _persona(
                               f"{LATE_HOURS} hours before Reset."}
     if rhythm["full_attack_days"] >= 24:
         return {"key": "iron_grinder", "name": "Iron Grinder",
-                "reason": f"All 8 attacks on {rhythm['full_attack_days']} of "
-                          f"{SEASON_DAY_COUNT} Legend days."}
+                "reason": f"All 8 attacks on {rhythm['full_attack_days']} "
+                          f"{recorded or f'of {SEASON_DAY_COUNT} '}Legend days."}
     played = rhythm["played_days"]
     return {"key": "legend", "name": "Legend",
-            "reason": f"Played {played} Legend day{'s' if played != 1 else ''} this Season."}
+            "reason": f"Played {played} {recorded}Legend day{'s' if played != 1 else ''} "
+                      "this Season."}
 
 
 def get_player_wrapped(
