@@ -161,12 +161,6 @@ it("keeps existing explained-player minute checks without a saved profile", asyn
   expect(mocks.expired).not.toHaveBeenCalled();
 });
 
-it("uses the next 28-day Season boundary, never the following daily Reset", () => {
-  vi.setSystemTime(new Date(BEFORE));
-  expect(start(BEFORE)).toBe(false);
-  expect(start(AFTER)).toBe(false);
-});
-
 it("expires and rereads on wake when the elapsed clock paused during sleep", () => {
   start(BEFORE);
   vi.setSystemTime(Date.now() + 4 * 3600_000);

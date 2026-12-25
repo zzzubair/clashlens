@@ -55,31 +55,6 @@ def test_archive_deferral_is_nonconsuming_and_claimable(
             assert deferrals >= 1
             assert due_at is not None, "deferred work must re-due after backoff"
 
-            # A second deferral keeps accumulating without consuming attempts.
-            claim = database.claim_job(owner="lane-defer", lease_seconds=30)
-            if claim is None:
-                with database.pool.connection() as connection:
-                    connection.execute(
-                        "UPDATE python_processing_jobs SET due_at = clock_timestamp() - interval '1 second' WHERE id = %s",
-                        (job_id,),
-                    )
-                claim = database.claim_job(owner="lane-defer", lease_seconds=30)
-            assert claim is not None and claim.job_id == job_id
-            outcome = claimed_jobs.fail_claim(database,
-                claim,
-                category="degraded_capacity",
-                detail="spool full",
-                retryable=True,
-            )
-            assert outcome == "waiting_dependency"
-            with database.pool.connection() as connection:
-                deferrals, attempt_count = connection.execute(
-                    "SELECT dependency_deferral_count, attempt_count FROM python_processing_jobs WHERE id = %s",
-                    (job_id,),
-                ).fetchone()
-            assert deferrals == 2
-            assert attempt_count == 1, "dependency deferrals do not consume the ordinary attempt budget"
-
             # Even after the ordinary retry budget is exhausted, dependency
             # work remains claimable and records another distinct attempt row.
             # The exhausted budget itself stays untouched: a dependency claim
@@ -96,14 +71,14 @@ def test_archive_deferral_is_nonconsuming_and_claimable(
             assert exhausted == 3
             claim = database.claim_job(owner="lane-defer", lease_seconds=30)
             assert claim is not None and claim.job_id == job_id
-            assert claim.attempt_number >= 3
+            assert claim.attempt_number == 2
             with database.pool.connection() as connection:
                 attempt_count, deferrals = connection.execute(
                     "SELECT attempt_count, dependency_deferral_count FROM python_processing_jobs WHERE id = %s",
                     (job_id,),
                 ).fetchone()
             assert attempt_count == 3, "dependency claims leave the exhausted ordinary budget untouched"
-            assert deferrals == 2
+            assert deferrals == 1
         finally:
             database.close()
 

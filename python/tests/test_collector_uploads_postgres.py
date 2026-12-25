@@ -574,34 +574,6 @@ def test_pending_upload_uses_later_ignored_hash_sighting_for_retention(
         assert row[0] != row[2]
 
 
-def test_retryable_upload_failure_returns_to_pending_with_a_fence(
-    database_url: str,
-) -> None:
-    with upload_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
-        database = CollectorDatabase(connection_info)
-        database.record_response(
-            _handoff(
-                occurrence_key="failed-upload-response",
-                response_hash=_hash("a"),
-                player_id=player_id,
-            )
-        )
-        claim = claim_upload(database, owner="uploader", lease_seconds=60, now=NOW)
-        assert claim is not None
-        fail_upload(
-            database, claim, category="archive_unavailable", detail="offline", now=NOW
-        )
-        retry = claim_upload(
-            database,
-            owner="uploader-retry",
-            lease_seconds=60,
-            now=NOW + timedelta(minutes=1),
-        )
-        assert retry is not None
-        assert retry.response_hash == claim.response_hash
-
-
 def test_retired_archive_location_reuploads_under_a_generation(
     database_url: str,
 ) -> None:

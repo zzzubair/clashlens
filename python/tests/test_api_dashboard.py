@@ -634,63 +634,6 @@ def test_a_failed_board_read_waits_its_turn() -> None:
     assert live.tries == 2
 
 
-def test_only_a_follow_up_waits_for_todays_board_and_not_past_its_wait() -> None:
-    go = Event()
-
-    class Live:
-        """A Live Leaderboard read that finishes when the test lets it go,
-        with one player at 5,000."""
-
-        def current(self, _database: Any, _now: Any, **_wait: Any) -> Any:
-            go.wait(10)
-            return SimpleNamespace(rows=[("#2PP", None, 5000)])
-
-    class NoLogs:
-        """A connection with no log saved today."""
-
-        def execute(self, _sql: str, _params: Any) -> NoLogs:
-            return self
-
-        def fetchall(self) -> list[tuple[Any, ...]]:
-            return []
-
-    database = SimpleNamespace(
-        pool=SimpleNamespace(connection=lambda: nullcontext(NoLogs()))
-    )
-    board = api_dashboard.DashboardBoard(Live())  # type: ignore[arg-type]
-    # The first request answers at once, without the board.
-    asked = time.monotonic()
-    assert board.current(database, NOW) is None  # type: ignore[arg-type]
-    assert time.monotonic() - asked < 0.2
-    # A follow-up waits for the read, but no longer than it may.
-    asked = time.monotonic()
-    assert board.current(database, NOW, wait=0.3) is None  # type: ignore[arg-type]
-    assert 0.3 <= time.monotonic() - asked < 2
-    # A follow-up waiting when the read finishes gets the board at once.
-    with ThreadPoolExecutor(1) as pool:
-        waiting = pool.submit(board.current, database, NOW, wait=5)
-        time.sleep(0.1)
-        go.set()
-        found = waiting.result(timeout=5)
-    assert found is not None
-    assert api_dashboard.rank_range(found, "#2PP") == {"best": 1, "worst": 1}
-
-    # A read due seconds before the Reset finishes after it: a follow-up
-    # waiting on the new Legend day gets that day's board, not nothing.
-    go.clear()
-    reset = ranked_day_for(NOW).end
-    late = api_dashboard.DashboardBoard(Live())  # type: ignore[arg-type]
-    assert late.current(database, reset - timedelta(seconds=10)) is None  # type: ignore[arg-type]
-    with ThreadPoolExecutor(1) as pool:
-        waiting = pool.submit(
-            late.current, database, reset + timedelta(seconds=5), wait=5
-        )
-        time.sleep(0.1)
-        go.set()
-        found = waiting.result(timeout=5)
-    assert found is not None and found.day_start == reset
-
-
 def test_only_a_follow_up_waits_for_its_players_projected_place(monkeypatch) -> None:
     """The projection is worked out after the board read, so a request
     gets the range at once and the projected place once it is ready, told

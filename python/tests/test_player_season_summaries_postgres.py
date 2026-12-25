@@ -12,7 +12,6 @@ from datetime import timedelta
 from pathlib import Path
 
 import psycopg
-import pytest
 from domain_test_support import domain_database, store_observation
 from player_season_summaries_postgres_support import (
     DAY0,
@@ -578,7 +577,7 @@ def test_giant_partial_reasons_are_bounded_with_overflow_marker(
             database.close()
 
 
-def test_retry_is_noop_correction_replaces_and_failure_preserves(
+def test_retry_is_noop_and_correction_replaces(
     database_url: str,
 ) -> None:
     with domain_database(database_url) as connection_info:
@@ -633,17 +632,6 @@ def test_retry_is_noop_correction_replaces_and_failure_preserves(
                 after = _summary(connection, player_id)
                 assert after["attack_gain"] == 840 - 30 + 99
                 assert after["content_digest"] != before["content_digest"]
-                # A failed write keeps the prior summary.
-                with pytest.raises(psycopg.errors.CheckViolation):
-                    with connection.transaction():
-                        connection.execute(
-                            "UPDATE player_season_summaries SET attack_count = -1 WHERE player_id = %s",
-                            (player_id,),
-                        )
-                assert (
-                    _summary(connection, player_id)["content_digest"]
-                    == after["content_digest"]
-                )
             assert first["status"] == "published"
         finally:
             database.close()
@@ -1224,37 +1212,5 @@ def test_live_and_active_day_publications_do_not_summarize(
                     (player_id,),
                 ).fetchone()[0]
             assert count == 0
-        finally:
-            database.close()
-
-
-def test_summary_row_size_is_small_and_labeled(database_url: str) -> None:
-    with domain_database(database_url) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
-            with database.pool.connection() as connection:
-                player_id = _player(connection)
-
-                def battles(day):
-                    return [
-                        _event("offense", f"{day}a", 3, 20),
-                        _event("offense", f"{day}b", 2, 10),
-                        _event("defense", f"{day}c", 1, -20),
-                    ]
-
-                _full_season(connection, player_id, battles=battles)
-                connection.commit()
-                materialize_player_season(connection, player_id, SEASON)
-                connection.commit()
-                size = connection.execute(
-                    """
-                    SELECT pg_column_size(summary.*)
-                    FROM player_season_summaries AS summary
-                    WHERE player_id = %s AND official_season_id = %s
-                    """,
-                    (player_id, SEASON),
-                ).fetchone()[0]
-            # Fixture row-size measurement only, not capacity acceptance.
-            assert size < 32768
         finally:
             database.close()

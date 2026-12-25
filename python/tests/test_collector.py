@@ -907,8 +907,9 @@ def test_interactive_429_persists_cooldown_before_spool_publication(
 
 @pytest.mark.parametrize("http_status", [401, 403, 429, 500])
 def test_important_intent_terminal_status_fails_after_bounded_retries(
-    http_status: int,
+    http_status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(collector_module, "retry_delay", lambda _attempt: 0.0)
     spool = _Spool()
     store = _Store(spool)
     client = _Client(spool, http_status=http_status)

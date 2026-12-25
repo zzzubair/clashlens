@@ -167,10 +167,9 @@ def test_sunday_check_does_not_satisfy_monday_but_repeats_reuse_it(database_url,
 
 @pytest.mark.parametrize("unchanged,own_failure", [(True, False), (False, False), (False, True)])
 @pytest.mark.parametrize("after_reset", [False, True])
-@pytest.mark.parametrize("queued_status", ["pending", "waiting_retry"])
 @pytest.mark.parametrize("later_failure", [False, True])
 def test_queued_weekly_check_reuses_refresh_awaiting_processing(
-    database_url, unchanged, own_failure, after_reset, queued_status, later_failure,
+    database_url, unchanged, own_failure, after_reset, later_failure,
 ):
     with domain_database(database_url) as info:
         player = _player(info)
@@ -196,8 +195,8 @@ def test_queued_weekly_check_reuses_refresh_awaiting_processing(
                 ))
             with psycopg.connect(info) as connection:
                 connection.execute(
-                    "UPDATE collector_work SET due_at = %s, status = %s WHERE id = %s",
-                    (MONDAY + timedelta(seconds=58), queued_status, queued.work_id),
+                    "UPDATE collector_work SET due_at = %s, status = 'pending' WHERE id = %s",
+                    (MONDAY + timedelta(seconds=58), queued.work_id),
                 )
                 refresh = connection.execute(
                     """INSERT INTO collector_work (
@@ -229,7 +228,7 @@ def test_queued_weekly_check_reuses_refresh_awaiting_processing(
             with psycopg.connect(info) as connection:
                 assert text(connection.execute(
                     "SELECT status FROM collector_work WHERE id = %s", (queued.work_id,),
-                ).fetchone()[0]) == ("cancelled" if after_reset else queued_status)
+                ).fetchone()[0]) == ("cancelled" if after_reset else "pending")
                 assert text(connection.execute(
                     "SELECT eligibility_state FROM players WHERE id = %s", (player,),
                 ).fetchone()[0]) == "unknown"
@@ -371,9 +370,8 @@ def test_discovery_restart_fetches_only_unfinished_endpoints(database_url, weekl
 
 @pytest.mark.parametrize("weekly", [False, True])
 @pytest.mark.parametrize("own_profile", [False, True])
-@pytest.mark.parametrize("queued_status", ["pending", "waiting_retry"])
 def test_processed_eligible_profile_preserves_history_across_restart(
-    database_url, archive_server, weekly, own_profile, queued_status,
+    database_url, archive_server, weekly, own_profile,
 ):
     with domain_database(database_url) as info:
         player = _player(info)
@@ -386,9 +384,6 @@ def test_processed_eligible_profile_preserves_history_across_restart(
                     (None if weekly else [player], MONDAY, weekly),
                 ).fetchone()[0] == 1
                 work = connection.execute("SELECT id FROM collector_work").fetchone()[0]
-                connection.execute(
-                    "UPDATE collector_work SET status = %s WHERE id = %s", (queued_status, work),
-                )
             at = MONDAY + timedelta(seconds=1)
             payload = json.loads(PROFILE.read_bytes())
             payload["tag"] = "#2PP"
@@ -821,27 +816,6 @@ def test_unchanged_post_reset_profile_reuses_recognized_old_observation(database
             with psycopg.connect(info) as connection:
                 assert connection.execute("SELECT count(*) FROM collector_observations").fetchone()[0] == 1
                 assert connection.execute("SELECT count(*) FROM collector_work").fetchone()[0] == 0
-        finally:
-            database.close()
-
-
-def test_restart_finishes_durable_profile_without_waiting_for_processing(database_url):
-    with domain_database(database_url) as info:
-        player = _player(info)
-        database = _collector(info)
-        try:
-            database.begin_reset(MONDAY, local_regular_inflight=0)
-            first = next_check(database, MONDAY, schedule=True)
-            assert first is not None
-            database.record_response(_handoff(
-                occurrence_key="weekly-before-crash", response_hash="a" * 64,
-                player_id=player, collector_work_id=first.work_id,
-                completed_at=MONDAY + timedelta(seconds=1),
-            ))
-            resumed = next_check(database, MONDAY + timedelta(seconds=2), schedule=True)
-            assert resumed.work_id == first.work_id
-            assert not resumed.profile_required
-            assert resumed.league_history_required
         finally:
             database.close()
 

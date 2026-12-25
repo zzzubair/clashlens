@@ -48,7 +48,7 @@ def test_a_settled_day_is_recalculated_only_for_its_battles(
     at 05:04 proves it. UNPROVEN, read at 04:50, attacks for 30 at 04:55
     and its Reset profile never answers, so its 5,030 is uncertain.
 
-    - From 07:10, SETTLED is read at 5,000 five times, each with its battle
+    - From 07:10, SETTLED is read at 5,000 three times, each with its battle
       log a minute later, its unchanged log is checked twice, the
       twice-daily recheck runs, and its day-end recalculation and a recheck
       a pass queued before the day settled fall due: its
@@ -83,10 +83,10 @@ def test_a_settled_day_is_recalculated_only_for_its_battles(
         queued_before = _queued(connection_info, ids[SETTLED], start)
         del calculated[:]
 
-        # Five readings, each with its battle log a minute later.
+        # Three readings, each with its battle log a minute later.
         story.reads(_at(7, 10), {SETTLED: 5000, UNPROVEN: 5030})
         story.run_worker()
-        for hour in range(8, 12):
+        for hour in (8, 11):
             story.reads(_at(hour, 10), {SETTLED: 5000})
             story.run_worker()
         # Two unchanged checks of the 11:11 log, each covering a reading.

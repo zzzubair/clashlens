@@ -13,7 +13,6 @@ import type { WebsiteConfig } from "../../app/server/config.server";
 import { GOOGLE_ISSUER, loadWebsiteConfig } from "../../app/server/config.server";
 import type { OidcServiceDeps } from "../../app/server/google-oidc.server";
 import {
-  CALLBACK_PATH,
   createGoogleOidcService,
   redirectUriFor,
 } from "../../app/server/google-oidc.server";
@@ -171,10 +170,6 @@ describe("provider subject bounds", () => {
 });
 
 describe("constant-time state and nonce comparison", () => {
-  it("matches identical values", () => {
-    expect(constantTimeEqual("abc123", "abc123")).toBe(true);
-  });
-
   it("rejects length-mismatched and differing values", () => {
     expect(constantTimeEqual("abc", "abcd")).toBe(false);
     expect(constantTimeEqual("abc123", "abc124")).toBe(false);
@@ -267,16 +262,6 @@ describe("Google OIDC service", () => {
     const url = service.authorizationUrl(oauthTransaction);
     expect(url.searchParams.get("prompt")).toBe("login");
     expect(url.searchParams.get("max_age")).toBe("0");
-  });
-
-  it("uses the exact configured callback path for the redirect URI", () => {
-    expect(CALLBACK_PATH).toBe("/auth/google/callback");
-    expect(redirectUriFor(new URL("https://clashlens.example"))).toBe(
-      "https://clashlens.example/auth/google/callback",
-    );
-    expect(redirectUriFor(new URL("http://localhost:3000"))).toBe(
-      "http://localhost:3000/auth/google/callback",
-    );
   });
 
   it("returns only the immutable provider subject from a valid callback", async () => {

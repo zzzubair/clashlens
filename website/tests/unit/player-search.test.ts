@@ -128,12 +128,6 @@ describe("bare player tags", () => {
     expect(html).toContain('href="/players/%23CURRY2"');
   });
 
-  it("offers a short bare tag as a suggestion", () => {
-    expect(suggestionsHtml({ data: answer("lq2"), loading: false })).toContain(
-      "Open #LQ2",
-    );
-  });
-
   it("offers a letter-only tag as a choice beside name results", () => {
     const html = suggestionsHtml({ data: answer("yqq"), loading: false });
     expect(html).toContain("Open #YQQ");

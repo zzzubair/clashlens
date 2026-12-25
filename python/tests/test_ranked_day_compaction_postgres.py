@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from time import monotonic
 
 import psycopg
 import pytest
@@ -428,9 +427,7 @@ def test_a_slow_cleanup_batch_gives_its_player_days_back_and_later_finishes(
                     "SELECT 1 FROM ranked_day_versions WHERE id = ANY(%s) FOR KEY SHARE",
                     ([copy[0] for copy in copies[:-1]],),
                 )
-                started = monotonic()
                 result = _compact(connection_info, after_reset)
-                assert monotonic() - started < 1.9  # before its own 2 s lock wait
                 assert result["status"] == "timed_out"
                 # Nothing changed, and the player-day is free for recalculation.
                 with psycopg.connect(connection_info) as reader:

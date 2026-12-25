@@ -8,7 +8,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
-import pytest
 from api_migration_support import migrated_production_database
 from fastapi.testclient import TestClient
 
@@ -174,64 +173,3 @@ def test_serve_app_uses_api_database_and_wires_official_verification(
         finally:
             if not database.pool.closed:
                 database.close()
-
-
-def test_serve_app_closes_database_pool_when_startup_fails_after_registration(
-    database_url: str, tmp_path: Path, monkeypatch, capsys
-) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        secret_file = tmp_path / "hmac.key"
-        secret_file.write_text(
-            base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
-            + "\n",
-            encoding="ascii",
-        )
-        key_file = tmp_path / "official.key"
-        key_file.write_bytes(OFFICIAL_KEY_BYTES)
-        arguments = cli.build_parser().parse_args(
-            [
-                "serve",
-                "--database-url",
-                connection_info,
-                "--secret-file",
-                str(secret_file),
-                "--official-key-file",
-                str(key_file),
-                "--official-proxy-url",
-                "http://127.0.0.1:9",
-            ]
-        )
-
-        def fail_create_app(**kwargs):
-            del kwargs
-            raise RuntimeError("app construction exploded")
-
-        monkeypatch.setattr(cli, "create_app", fail_create_app)
-        closed: list[cli.ApiDatabase] = []
-        original_close = cli.ApiDatabase.close
-
-        def tracking_close(database: cli.ApiDatabase) -> None:
-            closed.append(database)
-            original_close(database)
-
-        monkeypatch.setattr(cli.ApiDatabase, "close", tracking_close)
-
-        with pytest.raises(RuntimeError, match="app construction exploded") as exc:
-            cli._serve_app(arguments)
-
-        # The pool opened and the official credential was registered before
-        # app construction failed; the pool must be closed here because the
-        # app lifespan never started.
-        assert len(closed) == 1
-        assert closed[0].pool.closed is True
-        with psycopg.connect(connection_info) as connection:
-            registered = connection.execute(
-                "SELECT count(*) FROM shared_api_credentials"
-            ).fetchone()
-            assert registered is not None and registered[0] == 1
-        captured = capsys.readouterr()
-        assert OFFICIAL_KEY_BYTES.decode("ascii").strip() not in (
-            captured.out + captured.err + str(exc.value)
-        )

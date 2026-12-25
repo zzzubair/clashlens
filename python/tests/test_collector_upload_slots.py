@@ -97,7 +97,10 @@ def test_an_open_overlays_player_is_claimed_before_the_rest() -> None:
     assert claims[1] == {"limit": 3}
 
 
-def test_saves_a_held_lock_blocks_land_later_in_order_without_holding_checks() -> None:
+def test_saves_a_held_lock_blocks_land_later_in_order_without_holding_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collector_commits, "_RETRY_SECONDS", 0.01)
     spool = _Spool()
     store = _Store(spool)
     collector = _collector(spool, store, _Client(spool))
@@ -173,7 +176,10 @@ def test_work_waits_for_its_held_save_instead_of_fetching_again(
     assert not collector.spool_health.recovery_required
 
 
-def test_restart_recovery_leaves_held_saves_to_commit_later_and_holds_their_work() -> None:
+def test_restart_recovery_leaves_held_saves_to_commit_later_and_holds_their_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collector_commits, "_RETRY_SECONDS", 0.01)
     spool = _Spool()
     now = datetime.now(UTC)
     refresh = CollectorIntent(

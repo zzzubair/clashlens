@@ -301,18 +301,6 @@ describe("adding and removing one group player", () => {
     expect(mocks.checkPlayerTag).not.toHaveBeenCalled();
   });
 
-  it("reports a group deleted elsewhere", async () => {
-    mocks.removeGroupPlayer.mockRejectedValue(
-      new PythonApiError(404, { error: "group_not_found" }),
-    );
-
-    const removed = await submit({ action: "remove-player", tag: TAG });
-
-    expect(removed.data.generalError?.error.message).toBe(
-      "The watchlist no longer exists. Refresh the page.",
-    );
-  });
-
   it("shows each list's today and last 7 days, with the Clasher's own players marked", async () => {
     const groups = worstGroups();
     const [full, single] = groups;

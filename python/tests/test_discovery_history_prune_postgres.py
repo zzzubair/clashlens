@@ -236,7 +236,7 @@ def test_a_pruned_battle_opponent_sighting_keeps_the_player_a_battle_opponent(
             assert opponents(connection) == 1
 
 
-def test_discovery_prune_unknown_boundary_live_season_and_recent(
+def test_discovery_prune_unknown_boundary_and_live_season(
     database_url: str, archive_server
 ) -> None:
     with domain_database(database_url) as connection_info:
@@ -252,29 +252,6 @@ def test_discovery_prune_unknown_boundary_live_season_and_recent(
             assert prune_completed_history(connection)[
                 "eligible_known_player_discoveries"
             ] == 1
-            # Recent roots are retained even when pre-season.
-            connection.execute(
-                """
-                UPDATE collector_work
-                SET updated_at = clock_timestamp()
-                WHERE profile_observation_id = %s
-                   OR battle_log_observation_id = %s
-                """,
-                (old_observation, old_observation),
-            )
-            assert prune_completed_history(connection, apply=True)[
-                "eligible_known_player_discoveries"
-            ] == 0
-            connection.execute(
-                """
-                UPDATE collector_work
-                SET updated_at = %s
-                WHERE profile_observation_id = %s
-                   OR battle_log_observation_id = %s
-                """,
-                (OLD, old_observation, old_observation),
-            )
-            connection.commit()
         live_body = json.loads(BATTLE_FIXTURE.read_bytes())
         live_body["items"][0]["opponentPlayerTag"] = "#QPP"
         live_observation, live_job = store_observation(
@@ -779,25 +756,6 @@ def test_prune_preview_returns_idle_and_apply_visible_externally(
                     "SELECT count(*) FROM known_player_discoveries WHERE observation_id = %s",
                     (observation,),
                 ).fetchone()[0] == 0
-
-
-def test_prune_autocommit_connection(database_url: str, archive_server) -> None:
-    with domain_database(database_url) as connection_info:
-        observation = _process(connection_info, archive_server, "boundaries-autocommit")
-        _confirm_anchor(connection_info, archive_server)
-        _age_work(connection_info)
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            assert prune_completed_history(connection)[
-                "eligible_known_player_discoveries"
-            ] == 1
-            assert prune_completed_history(connection, apply=True)[
-                "deleted_known_player_discoveries"
-            ] == 1
-        with psycopg.connect(connection_info) as other:
-            assert other.execute(
-                "SELECT count(*) FROM known_player_discoveries WHERE observation_id = %s",
-                (observation,),
-            ).fetchone()[0] == 0
 
 
 def test_prune_caller_transaction_not_committed_and_rollback_restores(

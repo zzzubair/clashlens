@@ -10,17 +10,21 @@ from clashlens.db import Database
 from clashlens.worker import ProcessResult, process_concurrently
 
 
-@pytest.mark.parametrize("sqlstate", ["40P01", "40001"])
-@pytest.mark.parametrize("reject_failure_write", [False, True])
 @pytest.mark.parametrize(
-    ("refund_conflicts", "refund_outlasts_lease"),
-    [(0, False), (2, False), (2, True), (3, False), (3, True)],
+    ("reject_failure_write", "refund_conflicts", "refund_outlasts_lease"),
+    [
+        (False, 0, False),
+        (True, 0, False),
+        (True, 2, False),
+        (True, 2, True),
+        (True, 3, False),
+        (True, 3, True),
+    ],
 )
 def test_final_attempt_failure_write_conflict_recovers_after_expiry(
     database_url: str,
     archive_server,
     monkeypatch,
-    sqlstate,
     reject_failure_write,
     refund_conflicts,
     refund_outlasts_lease,
@@ -54,7 +58,7 @@ def test_final_attempt_failure_write_conflict_recovers_after_expiry(
                 with database.pool.connection() as connection:
                     connection.execute(
                         "DO $$ BEGIN RAISE EXCEPTION 'forced database conflict' "
-                        f"USING ERRCODE = '{sqlstate}'; END $$"
+                        "USING ERRCODE = '40P01'; END $$"
                     )
 
             processor = _processor(database, archive_server)

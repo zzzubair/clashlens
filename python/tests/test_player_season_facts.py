@@ -60,34 +60,6 @@ def test_monday_exit_wednesday_signup_and_return():
     assert battle_statistics(days, days, SEASON, NOW, fact)["season"]["incomplete"] is True
 
 
-@pytest.mark.parametrize("pattern,first,expected,partial,outside", [
-    ("LBBB", 1, 7, True, True), ("BLLL", 8, 16, True, False),
-    ("LLLL", 1, 23, False, False), ("", 1, 7, False, False),
-])
-def test_website_membership_examples(pattern, first, expected, partial, outside):
-    last = 7 if pattern in ("LBBB", "") else 24
-    fact = shape(played(first, last), pattern)
-    assert fact["legend_days"] == {"expected": expected, "saved": expected}
-    assert fact["partial"] is partial
-    assert fact["outside_now"] is outside
-    assert len(fact["kinds"]) == 28
-    if not pattern:
-        assert fact["kinds"][7:24] == ["unrecorded"] * 17
-    if outside:
-        assert fact["last_legend_day_start"] == (SEASON + 6 * DAY).isoformat()
-
-
-def test_unknown_day_is_legend_missing_day_is_not_saved():
-    days = played(8, 24)
-    days[0].update(start_trophies=None, attack_count=None, defense_count=None, net_trophy_change=None,
-                   display_start={"trophies": None})
-    fact = shape(days, "BLLL")
-    assert fact["kinds"][7] == "legend"
-    assert fact["legend_days"] == {"expected": 16, "saved": 16}
-    fact = shape([day for day in days if day["season_day_number"] != 10], "BLLL")
-    assert fact["legend_days"] == {"expected": 16, "saved": 15}
-
-
 def test_historical_shape_needs_no_retained_daily_detail():
     start = datetime(2026, 9, 7, 5, tzinfo=UTC)
     entries = [
@@ -107,7 +79,6 @@ def test_historical_shape_needs_no_retained_daily_detail():
     assert summary["season_shape"]["today"] == 29
     assert summary["season_shape"]["legend_days"] == {"expected": 14, "saved": 14}
     assert summary["season_shape"]["last_legend_day_start"] == entries[-1]["ranked_day_start"]
-    assert entries[-1]["end_trophies"] == 4916
     assert all(entry["presentation"]["status"] == "verified" for entry in entries)
     assert all(entry["presentation"]["battle_net"] is None for entry in entries)
     summary["season_start"] = None

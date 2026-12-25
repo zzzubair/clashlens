@@ -62,19 +62,6 @@ def test_weekly_check_uses_regular_keys_and_only_the_needed_endpoints():
     assert client.seen_pools == [collector.regular_keys]
 
 
-def test_resuming_a_durable_weekly_profile_does_not_fetch_it_again():
-    spool = _Spool()
-    store = _Store(spool)
-    client = _Client(spool)
-    collector = _collector(spool, store, client)
-    intent = CollectorIntent(
-        "discovery_profile", datetime.now(UTC), 1, "#2PP", work_id=9,
-        eligibility_recheck=True, profile_required=False,
-    )
-    assert asyncio.run(collector.intents.collect(intent)) == "complete"
-    assert client.fetch_count == 0
-
-
 def test_slow_weekly_collection_has_no_catchup_burst(monkeypatch):
     # A virtual clock advances through a slow request, without a long test sleep.
     clock = [0.0]

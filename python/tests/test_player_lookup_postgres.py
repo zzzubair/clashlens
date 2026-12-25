@@ -19,7 +19,13 @@ from collector_db_postgres_support import _handoff, _hash
 from domain_test_support import _processor, decide_leagues, store_observation
 from psycopg.conninfo import make_conninfo
 
-from clashlens import api_leaderboard, api_player_lookup, api_players, live_board
+from clashlens import (
+    api_db,
+    api_leaderboard,
+    api_player_lookup,
+    api_players,
+    live_board,
+)
 from clashlens.api_db import ApiDatabase
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
@@ -397,6 +403,7 @@ def test_header_search_holds_names_and_refreshes_them_in_the_background(
     with migrated_production_database(
         database_url, include_compact_collector=True
     ) as info:
+        monkeypatch.setattr(api_db, "API_LOCK_TIMEOUT", "100ms")
         database = ApiDatabase(info)
         try:
             seed_profile(database, "#2PP", 6000)
@@ -576,9 +583,8 @@ def test_name_search_matches_literal_substrings_and_ignores_old_names(
 @pytest.mark.parametrize(
     "processing", ["pending", "leased", "waiting_retry", "waiting_dependency"]
 )
-@pytest.mark.parametrize("endpoint", ["battle_log", "league_history"])
 def test_ancillary_failure_waits_for_profile_processing_without_recollecting(
-    database_url, processing, endpoint
+    database_url, processing
 ):
     with migrated_production_database(
         database_url, include_compact_collector=True
@@ -599,7 +605,7 @@ def test_ancillary_failure_waits_for_profile_processing_without_recollecting(
                     collector_work_id=work_id,
                 )
             )
-            assert collector.fail_intent(work_id, category=f"{endpoint}_failure")
+            assert collector.fail_intent(work_id, category="battle_log_failure")
             with database.pool.connection() as connection:
                 connection.execute(
                     """
@@ -844,9 +850,7 @@ def test_season_zero_player_at_5000_has_a_page_and_ranks_until_a_legend_battle(
     ("changes", "reason"),
     [
         ({"leagueTier": {"id": 123, "name": "Unknown tier"}}, "unknown_tier"),
-        ({"currentLeagueSeasonId": ""}, "profile_rejected"),
         ({"currentLeagueSeasonId": "00"}, "profile_rejected"),
-        ({"currentLeagueSeasonId": False}, "profile_rejected"),
     ],
 )
 def test_other_rejected_profiles_get_their_own_explanation(

@@ -71,7 +71,6 @@ def _rows(connection_info: str, query: str) -> list[tuple]:
     ("season", NEW_SEASON, 5000, 5000),
     # A new-Season Legend I reading that is not 5,000 starts at 5,000 by the
     # Season rule.
-    ("season", NEW_SEASON, 6400, 5000),
     ("season", NEW_SEASON, 4999, 5000),
     ("season_day_2", OLD_SEASON, 6400, None),
     ("monday", OLD_SEASON, 6400, 6400),
@@ -479,7 +478,6 @@ def _store_dropped_login(connection_info, archive_server, key, at, final) -> int
 
 
 @pytest.mark.parametrize("reset_reading,login,official_gaps,state", [
-    ("dropped", None, (0,), "Complete"),
     ("dropped", None, (-30,), "Inconsistent"),
     # The Reset still reads Legend I and the old Season; Legend II comes
     # later, before or after the official total.

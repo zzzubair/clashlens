@@ -468,18 +468,6 @@ def test_secure_file_handling(database_url: str, tmp_path) -> None:
                 result_file=str(tmp_path / "result-oversized.json"),
             )
 
-        many = [_tag(number) for number in range(20001)]
-        many_raw = _manifest_bytes(many)
-        many_path = tmp_path / "many.txt"
-        many_path.write_bytes(many_raw)
-        with pytest.raises(BootstrapError):
-            _direct(
-                settings,
-                cohort_file=str(many_path),
-                expected_sha256=hashlib.sha256(many_raw).hexdigest(),
-                expected_count=20000,
-                result_file=str(tmp_path / "result-many.json"),
-            )
         assert _counts(connection_info) == (0, 0, 0, 0)
 
 

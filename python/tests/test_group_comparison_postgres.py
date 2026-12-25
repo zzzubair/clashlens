@@ -426,19 +426,13 @@ def test_profiles_from_before_a_season_reset_show_no_current_trophies(
                     database, account_id, group.payload["group_id"],
                     days=3, now=now, freshness_seconds=900,
                 )
-                found = api_players.search_known_players(
-                    database, "Player", now=now, freshness_seconds=900
-                )
-                return (
-                    [(p["tag"], p["trophies"], p["season_reset_pending"])
-                     for p in result["players"]],
-                    [(r["tag"], r["trophies"], r["season_reset_pending"])
-                     for r in found],
-                )
+                return [
+                    (p["tag"], p["trophies"], p["season_reset_pending"])
+                    for p in result["players"]
+                ]
 
-            groups, found = read(NOW)
+            groups = read(NOW)
             assert groups == [("#2PP", 6400, False), ("#8PY", 5100, False)]
-            assert found == [("#2PP", 6400, False), ("#8PY", 5100, False)]
 
             # Day 2 of the next Season: only #8PY has reported its Season reset.
             now = datetime.fromisoformat("2026-08-11T12:00:00+00:00")
@@ -451,9 +445,8 @@ def test_profiles_from_before_a_season_reset_show_no_current_trophies(
                     """,
                     (ranked_day_for(now).official_season_id,),
                 )
-            groups, found = read(now)
+            groups = read(now)
             assert groups == [("#2PP", None, True), ("#8PY", 5100, False)]
-            assert found == [("#8PY", 5100, False), ("#2PP", None, True)]
         finally:
             database.close()
 

@@ -202,8 +202,10 @@ def test_no_free_start_keeps_the_saved_clan_without_asking_the_game(
         assert live_clan(client, TAGS[3]) == {"tag": TAGS[3], "live": False, "reason": "cap"}
         assert FakeGame.profile_reads == []
         # Not remembered: the next view asks again once a start is free.
-        time.sleep(1.1)
-        assert live_clan(client, TAGS[3])["live"] is True
+        deadline = time.monotonic() + 10
+        while not (answer := live_clan(client, TAGS[3]))["live"]:
+            assert answer["reason"] in ("cap", "busy") and time.monotonic() < deadline
+            time.sleep(0.1)
         assert FakeGame.profile_reads == [TAGS[3]]
 
 

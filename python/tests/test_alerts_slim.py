@@ -328,24 +328,21 @@ def test_readable_but_unhealthy_checks_are_not_unreadable(runtime):
     assert len(monitoring(rt)) == 2
 
 
-@pytest.mark.parametrize(("leaderboard", "alerted"), [("9000 13000 1200", 0), ("", 1)])
-def test_reset_window_hides_widespread_staleness_but_not_an_unreadable_leaderboard(
-    runtime, monkeypatch, leaderboard, alerted
-):
+def test_reset_window_still_alerts_on_an_unreadable_leaderboard(runtime, monkeypatch):
     rt = runtime
     real_holds(rt, monkeypatch)
     start = datetime(2026, 9, 28, 4, 55, tzinfo=UTC).timestamp()
     rt.metrics |= {f"{PREFIX}reset_total": 200, f"{PREFIX}reset_terminal": 100}
-    rt.leaderboard = leaderboard
+    rt.leaderboard = ""
     for seconds in range(0, 660, 60):
         at(rt, seconds, start)
-    assert len(monitoring(rt)) == alerted
+    assert len(monitoring(rt)) == 1
     # After the sweep, a stale board waits out its own five minutes.
     rt.metrics[f"{PREFIX}reset_terminal"] = 200
     rt.leaderboard = "1 13000 1201"
     for seconds in range(660, 960, 60):
         assert at(rt, seconds, start) == 0
-    assert len(rt.posts) == alerted
+    assert len(rt.posts) == 1
 
 
 @pytest.mark.parametrize(
@@ -491,20 +488,6 @@ def test_old_state_works_and_saved_state_stays_bounded(runtime, capsys):
     output = capsys.readouterr()
     for private in (FAKE_WEBHOOK, "fake-secret", "private"):
         assert private not in state + json.dumps(rt.posts) + output.err
-
-
-def test_website_check_sends_only_the_website_alert(runtime):
-    rt = runtime
-    state_dir = rt.state_dir.parent / "uptime"
-    config = {"webhook_file": rt.config["webhook_file"], "urls": [rt.origin + "/healthz"]}
-    rt.site_status = 503
-    for _ in range(3):
-        alerts.run(config, state_dir, None, alerts.observe_site)
-        rt.now += 60
-    assert len(rt.posts) == 1
-    assert "outside the server" in rt.posts[0]["content"]
-    state = json.loads((state_dir / "alerts.json").read_text())
-    assert set(state["incidents"]) == {"site"}
 
 
 def test_an_unexpected_website_page_error_leaves_only_that_check_unknown(

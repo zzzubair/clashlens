@@ -5,7 +5,6 @@ holds only the Resets it lists."""
 from __future__ import annotations
 
 import itertools
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -594,7 +593,7 @@ def test_campaign_saves_nothing_once_the_window_closes_mid_write(
     closing = "1999999999"
     with _campaign_database(database_url) as (connection_info, worker):
         with _owner(connection_info) as connection:
-            # A Season whose correction window closes two seconds from now,
+            # A Season whose correction window is open for another hour,
             # replacing September as the one confirmed start.
             connection.execute("UPDATE legend_season_anchors SET state = 'superseded'")
             connection.execute(
@@ -606,19 +605,20 @@ def test_campaign_saves_nothing_once_the_window_closes_mid_write(
                 ) SELECT %s, '1999999998', start, start - interval '28 days',
                          'legend-season-anchor-v1', 1, 'confirmed'
                 FROM (SELECT clock_timestamp() - interval '35 days'
-                             + interval '2 seconds' AS start) AS season
+                             + interval '1 hour' AS start) AS season
                 """,
                 (closing,),
             )
-        inventory = domain_repair._inventory
+        still_open, checks = domain_repair._still_open, []
 
-        def slow_inventory(*arguments):
-            time.sleep(2.5)
-            return inventory(*arguments)
+        def closed_after_writing(connection, season_id, deadline, now):
+            checks.append(season_id)
+            return still_open(connection, season_id, deadline, deadline if len(checks) == 2 else now)
 
-        monkeypatch.setattr(domain_repair, "_inventory", slow_inventory)
+        monkeypatch.setattr(domain_repair, "_still_open", closed_after_writing)
         with pytest.raises(domain_repair.CampaignRefused, match="window closed"):
             domain_repair.register(worker, closing)
+        assert len(checks) == 2
         with psycopg.connect(connection_info) as connection:
             assert connection.execute("SELECT count(*) FROM domain_repair_campaigns").fetchone() == (0,)
 

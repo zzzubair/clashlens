@@ -111,24 +111,30 @@ def _results(
     api: ApiDatabase, days: tuple[tuple[int, int], ...] = ((23, 24), (24, 24))
 ) -> dict[tuple[str, str, str, int, int], dict]:
     reader = api_analytics.ArmyAnalyticsReader(api.pool, cache_capacity=0)
+    keys = [
+        (lens, "troops", population, start_day, end_day)
+        for lens in ("offense", "defense")
+        for population in POPULATIONS
+        for start_day, end_day in days
+    ] + [
+        (lens, category, "top-10000", 23, 24)
+        for lens in ("offense", "defense")
+        for category in sorted(CATEGORIES - {"troops"})
+    ]
     results = {}
-    for lens in ("offense", "defense"):
-        for category in sorted(CATEGORIES):
-            for population in POPULATIONS:
-                for start_day, end_day in days:
-                    result = api_analytics.get_army_analytics(
-                        reader,
-                        _selection(
-                            lens=lens,
-                            category=category,
-                            population=population,
-                            start_day=start_day,
-                            end_day=end_day,
-                        ),
-                    )
-                    assert result is not None
-                    key = (lens, category, population, start_day, end_day)
-                    results[key] = result
+    for lens, category, population, start_day, end_day in keys:
+        result = api_analytics.get_army_analytics(
+            reader,
+            _selection(
+                lens=lens,
+                category=category,
+                population=population,
+                start_day=start_day,
+                end_day=end_day,
+            ),
+        )
+        assert result is not None
+        results[(lens, category, population, start_day, end_day)] = result
     return results
 
 

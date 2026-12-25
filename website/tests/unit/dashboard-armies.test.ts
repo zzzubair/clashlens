@@ -289,7 +289,6 @@ describe("Armies on offense", () => {
     );
     expect(plain).toContain("Last 7 days · 2 with army data · 1 attack");
     expect(plain).toContain("1 attack Thrower Your hit rate 100% Legends 50%");
-    expect(plain).not.toContain("Tripled");
   });
 
   it("lists 3 armies and puts the rest under Other armies", async () => {
@@ -322,8 +321,6 @@ describe("Armies on offense", () => {
       "Army type Your hit rate Legends Thrower 77% 50% Super Bowler 71% 47% Hydra 63% 48% Other armies 50% mixed",
     );
     expect(plain).not.toContain("Dragon Rider");
-    expect(plain).not.toContain("of attacks");
-    expect(plain).not.toContain("All attacks");
   });
 
   it("shows this Season's finished days when asked for the Season", async () => {

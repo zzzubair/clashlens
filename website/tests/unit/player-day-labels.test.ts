@@ -39,7 +39,11 @@ describe("Python's day labels", () => {
     ]);
   });
   it("rejects missing status and unknown statuses", () => {
-    for (const value of [null, {}, { status: "Complete" }])
+    for (const value of [
+      null,
+      { heatmap_kind: "played" },
+      { heatmap_kind: "played", status: "Complete" },
+    ])
       expect(() => mapPresentation(value)).toThrow();
   });
 });

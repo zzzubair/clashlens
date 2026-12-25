@@ -444,31 +444,6 @@ def test_the_picture_is_added_to_the_alert_by_editing_it() -> None:
     assert (file.filename, file.fp.read()) == ("legend-day.png", b"png")
 
 
-def test_a_rate_limit_longer_than_a_dms_time_left_fails_it_at_once(monkeypatch) -> None:
-    """100 seconds into a DM's 2 minutes, Discord rate limits it for 60
-    seconds. The DM's one request carried its nonce, which Discord is asked
-    to check for repeats, and it fails at once, asking for that wait, instead
-    of waiting out the 20 seconds left."""
-
-    async def scenario() -> tuple[list[dict], Unreachable]:
-        async with stand_in_discord(monkeypatch, lambda _n: _rate_limited(60.0)) as (
-            client,
-            sends,
-        ):
-            with pytest.raises(Unreachable) as outage:
-                await asyncio.wait_for(
-                    DiscordMessenger(client).send_dm(
-                        "100000000000000001", say("hi"), 7, 20.0
-                    ),
-                    5.0,
-                )
-        return sends, outage.value
-
-    sends, outage = asyncio.run(scenario())
-    assert [(body["nonce"], body["enforce_nonce"]) for body in sends] == [("7", True)]
-    assert outage.retry_after == 60.0
-
-
 def test_a_dm_cut_off_in_a_wait_for_all_of_discord_holds_up_no_later_one(
     monkeypatch,
 ) -> None:

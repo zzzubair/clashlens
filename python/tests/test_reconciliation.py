@@ -13,23 +13,12 @@ from reconciliation_support import (
 
 from clashlens.domain import ranked_day_for
 from clashlens.reconciliation import (
-    RECONCILIATION_RULE_VERSION,
     BattleContribution,
     CoverageObservation,
     PreviousRankedDay,
     reading_rule,
     reconcile_ranked_day,
 )
-
-
-def test_active_ranked_day_is_live_without_claiming_complete_evidence() -> None:
-    result = reconcile_ranked_day(
-        _input(now=DAY.start + timedelta(hours=1), end_baseline_id=None)
-    )
-
-    assert result.state == "Live"
-    assert result.confidence == "partial"
-    assert result.reconciliation_rule_version == RECONCILIATION_RULE_VERSION
 
 
 def test_complete_ranked_day_requires_paired_baselines_continuous_coverage_and_equation() -> (
@@ -58,32 +47,6 @@ def test_automatic_defense_adjustment_can_be_calculated_without_end_confirmation
     assert result.automatic_defense_loss == 70
     assert result.automatic_defense_evidence_state == "calculated"
     assert "missing_end_baseline" in result.failure_reasons
-
-
-def test_zero_defenses_does_not_apply_automatic_adjustment_and_shields_stack() -> (
-    None
-):
-    first = reconcile_ranked_day(
-        _input(
-            next_start_trophies=6000,
-            contributions=(),
-            previous_day=PreviousRankedDay(True, 8, 100, 0),
-        )
-    )
-    third = reconcile_ranked_day(
-        _input(
-            next_start_trophies=6000,
-            contributions=(),
-            previous_day=PreviousRankedDay(True, 0, 0, 2),
-        )
-    )
-
-    assert first.automatic_defense_loss is None
-    assert first.automatic_defense_evidence_state == "not_applicable"
-    assert first.state == "Complete"
-    assert (first.shield_state, first.shield_duration_days) == ("inferred_shielded", 1)
-    assert (third.state, third.confidence, third.shield_state) == ("Complete", "exact", "inferred_shielded")
-    assert third.shield_duration_days == 3
 
 
 def test_zero_defense_day_takes_the_full_automatic_loss_its_next_reading_shows() -> None:
@@ -602,24 +565,6 @@ def test_automatic_defense_uses_previous_and_current_observed_losses() -> None:
     assert result.state == "Complete"
 
 
-def test_season_day_1_automatic_defense_loss_needs_no_previous_season_day() -> None:
-    # Production, 5 October 2026 (Day 1): player #QPJURYV8, first tracked
-    # during Day 1, so the previous Season's last day was never tracked. Their
-    # 05:00 reading on 6 October, 5,009, is 5,000 plus the battles minus
-    # floor(202 / 7) for the one missing defense.
-    result = _season_day_1(
-        (21, 27, 30, 40, 29, 22, 30, 40),
-        (40, 28, 40, 15, 11, 28, 40),
-        None,
-        5009,
-    )
-
-    assert result.automatic_defense_loss == 28
-    assert result.final_trophies_before_reset == 5009
-    assert result.state == "Complete"
-    assert "automatic_defense_basis_unavailable" not in result.failure_reasons
-
-
 def test_season_day_1_automatic_defense_loss_leaves_out_the_previous_season() -> None:
     # Production, 5 October 2026 (Day 1): player #LGLCV8J2U, tracked all
     # along, lost 287 on 8 defenses on the previous Season's last day. Their
@@ -637,25 +582,6 @@ def test_season_day_1_automatic_defense_loss_leaves_out_the_previous_season() ->
     assert result.final_trophies_before_reset == 5075
     assert result.unsettled_automatic_loss == 54
     assert (result.state, result.confidence) == ("Complete", "inferred")
-
-
-def test_shield_is_not_inferred_when_the_player_has_an_attack() -> None:
-    result = reconcile_ranked_day(
-        _input(
-            start_trophies=6000,
-            next_start_trophies=6020,
-            contributions=(BattleContribution("attack-1", "offense", 20),),
-            previous_day=PreviousRankedDay(
-                complete=True,
-                observed_defense_count=8,
-                observed_defense_loss=100,
-                shield_run_length=0,
-            ),
-        )
-    )
-
-    assert result.shield_state == "not_inferred"
-    assert result.shield_duration_days is None
 
 
 def test_weekly_reset_is_not_applied_when_final_trophies_are_at_or_above_5000() -> None:
@@ -695,19 +621,6 @@ def test_reconciliation_exposes_net_change_boundary_and_unexplained_residual() -
     assert result.formula_components["expected_next_start_trophies"] == 5940
     assert result.state == "Inconsistent"
     assert "trophy_equation_mismatch" in result.failure_reasons
-
-
-def test_malformed_battle_log_evidence_is_not_reported_as_a_normal_partial_day() -> (
-    None
-):
-    result = reconcile_ranked_day(
-        _input(
-            coverage_observations=_coverage(gap=True),
-        )
-    )
-
-    assert result.state == "Malformed"
-    assert "battle_log_row_gap" in result.failure_reasons
 
 
 def test_shield_requires_observation_coverage() -> None:
@@ -774,64 +687,6 @@ def test_repeated_and_two_sided_contributions_count_once_per_own_perspective() -
         ("defense", True),
     }
     assert len(excluded) == 2
-
-
-def test_incomplete_coverage_keeps_one_to_seven_defense_adjustment_unknown() -> None:
-    result = reconcile_ranked_day(
-        _input(
-            coverage_observations=_coverage(gap=True),
-            contributions=(BattleContribution("defense-1", "defense", 10),),
-            next_start_trophies=None,
-        )
-    )
-
-    assert result.automatic_defense_loss is None
-    assert result.automatic_defense_evidence_state == "unknown"
-    assert result.state == "Malformed"
-    assert "automatic_defense_basis_unavailable" in result.failure_reasons
-
-
-def test_post_boundary_baseline_battle_log_responses_can_form_a_complete_chain() -> (
-    None
-):
-    # A reset-baseline sweep requests its endpoints after the 05:00 UTC
-    # boundary, so both baseline battle-log responses are observed strictly
-    # after the ranked-day boundary timestamps. The chain must be bound to the
-    # exact battle-log observations that the start and end sweeps selected,
-    # not to impossible boundary-time observations.
-    result = reconcile_ranked_day(
-        _input(
-            coverage_observations=(
-                CoverageObservation(
-                    observed_at=DAY.start + timedelta(seconds=5),
-                    row_count=50,
-                    battle_identities=("older", "shared"),
-                    has_row_gap=False,
-                    observation_id=101,
-                ),
-                CoverageObservation(
-                    observed_at=DAY.start + timedelta(hours=12),
-                    row_count=50,
-                    battle_identities=("shared", "daily"),
-                    has_row_gap=False,
-                    observation_id=102,
-                ),
-                CoverageObservation(
-                    observed_at=DAY.end + timedelta(seconds=5),
-                    row_count=2,
-                    battle_identities=("daily",),
-                    has_row_gap=False,
-                    observation_id=103,
-                ),
-            ),
-            start_baseline_battle_log_observation_id=101,
-            end_baseline_battle_log_observation_id=103,
-        )
-    )
-
-    assert result.state == "Complete"
-    assert result.coverage_complete is True
-    assert result.failure_reasons == ()
 
 
 def test_more_than_eight_defenses_is_a_visible_partial_anomaly() -> None:

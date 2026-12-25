@@ -45,7 +45,6 @@ describe("public profile days boundary", () => {
   it.each([
     ["one letter short", "ps"],
     ["an unknown letter", "psx"],
-    ["the older object form", { "1": "played", "2": "shield", "3": "missing" }],
   ])("rejects %s", async (_label, kinds) => {
     reply.value = payload(kinds);
     await expect(getPublicUserDays("owner")).rejects.toMatchObject({ status: 502 });

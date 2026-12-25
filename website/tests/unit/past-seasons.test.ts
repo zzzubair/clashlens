@@ -339,7 +339,15 @@ describe("past Seasons client boundary", () => {
     { tag: "#OTHER", seasons: [] },
     {
       tag: TAG,
-      seasons: [{ season_id: "2021-12", trophies: -1, global_rank: null }],
+      seasons: [
+        {
+          season_id: "2021-12",
+          season_start: null,
+          season_end: null,
+          trophies: -1,
+          global_rank: null,
+        },
+      ],
     },
     {
       tag: TAG,

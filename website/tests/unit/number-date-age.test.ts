@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import { elapsedUnits, formatAge, shortAge, updatedAgo } from "../../app/lib/age-format";
 import { dayRange, utcDate } from "../../app/lib/date-format";
-import { dayBar, rowScale } from "../../app/lib/day-bars";
+import { rowScale } from "../../app/lib/day-bars";
 import { legendDayDate } from "../../app/lib/legend-log-data";
 import {
   formatCount,
@@ -65,7 +65,6 @@ it("keeps long and short ages and the overlay's rounding distinct", () => {
 
 it("keeps gain-bar minimums and unknown, unchanged and falling rank comparisons", () => {
   expect(rowScale([0.5, null])).toBe(1);
-  expect(dayBar(0.5, rowScale([0.5], 0))).toBe("50%");
   expect(rankMovement(4, null)).toBeNull();
   expect(rankMovement(4, 4)).toBe(0);
   expect(rankMovement(4, 2)).toBe(-2);

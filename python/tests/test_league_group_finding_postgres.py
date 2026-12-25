@@ -33,6 +33,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
@@ -979,23 +980,35 @@ def _restarted_finder_asks(
     it runs; and returns what the game was asked."""
     collector.group_settled.clear()
     now = [start]
+    idle = [0]
+    report = league_group_finding.Finder.report
+
+    async def counted(self) -> None:
+        idle[0] += 1
+        await report(self)
+
+    async def settle() -> None:
+        seen = idle[0]
+        while idle[0] < seen + 2:
+            await asyncio.sleep(0.01)
 
     async def scenario() -> None:
         stop = asyncio.Event()
         finder = asyncio.create_task(league_group_finding.run(
             collector, stop, league_group_reader.quiet, clock=lambda: now[0]
         ))
-        await asyncio.sleep(0.5)
+        await asyncio.wait_for(settle(), timeout=5)
         for step in steps:
             if isinstance(step, datetime):
                 now[0] = step
             else:
                 step()
-            await asyncio.sleep(0.5)
+            await asyncio.wait_for(settle(), timeout=5)
         stop.set()
         await asyncio.wait_for(finder, timeout=2)
 
-    asyncio.run(scenario())
+    with mock.patch.object(league_group_finding.Finder, "report", counted):
+        asyncio.run(scenario())
     return sorted(_Provider.asked)
 
 

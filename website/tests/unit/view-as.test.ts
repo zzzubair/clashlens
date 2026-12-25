@@ -240,16 +240,11 @@ describe("who can View as", () => {
     for (const [url, init] of attempts)
       expect((await load(url, init)).data).toEqual(plain.data);
     expect(plain.data.kind).toBe("signed-out");
-    expect(mocks.requestJson).not.toHaveBeenCalledWith(
-      expect.stringContaining("/v1/account/view-as"),
-      {
-        method: expect.anything(),
-        body: expect.anything(),
-        expectedKind: expect.anything(),
-        requestId: expect.anything(),
-        identity: expect.anything(),
-      },
-    );
+    expect(
+      mocks.requestJson.mock.calls.some(([path]) =>
+        String(path).includes("/v1/account/view-as"),
+      ),
+    ).toBe(false);
   });
 
   it("gives any other account its own dashboard, the same for every tag and channel", async () => {
@@ -321,13 +316,14 @@ describe("who can View as", () => {
     );
     expect(await readViewAs(OWNER, VIEWED)).toEqual({ owner: false });
     for (const payload of [
-      { kind: "view-as", owner: "true", player: VIEWED_PAYLOAD },
+      { kind: "view-as", owner: "true", player: VIEWED_PAYLOAD, calendar: CALENDAR },
       {
         kind: "view-as",
         owner: true,
         player: { ...VIEWED_PAYLOAD, tag: MINE },
+        calendar: CALENDAR,
       },
-      { kind: "view-as", owner: true, player: { tag: VIEWED } },
+      { kind: "view-as", owner: true, player: { tag: VIEWED }, calendar: CALENDAR },
       // An owner answer without the day it was read in.
       {
         kind: "view-as",

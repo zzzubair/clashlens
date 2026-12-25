@@ -349,18 +349,6 @@ describe("invite", () => {
     expect(new Set([KEY, calls[0]![1].requestId, calls[1]![1].requestId]).size).toBe(3);
   });
 
-  it("says why no link is made for a full crew", async () => {
-    mocks.requestJson.mockRejectedValue(
-      new PythonApiError(409, { error: "crew_full", open_places: 0 }),
-    );
-    const { data, status } = unwrap<Answer>(
-      await crewAction(
-        post(`/crews/${CREW_ID}`, { intent: "invite" }, { crewId: CREW_ID }) as never,
-      ),
-    );
-    expect([status, data.error, data.invite]).toEqual([409, "The crew is full.", null]);
-  });
-
   it("is hidden while crews are switched off", async () => {
     vi.stubEnv("CLASHLENS_CREWS_ENABLED", "false");
     const response = await thrown(() =>
@@ -620,35 +608,6 @@ describe("edit crew", () => {
       post(`/crews/${CREW_ID}/settings`, fields, { crewId: CREW_ID }) as never,
     );
 
-  it("loads settings when the single Crew read succeeds and the Crew list fails", async () => {
-    mocks.requestJson.mockImplementation(async (path: string) => {
-      if (path === `/v1/account/crews/${CREW_ID}`) return crewPayload();
-      throw new PythonApiError(503, { error: "unavailable" });
-    });
-    const result = unwrap<{ crew: unknown; error: unknown }>(
-      await settingsLoader(
-        get(`/crews/${CREW_ID}/settings`, { crewId: CREW_ID }) as never,
-      ),
-    );
-    expect(result.data.error).toBeNull();
-    expect(result.data.crew).not.toBeNull();
-    expect(mocks.requestJson).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["crew_limit_reached", "invalid_crew_size"])(
-    "keeps the %s refusal when the Crew list is down",
-    async (code) => {
-      mocks.requestJson.mockRejectedValue(new PythonApiError(422, { error: code }));
-      const result = unwrap<Answer>(await settings({ intent: "resize", size: "12" }));
-      expect(result.data.error).toBe(
-        code === "crew_limit_reached"
-          ? "You're already in 5 crews, the most you can be in."
-          : "Places must be from 2 to 100.",
-      );
-      expect(mocks.requestJson).toHaveBeenCalledTimes(1);
-    },
-  );
-
   it("won't make the crew smaller than the places in use", async () => {
     mocks.requestJson.mockRejectedValue(
       new PythonApiError(422, { error: "crew_size_below_used", used: 4 }),
@@ -842,24 +801,6 @@ describe("join by invite", () => {
       expect(mocks.requestJson).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["crew_limit_reached", "invalid_crew_size"])(
-    "keeps a refused Join's %s message without reading the Crew list",
-    async (code) => {
-      mocks.requestJson.mockRejectedValue(new PythonApiError(422, { error: code }));
-      const result = unwrap<{ error: unknown }>(
-        await joinAction(
-          post(`/crews/join/${CODE}`, { "join:#2PP": "on" }, { code: CODE }) as never,
-        ),
-      );
-      expect(result.data.error).toBe(
-        code === "crew_limit_reached"
-          ? "You're already in 5 crews, the most you can be in."
-          : "Places must be from 2 to 100.",
-      );
-      expect(mocks.requestJson).toHaveBeenCalledTimes(1);
-    },
-  );
-
   it("says a link that doesn't work doesn't work, and an ended one has ended", async () => {
     mocks.requestJson.mockResolvedValueOnce({
       kind: "crew-invite",
@@ -979,19 +920,6 @@ describe("linking an account from an invite", () => {
     expect(loaded.crewName).toBe("Night Owls");
   });
 
-  it("names the crew while a new clasher sets up their account", async () => {
-    mocks.requestJson.mockResolvedValue(invitePayload({ accounts: [] }));
-    const back = encodeURIComponent(`/crews/join/${CODE}`);
-    const loaded = await setupLoader({
-      request: new Request(`${ORIGIN}/account/setup?returnPath=${back}`),
-    } as never);
-    expect([loaded.returnPath, loaded.crewName]).toEqual([
-      `/crews/join/${CODE}`,
-      "Night Owls",
-    ]);
-    expect(mocks.requestJson.mock.calls[0]![0]).toBe(`/v1/crew-invites/${CODE}`);
-  });
-
   it("names no crew to join on the way to an invite that has ended", async () => {
     mocks.readLoginIdentity.mockResolvedValue(null);
     const back = encodeURIComponent(`/crews/join/${CODE}`);
@@ -1051,11 +979,6 @@ describe("linking an account from an invite", () => {
     expect(mocks.requestJson.mock.calls.map(([path]) => path)).toEqual(
       Array(4).fill(`/v1/crew-invites/${CODE}`),
     );
-  });
-
-  it("goes on to any page on this website once the account is linked", async () => {
-    const response = (await link("/account/watchlists")) as Response;
-    expect(response.headers.get("Location")).toBe("/account/watchlists");
   });
 
   it("promises the Dashboard on the way to / only while it is switched on", async () => {

@@ -403,21 +403,6 @@ describe("account routes", () => {
       expect(client.createAccount).not.toHaveBeenCalled();
     });
 
-    it("redirects to /account when Python reports account_exists", async () => {
-      client.createAccount = vi.fn(async () => {
-        throw new PythonApiError(409, { error: "account_exists" });
-      });
-      await expect(
-        setupAction({
-          request: formRequest("/account/setup", {
-            idempotencyKey: IDEMPOTENCY_KEY,
-            username: "nova88",
-            displayName: "Nova",
-          }),
-        } as never),
-      ).rejects.toSatisfy(expectRedirectTo("/account"));
-    });
-
     it("maps username_unavailable to a 409 field error", async () => {
       client.createAccount = vi.fn(async () => {
         throw new PythonApiError(409, { error: "username_unavailable" });

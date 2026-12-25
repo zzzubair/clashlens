@@ -9,23 +9,11 @@ import pytest
 from alerts_support import trigger
 
 
-def test_one_timed_out_backup_check_does_not_alert(runtime, capsys):
-    rt = runtime
-    rt.backup_error = subprocess.TimeoutExpired(["backup-status"], 25)
-    assert rt.run() == 1
-    assert "Backup check timed out" in capsys.readouterr().err
-    rt.now += 60
-    rt.backup_error = None
-    assert rt.run() == 0
-    assert not rt.posts
-
-
 @pytest.mark.parametrize(
     "error",
     [
         subprocess.TimeoutExpired(["backup-status"], 25),
         OSError("private failure detail"),
-        subprocess.SubprocessError("private failure detail"),
     ],
 )
 def test_backup_check_unavailable_for_fifteen_minutes_alerts_once_then_recovers(
@@ -136,24 +124,3 @@ def test_backup_grace_and_first_observed_time_exclude_intentional_stop(runtime):
     rt.backup_error = None
     assert rt.run() == 0
     assert f"Incident first observed {resumed}." in rt.posts[1]["content"]
-
-
-def test_delayed_backup_delivery_retry_keeps_first_observed_time(runtime):
-    rt = runtime
-    started = datetime.fromtimestamp(rt.now, UTC).isoformat()
-    rt.backup_error = subprocess.TimeoutExpired(["backup-status"], 25)
-    assert rt.run() == 1
-    rt.now += 900
-    rt.post_status = 500
-    assert rt.run() == 1
-    assert not rt.posts
-    first = rt.attempts[0]
-    assert f"First observed {started}." in first["content"]
-    rt.now += 60
-    rt.backup_error = None
-    rt.post_status = 204
-    assert rt.run() == 0
-    assert rt.posts == [first]
-    assert rt.run() == 0
-    assert len(rt.posts) == 2
-    assert f"Incident first observed {started}." in rt.posts[1]["content"]

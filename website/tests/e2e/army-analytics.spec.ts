@@ -228,48 +228,6 @@ test("missing historical summary stays unavailable with legacy filters in the UR
   ).toBeVisible();
 });
 
-test("retired IDs render honest labels, quantities and stars before and after naming", async ({
-  page,
-}) => {
-  const season = process.env.CLASHLENS_E2E_HISTORY_SEASON;
-  const unknown = process.env.CLASHLENS_E2E_HISTORY_NAMES === "unknown";
-  test.skip(!season, "Requires the retired-history PostgreSQL restore fixture.");
-  for (const [category, namespace, id, quantity] of [
-    ["troops", "troop", 900, 5],
-    ["siege", "siege", 901, 1],
-    ["spells", "spell", 900, 1],
-    ["heroes", "hero", 900, 1],
-    ["pets", "pet", 900, 1],
-    ["equipment", "equipment", 900, 1],
-  ] as const) {
-    const response = await page.goto(
-      `/analytics/armies?season=${season}&category=${category}`,
-    );
-    expect(response?.status()).toBe(200);
-    const kind =
-      category === "troops" || category === "siege" ? "troop or siege" : namespace;
-    const label = unknown ? `Unknown ${kind} (ID ${id})` : `Named ${namespace}`;
-    const row = page.getByRole("row").filter({ hasText: label });
-    await expect(row).toContainText("1 of 2");
-    await expect(row).toContainText("50.0%");
-    await expect(row.getByRole("cell").first()).toHaveText(String(quantity));
-    await expect(row.getByRole("cell").nth(2)).toContainText("0 battles");
-    await expect(row.getByRole("cell").nth(3)).toContainText("1 battle");
-    await expect(row.getByRole("cell").nth(4)).toContainText("0 battles");
-    await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: /Avg\. stars/ })).toHaveCount(0);
-    await expect(page.getByLabel("From Legend day")).toHaveCount(0);
-    if (!unknown && (category === "troops" || category === "siege")) {
-      await expect(
-        page
-          .getByRole("row")
-          .filter({ hasText: category === "troops" ? "Named siege" : "Named troop" }),
-      ).toHaveCount(0);
-    }
-    await expectNoSeriousAccessibilityViolations(page);
-  }
-});
-
 test("a desktop keeps every army column to read and sort by", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(

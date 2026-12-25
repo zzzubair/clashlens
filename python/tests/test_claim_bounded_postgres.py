@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterator
 
 import psycopg
 import pytest
@@ -12,6 +14,7 @@ from claim_jobs_postgres_support import (
 from domain_test_support import domain_database
 
 from clashlens.db import (
+    _CLAIM_CANDIDATE_LIMIT,
     PYTHON_LIVE_PRIORITY,
     PYTHON_RESET_PRIORITY,
     Database,
@@ -205,6 +208,18 @@ def _seed_production_depth(connection: psycopg.Connection) -> None:
     connection.commit()
 
 
+@pytest.fixture(scope="module")
+def depth_database() -> Iterator[str]:
+    """One production-depth queue, seeded once for this file's depth tests."""
+    database_url = os.environ.get("CLASHLENS_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("set CLASHLENS_TEST_DATABASE_URL for PostgreSQL integration tests")
+    with _production_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            _seed_production_depth(connection)
+        yield connection_info
+
+
 def _explain_claim(
     connection: psycopg.Connection, work_types: tuple[str, ...] | None = None
 ) -> tuple[str, float]:
@@ -283,69 +298,68 @@ def test_every_parallel_lane_finds_work_while_the_others_claim(
         assert claim is not None and claim.job_id == jobs[-1]
 
 
-def test_claim_plan_at_production_depth_is_bounded(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            _seed_production_depth(connection)
-            # Production queues carry planner statistics (autovacuum analyze);
-            # the bounded-plan assertion is meaningful against those.
-            connection.execute("ANALYZE python_processing_jobs")
-            connection.execute("ANALYZE collector_observations")
-            future_contracts = connection.execute(
-                """
-                SELECT count(*)
-                FROM python_processing_jobs AS job
-                JOIN collector_observations AS observation
-                  ON observation.id = job.observation_id
-                WHERE observation.schema_version = 'profile-schema-v99'
-                  AND job.claim_compatibility_version = 0
-                """
-            ).fetchone()[0]
-            assert future_contracts == 12500
-            plan_text, millis = _explain_claim(connection)
-            assert "Seq Scan on python_processing_jobs" not in plan_text, (
-                f"claim plan scans the whole queue:\n{plan_text}"
-            )
-            assert "Seq Scan on collector_observations" not in plan_text, (
-                f"claim plan scans all observations:\n{plan_text}"
-            )
-            assert "Bitmap Heap Scan on python_processing_jobs" not in plan_text, (
-                f"claim plan reads an unbounded candidate set:\n{plan_text}"
-            )
-            assert millis < 100, (
-                f"claim took {millis:.1f} ms at production depth, want < 100 ms"
-            )
+def test_claim_plan_at_production_depth_is_bounded(depth_database: str) -> None:
+    connection_info = depth_database
+    with psycopg.connect(connection_info, autocommit=True) as connection:
+        # Production queues carry planner statistics (autovacuum analyze);
+        # the bounded-plan assertion is meaningful against those.
+        connection.execute("ANALYZE python_processing_jobs")
+        connection.execute("ANALYZE collector_observations")
+        future_contracts = connection.execute(
+            """
+            SELECT count(*)
+            FROM python_processing_jobs AS job
+            JOIN collector_observations AS observation
+              ON observation.id = job.observation_id
+            WHERE observation.schema_version = 'profile-schema-v99'
+              AND job.claim_compatibility_version = 0
+            """
+        ).fetchone()[0]
+        assert future_contracts == 12500
+        plan_text, millis = _explain_claim(connection)
+        assert "Seq Scan on python_processing_jobs" not in plan_text, (
+            f"claim plan scans the whole queue:\n{plan_text}"
+        )
+        assert "Seq Scan on collector_observations" not in plan_text, (
+            f"claim plan scans all observations:\n{plan_text}"
+        )
+        assert "Bitmap Heap Scan on python_processing_jobs" not in plan_text, (
+            f"claim plan reads an unbounded candidate set:\n{plan_text}"
+        )
+        assert millis < 100, (
+            f"claim took {millis:.1f} ms at production depth, want < 100 ms"
+        )
 
-            supported_filter, supported_params = supported_job_filter("job")
-            maintenance_plan = connection.execute(
-                f"""
-                EXPLAIN (ANALYZE, COSTS OFF)
-                SELECT job.id, ({supported_filter}) AS supported,
-                       job.attempt_count >= job.max_attempts AS exhausted
-                FROM python_processing_jobs_worker AS job
-                WHERE job.state = 'leased'
-                  AND job.lease_expires_at <= clock_timestamp()
-                ORDER BY job.lease_expires_at, job.id
-                LIMIT 100
-                """,
-                supported_params,
-            ).fetchall()
-            maintenance_plan_text = "\n".join(
-                _database_text(row[0]) for row in maintenance_plan
-            )
-            assert "Seq Scan on python_processing_jobs" not in maintenance_plan_text, (
-                maintenance_plan_text
-            )
-            maintenance_match = EXECUTION_TIME_PATTERN.search(maintenance_plan_text)
-            assert maintenance_match is not None
-            assert float(maintenance_match.group(1)) < 100
+        supported_filter, supported_params = supported_job_filter("job")
+        maintenance_plan = connection.execute(
+            f"""
+            EXPLAIN (ANALYZE, COSTS OFF)
+            SELECT job.id, ({supported_filter}) AS supported,
+                   job.attempt_count >= job.max_attempts AS exhausted
+            FROM python_processing_jobs_worker AS job
+            WHERE job.state = 'leased'
+              AND job.lease_expires_at <= clock_timestamp()
+            ORDER BY job.lease_expires_at, job.id
+            LIMIT 100
+            """,
+            supported_params,
+        ).fetchall()
+        maintenance_plan_text = "\n".join(
+            _database_text(row[0]) for row in maintenance_plan
+        )
+        assert "Seq Scan on python_processing_jobs" not in maintenance_plan_text, (
+            maintenance_plan_text
+        )
+        maintenance_match = EXECUTION_TIME_PATTERN.search(maintenance_plan_text)
+        assert maintenance_match is not None
+        assert float(maintenance_match.group(1)) < 100
 
-        database = Database(connection_info)
-        try:
-            claim = database.claim_job(owner="plan-depth-worker")
-            assert claim is not None, "claim at production depth returned no job"
-        finally:
-            database.close()
+    database = Database(connection_info)
+    try:
+        claim = database.claim_job(owner="plan-depth-worker")
+        assert claim is not None, "claim at production depth returned no job"
+    finally:
+        database.close()
 
 
 def _insert_daily_jobs(connection: psycopg.Connection, count: int, due: str) -> None:
@@ -370,41 +384,40 @@ def _insert_daily_jobs(connection: psycopg.Connection, count: int, due: str) -> 
 
 
 def test_limited_claims_find_their_work_behind_the_other_kind(
-    database_url: str,
+    depth_database: str,
 ) -> None:
     # Derived slots must find a daily job behind 19,220 due responses, and
     # response slots a response behind 20,000 older daily jobs, both quickly.
-    with _production_database(database_url) as connection_info:
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            _seed_production_depth(connection)
-            _insert_daily_jobs(connection, 8, "0 minutes")
-            for work_types in (POPULATION_BUILD_WORK_TYPES, DERIVED_WITHOUT_BUILDS):
-                plan_text, millis = _explain_claim(connection, work_types)
-                assert "Seq Scan on python_processing_jobs" not in plan_text
-                assert millis < 100, (
-                    f"derived claim took {millis:.1f} ms behind responses:\n"
-                    f"{plan_text}"
-                )
-            _insert_daily_jobs(connection, 20000, "2 hours")
-            plan_text, millis = _explain_claim(connection, RESPONSE_WORK_TYPES)
+    connection_info = depth_database
+    with psycopg.connect(connection_info, autocommit=True) as connection:
+        _insert_daily_jobs(connection, 8, "0 minutes")
+        for work_types in (POPULATION_BUILD_WORK_TYPES, DERIVED_WITHOUT_BUILDS):
+            plan_text, millis = _explain_claim(connection, work_types)
             assert "Seq Scan on python_processing_jobs" not in plan_text
             assert millis < 100, (
-                f"response claim took {millis:.1f} ms behind daily jobs:\n"
+                f"derived claim took {millis:.1f} ms behind responses:\n"
                 f"{plan_text}"
             )
+        _insert_daily_jobs(connection, 20000, "2 hours")
+        plan_text, millis = _explain_claim(connection, RESPONSE_WORK_TYPES)
+        assert "Seq Scan on python_processing_jobs" not in plan_text
+        assert millis < 100, (
+            f"response claim took {millis:.1f} ms behind daily jobs:\n"
+            f"{plan_text}"
+        )
 
-        database = Database(connection_info)
-        try:
-            response = database.claim_job(
-                owner="depth-response", work_types=RESPONSE_WORK_TYPES
-            )
-            derived = database.claim_job(
-                owner="depth-derived", work_types=DERIVED_WITHOUT_BUILDS
-            )
-        finally:
-            database.close()
-        assert response is not None and response.work_type == "process_observation"
-        assert derived is not None and derived.work_type == "reconcile_ranked_day"
+    database = Database(connection_info)
+    try:
+        response = database.claim_job(
+            owner="depth-response", work_types=RESPONSE_WORK_TYPES
+        )
+        derived = database.claim_job(
+            owner="depth-derived", work_types=DERIVED_WITHOUT_BUILDS
+        )
+    finally:
+        database.close()
+    assert response is not None and response.work_type == "process_observation"
+    assert derived is not None and derived.work_type == "reconcile_ranked_day"
 
 
 def test_claim_skips_dead_queue_entries_left_before_vacuum(database_url: str) -> None:
@@ -507,7 +520,7 @@ def test_claim_probe_skips_unsupported_head_and_keeps_age_fairness(
     # unknown-priority job (unbounded age fairness).
     with _production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            for index in range(300):
+            for index in range(_CLAIM_CANDIDATE_LIMIT + 8):
                 observation_id = _insert_observation(
                     connection, occurrence_key=f"unsupported-head-{index}"
                 )
@@ -652,7 +665,7 @@ def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
                 """,
                 (second_dependency_id,),
             )
-            for index in range(200):
+            for index in range(_CLAIM_CANDIDATE_LIMIT + 8):
                 _insert_job(
                     connection,
                     work_type="process_observation",
@@ -722,7 +735,7 @@ def test_expired_lease_probe_claims_expired_lease_at_depth(database_url: str) ->
                 """,
                 (expired_id,),
             )
-            for index in range(200):
+            for index in range(_CLAIM_CANDIDATE_LIMIT + 8):
                 _insert_job(
                     connection,
                     work_type="process_observation",
@@ -739,7 +752,7 @@ def test_expired_lease_probe_claims_expired_lease_at_depth(database_url: str) ->
             claim = database.claim_job(owner="expired-recovery")
             assert claim is not None
             assert claim.job_id == expired_id, (
-                "the 3-hour-old expired lease must outrank 200 fresh pending jobs"
+                "the 3-hour-old expired lease must outrank fresh pending jobs"
             )
             assert (
                 database.scalar(
@@ -800,53 +813,52 @@ def test_reset_live_and_backfill_priorities_are_claimed_in_order(
 
 
 def test_claims_at_a_reset_backlog_skip_reset_work_they_cannot_take(
-    database_url: str,
+    depth_database: str,
 ) -> None:
     # At 05:47 on 8 Oct 2026 a planned claim's check for waiting Reset work
     # read every finished Reset job first, 0.45 s, and every claim's catch-all
     # probe read every waiting Reset job, 6,404 of them at 05:50.
-    with _production_database(database_url) as connection_info:
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            _seed_production_depth(connection)
-            connection.execute(
-                """
-                INSERT INTO python_processing_jobs (
-                    observation_id, work_type, deduplication_key, input_json,
-                    status, due_at, priority, created_at, completed_at,
-                    parser_version, processing_version, domain_rule_version,
-                    analytics_rule_version
-                )
-                SELECT id, 'process_observation', 'reset-backlog:' || id, '{}',
-                       CASE WHEN id <= 89220 THEN 'pending' ELSE 'complete' END,
-                       clock_timestamp() - interval '10 minutes', %s,
-                       clock_timestamp() - interval '10 minutes',
-                       CASE WHEN id > 89220 THEN clock_timestamp() END,
-                       'supercell-source-parser-v1', 'clashlens-domain-processing-v1',
-                       'clashlens-domain-rules-v1', 'legend-analytics-v1'
-                FROM collector_observations WHERE id > 69220
-                """,
-                (PYTHON_RESET_PRIORITY,),
+    connection_info = depth_database
+    with psycopg.connect(connection_info, autocommit=True) as connection:
+        connection.execute(
+            """
+            INSERT INTO python_processing_jobs (
+                observation_id, work_type, deduplication_key, input_json,
+                status, due_at, priority, created_at, completed_at,
+                parser_version, processing_version, domain_rule_version,
+                analytics_rule_version
             )
-            connection.execute("ANALYZE python_processing_jobs")
-            live_job = connection.execute(
-                "SELECT min(id) FROM python_processing_jobs WHERE priority = %s"
-                " AND status = 'pending' AND due_at <= clock_timestamp()",
-                (PYTHON_LIVE_PRIORITY,),
-            ).fetchone()[0]
-            for options in ({}, {"planned": True}, {"planned": True, "job_id": live_job}):
-                statement, params = _claim_select_statement(
-                    "python_processing_jobs_worker", reset_first=True, **options
-                )
-                plan_text = "\n".join(
-                    _database_text(row[0])
-                    for row in connection.execute(
-                        f"EXPLAIN (ANALYZE, COSTS OFF) {statement}", params
-                    ).fetchall()
-                )
-                removed = re.findall(r"Rows Removed by Filter: (\d+)", plan_text)
-                assert max(map(int, removed), default=0) < 1000, (
-                    f"claim {options} read Reset work it cannot take:\n{plan_text}"
-                )
+            SELECT id, 'process_observation', 'reset-backlog:' || id, '{}',
+                   CASE WHEN id <= 89220 THEN 'pending' ELSE 'complete' END,
+                   clock_timestamp() - interval '10 minutes', %s,
+                   clock_timestamp() - interval '10 minutes',
+                   CASE WHEN id > 89220 THEN clock_timestamp() END,
+                   'supercell-source-parser-v1', 'clashlens-domain-processing-v1',
+                   'clashlens-domain-rules-v1', 'legend-analytics-v1'
+            FROM collector_observations WHERE id > 69220
+            """,
+            (PYTHON_RESET_PRIORITY,),
+        )
+        connection.execute("ANALYZE python_processing_jobs")
+        live_job = connection.execute(
+            "SELECT min(id) FROM python_processing_jobs WHERE priority = %s"
+            " AND status = 'pending' AND due_at <= clock_timestamp()",
+            (PYTHON_LIVE_PRIORITY,),
+        ).fetchone()[0]
+        for options in ({}, {"planned": True}, {"planned": True, "job_id": live_job}):
+            statement, params = _claim_select_statement(
+                "python_processing_jobs_worker", reset_first=True, **options
+            )
+            plan_text = "\n".join(
+                _database_text(row[0])
+                for row in connection.execute(
+                    f"EXPLAIN (ANALYZE, COSTS OFF) {statement}", params
+                ).fetchall()
+            )
+            removed = re.findall(r"Rows Removed by Filter: (\d+)", plan_text)
+            assert max(map(int, removed), default=0) < 1000, (
+                f"claim {options} read Reset work it cannot take:\n{plan_text}"
+            )
 
 
 @pytest.mark.parametrize(

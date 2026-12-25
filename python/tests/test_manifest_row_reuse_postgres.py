@@ -10,7 +10,6 @@ from typing import Any
 import psycopg
 import pytest
 from boundary_manifest_postgres_support import (
-    PLAYERS,
     per_player_inputs,
     seed_population,
 )
@@ -24,6 +23,8 @@ from clashlens.boundary_manifest import (
     manifest_digest,
 )
 from clashlens.db import Database
+
+PLAYERS = 160
 
 
 def _canonical(value: Any) -> str:

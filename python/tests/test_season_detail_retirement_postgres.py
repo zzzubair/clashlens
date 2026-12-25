@@ -883,17 +883,11 @@ def test_failure_injection_preserves_summaries_and_fence(database_url: str) -> N
                 blocked = retire_season_detail(connection, SEASON, apply=True)
                 assert blocked["status"] == "blocked"
                 assert blocked["reason"] == "player_summaries_missing"
-                connection.rollback()
-                # Caller-owned transaction rollback restores detail.
-                connection.execute(
-                    "DELETE FROM api_player_daily_logs WHERE official_season_id = %s",
-                    (SEASON,),
-                )
-                connection.rollback()
                 assert connection.execute(
                     "SELECT count(*) FROM api_player_daily_logs WHERE official_season_id = %s",
                     (SEASON,),
                 ).fetchone()[0] == 28
+                connection.rollback()
                 assert api_players.get_player_season_summary(database, "#2PP", SEASON) == before
                 assert is_season_detail_retired(connection, SEASON) is True
                 connection.rollback()

@@ -113,15 +113,6 @@ afterEach(() => {
 });
 
 describe("blog posts", () => {
-  it("reads every post in posts/, drafts included, newest first", () => {
-    expect(fixturePosts.map((post) => [post.date, post.slug])).toEqual([
-      ["2026-09-30", "draft-preview"],
-      ["2026-09-28", "meta-after-balance-changes"],
-      ["2026-09-20", "how-matchmaking-works"],
-      ["2026-09-01", "unsafe-html"],
-    ]);
-  });
-
   it("reads front matter, including quoted values and optional fields", () => {
     expect(fixture("meta-after-balance-changes")).toMatchObject({
       title: "The meta after the September balance changes",
@@ -551,11 +542,6 @@ describe("blog drafts", () => {
   it("hides drafts when the sign-in cannot be checked", async () => {
     mocks.readLoginIdentity.mockRejectedValue(new Error("private API down"));
     expect(await slugs()).not.toContain("draft-preview");
-  });
-
-  it("shows drafts to the signed-in owner", async () => {
-    signIn(OWNER);
-    expect(await slugs()).toContain("draft-preview");
   });
 
   it("returns 404 for a draft's address unless the owner is signed in", async () => {

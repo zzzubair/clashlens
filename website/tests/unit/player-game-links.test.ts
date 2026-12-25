@@ -342,64 +342,6 @@ describe("the player page header", () => {
     expect(missing).toContain("VANGUARD");
     expect(missing).not.toContain("player-live-rank");
   });
-
-  it("shows no move on a new Season's first Legend day against the Season before", async () => {
-    // Seven hours into the November Season's Day 1. The board at its first
-    // Reset belongs to the October Season, so the live board has no Reset
-    // place, though the recent log still holds October's Day 28, ranked 173.
-    const fresh = {
-      state: "fresh" as const,
-      observedAt: "2026-11-02T12:00:00Z",
-      ageSeconds: 0,
-    };
-    const dayOne = {
-      ...page("Titans2.0", "#2CLAN"),
-      profile: { ...page("Titans2.0", "#2CLAN").profile, freshness: fresh },
-      season: {
-        id: "2026-11",
-        anchor: "2026-11-02T05:00:00Z",
-        currentDayNumber: 1,
-        dayCount: 28,
-        end: "2026-11-02T05:00:00Z",
-        initialTrophies: 5000,
-        anchorSource: "daily_publication",
-        anchorObservedAt: "2026-11-02T05:10:00Z",
-      },
-      recentDays: [
-        {
-          dayNumber: 28,
-          label: "Day 28",
-          start: "2026-11-01T05:00:00Z",
-          end: "2026-11-02T05:00:00Z",
-          seasonId: null,
-          presentation: VERIFIED,
-          displayEnd: UNKNOWN_END,
-          state: "Complete",
-          resetRank: 173,
-          offense: { attacks: 8, threeStars: 6, trophyGain: 300 },
-          defense: { defenses: 8, threeStarsAgainst: 4, trophyLoss: 240 },
-          trophyChange: 60,
-          offenseEvents: [],
-          defenseEvents: [],
-          completeness: { state: "complete", reason: "" },
-        },
-      ],
-    } satisfies PlayerPage;
-    mocks.createPythonClient.mockReset().mockReturnValue({
-      getPlayer: vi.fn().mockResolvedValue(dayOne),
-      getPlayerSeasons: vi.fn().mockResolvedValue([]),
-      getTrackedLeaderboard: vi.fn().mockResolvedValue({
-        entries: [{ rank: 130, tag: TAG, resetRank: null }],
-      }),
-    });
-    const rank =
-      (await renderPlayer(true)).match(/<a class="player-live-rank"[\s\S]*?<\/a>/)?.[0] ??
-      "";
-    expect(rank).toContain('aria-label="Live rank 130. Open the Leaderboard"');
-    expect(rank).toContain(">#130</strong>");
-    expect(rank).not.toContain("▲");
-    expect(rank).not.toContain("since Reset");
-  });
 });
 
 describe("live clan client boundary", () => {

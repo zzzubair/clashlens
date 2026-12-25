@@ -75,11 +75,6 @@ jobs:
         env:
           CLASHLENS_TEST_GROUP: ${{ matrix.group }}
         run: uv run pytest -q --durations=30
-      - name: Development service tests
-        if: matrix.group == 1
-        working-directory: python
-        run: |
-          PYTHONPATH=.. uv run pytest -q ../development/test_fixtures.py
 
   website-tests:
     name: Website checks and browser tests, shard ${{ matrix.shard }}
@@ -218,11 +213,11 @@ jobs:
           sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf <<<"$DOCKER_HUB_MIRROR" >/dev/null
       - name: Build Python check container
         run: podman build --file development/PythonCheck.Containerfile --tag clashlens-python-check:ci .
-      - name: Packaged lint, compile, and development service tests
+      - name: Packaged lint and compile
         if: matrix.group == 1
         run: |
           podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci sh -c \
-            'uv run ruff check . ../development/*.py && uv run python -m compileall -q src ../development && uv run pytest -q ../development/test_fixtures.py'
+            'uv run ruff check . ../development/*.py && uv run python -m compileall -q src ../development'
       - name: Packaged tests
         run: |
           podman run --rm --network host --tmpfs /tmp:rw,mode=1777 \

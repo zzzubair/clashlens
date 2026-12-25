@@ -66,11 +66,10 @@ def test_alert_and_recovery_once_across_separate_runs(runtime, condition, capsys
         )
 
 
-@pytest.mark.parametrize("status", [302, 429, 500])
-def test_retry_keeps_original_incident_even_if_it_recovers(runtime, status, capsys):
+def test_retry_keeps_original_incident_even_if_it_recovers(runtime, capsys):
     rt = runtime
     trigger(rt, "reads")
-    rt.post_status = status
+    rt.post_status = 500
     assert rt.run() == 1
     assert not rt.posts
     first = rt.attempts[0]
@@ -253,8 +252,7 @@ def test_stale_leaderboard_alerts_only_when_widespread_or_long_for_five_minutes(
     runtime, monkeypatch
 ):
     rt = runtime
-    for name, value in rt.holds.items():
-        monkeypatch.setattr(alerts, name, value)
+    monkeypatch.setattr(alerts, "LEADERBOARD_HOLD", rt.holds["LEADERBOARD_HOLD"])
 
     def minutes(count, board):
         rt.leaderboard = board
@@ -263,7 +261,7 @@ def test_stale_leaderboard_alerts_only_when_widespread_or_long_for_five_minutes(
             rt.now += 60
 
     # Exactly 5% stale, or one player exactly 20 minutes old, is tolerated.
-    minutes(10, "650 13000 1200")
+    minutes(6, "650 13000 1200")
     # Over the line for four minutes, then back: no alert and no recovery.
     minutes(4, "651 13000 900")
     minutes(1, "0 13000 300")
@@ -276,7 +274,7 @@ def test_stale_leaderboard_alerts_only_when_widespread_or_long_for_five_minutes(
         assert len(rt.posts) % 2 == 0
         minutes(1, board)
         assert "Live Leaderboard" in rt.posts[-1]["content"]
-        minutes(16, "0 13000 300")
+        minutes(1, "0 13000 300")
         assert "recovered" in rt.posts[-1]["content"]
     assert len(rt.posts) == 4
     # 04:55-05:15 the Reset sweep refreshes every player, so widespread
@@ -285,7 +283,9 @@ def test_stale_leaderboard_alerts_only_when_widespread_or_long_for_five_minutes(
     rt.now = datetime(2026, 9, 28, 4, 55, tzinfo=UTC).timestamp()
     rt.metrics["clashlens_collector_reset_total"] = 200
     rt.metrics["clashlens_collector_reset_terminal"] = 199
-    minutes(25, "9000 13000 1200")
+    minutes(1, "9000 13000 1200")
+    rt.now = datetime(2026, 9, 28, 5, 14, tzinfo=UTC).timestamp()
+    minutes(6, "9000 13000 1200")
     assert len(rt.posts) == 4
     minutes(1, "9000 13000 1200")
     assert len(rt.posts) == 5

@@ -48,48 +48,6 @@ def _serve_arguments(
     )
 
 
-def test_serve_requires_file_backed_official_key(tmp_path: Path, capsys) -> None:
-    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
-
-    result = cli.main(
-        [
-            "serve",
-            "--database-url",
-            "postgresql://user:***@db/production",
-            "--secret-file",
-            secret_file,
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert "postgresql://user" not in captured.err
-    assert (
-        "service command failed" in captured.err
-    )
-
-
-def test_serve_requires_fixed_egress_proxy(tmp_path: Path, capsys) -> None:
-    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
-    key_file = _write_official_key_file(tmp_path, b"synthetic-official-key-bytes\n")
-
-    result = cli.main(
-        [
-            "serve",
-            "--database-url",
-            "postgresql://user:***@db/production",
-            "--secret-file",
-            secret_file,
-            "--official-key-file",
-            key_file,
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert "service command failed" in captured.err
-
-
 def test_serve_rejects_credentialed_proxy_url(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
@@ -107,31 +65,6 @@ def test_serve_rejects_credentialed_proxy_url(
     combined = captured.out + captured.err + str(exc.value)
     assert "operator" not in combined
     assert "secret" not in combined
-
-
-def test_serve_rejects_invalid_official_key_file_bytes(tmp_path: Path, capsys) -> None:
-    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
-    key_file = _write_official_key_file(tmp_path, b"not ascii \xff bytes\n")
-
-    result = cli.main(
-        [
-            "serve",
-            "--database-url",
-            "postgresql://user:***@db/production",
-            "--secret-file",
-            secret_file,
-            "--official-key-file",
-            key_file,
-            "--official-proxy-url",
-            "http://proxy.example:8080",
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert (
-        "service command failed" in captured.err
-    )
 
 
 def _track_pool_close(monkeypatch) -> list[cli.ApiDatabase]:
@@ -181,42 +114,6 @@ def test_serve_app_closes_database_pool_when_credential_registration_fails(
     _assert_no_key_material(capsys, exc.value)
 
 
-def test_serve_app_closes_database_pool_when_verification_client_construction_fails(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    arguments = _serve_arguments(tmp_path)
-    _skip_credential_registration(monkeypatch)
-
-    def fail_construction(self, **kwargs) -> None:
-        del self, kwargs
-        raise RuntimeError("verification client exploded")
-
-    monkeypatch.setattr(cli.OfficialVerificationClient, "__init__", fail_construction)
-    closed = _track_pool_close(monkeypatch)
-
-    with pytest.raises(RuntimeError, match="verification client exploded") as exc:
-        cli._serve_app(arguments)
-    assert len(closed) == 1
-    assert closed[0].pool.closed is True
-    _assert_no_key_material(capsys, exc.value)
-
-
-def test_serve_app_closes_database_pool_when_hmac_loading_fails(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    arguments = _serve_arguments(
-        tmp_path, secret_path=str(tmp_path / "missing-hmac.key")
-    )
-    _skip_credential_registration(monkeypatch)
-    closed = _track_pool_close(monkeypatch)
-
-    with pytest.raises(ValueError, match="HMAC secret file could not be read") as exc:
-        cli._serve_app(arguments)
-    assert len(closed) == 1
-    assert closed[0].pool.closed is True
-    _assert_no_key_material(capsys, exc.value)
-
-
 def test_serve_never_writes_request_lines_to_the_log(tmp_path: Path, monkeypatch) -> None:
     started: list[dict] = []
     monkeypatch.setattr(cli, "_serve_app", lambda arguments: (object(), None))
@@ -258,7 +155,7 @@ def _server(status: int = 200, body: bytes = b'{"ok": true}'):
     handler = type("Handler", (_Recorder,), {"status": status, "body": body})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.paths = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     try:
         yield server

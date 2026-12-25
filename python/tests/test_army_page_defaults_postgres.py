@@ -31,7 +31,7 @@ from domain_test_support import domain_database, store_observation, text
 from fastapi.testclient import TestClient
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 
-from clashlens import army_rank_bands
+from clashlens import api_analytics, army_rank_bands
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
@@ -132,6 +132,7 @@ def test_page_request_reads_attacks_from_every_finished_day(
                 response = client.get(target, headers=signed_headers(target))
                 assert response.status_code == 200, response.text
                 # Held for longer, it answers that it took too long.
+                monkeypatch.setattr(api_analytics, "ARMY_ANALYTICS_PRIMARY_POOL_TIMEOUT_SECONDS", 0.3)
                 held = [api.pool.getconn() for _ in range(api.pool.max_size)]
                 try:
                     response = client.get(target, headers=signed_headers(target))

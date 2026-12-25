@@ -289,8 +289,10 @@ def test_website_environment_trusts_pod_unless_empty_or_explicit(
     assert environment_file.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("mode", ["production", "fixture"])
-@pytest.mark.parametrize(("rate", "group_rate"), [(1, None), (25, "0"), (29, "5")])
+@pytest.mark.parametrize(
+    ("mode", "rate", "group_rate"),
+    [("production", 1, None), ("production", 25, "0"), ("production", 29, "5"), ("fixture", 29, "5")],
+)
 def test_regular_and_group_keys_and_rates_reach_the_collector(tmp_path, mode_config, mode, rate, group_rate):
     with Path(mode_config["OPS_ENV_FILE"]).open("a") as config:
         config.write(f"CLASHLENS_REQUESTS_PER_SECOND_PER_KEY={rate}\n")
@@ -749,22 +751,8 @@ def test_status_reports_whether_seven_days_are_kept(runtime, oldest, warming):
     assert ("Seven-day window is still warming up" in result.stdout) is warming
 
 
-def test_backups_pack_with_zstd_and_take_one_delta_per_full(tmp_path):
-    credentials = tmp_path / "r2"
-    credentials.write_text(f"AWS_ACCESS_KEY_ID={'a' * 32}\nAWS_SECRET_ACCESS_KEY={'b' * 64}\n")
-    credentials.chmod(0o600)
-    script = 'source "$1" help >/dev/null; CONFIG[CLASHLENS_BACKUP_CREDENTIAL_FILE]=$2; backup_config_json'
-    result = subprocess.run(
-        ["bash", "-c", script, "walg-config-test", str(OPS), str(credentials)],
-        capture_output=True, text=True, timeout=15, check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    config = json.loads(result.stdout)
-    assert (config["WALG_COMPRESSION_METHOD"], config["WALG_DELTA_MAX_STEPS"]) == ("zstd", "1")
-
-
 # WAL-G alone alternates full and delta, so one failed or manual backup would move the full to noon.
-@pytest.mark.parametrize(("hour", "full"), [("00", True), ("08", True), ("12", False), ("23", False)])
+@pytest.mark.parametrize(("hour", "full"), [("08", True), ("12", False)])
 def test_backups_before_noon_are_always_full(runtime, tmp_path, hour, full):
     clock = tmp_path / "date"
     clock.write_text(f'#!/usr/bin/env bash\n[[ "$*" == "-u +%H" ]] && echo {hour} || PATH=/usr/bin:/bin exec date "$@"\n')

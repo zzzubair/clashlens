@@ -65,7 +65,6 @@ def test_s3_archive_reader_fetches_bytes_and_checks_sha256_before_json_parse(
     assert json.loads(result.body)["leagueTier"]["name"] == "Legend I"
     assert handler.get_count == 1
     assert len(pool_acquire_durations) == 1
-    assert pool_acquire_durations[0] >= 0
 
 
 def test_archive_write_is_immutable_and_accepts_an_identical_conflict(

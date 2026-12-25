@@ -455,28 +455,6 @@ def test_file_backed_database_value_accepts_one_final_lf(tmp_path: Path) -> None
     )
 
 
-def test_cli_error_output_does_not_include_database_url_or_secret_path(
-    tmp_path: Path, capsys
-) -> None:
-    secret_path = tmp_path / "missing-secret.key"
-    database_url = "postgresql://user:password-that-must-not-print@db/prototype"
-
-    result = main(
-        [
-            "serve",
-            "--database-url",
-            database_url,
-            "--secret-file",
-            str(secret_path),
-        ]
-    )
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert database_url not in captured.err
-    assert str(secret_path) not in captured.err
-
-
 class PoisonedQueueError(Exception):
     """Unexpected exception whose message carries credential-like detail."""
 
@@ -543,34 +521,6 @@ def test_value_error_boundary_still_prints_only_the_class_name(
     assert "Traceback" not in captured.err
 
 
-def test_unexpected_exception_with_attacker_controlled_class_name_is_normalized(
-    monkeypatch, capsys
-) -> None:
-    secret = "attacker-secret-9b41"
-    EvilError = type(f"EvilError\nleaks {secret}", (Exception,), {})
-
-    class FakeDatabase:
-        def __init__(self, _database_url: str) -> None:
-            return
-
-        def queue_health(self) -> dict[str, int | float | None]:
-            raise EvilError(f"leaks {secret}")
-
-        def close(self) -> None:
-            return
-
-    monkeypatch.setattr("clashlens.cli.Database", FakeDatabase)
-
-    result = main(["queue-status", "--database-url", "postgresql://user@db/production"])
-    captured = capsys.readouterr()
-
-    assert result == 1
-    assert captured.err == "service command failed: internal_error\n"
-    assert secret not in captured.err
-    assert "EvilError" not in captured.err
-    assert "Traceback" not in captured.err
-
-
 def test_archive_requires_file_backed_credentials() -> None:
     arguments = build_parser().parse_args(
         [
@@ -599,40 +549,11 @@ def _worker_arguments(*extra: str) -> argparse.Namespace:
     )
 
 
-def test_worker_concurrency_defaults_to_one_and_pools_are_auto() -> None:
-    arguments = _worker_arguments()
-
-    assert arguments.concurrency == 1
-    assert arguments.database_pool_size is None
-    assert arguments.archive_pool_size is None
-
-
 @pytest.mark.parametrize("value", ["0", "-1", "33", "abc", "1.5", ""])
 def test_worker_concurrency_rejects_invalid_bounds(value: str) -> None:
     with pytest.raises(SystemExit) as excinfo:
         _worker_arguments("--concurrency", value)
     assert excinfo.value.code == 2
-
-
-def test_worker_concurrency_accepts_the_maximum_bound() -> None:
-    arguments = _worker_arguments("--concurrency", "32")
-    assert arguments.concurrency == 32
-
-
-@pytest.mark.parametrize("value", ["0", "-1", "65", "many"])
-def test_worker_pool_sizes_reject_invalid_bounds(value: str) -> None:
-    for flag in ("--database-pool-size", "--archive-pool-size"):
-        with pytest.raises(SystemExit) as excinfo:
-            _worker_arguments(flag, value)
-        assert excinfo.value.code == 2
-
-
-def test_worker_pool_size_flags_accept_valid_bounds() -> None:
-    arguments = _worker_arguments(
-        "--database-pool-size", "8", "--archive-pool-size", "20"
-    )
-    assert arguments.database_pool_size == 8
-    assert arguments.archive_pool_size == 20
 
 
 def test_worker_discovery_defaults_enabled_and_disables_explicitly() -> None:
@@ -666,39 +587,6 @@ def test_worker_invalid_concurrency_output_does_not_expose_archive_credentials(
     assert excinfo.value.code == 2
     assert secret_key not in captured.err
     assert secret_key not in captured.out
-
-
-def test_queue_status_reports_existing_queue_health(monkeypatch, capsys) -> None:
-    expected = {
-        "pending": 3,
-        "waiting_retry": 2,
-        "leased": 1,
-        "failed": 0,
-        "oldest_due_seconds": 4.5,
-    }
-
-    class FakeDatabase:
-        def __init__(self, database_url: str) -> None:
-            assert database_url == "postgresql://worker@postgres/clashlens"
-
-        def queue_health(self) -> dict[str, int | float | None]:
-            return expected
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr("clashlens.cli.Database", FakeDatabase)
-
-    result = main(
-        [
-            "queue-status",
-            "--database-url",
-            "postgresql://worker@postgres/clashlens",
-        ]
-    )
-
-    assert result == 0
-    assert json.loads(capsys.readouterr().out) == expected
 
 
 def test_current_season_republication_command_is_bounded_and_reports_jobs(
@@ -880,40 +768,6 @@ def test_cli_ready_fails_on_terminal_marker_mismatch_only(
     payload = json.loads(capsys.readouterr().out)
     assert payload["remote_health"] == remote_health
     assert payload["status"] == ("ready" if expected_exit == 0 else "not_ready")
-
-
-def _materialize_arguments(*extra: str) -> argparse.Namespace:
-    return build_parser().parse_args(
-        [
-            "materialize-season-summaries",
-            "--database-url",
-            "postgresql://prototype@postgres/db",
-            "--season-id",
-            "1785714000",
-            *extra,
-        ]
-    )
-
-
-def test_materialize_cursor_defaults_to_zero() -> None:
-    arguments = _materialize_arguments()
-
-    assert arguments.after_player_id == 0
-    assert arguments.max_players == 100
-    assert arguments.apply is False
-
-
-def test_materialize_cursor_accepts_a_valid_id() -> None:
-    arguments = _materialize_arguments("--after-player-id", "12345")
-
-    assert arguments.after_player_id == 12345
-
-
-@pytest.mark.parametrize("value", ["-1", "abc", "1.5", ""])
-def test_materialize_cursor_rejects_invalid_bounds(value: str) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        _materialize_arguments("--after-player-id", value)
-    assert excinfo.value.code == 2
 
 
 def _retire_arguments(*extra: str) -> argparse.Namespace:

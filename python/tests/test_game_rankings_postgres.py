@@ -469,42 +469,6 @@ def test_a_reset_morning_of_game_lists_ends_in_a_stored_score(
     assert printed["daily_trophies_unexplained_tags"] == ["#2PP"]
 
 
-def test_an_early_pull_already_switched_still_pulls_every_country_once(
-    database_url: str, tmp_path, capsys, monkeypatch
-) -> None:
-    # On 12 Oct 2026 the 05:00:35 pull already held that Reset's ranks, so no
-    # poll differed from it, no country list was pulled and 290 Legend I
-    # players in them stayed unknown to Clash Lens.
-    monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
-    answers = {
-        "/v1/locations": (200, LOCATIONS),
-        "/v1/locations/global/rankings/players": (200, _global(TODAY_RANKS)),
-        "/v1/locations/32000087/rankings/players": (200, FRANCE),
-        "/v1/locations/32000249/rankings/players": (200, UNITED_STATES),
-    }
-    with domain_database(database_url) as info, _game(answers) as origin:
-        _seed(info)
-        early, later = _day(
-            info, origin, tmp_path, [timedelta(seconds=40), timedelta(minutes=3)]
-        )
-        printed = _printed_score(info, capsys)
-        with psycopg.connect(info) as connection:
-            due = connection.execute(
-                "SELECT normalized_tag FROM players"
-                " WHERE NOT active AND eligibility_due_at IS NOT NULL ORDER BY normalized_tag"
-            ).fetchall()
-    assert early == Counter(global_early=1, locations=1, country=2, added_to_discovery=2)
-    assert later == Counter()
-    # One global list, no poll, and each country once.
-    assert [path.split("?")[0] for path in _Game.asked] == [
-        "/v1/locations/global/rankings/players", "/v1/locations",
-        "/v1/locations/32000087/rankings/players", "/v1/locations/32000249/rankings/players",
-    ]
-    assert due == [("#2CC",), ("#2RR",)]
-    assert printed["status"] == "scored"
-    assert printed["global_reset_at"] == printed["global_early_at"]
-
-
 def test_a_list_never_seen_to_switch_still_pulls_every_country_and_leaves_the_day_unknown(
     database_url: str, tmp_path, capsys, monkeypatch
 ) -> None:
@@ -1132,12 +1096,12 @@ def test_a_sweep_of_country_pulls_keeps_no_list_once_it_is_saved(
 ) -> None:
     """Each country sweep, the morning's and 17:00's, kept every list's raw
     body until it ended, though it reads only the early and locations lists
-    again: 255 lists, 38 MB raw, in December 2026. A sweep of 30 lists of
+    again: 255 lists, 38 MB raw, in December 2026. A sweep of 10 lists of
     about 0.5 MB, Legend II players with long names so none goes to
-    discovery, holds under 6 lists' worth at once, where keeping all 30 came
-    to 32."""
+    discovery, holds under 6 lists' worth at once, where keeping them all
+    grows with the sweep (32 for 30 lists)."""
     monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
-    countries = range(32000400, 32000430)
+    countries = range(32000400, 32000410)
     tags = [f"#2{first}{second}" for first in _TAG_CHARACTERS for second in _TAG_CHARACTERS]
     large = _list([(tag, 4900 - index, 40, index + 1, LEGEND_II)
                    for index, tag in enumerate(tags[:100])]

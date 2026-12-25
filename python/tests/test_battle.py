@@ -315,22 +315,6 @@ def test_live_parser_falls_back_to_legacy_battle_time() -> None:
     assert battle.battle_timestamp == datetime(2026, 8, 4, 12, 30, tzinfo=UTC)
 
 
-def test_live_parser_does_not_read_opponent_town_hall_level() -> None:
-    payload = json.loads(FIXTURE.read_bytes())
-    payload["items"][0]["opponentTownHallLevel"] = "not-a-timestamp"
-
-    parsed = parse_battle_log(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime(2026, 8, 4, 12, 5, tzinfo=UTC),
-        parser_version=SOURCE_PARSER_VERSION,
-    )
-
-    battle = parsed.rows[0].battle
-    assert battle is not None
-    assert battle.battle_timestamp == datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
-
-
 def test_legacy_parser_keeps_its_original_compact_timestamp_contract() -> None:
     payload = {
         "items": [

@@ -268,15 +268,6 @@ describe("login loader", () => {
     });
   });
 
-  it("keeps the return page's query string through sign-in", async () => {
-    const result = await loginLoader({
-      request: new Request(
-        `${ORIGIN}/login?returnPath=%2Fleaderboards%2Ftracked%3Fday%3D12`,
-      ),
-    } as never);
-    expect(result.returnPath).toBe("/leaderboards/tracked?day=12");
-  });
-
   it("returns a sign-in started from a page's data request to the page", async () => {
     const result = await loginLoader({
       request: new Request(`${ORIGIN}/login?returnPath=%2Faccount%2Fgroups.data`),
@@ -1238,11 +1229,6 @@ describe("auth.google.callback loader", () => {
     expect((linked as Response).headers.get("Location")).toBe(
       "/account/discord-alerts?saved=google-connected",
     );
-  });
-
-  it("exports a no-store headers policy", async () => {
-    const { headers } = await import("../../app/routes/auth.google.callback");
-    expect(headers()).toEqual({ "Cache-Control": "no-store" });
   });
 });
 

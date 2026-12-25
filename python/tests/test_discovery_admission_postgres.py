@@ -3,13 +3,11 @@ a waiting discovery check (migration 0147), with 0084's outcomes."""
 
 from __future__ import annotations
 
-import json
-import statistics
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from itertools import product
 from pathlib import Path
-from time import perf_counter, sleep
+from time import sleep
 from typing import Any
 
 import psycopg
@@ -393,23 +391,18 @@ def _seed_reset(connection: psycopg.Connection[Any]) -> int:
     return 20
 
 
-def _timed_pass(
-    connection: psycopg.Connection[Any], function: str, role: str | None
-) -> tuple[float, int]:
-    """One rolled-back pass: seconds taken and profile proofs asked."""
+def _proofs_in_one_pass(connection: psycopg.Connection[Any]) -> int:
+    """Profile proofs one rolled-back admission pass asks for."""
     proofs = (
         "SELECT coalesce(pg_stat_get_xact_function_calls("
         "'clashlens_eligibility_checked_since'::regproc), 0)"
     )
     with connection.transaction(force_rollback=True):
         before = connection.execute(proofs).fetchone()[0]
-        if role:
-            connection.execute(f"SET LOCAL ROLE {role}")
-        started = perf_counter()
-        connection.execute(f"SELECT {function}(%s)", (INSTANT,))
-        seconds = perf_counter() - started
+        connection.execute("SET LOCAL ROLE clashlens_collector")
+        connection.execute("SELECT clashlens_admit_discovery_profiles(%s)", (INSTANT,))
         connection.execute("RESET ROLE")
-        return seconds, connection.execute(proofs).fetchone()[0] - before
+        return connection.execute(proofs).fetchone()[0] - before
 
 
 def test_a_reset_admission_pass_asks_for_proof_only_for_waiting_checks(
@@ -417,21 +410,9 @@ def test_a_reset_admission_pass_asks_for_proof_only_for_waiting_checks(
 ) -> None:
     with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            _install_0084(connection)
             waiting = _seed_reset(connection)
             connection.execute("SET track_functions = 'all'")
             connection.execute("SET statement_timeout = '10s'")
-            runs: dict[str, list[tuple[float, int]]] = {}
-            for name, function, role in (
-                ("0084", "clashlens_admit_discovery_profiles_0084", None),
-                ("current", "clashlens_admit_discovery_profiles", "clashlens_collector"),
-            ):
-                runs[name] = [_timed_pass(connection, function, role) for _ in range(5)]
-
-    print(json.dumps({
-        name: {"median_ms": round(statistics.median(s for s, _ in rows) * 1000, 1),
-               "profile_proofs": rows[0][1]}
-        for name, rows in runs.items()
-    }, sort_keys=True))
+            proofs = _proofs_in_one_pass(connection)
     # At most once for each waiting check in each of the two housekeeping updates.
-    assert all(proofs <= 2 * waiting for _seconds, proofs in runs["current"])
+    assert proofs <= 2 * waiting

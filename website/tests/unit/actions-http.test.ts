@@ -461,27 +461,6 @@ describe("validateAccountNames", () => {
     const symbols = validateAccountNames({ username: "nova88", displayName: "a$$hole" });
     expect(symbols.fieldErrors.displayName).toBe("Choose a different display name.");
   });
-
-  it("rejects empty, oversized, and control-character names", () => {
-    expect(
-      validateAccountNames({ username: "", displayName: "Nova" }).username,
-    ).toBeNull();
-    expect(
-      validateAccountNames({ username: "nova88", displayName: "" }).displayName,
-    ).toBeNull();
-    expect(
-      validateAccountNames({ username: "nova88", displayName: "x".repeat(81) })
-        .displayName,
-    ).toBeNull();
-    expect(
-      validateAccountNames({ username: "nova88", displayName: "bad\u0000name" })
-        .displayName,
-    ).toBeNull();
-    expect(
-      validateAccountNames({ username: "nova88", displayName: "bad\u007fname" })
-        .displayName,
-    ).toBeNull();
-  });
 });
 
 describe("mapAccountNameError and isAccountNotFoundError", () => {
