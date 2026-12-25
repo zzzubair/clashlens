@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1013,7 +1014,8 @@ def test_a_rejected_reading_yields_to_an_accepted_one_saved_late(
 def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
     """A public profile names up to 500 players from their newest profiles.
     Joined as one table, 100 of them read all 480,000 saved profiles; each needs
-    one profile and its last sighting."""
+    one profile and its last sighting. Their lookups read the same, and the
+    saved days only of a Season 0 player, here every tenth."""
     players, history, plans = 200, 40, []
     with migrated_production_database(
         database_url, include_compact_collector=True
@@ -1054,6 +1056,16 @@ def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
             """INSERT INTO verified_player_links (
                    player_id, account_id, verification_request_id)
                SELECT id, 1, gen_random_uuid() FROM players""",
+            """UPDATE player_profile_versions
+               SET current_league_season_id = '0', source_contract_state = 'conflict'
+               WHERE id % 10000 = 0""",
+            f"""INSERT INTO api_player_daily_logs (
+                    player_id, ranked_day_start, ranked_day_end, version, state,
+                    coverage, battles)
+                SELECT id, start, start + interval '1 day', 1, 'Partial', 'partial', '[{{}}]'
+                FROM players, generate_series(
+                    '{ranked_day_for(NOW).season_start}'::timestamptz,
+                    '{ranked_day_for(NOW).start}'::timestamptz, interval '1 day') AS start""",
             "ANALYZE",
         ):
             connection.execute(statement)
@@ -1061,8 +1073,15 @@ def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
             connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params)
             .fetchone()[0][0]["Plan"]), connection.execute(sql, params))[1])
         listed = api_players.linked_players(explaining, 1)
+        found = api_player_lookup.read_lookups(explaining, [row[1] for row in listed], NOW)
     assert sorted(name for _id, _tag, name, _clan, _league in listed) == ["Name 0"] * players
-    assert _history_rows(plans) == 2 * players
+    named, standing, newest = plans
+    assert _history_rows([named]) == 2 * players
+    reasons = Counter(lookup.get("reason") for lookup in found.values())
+    assert reasons == {None: players * 9 // 10, "season_unconfirmed": players // 10}
+    assert _history_rows([standing]) == players
+    assert _history_rows([newest]) == 2 * players
+    assert _history_rows([newest], ("api_player_daily_logs",)) == players // 10
 
 
 def test_players_in_every_state_are_looked_up_together(database_url):
@@ -1102,8 +1121,9 @@ def test_players_in_every_state_are_looked_up_together(database_url):
                 connection.execute("UPDATE players SET active = true WHERE normalized_tag = '#CC2'")
                 connection.execute("DELETE FROM league_week_dirty")
                 connection.execute(
-                    "INSERT INTO league_week_dirty (player_id, week_start, source)"
-                    " SELECT id, %s, 'profile' FROM players WHERE normalized_tag = '#CQ2'",
+                    "INSERT INTO league_week_dirty (player_id, week_start, source, failed_at)"
+                    " SELECT id, %s, 'profile', CASE normalized_tag WHEN '#8YY' THEN now() END"
+                    " FROM players WHERE normalized_tag IN ('#CQ2', '#8YY')",
                     (ranked_day_for(NOW).start,))
                 seed_check(connection, "#GQ2", "profile", NOW - timedelta(days=31), not_found=NOW)
                 for tag, check in first_checks.items():
