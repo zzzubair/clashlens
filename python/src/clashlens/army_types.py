@@ -25,26 +25,32 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from fractions import Fraction
+from pathlib import Path
 from time import monotonic
 from typing import Any
+
+import psycopg
 
 from .army_decoder import DECODER_VERSION, with_unnamed_ids
 from .catalog import CATALOG_VERSION, unit_label
 from .domain import DomainRuleError, allocate_trophies
 
 CATEGORY = "army-types"
-RULES_VERSION = "army-types-v9"
+RULES_VERSION = "army-types-v10"
 
 OTHER, UNREADABLE = 1, 2
 THROWER, HYDRA, SUPER_BOWLER, FIREBALL_SUPER_MINION = 3, 4, 5, 6
 SUPER_YETI, DRAGON_RIDER, LAVALOON, RUIN_WITCH = 7, 8, 9, 10
 SUPER_ARCHER_RUIN_WITCH, ROCKET_BALLOON, ROOT_RIDER, DRAGONS = 11, 12, 13, 14
 SUPER_WITCH, THROWER_RUIN_WITCH, PEKKA_TITAN = 15, 16, 17
+HYBRID, HOG_RIDER, MASS_BALLOON = 18, 19, 20
+ELECTRO_DRAGON, BARCH, SUPER_BOWLER_SUPER_YETI = 21, 22, 23
 TYPE_NAMES = {
     OTHER: "Other",
     UNREADABLE: "Unreadable",
@@ -63,6 +69,12 @@ TYPE_NAMES = {
     SUPER_WITCH: "Fireball Super Witch",
     THROWER_RUIN_WITCH: "Thrower + Ruin Witch",
     PEKKA_TITAN: "P.E.K.K.A Titan",
+    HYBRID: "Hybrid",
+    HOG_RIDER: "Hog Rider",
+    MASS_BALLOON: "Mass Balloon",
+    ELECTRO_DRAGON: "Electro Dragon",
+    BARCH: "Barch",
+    SUPER_BOWLER_SUPER_YETI: "Super Bowler + Super Yeti",
 }
 
 # Camp space per home troop, from the game data (49 troops, checked against
@@ -125,6 +137,12 @@ COMBINATIONS = (
     Combination(LAVALOON, ((("troop:5",), 12), (("troop:17", "troop:76"), 1)), 40),
     Combination(FIREBALL_SUPER_MINION, ((("troop:84",), 4), (("troop:57",), 8)), 35),
     Combination(SUPER_ARCHER_RUIN_WITCH, ((("troop:27",), 8), (("troop:109",), 3)), 55),
+    Combination(HYBRID, ((("troop:24",), 5), (("troop:11",), 5)), 30),
+)
+LAST_COMBINATIONS = (
+    Combination(FIREBALL_SUPER_MINION,
+                ((("troop:84",), 4), (("troop:57",), 7), (("troop:150",), 2)), 35),
+    Combination(BARCH, ((("troop:0",), 100), (("troop:1",), 100)), 50),
 )
 SUPPORT_TROOPS = frozenset({
     "troop:7", "troop:123", "troop:58", "troop:13", "troop:17", "troop:76",
@@ -142,17 +160,24 @@ LEADER_TYPES = {
     "troop:8": DRAGONS,
     "troop:66": SUPER_WITCH,
     "troop:95": PEKKA_TITAN,
+    "troop:11": HOG_RIDER,
+    "troop:5": MASS_BALLOON,
+    "troop:59": ELECTRO_DRAGON,
 }
 LEADER_MINIMUM, LEADER_SHARE, LEADER_MARGIN = 3, 35, 10
 LEADING_PAIRS = {
     frozenset({"troop:132", "troop:109"}): THROWER_RUIN_WITCH,
     frozenset({"troop:95", "troop:9"}): PEKKA_TITAN,
+    frozenset({"troop:59", "troop:57"}): ELECTRO_DRAGON,
+    frozenset({"troop:59", "troop:5"}): ELECTRO_DRAGON,
+    frozenset({"troop:80", "troop:147"}): SUPER_BOWLER_SUPER_YETI,
 }
 PAIR_MINIMUM, PAIR_SHARE = 3, 50
 
 
-def classify(home_troops: Iterable[Any]) -> int:
-    """The type id for an army's home troops, as [troop id, count] pairs."""
+def _camp_space(home_troops: Iterable[Any]) -> tuple[Counter[str], Counter[str]] | None:
+    """How many of each troop an army brings and the camp space each fills,
+    a Squad counted as its members; None when a troop's space is unknown."""
     quantities: Counter[str] = Counter()
     space: Counter[str] = Counter()
     for entry in home_troops:
@@ -160,24 +185,50 @@ def classify(home_troops: Iterable[Any]) -> int:
             continue
         troop, count = str(entry[0]), int(entry[1])
         if troop not in CAMP_SPACE:
-            return UNREADABLE
+            return None
         members = SQUADS.get(troop, ((troop, 1),))
         ordinary = sum(CAMP_SPACE[member] * each for member, each in members)
         for member, each in members:
             quantities[member] += count * each
             space[member] += Fraction(
                 count * CAMP_SPACE[troop] * CAMP_SPACE[member] * each, ordinary)
-    total = sum(space.values())
-    if total == 0:
+    return quantities, space
+
+
+def _main_troops(space: Counter[str]) -> list[tuple[str, Any]]:
+    """The army's troops other than support, most camp space first."""
+    return sorted(
+        ((troop, used) for troop, used in space.items() if troop not in SUPPORT_TROOPS),
+        key=lambda item: (-item[1], item[0]),
+    )
+
+
+def classify(home_troops: Iterable[Any]) -> int:
+    """The type id for an army's home troops, as [troop id, count] pairs.
+
+    ``LAST_COMBINATIONS`` are tried in order and only on an army no other rule
+    names, so they never take one from a named type.
+    """
+    army = _camp_space(home_troops)
+    if army is None or not army[1]:
         return UNREADABLE
+    quantities, space = army
+    total = sum(space.values())
     matches = [rule.type_id for rule in COMBINATIONS if rule.matches(quantities, space, total)]
     if matches:
         return matches[0] if len(matches) == 1 else OTHER
-    main = {troop: used for troop, used in space.items() if troop not in SUPPORT_TROOPS}
-    if not main:
+    type_id = _leading_type(quantities, _main_troops(space))
+    if type_id != OTHER:
+        return type_id
+    return next((rule.type_id for rule in LAST_COMBINATIONS
+                 if rule.matches(quantities, space, total)), OTHER)
+
+
+def _leading_type(quantities: Counter[str], ranked: list[tuple[str, Any]]) -> int:
+    """The type named by the main troop, or two main troops, that lead."""
+    if not ranked:
         return OTHER
-    main_total = sum(main.values())
-    ranked = sorted(main.items(), key=lambda item: (-item[1], item[0]))
+    main_total = sum(used for _troop, used in ranked)
     leader, lead = ranked[0]
     second, runner_up = ranked[1] if len(ranked) > 1 else (leader, 0)
     if (
@@ -1024,6 +1075,80 @@ def read_day_totals(
         for index, value in enumerate(counts):
             total[index] += int(value)
     return totals
+
+
+def unnamed_armies(connection: Any) -> tuple[int, int, str] | None:
+    """How much of the newest counted Legend day no name covers: the share of
+    attacks in Other and in its largest unnamed army, in hundredths of a
+    percent, and that army's two largest main troops. Each share is the higher
+    of the Top 1,000's and all tracked players'. None until a day is counted
+    and every army has its type under these rules.
+
+    An older partly read army has no saved type and counts as named.
+    """
+    if not rules_ready(connection):
+        return None
+    day = connection.execute(
+        """
+        SELECT counted.ranked_day_start, (
+            SELECT id FROM leaderboard_snapshots
+            WHERE snapshot_kind = 'frozen' AND state = 'published'
+              AND boundary_at = counted.ranked_day_start + interval '1 day'
+            ORDER BY version DESC LIMIT 1)
+        FROM army_type_counted_days AS counted
+        ORDER BY counted.ranked_day_start DESC LIMIT 1
+        """
+    ).fetchone()
+    if day is None:
+        return None
+    totals, other = [0, 0], [0, 0]
+    unnamed: dict[str, list[int]] = {}
+    for troops, *attacks in connection.execute(
+        """
+        SELECT army.home_troops, sum(saved.attacks), sum(saved.top_attacks)
+        FROM (
+            SELECT CASE WHEN label.type_id = %s THEN counts.exact_army_id END AS other_id,
+                   sum(counts.attacks) AS attacks,
+                   COALESCE(sum(counts.attacks) FILTER (WHERE entry.player_id IS NOT NULL),
+                            0) AS top_attacks
+            FROM army_package_day_counts AS counts
+            LEFT JOIN army_package_types AS label
+              ON label.exact_army_id = counts.exact_army_id
+            LEFT JOIN leaderboard_snapshot_entries AS entry
+              ON entry.snapshot_id = %s AND entry.position <= 1000
+             AND entry.player_id = counts.population_player_id
+            WHERE counts.ranked_day_start = %s
+            GROUP BY 1
+        ) AS saved
+        LEFT JOIN exact_armies AS army ON army.id = saved.other_id
+        GROUP BY 1
+        """,
+        (OTHER, day[1], day[0]),
+    ).fetchall():
+        army = None if troops is None else _camp_space(troops)
+        name = "" if army is None else " + ".join(sorted(
+            unit_label(troop) for troop, _used in _main_troops(army[1])[:2]
+        )) or "support troops only"
+        for index, count in enumerate(map(int, attacks)):
+            totals[index] += count
+            if name:
+                other[index] += count
+                unnamed.setdefault(name, [0, 0])[index] += count
+
+    def share(counts: list[int]) -> int:
+        return max(count * 10_000 // total if total else 0
+                   for count, total in zip(counts, totals, strict=True))
+
+    largest = max(unnamed, key=lambda name: (share(unnamed[name]), name), default="none")
+    return share(other), share(unnamed.get(largest, [0, 0])), largest
+
+
+def unnamed_armies_probe() -> None:
+    """Run by the alert check inside the worker container; prints
+    ``unnamed_armies``, or -1 while there is no answer yet."""
+    url = Path(os.environ["CLASHLENS_DATABASE_URL_FILE"]).read_text().strip()
+    with psycopg.connect(url) as connection:
+        print(*(unnamed_armies(connection) or (-1, -1, "none")))
 
 
 def type_result(

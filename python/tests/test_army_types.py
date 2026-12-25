@@ -6,16 +6,23 @@ import pytest
 
 from clashlens.army_analytics import ArmyAnalyticsSelection
 from clashlens.army_types import (
+    BARCH,
     DRAGON_RIDER,
     DRAGONS,
+    ELECTRO_DRAGON,
     FIREBALL_SUPER_MINION,
+    HOG_RIDER,
+    HYBRID,
     HYDRA,
     LAVALOON,
+    MASS_BALLOON,
     OTHER,
     PEKKA_TITAN,
+    ROCKET_BALLOON,
     ROOT_RIDER,
     SUPER_ARCHER_RUIN_WITCH,
     SUPER_BOWLER,
+    SUPER_BOWLER_SUPER_YETI,
     SUPER_WITCH,
     SUPER_YETI,
     THROWER,
@@ -166,8 +173,8 @@ def test_types_without_variants_and_every_variant_id_is_used_once() -> None:
         # A Healer Squad behind 9 Throwers stays Thrower.
         (army(t132=9, t203=1, t109=3, t26=3, t28=2, t5=2, t58=1, t1=2, t10=1), THROWER),
         # 3 Miner Squads and a Hog Rider Squad bring 30 Miners and 12 Hog
-        # Riders. Miners lead, and Miner names no type: Other.
-        (army(t202=3, t201=1, t203=1, t57=4, t28=1, t5=1), OTHER),
+        # Riders: Hybrid.
+        (army(t202=3, t201=1, t203=1, t57=4, t28=1, t5=1), HYBRID),
     ],
 )
 def test_a_squad_counts_as_its_members(troops, expected) -> None:
@@ -194,6 +201,43 @@ def test_pekka_titans_name_an_army_only_when_they_lead_it(troops, expected) -> N
     35% of the Top 1,000's attacks that Season. Naming them must leave every
     army that already had a name as it was, and Electro Titans with no
     P.E.K.K.A stay Other. These are armies saved that Season."""
+    assert classify(troops) == expected
+
+
+@pytest.mark.parametrize(
+    ("troops", "expected"),
+    [
+        pytest.param(army(t202=2, t201=2, t195=1, t203=1, t28=3, t82=2, t58=1, t12=1, t5=2,
+                          t1=2, t10=2), HYBRID, id="more-hog-riders-than-miners"),
+        pytest.param(army(t202=2, t109=2, t150=4, t200=1, t7=4, t26=4, t1=1), OTHER,
+                     id="miners-without-hog-riders"),
+        pytest.param(army(t201=6, t97=1, t82=2, t12=1, t24=1, t11=1, t6=1, t1=5, t10=2),
+                     HOG_RIDER, id="hog-riders-and-one-miner"),
+        pytest.param(army(t199=19, t63=3, t10=1, t1=1), MASS_BALLOON,
+                     id="balloons-and-inferno-dragons"),
+        pytest.param(army(t199=17, t63=3, t57=4, t10=1, t1=1), MASS_BALLOON,
+                     id="balloons-and-rocket-balloons"),
+        pytest.param(army(t199=8, t76=2, t8=2, t59=1, t23=3, t12=1, t53=1, t5=1, t1=7, t10=3),
+                     LAVALOON, id="balloons-behind-hounds"),
+        pytest.param(army(t59=8, t57=9, t76=1), ELECTRO_DRAGON,
+                     id="electro-dragons-and-rocket-balloons"),
+        pytest.param(army(t59=7, t199=5, t76=1, t23=2, t1=2), ELECTRO_DRAGON,
+                     id="electro-dragons-and-balloons"),
+        pytest.param(army(t195=23, t4=3, t1=1), BARCH, id="barch-squads"),
+        pytest.param(army(t195=20, t58=2, t12=1, t28=1, t1=6), BARCH,
+                     id="barch-squads-and-a-valkyrie"),
+        pytest.param(army(t195=18, t57=4, t58=2, t23=1, t28=1, t1=2), ROCKET_BALLOON,
+                     id="barch-squads-behind-rocket-balloons"),
+        pytest.param(army(t80=4, t147=3, t7=4, t58=2, t97=1, t5=2, t4=3, t10=2, t1=1),
+                     SUPER_BOWLER_SUPER_YETI, id="super-bowlers-level-with-super-yetis"),
+        pytest.param(army(t57=9, t7=5, t150=3, t84=4, t123=2, t58=2, t53=1, t82=2, t4=5, t1=4,
+                          t10=1), FIREBALL_SUPER_MINION, id="super-minions-with-furnaces"),
+    ],
+)
+def test_names_the_other_armies_people_use(troops, expected) -> None:
+    """On 25 December 2026 Zubair asked for the armies people use now to be
+    named. These are armies saved that Season: the ones that were in Other,
+    and beside each the nearest one that must keep its own answer."""
     assert classify(troops) == expected
 
 
