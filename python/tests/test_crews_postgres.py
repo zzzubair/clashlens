@@ -110,6 +110,34 @@ def test_pausing_collection_keeps_the_missing_player_page_and_crew_place(site: S
     assert page["screen_ready"]["days"][0]["ranked_day_start"] == NOW.replace(hour=5).isoformat()
 
 
+def test_only_players_outside_legend_i_are_asked_when_they_left(site: Site, monkeypatch) -> None:
+    account = site.account("akira")
+    ids = {}
+    for tag in ("#2PP", "#8PY"):
+        site.link(account, tag)
+        [(ids[tag],)] = site.sql("SELECT id FROM players WHERE normalized_tag = %s", (tag,))
+    crew = site.make(account, list(ids))
+    site.sql("UPDATE players SET active = false, eligibility_state = 'ineligible'"
+             " WHERE normalized_tag = '#8PY' RETURNING id")
+    asked = []
+
+    def left(_connection, player_ids, _now):
+        asked.append(player_ids)
+        return {player_id: {"left": player_id} for player_id in player_ids}
+
+    monkeypatch.setattr(api_crews, "left_legend_i", left)
+    monkeypatch.setattr(api_players, "left_legend_i", left)
+    [member] = site.crew(account, crew)["members"]
+    with site.api.pool.connection() as connection:
+        cards = api_players.player_cards(
+            connection, [(ids[tag], tag, tag, None, None) for tag in ids], now=NOW
+        )
+    assert asked == [[ids["#8PY"]], [ids["#8PY"]]]
+    expected = {"#2PP": None, "#8PY": {"left": ids["#8PY"]}}
+    assert {player["tag"]: player["left_legend_i"] for player in member["players"]} == expected
+    assert {card["tag"]: card.get("left_legend_i") for card in cards} == expected
+
+
 def test_create_refuses_accounts_that_cannot_join(site: Site) -> None:
     site.account("akira")
     site.account("bea")

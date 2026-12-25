@@ -744,10 +744,14 @@ def player_cards(
             (ids, ranked_day_for(now).start),
         ).fetchall()
     }
-    left = left_legend_i(connection, ids, now)
+    lookups = [api_player_lookup.read_lookup(connection, player[1], now) for player in players]
+    outside = {
+        player[0] for player, lookup in zip(players, lookups, strict=True)
+        if lookup["state"] in ("not_in_legend", "uncertain")
+    }
+    left = left_legend_i(connection, sorted(outside), now)
     cards = []
-    for player_id, tag, name, clan, league in players:
-        lookup = api_player_lookup.read_lookup(connection, tag, now)
+    for (player_id, tag, name, clan, league), lookup in zip(players, lookups, strict=True):
         profile = profiles.get(player_id)
         reason = lookup.get("reason")
         if lookup["state"] == "tracking" and reason is None and profile is None:
@@ -764,7 +768,7 @@ def player_cards(
             "league": league,
             "today": None,
         }
-        if lookup["state"] in ("not_in_legend", "uncertain"):
+        if player_id in outside:
             # Off the board, the newest saved profile's trophies, as on its page.
             card["trophies"] = lookup["profile"]["trophies"]
             card["left_legend_i"] = left.get(player_id)
