@@ -95,7 +95,10 @@ export default function CrewBoardRoute() {
           ) : null}
         </div>
       )}
-      <section className="crew-panel crew-board crew-board-full" aria-label={title}>
+      <section
+        className="crew-panel crew-board crew-board-full lk-posts"
+        aria-label={title}
+      >
         {rows.length > 0 ? (
           <BoardRows
             rows={rows}
