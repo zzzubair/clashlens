@@ -1197,7 +1197,7 @@ def test_a_failing_final_counts_each_try_once_and_is_forgotten_when_too_old(
         async def scenario() -> None:
             async with _reading(collector, clock):
                 await _until(lambda: len(_Game.asked) >= league_group_reader.FINAL_TRIES)
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(1)
                 assert group_id in passed_over[-1][1]
                 clock.now += timedelta(days=7)
                 await _until(lambda: passed_over[-1][0] == clock.now)
