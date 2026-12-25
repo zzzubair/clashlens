@@ -25,7 +25,13 @@ def _workflow() -> dict:
     return parsed
 
 
-def _expand(text: str, needs: dict[str, str] | None = None, **github: str) -> str:
+def _expand(
+    text: str,
+    needs: dict[str, str] | None = None,
+    steps: dict[str, dict[str, str]] | None = None,
+    matrix: dict[str, int] | None = None,
+    **github: str,
+) -> str:
     """Expand GitHub ${{ }} expressions using only the operators ci.yml uses."""
 
     def value(match: re.Match) -> str:
@@ -37,6 +43,13 @@ def _expand(text: str, needs: dict[str, str] | None = None, **github: str) -> st
             "needs": {
                 job: SimpleNamespace(result=r) for job, r in (needs or {}).items()
             },
+            "steps": SimpleNamespace(
+                **{
+                    step: SimpleNamespace(outputs=SimpleNamespace(**outputs))
+                    for step, outputs in (steps or {}).items()
+                }
+            ),
+            "matrix": SimpleNamespace(**(matrix or {})),
         }
         result = eval(python, {"__builtins__": {}, **names})
         return str(result).lower() if isinstance(result, bool) else str(result)
@@ -46,6 +59,15 @@ def _expand(text: str, needs: dict[str, str] | None = None, **github: str) -> st
 
 def _runs(condition: str, event: str) -> bool:
     return _expand(f"${{{{ {condition} }}}}", event_name=event) == "true"
+
+
+def _step_runs(step: dict, group: int = 1, skip: str = "") -> bool:
+    """Whether a Python or container job step runs after the change check."""
+    return "if" not in step or _expand(
+        f"${{{{ {step['if']} }}}}",
+        steps={"changes": {"skip": skip}},
+        matrix={"group": group},
+    ) == "true"
 
 
 def _python_job() -> dict:
@@ -209,12 +231,10 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
     }
     assert postgres["ports"] == ["5432:5432"]
     for step in job["steps"]:
-        if "run" in step:
-            if "if" in step:
+        if "run" in step and step.get("id") != "changes":
+            if not _step_runs(step, int(group)):
                 assert step["name"] == "Development service tests"
-                assert step["if"] == "matrix.group == 1"
-                if group != "1":
-                    continue
+                continue
             result = _run_step(
                 step, command_workspace, {**job["env"], "CLASHLENS_TEST_GROUP": group}
             )
@@ -424,9 +444,9 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
     assert job["name"] == "Container packaging and runtime checks"
     assert "if" not in job
     for step in job["steps"]:
-        if "run" not in step:
+        if "run" not in step or step.get("id") == "changes":
             continue
-        assert "if" not in step
+        assert _step_runs(step)
         completed = _run_step(step, command_workspace)
         assert completed.returncode == 0, completed.stderr
     operations = [(call["command"], call["args"]) for call in _calls(command_workspace)]
@@ -768,3 +788,100 @@ def test_browser_cleanup_only_removes_its_own_stack(tmp_path, exists) -> None:
         if exists:
             expected.append(["volume", "rm", f"{project}-{suffix}"])
     assert [json.loads(line) for line in calls.read_text().splitlines()] == expected
+
+
+def _changed_files_check(tmp_path, change) -> str:
+    """Run the change check on a merge commit made by `change`; return `skip`."""
+    repo = tmp_path / "repo"
+    (repo / "python" / "src").mkdir(parents=True)
+    (repo / "python" / "src" / "moved.py").write_text("old\n")
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+            cwd=repo, check=True, capture_output=True,
+        )
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "main")
+    change(repo, git)
+    output = tmp_path / "output"
+    output.touch()
+    step = next(s for s in _python_job()["steps"] if s.get("id") == "changes")
+    completed = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=repo, env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    return outputs.get("skip", "")
+
+
+def _edit(*paths):
+    def change(repo, git):
+        for path in paths:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("new\n")
+        git("add", "-A")
+        git("commit", "-qm", "pull request")
+    return change
+
+
+@pytest.mark.parametrize(
+    ("changed", "skipped"),
+    [
+        (["website/app/root.tsx"], True),
+        (["website/app/root.tsx", "website/tests/e2e/player.spec.ts", "README.md"], True),
+        (["CLAUDE.md", "brand/README.md", "assets/icon.png"], True),
+        (["website/package.json"], False),
+        (["website/app/root.tsx", "python/src/moved.py"], False),
+        (["python/README.md"], False),
+        (["testdata/w6-presentation-parity.json"], False),
+        ([".github/workflows/ci.yml"], False),
+        (["dev"], False),
+    ],
+)
+def test_pull_requests_changing_only_website_files_or_documents_skip_python_and_container_checks(
+    tmp_path, changed, skipped
+) -> None:
+    jobs = _workflow()["jobs"]
+    skip = _changed_files_check(tmp_path, _edit(*changed))
+    assert skip == ("true" if skipped else "")
+    for name in ("python-tests", "containers"):
+        job = jobs[name]
+        # The job itself always starts, so Required checks sees it pass.
+        assert "if" not in job
+        steps = job["steps"]
+        check = next(i for i, step in enumerate(steps) if step.get("id") == "changes")
+        assert _runs(steps[check]["if"], "pull_request")
+        assert [_step_runs(step, skip=skip) for step in steps[check + 1 :]] == [
+            not skipped
+        ] * len(steps[check + 1 :])
+
+
+def test_a_file_moved_out_of_python_into_the_website_runs_every_check(tmp_path) -> None:
+    def move(repo, git):
+        (repo / "website").mkdir()
+        git("mv", "python/src/moved.py", "website/moved.py")
+        git("commit", "-qm", "pull request")
+
+    assert _changed_files_check(tmp_path, move) == ""
+
+
+def test_an_unreadable_change_list_runs_every_check(tmp_path) -> None:
+    # A checkout without the parent commit cannot list the changed files.
+    assert _changed_files_check(tmp_path, lambda repo, git: None) == ""
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_main_and_manual_runs_never_skip_python_or_container_checks(event) -> None:
+    jobs = _workflow()["jobs"]
+    for name in ("python-tests", "containers"):
+        check = next(s for s in jobs[name]["steps"] if s.get("id") == "changes")
+        # The check does not run, so it sets no `skip` and every step runs.
+        assert not _runs(check["if"], event)
+        assert all(_step_runs(step) for step in jobs[name]["steps"])
+    for name in ("website-tests", "packaged-python-tests", "container-runtime"):
+        assert "steps.changes" not in json.dumps(jobs[name])
