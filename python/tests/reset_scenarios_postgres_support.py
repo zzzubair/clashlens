@@ -162,6 +162,11 @@ def _tag(number: int) -> str:
     return "Q" + encoded.rjust(6, "0")
 
 
+def _ageless(board: dict[str, object] | None) -> dict[str, object] | None:
+    return board and {**board, "entries": [
+        {**entry, "age_seconds": None} for entry in board["entries"]]}
+
+
 @dataclass
 class Story:
     connection_info: str
@@ -175,6 +180,8 @@ class Story:
     # The record's clock: the latest moment the story has read.
     clock: datetime = PREVIOUS_SEASON
     wall_clock: object | None = None
+    daily_pages: api_leaderboard.DailyBoardPages = field(
+        default_factory=api_leaderboard.DailyBoardPages)
 
     def __post_init__(self) -> None:
         # The story's clock: the database's, plus the time the story waited.
@@ -450,7 +457,8 @@ class Story:
                      offset: int = 0) -> dict[str, object] | None:
         """The page of 100 from ``offset`` of the Daily board the API serves
         now, the newest or the one for the Legend day ending at ``boundary``,
-        read as the data service."""
+        read as the data service: the same for its first visitor since a
+        change, the next one and one whose API kept no pages."""
         selector = {}
         if boundary is not None:
             ended = boundary - timedelta(days=1)
@@ -459,8 +467,13 @@ class Story:
                         "season_day_number": (ended - season).days + 1}
         api = ApiDatabase(as_api_role(self.connection_info))
         try:
-            return api_leaderboard.get_frozen_leaderboard(
-                api, limit=100, offset=offset, **selector)
+            unkept, first, second = (
+                api_leaderboard.get_frozen_leaderboard(
+                    api, limit=100, offset=offset, **kept, **selector)
+                for kept in ({}, {"pages": self.daily_pages}, {"pages": self.daily_pages})
+            )
+            assert _ageless(unkept) == _ageless(first) == _ageless(second)
+            return unkept
         finally:
             api.close()
 
