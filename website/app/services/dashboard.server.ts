@@ -49,6 +49,7 @@ import {
   isString,
 } from "./python-response.server";
 import { requestJson } from "./python-transport.server";
+import { readSampleDay } from "./sample-day.server";
 import { type PythonClient } from "./python.server";
 
 /** One player's dashboard numbers for today, from GET /v1/players/{tag}/today. */
@@ -201,6 +202,8 @@ export interface CardContext {
   selected: LinkedPlayerCard;
   settings: DashboardSettings;
   waitForBoard?: boolean;
+  sample?: boolean;
+  goalLine?: boolean;
 }
 
 const RIVALS_ABOVE = 3;
@@ -395,10 +398,15 @@ function rivalsIn(board: TrackedLeaderboard, tag: string): TrackedPlayerEntry[] 
 }
 
 async function goalData(ctx: CardContext, pages: PageReader): Promise<GoalData | null> {
-  const page = await pages(ctx.selected.tag);
-  return page?.dashboardGoal
-    ? { ...page.dashboardGoal, name: ctx.selected.name ?? ctx.selected.tag }
-    : null;
+  const [page, line] = await Promise.all([
+    pages(ctx.selected.tag),
+    ctx.goalLine ? trophiesAt(ctx.settings.goal) : null,
+  ]);
+  if (!page?.dashboardGoal) return null;
+  const goal = { ...page.dashboardGoal, name: ctx.selected.name ?? ctx.selected.tag };
+  if (!ctx.goalLine) return goal;
+  const you = page.profile.seasonResetPending ? null : page.profile.trophies;
+  return { ...goal, live: { line: line?.trophies ?? null, you } };
 }
 
 async function cutoffsData(
@@ -721,10 +729,29 @@ export function readCards(
     const armies = await getPlayerArmies(ctx.selected.tag, lens, ARMY_DEFAULT_DAYS);
     return { tag: ctx.selected.tag, armies, calendar: armies.calendar };
   };
+  let sampleRead: ReturnType<typeof readSampleDay> | undefined;
+  const sample = () =>
+    (sampleRead ??= pages(ctx.selected.tag).then((page) =>
+      page === null ? null : readSampleDay(seasonData(page), ctx.selected),
+    ));
   const readers: {
     [Card in keyof CardDataMap]: () => Promise<CardDataMap[Card] | null>;
   } = {
     "legend-day": async () => {
+      if (ctx.sample) {
+        const read = await sample();
+        if (read === null) return null;
+        const { player, day, sample: replayed } = read;
+        return {
+          player,
+          day,
+          sample: replayed,
+          calendar: null,
+          range: null,
+          rangeAtMs: null,
+          projected: null,
+        };
+      }
       // Without the page the card still shows the account's live trophies and rank.
       const [page, read] = await Promise.all([
         pages(ctx.selected.tag).catch(() => null),
@@ -753,6 +780,7 @@ export function readCards(
     "armies-defense": () => armies("defense"),
     "armies-offense": () => armies("offense"),
     "legend-clock": async () => {
+      if (ctx.sample) return (await sample())?.clock ?? null;
       const page = await pages(ctx.selected.tag);
       return page === null ? null : clockData(page);
     },

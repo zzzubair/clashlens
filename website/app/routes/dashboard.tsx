@@ -1,4 +1,8 @@
-import type { DashboardLoaderData, DashboardActionData } from "../lib/dashboard-data";
+import type {
+  DashboardActionData,
+  DashboardLoaderData,
+  DashboardPreview,
+} from "../lib/dashboard-data";
 import { useEffect, useRef, useState } from "react";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import {
@@ -22,6 +26,7 @@ import { DashboardIcon } from "../components/DashboardIcon";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { FRONT_PAGE_PLAYERS, FrontPage } from "../components/FrontPage";
 import { DashboardHero } from "../components/DashboardHero";
+import { DashboardPicker } from "../components/DashboardToday";
 import { HomeA } from "../components/HomeA";
 import { SeasonDaysRead } from "../components/SeasonDaysBoard";
 import { SeasonStory } from "../components/SeasonStory";
@@ -58,6 +63,7 @@ import "../player.css";
 import "../view-as.css";
 import "../look-home.css";
 import "../look-dashboard.css";
+import "../look-today.css";
 
 // Never kept by Cloudflare or any other shared cache: View as above all.
 const NO_STORE = { "Cache-Control": "private, no-store" };
@@ -172,6 +178,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         players[0] ??
         null);
 
+  const preview = dashboardPreview(request, isNewLookEnabled());
   let cards: CardReads = {};
   if (selected?.state === "tracking") {
     const { readCards, settleWithin } = await import("../services/dashboard.server");
@@ -186,6 +193,8 @@ export async function loader({ request }: Route.LoaderArgs) {
           selected,
           settings,
           waitForBoard: query.get("board") === "wait",
+          sample: preview?.day === "sample",
+          goalLine: preview?.layout === "today",
         },
         identity,
       ),
@@ -227,6 +236,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       })(),
       leftPlayer,
       idempotencyKey,
+      preview,
       canViewAs: owner.owner,
       viewAs:
         viewing === undefined
@@ -246,6 +256,18 @@ export async function loader({ request }: Route.LoaderArgs) {
     },
     { headers: NO_STORE },
   );
+}
+
+function dashboardPreview(request: Request, newLook: boolean): DashboardPreview | null {
+  if (!newLook) return null;
+  const cookie = (name: string) =>
+    new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(
+      request.headers.get("Cookie") ?? "",
+    )?.[1];
+  return {
+    layout: cookie("cl-dash") === "current" ? "current" : "today",
+    day: cookie("cl-day") === "sample" ? "sample" : "live",
+  };
 }
 
 function withSeasonStory(cards: CardId[], newLook: boolean): CardId[] {
@@ -562,8 +584,21 @@ function SignedInDashboard({
         dayOver={dayOver}
       />
     ) : null;
+  const preview = newLook ? (loaderData.preview ?? null) : null;
+  const todayFirst = preview?.layout === "today";
   const hero =
-    newLook && selected ? <DashboardHero player={selected}>{tabs}</DashboardHero> : null;
+    newLook && selected ? (
+      <DashboardHero player={selected} deck={!todayFirst}>
+        {tabs}
+      </DashboardHero>
+    ) : null;
+  const story =
+    selected && newLook ? (
+      <SeasonDaysRead
+        read={loaderData.cards["heat-map"]}
+        now={{ trophies: selected.trophies, rank: selected.rank }}
+      />
+    ) : null;
   const body = (
     <>
       {viewAs ? (
@@ -614,12 +649,7 @@ function SignedInDashboard({
       ) : (
         <>
           {dayOver ? <NewDayNotice /> : null}
-          {newLook && !switching && !dayOver ? (
-            <SeasonDaysRead
-              read={loaderData.cards["heat-map"]}
-              now={{ trophies: selected.trophies, rank: selected.rank }}
-            />
-          ) : null}
+          {newLook && !switching && !dayOver && !todayFirst ? story : null}
           <Dashboard
             // A card order changed in View as stays with that view alone.
             key={viewAs ? `view-as ${selected.tag}` : selected.tag}
@@ -631,6 +661,7 @@ function SignedInDashboard({
             idempotencyKey={loaderData.idempotencyKey}
             fetcher={fetcher}
             hide={newLook ? ["heat-map"] : []}
+            today={todayFirst ? { story: switching || dayOver ? null : story } : null}
           />
         </>
       )}
@@ -645,6 +676,7 @@ function SignedInDashboard({
       <h1 className="sr-only">Dashboard</h1>
       {hero}
       {newLook ? <div className="lk-wrap da-body">{body}</div> : body}
+      {preview ? <DashboardPicker preview={preview} /> : null}
     </main>
   );
 }

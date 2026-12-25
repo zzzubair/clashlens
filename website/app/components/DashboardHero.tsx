@@ -6,9 +6,11 @@ const count = (value: number) => value.toLocaleString("en-US");
 
 export function DashboardHero({
   player,
+  deck = true,
   children,
 }: {
   player: LinkedPlayerCard;
+  deck?: boolean;
   children?: ReactNode;
 }) {
   const name = player.name ?? player.tag;
@@ -43,7 +45,7 @@ export function DashboardHero({
           </p>
         </div>
       </div>
-      {tracking ? (
+      {tracking && deck ? (
         <dl className="da-deck lk-sign" data-plot="open">
           <div>
             <dt>Trophies</dt>

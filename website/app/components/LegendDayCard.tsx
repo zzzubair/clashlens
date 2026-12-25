@@ -1,5 +1,6 @@
 import type { LinkedPlayerCard } from "../lib/account-contracts";
 import type { ClockBattle, PlayerDay, RankRange } from "../lib/dashboard";
+import type { SampleDay } from "../lib/dashboard-cards";
 import { CardHead, InfoTip } from "./DashboardParts";
 import { updatedAgo } from "../lib/age-format";
 import { ShieldIcon, Stars, SwordIcon } from "./GameIcons";
@@ -82,6 +83,8 @@ export function LegendDayCard({
   rangeAtMs = null,
   projected = null,
   nowMs = null,
+  sample,
+  countdown: showCountdown = true,
 }: {
   player: LinkedPlayerCard;
   day: PlayerDay | null;
@@ -89,6 +92,8 @@ export function LegendDayCard({
   rangeAtMs?: number | null;
   projected?: number | null;
   nowMs?: number | null;
+  sample?: SampleDay;
+  countdown?: boolean;
 }) {
   const battles = [...(day?.battles ?? [])].sort((a, b) => a.at - b.at);
   const attacks = battles.filter((battle) => battle.kind === "attack");
@@ -99,7 +104,9 @@ export function LegendDayCard({
   const net = day?.net ?? null;
   const trophies = day ? day.trophies : player.trophies;
   const countdown =
-    nowMs === null || day === null ? null : resetCountdown(nowMs, day.dayEndMs);
+    !showCountdown || nowMs === null || day === null
+      ? null
+      : resetCountdown(nowMs, day.dayEndMs);
   const fresh = updatedAgo(dayReadAt(day, rangeAtMs), nowMs);
   return (
     <div className="legend-day-card">
@@ -116,7 +123,9 @@ export function LegendDayCard({
           ) : null
         }
         meta={
-          fresh ? (
+          sample ? (
+            <span className="legend-day-sample">Sample: a finished day replayed</span>
+          ) : fresh ? (
             <span className="legend-day-fresh">{fresh.replace(/^u/, "U")}</span>
           ) : null
         }
