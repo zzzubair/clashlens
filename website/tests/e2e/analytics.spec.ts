@@ -155,9 +155,7 @@ test("asks first, counts only after Accept without player tags, and remembers th
   const browserId = player.properties.distinct_id;
   expect(browserId).toEqual(expect.any(String));
   expect(browserId).not.toBe("$posthog_cookieless");
-  expect(await storedKeys(page)).toEqual(
-    [choiceKey, storedId, `__ph_opt_in_out_${analyticsFixtureToken}`].sort(),
-  );
+  expect(await storedKeys(page)).toEqual([choiceKey, storedId].sort());
   expect(await context.cookies()).toEqual([]);
 
   // Only the Home and Rankings searches are counted, never the header's.
@@ -270,14 +268,13 @@ test("Decline loads nothing, is remembered, and can be changed on the privacy pa
     .toBe(1);
 });
 
-test("changing to Decline deletes the ID and stops a held, preparing or retried event", async ({
+test("changing to Decline deletes the ID and stops a held or retried event", async ({
   page,
 }) => {
   await page.clock.install();
   await fakePostHog(page);
   await acceptedBeforeLoad(page);
-  // Marks each send made after Decline, and lets any background preparation
-  // of the Blog page view finish only once the visitor has declined.
+  // Marks each send made after Decline.
   await page.addInitScript(
     ([host, key]) => {
       const declined = () => localStorage.getItem(key) === "declined";
@@ -289,24 +286,6 @@ test("changing to Decline deletes the ID and stops a held, preparing or retried 
             : input,
           init,
         );
-      const Compress = window.CompressionStream;
-      window.CompressionStream = class extends Compress {
-        constructor(format: CompressionFormat) {
-          super(format);
-          const writer = super.writable.getWriter();
-          const writable = new WritableStream<BufferSource>({
-            async write(chunk) {
-              if (new TextDecoder().decode(chunk).includes('"route":"blog"')) {
-                while (!declined()) await new Promise((wait) => setTimeout(wait, 20));
-              }
-              await writer.write(chunk);
-            },
-            close: () => writer.close(),
-            abort: (reason) => writer.abort(reason),
-          });
-          Object.defineProperty(this, "writable", { value: writable });
-        }
-      };
     },
     [posthogHost, choiceKey],
   );
@@ -341,6 +320,7 @@ test("changing to Decline deletes the ID and stops a held, preparing or retried 
     .click();
   await expect(page.getByRole("searchbox").first()).toBeVisible();
   await page.clock.runFor(120_000);
+  await page.clock.fastForward(40 * 60_000);
   expect(sentAfterDecline).toEqual([]);
   expect(await storedKeys(page)).toEqual([choiceKey]);
 });

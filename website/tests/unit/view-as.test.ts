@@ -49,7 +49,7 @@ import {
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkedPlayerCard } from "../../app/lib/account-contracts";
-import { sanitizeEvent } from "../../app/lib/analytics";
+import { startAnalytics, track } from "../../app/lib/analytics";
 import { DEFAULT_LAYOUT } from "../../app/lib/dashboard";
 import { middleware as rootMiddleware } from "../../app/root";
 
@@ -59,6 +59,11 @@ const mocks = vi.hoisted(() => ({
   requireLogin: vi.fn(),
   createPythonClient: vi.fn(),
   requestJson: vi.fn(),
+  capture: vi.fn(),
+}));
+
+vi.mock("../../app/lib/posthog", () => ({
+  startPostHog: () => ({ capture: mocks.capture, forget: vi.fn() }),
 }));
 
 vi.mock("../../app/server/config.server", async (importOriginal) => {
@@ -456,13 +461,27 @@ describe("nothing leaks or changes from View as", () => {
     expect(headers()).toEqual({ "Cache-Control": "private, no-store" });
   });
 
-  it("never sends View as to analytics", () => {
-    const event = sanitizeEvent({
-      event: "$pageview",
-      properties: { $current_url: `${ORIGIN}/?view_as=%232PP8QLY0` },
-    } as unknown as Parameters<typeof sanitizeEvent>[0]);
-    expect(JSON.stringify(event)).not.toContain("view_as");
-    expect(JSON.stringify(event)).not.toContain("2PP8QLY0");
+  it("never sends View as to analytics", async () => {
+    vi.stubGlobal("window", {
+      localStorage: { getItem: () => "accepted" },
+      location: {
+        origin: ORIGIN,
+        pathname: "/",
+        search: "?view_as=%232PP8QLY0",
+        href: `${ORIGIN}/?view_as=%232PP8QLY0`,
+      },
+    });
+    try {
+      startAnalytics({ token: "phc_made_up" });
+      track("$pageview", { signed_in: true });
+      await vi.waitFor(() => expect(mocks.capture).toHaveBeenCalledOnce());
+      expect(mocks.capture.mock.lastCall).toEqual([
+        "$pageview",
+        { route: "home", $current_url: `${ORIGIN}/`, $pathname: "/", signed_in: true },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses View as on every request but a read of the dashboard", async () => {

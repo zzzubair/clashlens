@@ -226,7 +226,7 @@
   },
   "app/lib/analytics.ts": {
     "clashlens/no-comments": {
-      "count": 9
+      "count": 6
     }
   },
   "app/lib/army-stats.ts": {
@@ -691,7 +691,7 @@
   },
   "tests/e2e/analytics.spec.ts": {
     "clashlens/no-comments": {
-      "count": 24
+      "count": 23
     }
   },
   "tests/e2e/army-analytics.spec.ts": {
