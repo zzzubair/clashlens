@@ -40,6 +40,7 @@ NEW_DAY = {"07 07:58:30": 5055, "07 08:06:09": 5032, "07 09:37:51": 5072, "07 10
 LATE_CREDIT, IN_FLIGHT, LATE_THREE, IN_ORDER, LATE_TWO = "#2QQ", "#8QQ", "#9QQ", "#PQQ", "#2QQ"
 QUIET_LOW, QUIET_HIGH = "#2QQ", "#8QQ"
 AGREED, ONCE, UNCREDITED, LOSS_TAKEN_LATE, LATE_DEFENSE = "#2QQ", "#8QQ", "#9QQ", "#PQQ", "#YQQ"
+TWICE, APART, BLURRED = "#2QQ", "#8QQ", "#9QQ"
 LATER_MISFIT, NEVER, LOSS_TAKEN, LOSS_DUE = "#2QQ", "#8QQ", "#9QQ", "#PQQ"
 
 
@@ -261,6 +262,59 @@ def test_readings_that_agree_set_a_start_the_day_cannot_explain(
         story.players, ("Inconsistent", 5015 + higher))
     assert board == {**dict.fromkeys(story.players, (5015 + higher, "uncertain")),
                      LOSS_TAKEN_LATE: (5025 + higher, "uncertain")}
+
+
+def test_a_confirmed_start_moves_only_after_two_quiet_matches_in_a_row(
+    database_url: str, archive_server, monkeypatch, fixed_clock
+) -> None:
+    """A start that two readings confirmed moves to what
+    the battles say only once two later readings in a row match them, neither
+    with a battle close enough to blur it. Every player's battles say 5,015
+    and the Reset reading 5,021. All read 4,981 at 05:20, attack for 30 at
+    06:30 and read 5,011 at 06:55, which confirms 4,981. On a start of 5,015
+    that attack makes 5,045.
+
+    - TWICE reads 5,045 at 08:00 and 08:40. Its 5,011 at 09:20 comes too late.
+    - APART reads 5,045 at 08:00 and 09:20, but 5,011 between them, as
+      #PGVJ0CVGQ's readings went back after one match on 15 October 2026.
+    - BLURRED reads 5,045 at 08:00. It loses 10 at 08:35, so its 5,035 at
+      08:40 has a battle in flight; the same total at 09:20 has none."""
+    before, start, end = day(1), day(2), day(3)
+    reads = [
+        ("06:55", dict.fromkeys((TWICE, APART, BLURRED), 5011), {}),
+        ("08:00", dict.fromkeys((TWICE, APART, BLURRED), 5045), {}),
+        ("08:40", {TWICE: 5045, APART: 5011, BLURRED: 5035}, {TWICE: 5015}),
+        ("09:20", {TWICE: 5011, APART: 5045, BLURRED: 5035}, {TWICE: 5015, BLURRED: 5015}),
+    ]
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, TWICE, APART, BLURRED,
+                       wall_clock=fixed_clock)
+        for tag, player in story.players.items():
+            player.battles = [
+                *(battle for ended in (before, start)
+                  for battle in (*attacks(ended, 40, 40), *defenses(ended, *[10] * 8))),
+                Battle(_at("07 06:30:00"), 30, True),
+                *([Battle(_at("07 08:35:00"), -10, False)] if tag == BLURRED else [])]
+        for boundary, trophies in ((before, 5015), (start, 5015), (end, 5021)):
+            if boundary == end:
+                story.reads(start + timedelta(minutes=20), dict.fromkeys(story.players, 5015))
+            story.reset(boundary, dict.fromkeys(story.players, (trophies, SEASON)))
+        story.reads(_at("07 05:20:00"), dict.fromkeys(story.players, 4981))
+        starts = []
+        for at, totals, _ in reads:
+            story.reads(_at(f"07 {at}:00"), totals)
+            story.run_worker()
+            starts.append({tag: story.saved_day(tag, end)["start"] for tag in story.players})
+        story.wait(timedelta(hours=1))
+        finished = {tag: story.saved_day(tag, start) for tag in story.players}
+        board = _entries(story.served_board(end))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert starts == [{**dict.fromkeys(story.players, 4981), **moved} for _, _, moved in reads]
+    assert {tag: (saved["state"], saved["end"]) for tag, saved in finished.items()} == dict.fromkeys(
+        story.players, ("Inconsistent", 5015))
+    assert board == dict.fromkeys(story.players, (5015, "uncertain"))
 
 
 def test_a_correction_keeps_the_loss_and_the_monday_raise_its_readings_show(

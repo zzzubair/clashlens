@@ -442,8 +442,11 @@ def _verdict(
     misfit, settled = _settle(trusted, history)
     if misfit is not None:
         corrected = _corrected(trusted, ledger, history, raw)
-        return replace(misfit, corrected=corrected, confirmed=None if corrected else _confirmed(
-            trusted, ledger, history, raw))
+        confirmed = _confirmed(trusted, ledger, history, raw)
+        if corrected and confirmed and corrected.reading and (
+                corrected.reading.read_at > confirmed[1].read_at):
+            corrected = _corrected(trusted, ledger, history, raw, after=confirmed[1])
+        return replace(misfit, corrected=corrected, confirmed=None if corrected else confirmed)
     shown = max((shows(item) for item in settled if not floored(item)), default=0)
     matches = [item for item in settled if clean(item)]
     possible = bool(loss_candidates) and not loss_certain
@@ -505,6 +508,7 @@ def _verdict(
 def _corrected(
     trusted: list[_Judged], ledger: dict[str, Any], surviving: frozenset[Way] | None,
     raw: tuple[_Judged, ...], others: frozenset[int] = frozenset(), first: Reading | None = None,
+    after: Reading | None = None,
 ) -> Verdict | None:
     """What the first readings in a row to explain a contradiction as a total
     the game took back say (``Verdict.corrected``): each fits the day's end,
@@ -517,7 +521,12 @@ def _corrected(
     moment as the contradicting one, as none followed it. A later contradiction belongs to the
     new day and undoes nothing, nor does any undo a loss a reading showed
     landed. For ``_confirmed``, they also fit none of ``others``, and are
-    ``first`` and at least one taken later; ``raw`` alone need contradict."""
+    ``first`` and at least one taken later; ``raw`` alone need contradict.
+    ``after`` is the reading that confirmed another start: moving from it to
+    the day's end takes two readings with no battle in flight, taken after it
+    at different times, and none between them contradicting the day's end. On
+    15 October 2026 one reading of #PGVJ0CVGQ, 20 minutes after a defense,
+    fitted the day's end by chance; the 10 such readings after it did not."""
     floor, loss_certain, history = ledger["floor"], ledger["loss_certain"], surviving
     kept: list[_Judged] = []
     run: list[_Judged] = []
@@ -552,7 +561,9 @@ def _corrected(
         run.append(item)
         telling = [each for each in run if not (
             each.lagged or len(each.losses) > 1 or _floored(each, floor))]
-        if decider is None and telling and (
+        quiet = {each.reading.read_at for each in telling if after is not None
+                 and not each.ambiguous and each.reading.read_at > after.read_at}
+        if decider is None and telling and (after is None or len(quiet) > 1) and (
                 taken_back if first is None else telling[0].reading is first
                 and telling[-1].reading.read_at > first.read_at) and told_apart(telling):
             decider = telling[-1]
