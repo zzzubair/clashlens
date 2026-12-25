@@ -6,6 +6,7 @@ from typing import Any
 
 from . import battle_day_repair
 from .army_decoder import CURRENT_DECODES, DECODER_VERSION
+from .in_step import Ask, Steps, stepped, steps_of
 
 
 def army_decode_selection(
@@ -41,25 +42,18 @@ def army_decode_selection(
     return battle_ids, decode_ids, moved
 
 
-def moved_sides(
-    connection: Any, sides: list[tuple[int, Any]]
-) -> dict[tuple[int, str], int]:
+@stepped
+def moved_sides(connection: Any, sides: list[tuple[int, Any]]) -> Steps:
     """Map each listed (battle, lens) 0057 moved to the battle it is on now."""
     listed = sorted({battle_id for battle_id, _lens in sides})
     if not listed:
         return {}
-    moved, _ = battle_day_repair.merged_battles(
-        connection,
-        listed,
-        [
-            int(row[0])
-            for row in connection.execute(
-                "SELECT evidence_id FROM battle_perspectives"
-                " WHERE battle_id = ANY(%s::bigint[])",
-                (listed,),
-            ).fetchall()
-        ],
-    )
+    [reports] = yield [Ask(
+        "SELECT evidence_id FROM battle_perspectives WHERE battle_id = ANY(%s::bigint[])",
+        "bigint[]", (listed,),
+    )]
+    moved, _ = yield from steps_of(
+        battle_day_repair.merged_battles, connection, listed, [int(row[0]) for row in reports])
     listed_sides = set(sides)
     return {side: to_id for side, to_id in moved.items() if side in listed_sides}
 

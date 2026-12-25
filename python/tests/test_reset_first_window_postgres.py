@@ -42,6 +42,7 @@ from clashlens import (
     reset_baselines,
     snapshots,
 )
+from clashlens.archive import SpoolFirstReader
 from clashlens.db import Database
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
 from clashlens.worker import DERIVED_WITHOUT_BUILDS, process_until_stopped
@@ -579,3 +580,131 @@ def test_jobs_leased_for_stuck_threads_are_given_back_with_no_try_used(
             go_on.set()
         assert given_back == [("pending", 0)]
         _assert_nothing_lost(story)
+
+
+def _run_one_lane(story: Story, archive_server, spool_root, batch: int) -> None:
+    """One worker thread takes ``batch`` jobs at a time, responses, then
+    results, then builds, until idle. It reads responses from this machine's
+    disk, as production's worker does."""
+    database, processor = _processor(story.connection_info, story.archive_server)
+    processor.claim_batch = batch
+    processor.archive = SpoolFirstReader(
+        processor.archive, spool_root=str(spool_root), validate_database=False)
+    for key, body in archive_server[3].objects.items():
+        processor.archive.spool.publish(body, key.rsplit("/", 1)[1])
+    try:
+        finished = True
+        while finished:
+            boundary_publication.reevaluate_boundary_publications(database)
+            finished = False
+            for kinds in (RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS, POPULATION_BUILD_WORK_TYPES):
+                while processor.process_once(
+                        owner="story.lane-9", work_types=kinds, others=[]) is not None:
+                    finished = True
+    finally:
+        database.close()
+
+
+def _saved_together(story: Story, table: str, only: str) -> int:
+    """The most of these rows one transaction saved."""
+    return _query(story, f"SELECT count(*) AS n FROM {table} WHERE {only}"
+                         " GROUP BY xmin ORDER BY n DESC LIMIT 1")[0][0]
+
+
+def _without_ids(value):
+    """A saved result less what names its rows: IDs, hashes of them and times
+    they were saved."""
+    if isinstance(value, dict):
+        return {key: _without_ids(part) for key, part in value.items()
+                if not key.endswith(("id", "ids", "hash", "created_at", "version"))}
+    return [_without_ids(part) for part in value] if isinstance(value, list | tuple) else value
+
+
+def _saved_results(story: Story) -> dict[str, list[tuple]]:
+    """What the Reset left behind, with no database IDs or times: its board,
+    each player's newest day results, less which log first showed a battle,
+    their battles and their Reset readings."""
+    newest_days = """
+        SELECT DISTINCT ON (player.normalized_tag, day.ranked_day_start)
+               player.normalized_tag, day.ranked_day_start::text,
+               to_jsonb(day) - 'input_evidence'
+        FROM ranked_day_versions AS day JOIN players AS player ON player.id = day.player_id
+        ORDER BY player.normalized_tag, day.ranked_day_start, day.version DESC"""
+    battles = """
+        SELECT battle.ranked_day_start::text, attacker.normalized_tag, defender.normalized_tag,
+               battle.disagreement_state::text,
+               (SELECT array_agg(side.perspective::text ORDER BY side.perspective::text)
+                FROM battle_perspectives AS side WHERE side.battle_id = battle.id),
+               (SELECT count(*) FROM battle_army_decodes AS army
+                WHERE army.battle_id = battle.id AND army.is_active)
+        FROM legend_battles AS battle
+        JOIN players AS attacker ON attacker.id = battle.attacker_player_id
+        JOIN players AS defender ON defender.id = battle.defender_player_id
+        ORDER BY 1, 2, 3, 4, 5"""
+    readings = """
+        SELECT player.normalized_tag, pair.boundary_at::text, pair.state::text, pair.failure_reasons
+        FROM reset_baseline_evidence AS pair JOIN players AS player ON player.id = pair.player_id
+        WHERE pair.version = (SELECT max(version) FROM reset_baseline_evidence AS later
+                              WHERE later.collector_work_id = pair.collector_work_id)
+        ORDER BY 1, 2"""
+    return {"board": _board(story), "days": _without_ids(_query(story, newest_days)),
+            "battles": _query(story, battles), "readings": _query(story, readings)}
+
+
+def _reset_saved_by(database_url: str, archive_server, monkeypatch, spool_root, batch: int,
+                    alter: Callable[[Story], None] = lambda _story: None) -> tuple:
+    """The Reset's saved results with ``batch`` jobs claimed at a time, and
+    how many players' profiles, battle logs and ended days one transaction
+    saved."""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        alter(story)
+        _run_one_lane(story, archive_server, spool_root, batch)
+        assert _published(story.connection_info)
+        _assert_nothing_lost(story)
+        together = [_saved_together(story, table, only) for table, only in (
+            ("player_profile_effects", f"observed_at = '{RESET + timedelta(minutes=4)}'"),
+            ("battle_log_observations", f"observed_at = '{RESET + timedelta(minutes=4)}'"),
+            ("ranked_day_versions", f"ranked_day_start = '{day(3)}'"))]
+        story.run_worker()
+        return _saved_results(story), together
+
+
+def test_a_reset_saved_together_is_the_reset_saved_one_by_one(
+    database_url: str, archive_server, monkeypatch, tmp_path,
+) -> None:
+    """The Reset's 4 ended days are worked out together, all 4 players' rows
+    saved by one transaction, and leave the board, day results, battles and
+    Reset readings they leave when each job runs alone."""
+    alone, one = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=1)
+    together, several = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=8)
+
+    assert (one, several) == ([1, 1, 1], [1, 1, 4])
+    assert together == alone
+    assert alone["board"] == BOARD
+
+
+def test_one_players_error_undoes_no_other_players_reset(
+    database_url: str, archive_server, monkeypatch, tmp_path, capsys,
+) -> None:
+    """Working out one player's ended day fails the first time, with the
+    others' in the same transaction: each is then saved on its own, and
+    nothing is lost or saved twice."""
+    calculate, failed = reconciliation_db.recalculate_ranked_day, []
+
+    def fail_once(database, connection, **day_of):
+        if not failed and day_of["day_start"] == day(3):
+            failed.append(day_of["player_id"])
+            raise RuntimeError("one player's error")
+        return calculate(database, connection, **day_of)
+
+    after_error, together = _reset_saved_by(
+        database_url, archive_server, monkeypatch, tmp_path, batch=8,
+        alter=lambda _story: monkeypatch.setattr(
+            reconciliation_db, "recalculate_ranked_day", fail_once))
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+             if line.startswith("{")]
+
+    assert failed and after_error["board"] == BOARD
+    assert together == [1, 1, 1]
+    assert [line["error"] for line in lines if line.get("event") == "jobs_in_step"] == ["RuntimeError"]

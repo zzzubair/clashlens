@@ -48,6 +48,7 @@ from .background_pacing import (
     LIVE_LAG_PAUSE_SECONDS,
     LIVE_WORK_TYPES,
 )
+from .in_step import Save, Steps, stepped, steps_of
 from .reading_rule import SETTLE_WINDOW
 from .reconciliation import RECONCILIATION_RULE_VERSION
 from .season_lifecycle import SEASON_CLOSE_WAIT
@@ -141,12 +142,13 @@ AND job.input_json ->> 'ranked_day_start' = %(day)s
 """
 
 
+@stepped
 def _queue_day(connection: Any, player_id: int, day_start: datetime, key: str,
                trigger: str = "evidence", only_if: str = "TRUE",
-               jobs: tuple[str, str] = _WORKER_JOBS, **params: Any) -> None:
+               jobs: tuple[str, str] = _WORKER_JOBS, **params: Any) -> Steps:
     """Queue a recheck unless a pending, due recheck can absorb its evidence."""
     day, (relation, state) = _day_text(day_start), jobs
-    connection.execute(
+    yield [Save(
         f"""
         WITH waiting AS MATERIALIZED (
             SELECT job.id FROM {relation} AS job
@@ -169,7 +171,7 @@ def _queue_day(connection: Any, player_id: int, day_start: datetime, key: str,
         {**_VERSIONS, **params, "player": str(player_id), "day": day, "trigger": trigger,
          "key": f"{key}:{day}", "input": Jsonb({
              "player_id": int(player_id), "ranked_day_start": day, "trigger": trigger})},
-    )
+    )]
 
 
 _FIRST_COVERED = """COALESCE((
@@ -220,13 +222,15 @@ def queue_for_reading(connection: Any, player_id: int, evidence: str, at: dateti
         _queue_day(connection, player_id, day_start, f"reconcile:{evidence}:{player_id}")
 
 
+@stepped
 def queue_for_next_day_start(connection: Any, player_id: int, day_start: datetime,
-                             version_id: int) -> None:
+                             version_id: int) -> Steps:
     """A day saved proven from the other start (``reconciliation``'s
     ``reconcile_ranked_day``) says how the day before's automatic loss went
     (``loss_rule.next_day_landing``): queue the day before once for it."""
-    _queue_day(connection, player_id, day_start - timedelta(days=1),
-               f"reconcile:next-day-start:{player_id}:{version_id}", "next_day_start")
+    yield from steps_of(
+        _queue_day, connection, player_id, day_start - timedelta(days=1),
+        f"reconcile:next-day-start:{player_id}:{version_id}", "next_day_start")
 
 
 def queue_for_season_rule_start(connection: Any, player_id: int, day_start: datetime,

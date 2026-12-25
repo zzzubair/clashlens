@@ -37,13 +37,16 @@ class StageMetrics:
         self._stages: dict[str, dict[str, Any]] = {}
 
     @contextmanager
-    def measure(self, stage: str) -> Iterator[None]:
+    def measure(self, stage: str, jobs: int = 1) -> Iterator[None]:
+        """Record what the block took, as an equal share for each of ``jobs``."""
         started, cpu_started = monotonic(), thread_time()
         try:
             yield
         finally:
-            cpu_seconds = max(0.0, thread_time() - cpu_started)
-            self.record(stage, max(0.0, monotonic() - started), cpu_seconds)
+            cpu_seconds = max(0.0, thread_time() - cpu_started) / jobs
+            seconds = max(0.0, monotonic() - started) / jobs
+            for _ in range(jobs):
+                self.record(stage, seconds, cpu_seconds)
 
     def record(
         self, stage: str, duration_seconds: float, cpu_seconds: float | None = None
@@ -111,15 +114,16 @@ class StageMetrics:
 
 class Laps:
     """Times consecutive parts of one piece of work, each as its own stage:
-    ``lap`` records the time since the last lap, or since this started."""
+    ``lap`` records the time since the last lap, or since this started, as
+    an equal share for each of the ``jobs`` worked in step."""
 
-    def __init__(self, metrics: StageMetrics | None) -> None:
-        self._metrics, self._started = metrics, monotonic()
+    def __init__(self, metrics: StageMetrics | None, jobs: int = 1) -> None:
+        self._metrics, self._started, self._jobs = metrics, monotonic(), jobs
 
     def lap(self, stage: str) -> None:
         now = monotonic()
         if self._metrics is not None:
-            self._metrics.record(stage, now - self._started)
+            self._metrics.record(stage, (now - self._started) / self._jobs)
         self._started = now
 
 

@@ -36,6 +36,7 @@ from .db import (
 )
 from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION, SEASON_DURATION, is_season_boundary
+from .in_step import Ask, Steps, in_step, stepped, steps_of
 from .job_contracts import (
     ANALYTICS_RULE_VERSION,
     ARMY_ANALYTICS_RULE_VERSION,
@@ -113,9 +114,10 @@ OPEN_GENERATION_TAIL = 100
 TAIL_LOCK_WAIT = "5s"
 
 
+@stepped
 def lock_boundary_members(
     connection: Any, boundary_at: datetime, wait: str | None = None
-) -> bool:
+) -> Steps:
     """Take a swept Reset's publication lock to write member results;
     returns whether it is shared.
 
@@ -129,7 +131,7 @@ def lock_boundary_members(
     upgrading it would deadlock; an open generation cannot change meanwhile.
     """
     key = f"boundary-publication:{boundary_at.astimezone(UTC).isoformat()}"
-    held_full, held, begun, open_generation, busy = connection.execute(
+    [[(held_full, held, begun, open_generation, busy)]] = yield [Ask(
         """
         WITH generation AS (
             SELECT id, snapshot_state, army_state, correction_state,
@@ -172,8 +174,9 @@ def lock_boundary_members(
                 ) > %(tail)s
             )
         """,
+        "timestamptz, text, integer",
         {"boundary_at": boundary_at, "key": key, "tail": OPEN_GENERATION_TAIL},
-    ).fetchone()
+    )]
     if held_full:
         return False
     # Only a lock shared before the sweep can meet no open generation; it
@@ -187,10 +190,12 @@ def lock_boundary_members(
             wait = TAIL_LOCK_WAIT
         lock_boundary_publication(connection, boundary_at, wait)
         return False
+    shared = Ask("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))", "text", (key,))
+    if wait is None:
+        yield [shared]
+        return True
     with lock_wait(connection, wait):
-        connection.execute(
-            "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))", (key,)
-        )
+        connection.execute(shared.sql, shared.params)
     return True
 
 
@@ -219,6 +224,12 @@ def _lock_to_begin(connection: Any, boundary_at: datetime, wait: str | None) -> 
     return lock_boundary_members(connection, boundary_at, wait)
 
 
+def _is_open(row: Any) -> bool:
+    return (
+        text_value(row[0]), text_value(row[1]), text_value(row[2]), row[3], row[4]
+    ) == ("pending", "pending", "none", None, None)
+
+
 def require_open_generation(row: Any, boundary_at: datetime) -> None:
     """Under the shared lock, refuse a generation row's (snapshot_state,
     army_state, correction_state, snapshot_manifest_id, army_manifest_id)
@@ -228,25 +239,24 @@ def require_open_generation(row: Any, boundary_at: datetime) -> None:
     change made without the full lock: LockNotAvailable rolls the work back
     to retry, rather than writing to a frozen generation.
     """
-    if row is None or (
-        text_value(row[0]), text_value(row[1]), text_value(row[2]), row[3], row[4]
-    ) != ("pending", "pending", "none", None, None):
+    if row is None or not _is_open(row):
         raise LockNotAvailable(
             f"Reset {boundary_at.isoformat()} has no open generation for shared results"
         )
 
 
+@stepped
 def reset_reading_settled(
     database: Database, connection: Any, *, boundary_at: datetime,
     reset_sweep_id: int, player_id: int, state: str,
-) -> None:
+) -> Steps:
     """Record a Reset reading that settled as ``state`` ("complete" or
     "failed") on its Reset's first board, waiting for the Reset's lock with
     no time limit."""
     from .boundary_readings import reset_reading_settled as settle
 
-    settle(database, connection, boundary_at=boundary_at,
-           reset_sweep_id=reset_sweep_id, player_id=player_id, state=state)
+    yield from steps_of(settle, database, connection, boundary_at=boundary_at,
+                            reset_sweep_id=reset_sweep_id, player_id=player_id, state=state)
 
 
 def _inherit_deferred_army_successor_snapshot(
@@ -558,6 +568,66 @@ def _try_enqueue_boundary_artifacts(
 ARMY_MEMBERS_PENDING = "boundary army publication dependency is not terminal"
 
 
+def _newest_generation(connection: Any, boundary_at: datetime, shared: bool) -> Any:
+    return connection.execute(
+        """
+        SELECT id, generation, snapshot_state, army_state,
+               correction_state, snapshot_manifest_id, army_manifest_id
+        FROM boundary_publication_generations
+        WHERE boundary_at = %s
+          AND snapshot_state <> 'superseded'
+          AND army_state <> 'superseded'
+        ORDER BY generation DESC
+        LIMIT 1
+        """
+        + ("" if shared else " FOR UPDATE"),
+        (boundary_at,),
+    ).fetchone()
+
+
+def record_members(
+    database: Database, connection: Any, boundary_at: datetime, members: list[dict[str, Any]]
+) -> None:
+    """``_record_boundary_generation`` for several players' results at one Reset.
+
+    The first results of players an open generation waits for are recorded in
+    step: nothing is frozen or corrected, so each changes only its own member
+    row. Any other result is recorded on its own."""
+    boundary_at = boundary_at.astimezone(UTC)
+    by_player = {member["player_id"]: member for member in members}
+    first: list[int] = []
+    if len(by_player) == len(members) > 1:
+        sweep = boundary_members.swept_among(connection, boundary_at, list(by_player))
+        if sweep is None:
+            return
+        shared = lock_boundary_members(connection, boundary_at, members[0]["reset_lock_wait"])
+        current = _newest_generation(connection, boundary_at, shared)
+        if current is not None and _is_open(current[2:7]):
+            first = [int(row[0]) for row in connection.execute(
+                """
+                SELECT player_id FROM boundary_publication_generation_members
+                WHERE generation_id = %s AND player_id = ANY(%s::bigint[])
+                  AND ranked_day_version_id IS NULL
+                ORDER BY player_id FOR UPDATE
+                """,
+                (current[0], boundary_members.board_members(
+                    connection, boundary_at, sweep[1], only=list(by_player))),
+            ).fetchall()]
+            in_step(connection, [
+                steps_of(
+                    boundary_members.record_day, database, connection, generation_id=int(current[0]), boundary_at=boundary_at,
+                    player_id=player_id,
+                    ranked_day_version_id=by_player[player_id]["ranked_day_version_id"],
+                    input_hash=by_player[player_id]["ranked_day_input_hash"])
+                for player_id in first])
+    for player_id, member in by_player.items():
+        if player_id not in first:
+            _record_boundary_generation(database, connection, **member)
+    if first and not shared:
+        _try_enqueue_boundary_artifacts(
+            database, connection, boundary_at=boundary_at, generation_id=int(current[0]))
+
+
 def _record_boundary_generation(
     database: Database,
     connection: Any,
@@ -583,31 +653,14 @@ def _record_boundary_generation(
     boundary_at = boundary_at.astimezone(UTC)
     # A sweep is saved with its members in one transaction and never changes,
     # so a Reset that has not happened yet is skipped without its lock.
-    sweep = connection.execute(
-        "SELECT id, member_ids FROM collector_reset_sweeps WHERE boundary_at = %s",
-        (boundary_at,),
-    ).fetchone()
+    sweep = boundary_members.swept_among(connection, boundary_at, [player_id])
     if sweep is None:
         return False
     shared = lock_boundary_members(connection, boundary_at, reset_lock_wait)
-    sweep_id = int(sweep[0])
-    member_ids = [int(value) for value in (sweep[1] or [])]
-    if not boundary_members.board_members(connection, boundary_at, member_ids, only=player_id):
+    sweep_id, swept = sweep
+    if not boundary_members.board_members(connection, boundary_at, swept, only=[player_id]):
         return True
-    current = connection.execute(
-        """
-        SELECT id, generation, snapshot_state, army_state,
-               correction_state, snapshot_manifest_id, army_manifest_id
-        FROM boundary_publication_generations
-        WHERE boundary_at = %s
-          AND snapshot_state <> 'superseded'
-          AND army_state <> 'superseded'
-        ORDER BY generation DESC
-        LIMIT 1
-        """
-        + ("" if shared else " FOR UPDATE"),
-        (boundary_at,),
-    ).fetchone()
+    current = _newest_generation(connection, boundary_at, shared)
     if shared:
         require_open_generation(current and current[2:7], boundary_at)
     if current is None:
