@@ -6,7 +6,11 @@ import { expectNoPageErrors, trackPageErrors } from "./helpers/account";
 test.describe("on a phone set to German", () => {
   test.use({ locale: "de-DE" });
 
-  for (const path of ["/", "/leaderboards/tracked?view=live&page=1", "/analytics/armies"])
+  for (const path of [
+    "/",
+    "/leaderboards/tracked?view=live&page=1",
+    "/analytics/armies?recent=1&category=troops",
+  ])
     test(`${path} takes over the server's page as it is`, async ({ page }) => {
       const errors = trackPageErrors(page);
       await page.goto(path, { waitUntil: "networkidle" });
