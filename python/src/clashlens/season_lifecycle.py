@@ -8,6 +8,7 @@ from typing import Any
 
 from .db_rows import text_value as _text
 from .domain import SEASON_ANCHOR_RULE_VERSION, SEASON_DURATION
+from .in_step import Ask, Steps, stepped, steps_of
 
 SEASON_DETAIL_RETIRED = "season_detail_retired"
 SEASON_CLOSE_WAIT = timedelta(days=7)
@@ -42,45 +43,47 @@ def acquire_season_lock(connection: Any, season_id: str) -> None:
     )
 
 
-def acquire_season_lock_shared(connection: Any, season_id: str) -> None:
+@stepped
+def acquire_season_lock_shared(connection: Any, season_id: str) -> Steps:
     """Shared transaction-scoped season lock for detail writers.
 
     Writers hold this so finalization/retirement still fences them; they
     do not exclude each other. Writer-vs-writer conflicts stay on upsert
     keys, row locks, and finer-grained advisory locks.
     """
-    connection.execute(
-        "SELECT pg_advisory_xact_lock_shared(hashtext(%s))",
+    yield [Ask(
+        "SELECT pg_advisory_xact_lock_shared(hashtext(%s))", "text",
         (f"season-retirement:{season_id}",),
-    )
+    )]
 
 
-def is_season_detail_retired(connection: Any, season_id: str) -> bool:
+@stepped
+def is_season_detail_retired(connection: Any, season_id: str) -> Steps:
     """True once a season is finalized (writers fenced) or retired.
 
     Mutating callers hold a season lock first and keep it through their
     writes: shared for writers, exclusive for retirement.
     """
-    return season_closure(connection, season_id) is not SeasonClosure.OPEN
+    return (yield from steps_of(season_closure, connection, season_id)) is not SeasonClosure.OPEN
 
 
-def retired_day_ranges(connection: Any) -> list[tuple[Any, Any]]:
+@stepped
+def retired_day_ranges(connection: Any) -> Steps:
     """(start, end) bounds of fenced seasons for rolling-log filtering."""
-    return [
-        (row[0], row[1])
-        for row in connection.execute(
-            """
-            SELECT season_start, season_end FROM season_detail_retirements
-            WHERE status IN ('finalized', 'retired')
-              AND season_start IS NOT NULL AND season_end IS NOT NULL
-            """
-        ).fetchall()
-    ]
+    [rows] = yield [Ask(
+        """
+        SELECT season_start, season_end FROM season_detail_retirements
+        WHERE status IN ('finalized', 'retired')
+          AND season_start IS NOT NULL AND season_end IS NOT NULL
+        """
+    )]
+    return [(row[0], row[1]) for row in rows]
 
 
-def is_detail_retired_for_day(connection: Any, day: datetime) -> bool:
+@stepped
+def is_detail_retired_for_day(connection: Any, day: datetime) -> Steps:
     """True when a ranked-day start falls inside a fenced season."""
-    for start, end in retired_day_ranges(connection):
+    for start, end in (yield from steps_of(retired_day_ranges, connection)):
         if start <= day.astimezone(UTC) < end.astimezone(UTC):
             return True
     return False
@@ -202,31 +205,34 @@ class SeasonClosure(StrEnum):
     RETIRED = "retired"
 
 
-def season_closure(connection: Any, season_id: str) -> SeasonClosure:
-    """The Season's closure state. The caller checks the record table exists."""
-    row = connection.execute(
+@stepped
+def season_closure(connection: Any, season_id: str) -> Steps:
+    """The Season's ``SeasonClosure``. The caller checks the record table exists."""
+    [rows] = yield [Ask(
         """
         SELECT status, progress ? 'last_deleted' FROM season_detail_retirements
         WHERE official_season_id = %s
         """,
-        (season_id,),
-    ).fetchone()
-    if row is None:
+        "text", (season_id,),
+    )]
+    if not rows:
         return SeasonClosure.OPEN
+    [row] = rows
     status = row[0].decode() if isinstance(row[0], bytes) else row[0]
     if status == SeasonClosure.RETIRED:
         return SeasonClosure.RETIRED
     return SeasonClosure.RETIRING if row[1] else SeasonClosure.FINALIZED
 
 
+@stepped
 def acquire_player_season_lock(
     connection: Any, player_id: int, season_id: str
-) -> None:
+) -> Steps:
     """Serialize writers for one player-season summary pair."""
-    connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+    yield [Ask(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", "text",
         (f"player-season-summary:{int(player_id)}:{season_id}",),
-    )
+    )]
 
 
 def season_completed(

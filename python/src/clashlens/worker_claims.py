@@ -130,6 +130,27 @@ class ClaimLedger:
                 return claim
             return None
 
+    def take_alike(self, kind: Kind, first: Claim, alike: Callable[[list[Claim]], bool],
+                   *, lease_seconds: int) -> list[Claim]:
+        """The ``BUFFERED`` claims one lane can work out in step with ``first``,
+        which it took: each that keeps ``alike`` true of them all. Together
+        they count as the one ``RUNNING``, as they end together."""
+        if not alike([first]):
+            return []
+        with self._locks[kind]:
+            batch = self._buffered[kind]
+            taken, left = [], []
+            for claimed_at, claim in batch:
+                fresh = monotonic() - claimed_at < lease_seconds / 2
+                if fresh and alike([first, *taken, claim]):
+                    taken.append(claim)
+                else:
+                    left.append((claimed_at, claim))
+            batch.clear()
+            batch.extend(left)
+            self._ahead[kind] = min(self._ahead[kind], len(left))
+            return taken
+
     def finish(self, kind: Kind) -> None:
         self._count(kind, -1)
 

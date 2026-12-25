@@ -85,7 +85,7 @@
   "python/src/clashlens/raw_body.py": 10,
   "python/src/clashlens/reading_rule.py": 95,
   "python/src/clashlens/reconciliation.py": 10,
-  "python/src/clashlens/reconciliation_db.py": 63,
+  "python/src/clashlens/reconciliation_db.py": 58,
   "python/src/clashlens/republish.py": 3,
   "python/src/clashlens/reset_baselines.py": 3,
   "python/src/clashlens/reset_total.py": 7,

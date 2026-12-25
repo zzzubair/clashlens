@@ -12,6 +12,7 @@ from .day_result import shield_run_length
 from .db import Database
 from .db_rows import text_value
 from .domain import CHAIN_BREAK_REASONS, MAX_DAILY_DEFENSES, RankedDay
+from .in_step import Ask, Steps, stepped, steps_of
 from .job_contracts import PROCESSING_VERSION
 from .reconciliation import (
     BATTLE_LOG_MAX_ROWS,
@@ -53,6 +54,8 @@ def _coverage_sql() -> str:
     2026, against 800 reading each distinct row once. Each log still takes a
     row's newest report no later than itself, or, for the oldest logs, which
     own their rows, every report (``every_report``), as the view does.
+    ``evidence`` is added up once for all the logs: unsaid, PostgreSQL added
+    it up again for each log.
     """
     no_opponent = battle.no_opponent_row_sql("sr", "wanted.parser_version")
     return f"""
@@ -120,7 +123,7 @@ def _coverage_sql() -> str:
                 WINDOW newer AS (
                     ORDER BY be.source_observed_at, be.observation_id, be.id)
             ) AS saved
-        ), evidence AS (
+        ), evidence AS MATERIALIZED (
             SELECT listed.log_id,
                    array_agg(report.battle_id::text ORDER BY report.id)
                        FILTER (WHERE report.battle_id IS NOT NULL) AS battle_identities,
@@ -171,6 +174,7 @@ def _coverage_sql() -> str:
         """
 
 
+@stepped
 def load_coverage(
     database: Database,
     connection: Any,
@@ -178,10 +182,12 @@ def load_coverage(
     ranked_day: RankedDay,
     start_battle_log_observation_id: int | None,
     end_battle_log_observation_id: int | None,
-) -> tuple[CoverageObservation, ...]:
-    """The player's battle logs from the start to the end Reset log, in order."""
-    coverage_rows = connection.execute(
+) -> Steps:
+    """The player's battle logs from the start to the end Reset log, in order,
+    as a tuple of ``CoverageObservation``."""
+    [coverage_rows] = yield [Ask(
         _coverage_sql(),
+        "bigint, bigint, timestamptz, bigint, timestamptz",
         (
             player_id,
             start_battle_log_observation_id,
@@ -189,7 +195,7 @@ def load_coverage(
             end_battle_log_observation_id,
             ranked_day.end,
         ),
-    ).fetchall()
+    )]
     if start_battle_log_observation_id is not None:
         start_index = next(
             (
@@ -242,6 +248,40 @@ def load_coverage(
     )
 
 
+@stepped
+def _load_reset_log_alone(
+    connection: Any, player_id: int, reset_log_observation_id: int | None, until: datetime,
+) -> Steps:
+    """The end Reset log, as ``load_coverage`` gives it without its rows, when
+    it is the player's only log from then to ``until`` and was saved with every
+    row read; else None. Such a log hides no battle, and with no log after it
+    no row is compared, so its 50 rows and their reports need not be read."""
+    [logs] = yield [Ask(
+        """
+        SELECT log.observation_id, log.observed_at, log.row_count,
+               NOT log.has_row_gap AND COALESCE((
+                   SELECT processing.outcome = 'processed'
+                   FROM observation_processing_outcomes AS processing
+                   WHERE processing.observation_id = log.observation_id
+                     AND processing.parser_version = log.parser_version), false)
+        FROM battle_log_observations AS log
+        WHERE log.player_id = %(player)s
+          AND log.observed_at >= (SELECT reset_log.observed_at
+              FROM battle_log_observations AS reset_log
+              WHERE reset_log.observation_id = %(reset_log)s)
+          AND log.observed_at <= %(until)s
+        ORDER BY log.observed_at, log.id LIMIT 2
+        """,
+        "bigint, bigint, timestamptz",
+        {"player": player_id, "reset_log": reset_log_observation_id, "until": until},
+    ) if reset_log_observation_id is not None else None]
+    if [(int(log[0]), log[3]) for log in logs] != [(reset_log_observation_id, True)]:
+        return None
+    [(observation_id, observed_at, row_count, _)] = logs
+    return CoverageObservation(
+        observed_at, int(row_count), (), False, observation_id=int(observation_id))
+
+
 def players_battles_sql(days: str) -> str:
     """SQL: the ``id``, ``disagreement_state`` and ``side`` (``attacker`` or
     ``defender``) of each battle of the player ``%(player)s`` whose
@@ -261,12 +301,14 @@ def players_battles_sql(days: str) -> str:
         WHERE defender_player_id = %(player)s AND {days}"""
 
 
+@stepped
 def load_contributions(
     connection: Any, player_id: int, ranked_day: RankedDay
-) -> tuple[BattleContribution, ...]:
-    """The player's own report of each battle whose report time is in the day."""
+) -> Steps:
+    """The player's own report of each battle whose report time is in the
+    day, as a tuple of ``BattleContribution``."""
     since, until = domain.battle_window(ranked_day.start)
-    contribution_rows = connection.execute(
+    [contribution_rows] = yield [Ask(
         f"""
         SELECT
             b.id,
@@ -311,8 +353,9 @@ def load_contributions(
           AND e.battle_timestamp < %(until)s
         ORDER BY b.id, p.perspective
         """,
+        "timestamptz, bigint, timestamptz, timestamptz",
         {"day": ranked_day.start, "player": player_id, "since": since, "until": until},
-    ).fetchall()
+    )]
     return tuple(
         BattleContribution(
             battle_identity=str(row[0]),
@@ -369,11 +412,13 @@ PREVIOUS_DAY_VALUES = """
 """
 
 
+@stepped
 def load_previous_day(
     connection: Any, player_id: int, ranked_day: RankedDay
-) -> PreviousRankedDay | None:
-    """The latest saved calculation of the day before, under the current rule."""
-    previous_row = connection.execute(
+) -> Steps:
+    """The latest saved calculation of the day before, under the current rule:
+    a ``PreviousRankedDay`` or None."""
+    [rows] = yield [Ask(
         f"""
         SELECT id, {PREVIOUS_DAY_VALUES}
         FROM ranked_day_versions
@@ -382,14 +427,16 @@ def load_previous_day(
         ORDER BY version DESC, id DESC
         LIMIT 1
         """,
+        "bigint, timestamptz, text",
         (
             player_id,
             ranked_day.start - timedelta(days=1),
             RECONCILIATION_RULE_VERSION,
         ),
-    ).fetchone()
-    if previous_row is None:
+    )]
+    if not rows:
         return None
+    [previous_row] = rows
     reasons = previous_row[13] if isinstance(previous_row[13], list) else []
     state = text_value(previous_row[1])
     # Continuous logs, a saved Legend day, no 9th attack or defense and no
@@ -442,13 +489,14 @@ def load_previous_day(
     )
 
 
+@stepped
 def load_next_day_start(
     connection: Any, player_id: int, ranked_day: RankedDay, end_baseline_id: int,
-) -> int | None:
+) -> Steps:
     """The next day's latest saved start, when that day started from this
     day's end Reset reading and its readings proved it, Complete and exact
     or its end read cleanly (``reconciliation``'s ``_proven``)."""
-    row = connection.execute(
+    [rows] = yield [Ask(
         """
         SELECT start_trophies, state, confidence, start_baseline_id,
                input_evidence -> 'start_baseline_evidence' ->> 'start_trophies_source',
@@ -459,8 +507,10 @@ def load_next_day_start(
         ORDER BY version DESC, id DESC
         LIMIT 1
         """,
+        "bigint, timestamptz, text",
         (player_id, ranked_day.end, RECONCILIATION_RULE_VERSION),
-    ).fetchone()
+    )]
+    row = rows[0] if rows else None
     if row is None or row[0] is None or text_value(row[1]) != "Complete" or (
             row[3] != end_baseline_id or row[4] == "previous_day_end") or not (
             text_value(row[2]) == "exact" or row[5] == "true"):
@@ -493,9 +543,10 @@ def previous_end_start(
     }
 
 
+@stepped
 def load_zero_result_slots(
     connection: Any, coverage: tuple[CoverageObservation, ...]
-) -> frozenset[tuple[datetime, bool]]:
+) -> Steps:
     """Each "no opponent, no battle" row these battle logs hold, as (report
     time, is an attack). A live log keeps the row for days, so each later
     log repeating it adds nothing. None is a battle; the automatic defense
@@ -506,37 +557,29 @@ def load_zero_result_slots(
         if observation.parser_version is not None
         for row_id in observation.source_row_ids
     }
-    rows = connection.execute(
+    [rows] = yield [Ask(
         """
         SELECT id, source_json FROM battle_source_rows
-        WHERE id = ANY(%s) AND (source_json -> 'battleTime')::text = '0'
+        WHERE id = ANY(%s::bigint[]) AND (source_json -> 'battleTime')::text = '0'
         """,
+        "bigint[]",
         (list(parsers),),
-    ).fetchall() if parsers else []
+    ) if parsers else None]
     return _slots((parsers[int(row_id)], source) for row_id, source in rows)
 
 
+@stepped
 def load_late_zero_result_slots(
     database: Database, connection: Any, player_id: int, ranked_day: RankedDay,
     after: datetime,
-) -> frozenset[tuple[datetime, bool]]:
+) -> Steps:
     """``load_zero_result_slots`` of the player's battle logs saved after
     ``after``, the end Reset log, until 10 minutes past the day's battle
     window: a row can first be returned after that log."""
     until = domain.battle_window(ranked_day.start)[1] + timedelta(minutes=10)
-    parsers = dict(_log_ids(
-        connection, "player_id = %s AND observed_at > %s AND observed_at <= %s",
-        (player_id, after, until),
-    ))
-    rows = connection.execute(
-        """
-        SELECT sr.battle_log_observation_id, sr.source_json FROM battle_log_observation_source_rows AS sr
-        WHERE sr.battle_log_observation_id = ANY(%s)
-          AND (sr.source_json -> 'battleTime')::text = '0'
-        """,
-        (list(parsers),),
-    ).fetchall() if parsers else []
-    return _slots((parsers[log_id], source) for log_id, source in rows)
+    [rows] = yield [_rows_saved(
+        player_id, after, until, "(sr.source_json -> 'battleTime')::text = '0'")]
+    return _slots(rows)
 
 
 def _slots(rows: Any) -> frozenset[tuple[datetime, bool]]:
@@ -563,45 +606,50 @@ def slot_counts(
     return sum(attacks), len(attacks) - sum(attacks)
 
 
-def _log_ids(connection: Any, condition: str, params: tuple[Any, ...]) -> list[Any]:
-    # Look the logs up first: the row view only narrows to known log IDs.
-    return connection.execute(
-        f"SELECT id, parser_version FROM battle_log_observations WHERE {condition}", params
-    ).fetchall()
+def _rows_saved(player_id: int, after: datetime, until: datetime, rows: str,
+                logs: str = "TRUE") -> Ask:
+    """The parser version and saved row of each of these ``rows`` in the
+    player's battle ``logs`` saved in ``(after, until]``."""
+    # Each log looks its own rows up: the row view only narrows to known log IDs.
+    return Ask(
+        f"""
+        SELECT log.parser_version, saved.source_json
+        FROM battle_log_observations AS log CROSS JOIN LATERAL (
+            SELECT sr.source_json FROM battle_log_observation_source_rows AS sr
+            WHERE sr.battle_log_observation_id = log.id AND {rows}
+            OFFSET 0
+        ) AS saved
+        WHERE log.player_id = %s AND log.observed_at > %s AND log.observed_at <= %s
+          AND {logs}
+        """,
+        "bigint, timestamptz, timestamptz", (player_id, after, until),
+    )
 
 
+@stepped
 def load_unreadable_report_times(
     database: Database,
     connection: Any,
     player_id: int,
     after: datetime,
     until: datetime,
-) -> list[datetime | None]:
+) -> Steps:
     """When each unreadable row in the player's battle logs saved in
-    ``(after, until]`` happened; ``None`` when even that is unreadable."""
-    parsers = dict(_log_ids(
-        connection, "player_id = %s AND observed_at > %s AND observed_at <= %s",
-        (player_id, after, until),
-    ))
-    rows = connection.execute(
-        """
-        SELECT sr.battle_log_observation_id, sr.source_json FROM battle_log_observation_source_rows AS sr
-        WHERE sr.battle_log_observation_id = ANY(%s)
-          AND (sr.outcome = 'malformed_legend_row'
-               OR sr.failure_category LIKE 'malformed%%'
-               OR sr.failure_category LIKE 'unsupported%%'
-               OR sr.failure_category LIKE 'identity%%'
-               OR sr.failure_category LIKE 'unclassified%%')
-        """,
-        (list(parsers),),
-    ).fetchall()
+    ``(after, until]`` happened, a list; ``None`` when even that is unreadable.
+    Only a log saved with ``has_row_gap`` holds one."""
+    [rows] = yield [_rows_saved(player_id, after, until, """(
+        sr.outcome = 'malformed_legend_row'
+        OR sr.failure_category LIKE 'malformed%%'
+        OR sr.failure_category LIKE 'unsupported%%'
+        OR sr.failure_category LIKE 'identity%%'
+        OR sr.failure_category LIKE 'unclassified%%')""", "log.has_row_gap")]
     times: list[datetime | None] = []
-    for log_id, source in rows:
-        if battle.is_no_opponent_row(source, parsers[log_id]):
+    for parser, source in rows:
+        if battle.is_no_opponent_row(source, parser):
             continue
         try:
             times.append(battle._parse_battle_timestamp(
-                battle._battle_timestamp_value(source, parsers[log_id]), parsers[log_id]
+                battle._battle_timestamp_value(source, parser), parser
             ))
         except (AttributeError, battle.BattleLogParseError):
             times.append(None)
@@ -626,18 +674,31 @@ _PROFILE_JOIN = """
     """
 
 
-def lock_ranked_day(connection: Any, player_id: int, ranked_day: RankedDay) -> None:
+@stepped
+def lock_ranked_day(connection: Any, player_id: int, ranked_day: RankedDay) -> Steps:
     """Serialize work deciding or saving one player's Legend day result."""
-    connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+    yield [Ask(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", "text",
         (f"ranked-day:{player_id}:{ranked_day.start.isoformat()}",),
-    )
+    )]
 
+
+@stepped
+def ranked_day_is_free(connection: Any, player_id: int, ranked_day: RankedDay) -> Steps:
+    """Whether ``lock_ranked_day`` need not wait; its lock is then taken."""
+    [[(free,)]] = yield [Ask(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", "text",
+        (f"ranked-day:{player_id}:{ranked_day.start.isoformat()}",),
+    )]
+    return free
+
+
+@stepped
 def load_readings(
     database: Database, connection: Any, player_id: int, ranked_day: RankedDay,
     *, reset_profile_observation_id: int | None,
     end_battle_log_observation_id: int | None,
-) -> tuple[tuple[reading_rule.Reading, ...], datetime | None, datetime]:
+) -> Steps:
     """Every profile of this player read between the day's start Reset and
     the next Reset after its end, other than the end Reset pair's own,
     ``reset_profile_observation_id``, which the day reads as its Reset
@@ -656,14 +717,17 @@ def load_readings(
     it is unreadable, for the Reset reading, and until when the logs cover
     readings from the Reset on (the day's start when none does)."""
     until = ranked_day.end + timedelta(days=1)
-    unreadable = load_unreadable_report_times(
-        database, connection, player_id, ranked_day.end, until
+    unreadable = yield from steps_of(
+        load_unreadable_report_times, database, connection, player_id, ranked_day.end, until
     )
     cut = max(ranked_day.end, min(at or ranked_day.end for at in unreadable)) if unreadable else None
-    logs = load_coverage(
-        database, connection, player_id, domain.ranked_day_for(ranked_day.end),
-        end_battle_log_observation_id, None,
+    alone = yield from steps_of(
+        _load_reset_log_alone, connection, player_id, end_battle_log_observation_id, until
     )
+    logs = (alone,) if alone is not None else (yield from steps_of(
+        load_coverage, database, connection, player_id, domain.ranked_day_for(ranked_day.end),
+        end_battle_log_observation_id, None,
+    ))
     known_until = None
     for previous, current in pairwise((None, *logs)):
         if log_has_row_gap(current) or (
@@ -677,7 +741,7 @@ def load_readings(
         # its own, and still shows no battle came since, when that log is
         # short and the check returned its exact bytes: a full log can roll a
         # battle out past rows its change check ignores.
-        checked = connection.execute(
+        [checks] = yield [Ask(
             """
             SELECT max(state.last_success_at) FROM collector_response_state AS state
             JOIN collector_observations AS observed
@@ -686,11 +750,13 @@ def load_readings(
             WHERE state.player_id = %s AND state.endpoint = 'battle_log'
               AND state.last_observation_id = %s
             """,
+            "bigint, bigint",
             (player_id, logs[-1].observation_id),
-        ).fetchone()[0] if logs and logs[-1].row_count < BATTLE_LOG_MAX_ROWS else None
+        ) if logs and logs[-1].row_count < BATTLE_LOG_MAX_ROWS else None]
+        checked = checks[0][0] if checks else None
         if checked is not None and checked > known_until:
             known_until = checked
-    rows = connection.execute(
+    [rows] = yield [Ask(
         f"""
         SELECT observed.response_completed_at, profile.trophies,
                profile.source_contract_state = 'accepted', observed.request_started_at
@@ -711,11 +777,12 @@ def load_readings(
                    AND profile.current_league_season_id = '0'))
         ORDER BY observed.response_completed_at
         """,
+        "text, bigint, timestamptz, bigint, timestamptz, text",
         {"processing": PROCESSING_VERSION, "player": player_id,
          "after": ranked_day.start, "reset": reset_profile_observation_id,
          "until": min(until, cut or until),
          "season": ranked_day.official_season_id},
-    ).fetchall()
+    )]
     covered_until = known_until or ranked_day.start
     return tuple(
         reading_rule.Reading(
@@ -777,9 +844,10 @@ def load_attack_ends(
     ).fetchall()}
 
 
+@stepped
 def load_unshown_reports(
     connection: Any, player_id: int, ranked_day: RankedDay,
-) -> tuple[datetime | None, datetime | None]:
+) -> Steps:
     """The latest report in the day's battle window, and the earliest in the
     next day's, of a battle of this player that only the opponent has
     reported so far: a profile read after it may show a battle the player's
@@ -788,7 +856,7 @@ def load_unshown_reports(
     Each report is saved under the battle day of its own timestamp
     (``battle.py``), so only those two days' battles are read."""
     since, next_from = domain.battle_window(ranked_day.start)[0], domain.battle_window(ranked_day.end)[0]
-    row = connection.execute(
+    [[row]] = yield [Ask(
         f"""
         SELECT max(evidence.battle_timestamp) FILTER (WHERE evidence.battle_timestamp < %(next)s),
                min(evidence.battle_timestamp) FILTER (WHERE evidence.battle_timestamp >= %(next)s)
@@ -799,19 +867,21 @@ def load_unshown_reports(
           AND NOT EXISTS (SELECT 1 FROM battle_evidence AS own
               WHERE own.battle_id = battle.id AND own.reporting_player_id = %(player)s)
         """,
+        "timestamptz, timestamptz, bigint, timestamptz, timestamptz",
         {"since": since, "next": next_from, "player": player_id,
          "day": ranked_day.start, "next_day": ranked_day.end},
-    ).fetchone()
+    )]
     return row[0], row[1]
 
 
+@stepped
 def load_first_reports(
     connection: Any, player_id: int, since: datetime, new_day_from: datetime,
     until: datetime,
-) -> tuple[datetime | None, datetime | None]:
+) -> Steps:
     """The earliest report, by either player, of a battle of this player at
     or after ``since``, and at or after ``new_day_from``, before ``until``."""
-    row = connection.execute(
+    [[row]] = yield [Ask(
         f"""
         SELECT min(evidence.battle_timestamp)
                    FILTER (WHERE evidence.battle_timestamp >= %(since)s),
@@ -824,7 +894,8 @@ def load_first_reports(
         WHERE evidence.battle_timestamp >= LEAST(%(since)s, %(new_day)s)
           AND evidence.battle_timestamp < %(until)s
         """,
+        "timestamptz, timestamptz, bigint, timestamptz",
         {"since": since, "new_day": new_day_from, "player": player_id, "until": until},
-    ).fetchone()
+    )]
     return row[0], row[1]
 

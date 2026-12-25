@@ -5,6 +5,8 @@ import json
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
+from operator import itemgetter
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -38,11 +40,13 @@ from .domain import (
     RankedDay,
     ranked_day_for,
 )
+from .in_step import Ask, Save, Steps, in_step, stepped, steps_of
 from .job_contracts import (
     ANALYTICS_RULE_VERSION,
     DOMAIN_RULE_VERSION,
     PROCESSING_VERSION,
     PYTHON_BACKFILL_PRIORITY,
+    claim_contract_error,
 )
 from .profile import LEGEND_I_TIER_ID, normalize_player_tag
 from .reconciliation import (
@@ -88,8 +92,97 @@ def record_boundary_members(
     held only while they and the commit run, not while the caller's days
     are calculated."""
     # Oldest Reset first, the lock order every path keeps.
-    for member in sorted(members, key=lambda member: member["boundary_at"]):
-        boundary._record_boundary_generation(database, connection, **member)
+    for boundary_at, group in groupby(
+            sorted(members, key=itemgetter("boundary_at")), itemgetter("boundary_at")):
+        boundary.record_members(database, connection, boundary_at, list(group))
+
+
+def are_single_days(claims: list[Claim]) -> bool:
+    """Whether each claim is a different player's one day, which its Reset
+    reading ended or new battles changed, so ``complete_days`` can take them."""
+    return all(
+        claim.work_type == "reconcile_ranked_day" and claim_contract_error(claim) is None
+        and "recalculate_season" not in claim.input_json
+        and claim.input_json.get("trigger", "reset_baseline_id" in claim.input_json)
+        in (True, "live_battle_projection") for claim in claims
+    ) and len({claim.input_json["player_id"] for claim in claims}) == len(claims)
+
+
+def complete_days(database: Database, claims: list[Claim]) -> list[Claim]:
+    """``complete_reconciliation`` for several ``are_single_days`` claims in
+    step; returns those done, less any whose lease was lost.
+
+    One transaction holds them all, so an error undoes every one: the worker
+    then runs each on its own and it fails only the job it belongs to. The
+    players go in the order every calculation takes their day locks."""
+    saved_again: list[str | dict[str, Any]] = []
+    with database.pool.connection() as connection, connection.transaction():
+        live = claimed_jobs.lock_live_claims(connection, claims)
+        limit_lock_waits(connection)
+        members: list[dict[str, Any]] = []
+
+        def days(claim: Claim) -> Steps:
+            player_id = int(claim.input_json["player_id"])
+            day_start = datetime.fromisoformat(str(claim.input_json["ranked_day_start"]))
+            trigger = str(claim.input_json.get("trigger") or "none")
+            while (yield from steps_of(
+                recalculate_ranked_day, database, connection, player_id=player_id, day_start=day_start,
+                parser_version=claim.parser_version, processing_version=claim.processing_version,
+                domain_rule_version=claim.domain_rule_version,
+                analytics_rule_version=claim.analytics_rule_version,
+                boundary_members=members, trigger=trigger, saved_again=saved_again,
+            )) and same_season(day_start, following := day_start + timedelta(days=1)) and (
+                yield from steps_of(_next_day_follows, connection, claim, player_id, following)
+            ):
+                day_start, trigger = following, "previous_day_changed"
+
+        in_step(connection, [days(claim) for claim in sorted(
+            live, key=lambda claim: int(claim.input_json["player_id"]))])
+        record_boundary_members(database, connection, members)
+        claimed_jobs.finish_claims(connection, live, ["processed"] * len(live))
+    report_saved_again(saved_again)
+    return live
+
+
+def same_season(day_start: datetime, following: datetime) -> bool:
+    return (ranked_day_for(following).official_season_id
+            == ranked_day_for(day_start).official_season_id)
+
+
+@stepped
+def _next_day_follows(
+    connection: Any, claim: Claim, player_id: int, following: datetime
+) -> Steps:
+    """Whether ``claim``, which changed the result of the day before
+    ``following``, calculates that day again too: if it has a saved result.
+
+    Another worker calculating it now may have read the old result, and
+    what it saves cannot be seen yet: the day is queued once more instead,
+    for when that worker is done. With the day free, its lock, kept until
+    this result is saved, makes one that starts now wait to read it. In a
+    test Reset of 1,400 players, 24 new days kept a start from before the
+    ended day's result."""
+    if (yield from steps_of(
+            ranked_day_inputs.ranked_day_is_free, connection, player_id, ranked_day_for(following))):
+        [saved] = yield [_saved_day(player_id, following)]
+        return bool(saved)
+    yield from steps_of(
+        _queue_live_day, connection, player_id, following,
+        f"previous-day:{claim.job_id}", "previous_day_changed", wait=timedelta(seconds=2))
+    return False
+
+
+def _saved_day(player_id: int, day_start: datetime) -> Ask:
+    """One row when the player's day has a saved result under the current rule."""
+    return Ask(
+        """
+        SELECT 1 FROM ranked_day_versions
+        WHERE player_id = %s AND ranked_day_start = %s
+          AND reconciliation_rule_version = %s
+        LIMIT 1
+        """,
+        "bigint, timestamptz, text", (player_id, day_start, RECONCILIATION_RULE_VERSION),
+    )
 
 
 def complete_reconciliation(database: Database, claim: Claim) -> None:
@@ -130,13 +223,7 @@ def complete_reconciliation(database: Database, claim: Claim) -> None:
                 ).fetchall()
                 day_starts.update(row[0] for row in saved_days)
             if claim.input_json.get("trigger") == "battle_log_check" and connection.execute(
-                """
-                SELECT 1 FROM ranked_day_versions
-                WHERE player_id = %s AND ranked_day_start = %s
-                  AND reconciliation_rule_version = %s
-                LIMIT 1
-                """,
-                (player_id, day_start, RECONCILIATION_RULE_VERSION),
+                *_saved_day(player_id, day_start)[::2]
             ).fetchone() is None:
                 day_starts = set()
             if claim.input_json.get("trigger") in {"day_end", "recheck"} and connection.execute(
@@ -180,18 +267,9 @@ def complete_reconciliation(database: Database, claim: Claim) -> None:
                     boundary_members=members,
                     trigger="previous_day_changed" if day_start in followed else trigger,
                     saved_again=saved_again,
-                ) and following not in day_starts and (
-                    ranked_day_for(following).official_season_id
-                    == ranked_day_for(day_start).official_season_id
-                ) and connection.execute(
-                    """
-                    SELECT 1 FROM ranked_day_versions
-                    WHERE player_id = %s AND ranked_day_start = %s
-                      AND reconciliation_rule_version = %s
-                    LIMIT 1
-                    """,
-                    (player_id, following, RECONCILIATION_RULE_VERSION),
-                ).fetchone() is not None:
+                ) and following not in day_starts and same_season(
+                    day_start, following
+                ) and _next_day_follows(connection, claim, player_id, following):
                     day_starts.add(following)
                     followed.add(following)
                     pending.insert(0, following)
@@ -203,6 +281,7 @@ def complete_reconciliation(database: Database, claim: Claim) -> None:
     report_saved_again(saved_again)
 
 
+@stepped
 def recalculate_ranked_day(
     database: Database,
     connection: Any,
@@ -216,7 +295,7 @@ def recalculate_ranked_day(
     boundary_members: list[dict[str, Any]] | None = None,
     trigger: str = "none",
     saved_again: list[str | dict[str, Any]] | None = None,
-) -> bool:
+) -> Steps:
     """Recalculate and publish one player-day in the caller's transaction;
     whether the day has ended and this changed the state, end or next start
     of its saved result, or saved its first. With ``boundary_members``, a new
@@ -229,10 +308,7 @@ def recalculate_ranked_day(
     # Different source changes can enqueue distinct jobs for one
     # player-day. Serialize their version/publication writes while
     # allowing unrelated player-days to reconcile concurrently.
-    ranked_day_inputs.lock_ranked_day(connection, player_id, ranked_day)
-    now_row = connection.execute("SELECT clock_timestamp()").fetchone()
-    assert now_row is not None
-    now = now_row[0]
+    yield from steps_of(ranked_day_inputs.lock_ranked_day, connection, player_id, ranked_day)
     from .season_lifecycle import (
         SEASON_DETAIL_RETIRED,
         acquire_season_lock_shared,
@@ -240,34 +316,35 @@ def recalculate_ranked_day(
         is_season_detail_retired,
     )
 
-    season_row = connection.execute(
-        """
-        SELECT official_season_id FROM ranked_day_versions
-        WHERE player_id = %s AND ranked_day_start = %s
-        ORDER BY id DESC LIMIT 1
-        """,
-        (player_id, ranked_day.start),
-    ).fetchone()
-    season_id = text_value(season_row[0]) if season_row else None
+    [[(now,)], seasons, players] = yield [
+        Ask("SELECT clock_timestamp()"),
+        Ask(
+            """
+            SELECT official_season_id FROM ranked_day_versions
+            WHERE player_id = %s AND ranked_day_start = %s
+            ORDER BY id DESC LIMIT 1
+            """,
+            "bigint, timestamptz", (player_id, ranked_day.start),
+        ),
+        Ask("SELECT id, normalized_tag FROM players WHERE id = %s", "bigint", (player_id,)),
+    ]
+    anchor, season_day = yield from steps_of(anchored_day, connection, ranked_day.start)
+    season_id = text_value(seasons[0][0]) if seasons else None
     if season_id is None:
-        season_day = anchored_day(connection, ranked_day.start)[1]
         season_id = season_day.official_season_id if season_day else None
     if season_id is not None and season_id != "unknown":
-        acquire_season_lock_shared(connection, season_id)
-    if is_detail_retired_for_day(connection, ranked_day.start) or (
-        season_id is not None and is_season_detail_retired(connection, season_id)
+        yield from steps_of(acquire_season_lock_shared, connection, season_id)
+    if (yield from steps_of(is_detail_retired_for_day, connection, ranked_day.start)) or (
+        season_id is not None
+        and (yield from steps_of(is_season_detail_retired, connection, season_id))
     ):
         raise DomainRuleError(
             SEASON_DETAIL_RETIRED,
             f"ranked day {ranked_day.start.isoformat()} is retired",
         )
-    player = connection.execute(
-        "SELECT id, normalized_tag FROM players WHERE id = %s",
-        (player_id,),
-    ).fetchone()
-    if player is None:
+    if not players:
         raise ValueError(f"unknown reconciliation player id {player_id}")
-    league = league_days.day_league(connection, player_id, ranked_day)
+    league = yield from steps_of(league_days.day_league, connection, player_id, ranked_day)
     if not league.legend_day:
         return False
     if league.entry is league_week.Entry.FIRST_SEEN and first_battle_log.coverage_start(
@@ -279,12 +356,12 @@ def recalculate_ranked_day(
         # up at the Reset and began at 5,000.
         league = replace(league, entry=league_week.Entry.UNKNOWN)
 
-    start_baseline = reset_baselines._load_reset_baseline(
-        database, connection, player_id, ranked_day.start, processing_version,
+    start_baseline = yield from steps_of(
+        reset_baselines._load_reset_baseline, database, connection, player_id, ranked_day.start, processing_version,
         season_rule=league.starts_at_5000,
     )
-    end_baseline = reset_baselines._load_reset_baseline(
-        database, connection, player_id, ranked_day.end, processing_version,
+    end_baseline = yield from steps_of(
+        reset_baselines._load_reset_baseline, database, connection, player_id, ranked_day.end, processing_version,
         season_rule=ranked_day.end == ranked_day.season_end
         and league.following is league_week.League.LEGEND_I,
     )
@@ -333,30 +410,30 @@ def recalculate_ranked_day(
             connection, player_id, ranked_day.end,
             complete=end_battle_log_observation_id is not None, at_5000=False,
         )
-    coverage = ranked_day_inputs.load_coverage(
-        database,
+    coverage = yield from steps_of(
+        ranked_day_inputs.load_coverage, database,
         connection,
         player_id,
         ranked_day,
         start_battle_log_observation_id,
         end_battle_log_observation_id,
     )
-    contributions = ranked_day_inputs.load_contributions(
-        connection, player_id, ranked_day
+    contributions = yield from steps_of(
+        ranked_day_inputs.load_contributions, connection, player_id, ranked_day
     )
     previous = (
-        ranked_day_inputs.load_previous_day(connection, player_id, ranked_day)
+        (yield from steps_of(ranked_day_inputs.load_previous_day, connection, player_id, ranked_day))
         if league.after_legend_day else None
     )
-    zero_result_attacks, zero_result_defenses = ranked_day_inputs.slot_counts(
-        ranked_day_inputs.load_zero_result_slots(connection, coverage)
-        | ranked_day_inputs.load_late_zero_result_slots(
-            database, connection, player_id, ranked_day,
-            coverage[-1].observed_at if coverage else ranked_day.start,
-        ),
-        *domain.battle_window(ranked_day.start),
+    zero_result_slots = yield from steps_of(
+        ranked_day_inputs.load_zero_result_slots, connection, coverage)
+    late_zero_result_slots = yield from steps_of(
+        ranked_day_inputs.load_late_zero_result_slots, database, connection, player_id, ranked_day,
+        coverage[-1].observed_at if coverage else ranked_day.start,
     )
-    anchor, season_day = anchored_day(connection, ranked_day.start)
+    zero_result_attacks, zero_result_defenses = ranked_day_inputs.slot_counts(
+        zero_result_slots | late_zero_result_slots, *domain.battle_window(ranked_day.start),
+    )
     anchor_valid = season_day is not None and ranked_day.start >= anchor[3]
     official_season_id = season_day.official_season_id if season_day else "unknown"
     season_day_number = season_day.day_number if season_day else 1
@@ -446,8 +523,8 @@ def recalculate_ranked_day(
     attack_ends: dict[str, datetime] = {}
     older_reading: reading_rule.Reading | None = None
     if now >= ranked_day.end:
-        readings, unreadable_from, covered_until = ranked_day_inputs.load_readings(
-            database, connection, player_id, ranked_day,
+        readings, unreadable_from, covered_until = yield from steps_of(
+            ranked_day_inputs.load_readings, database, connection, player_id, ranked_day,
             reset_profile_observation_id=(
                 end_baseline["evidence"].get("profile_observation_id")
                 if end_baseline is not None and end_baseline["trophies"] is not None
@@ -455,22 +532,22 @@ def recalculate_ranked_day(
             ),
             end_battle_log_observation_id=end_battle_log_observation_id,
         )
-        new_day_contributions = ranked_day_inputs.load_contributions(
-            connection, player_id, ranked_day_for(ranked_day.end)
+        new_day_contributions = yield from steps_of(
+            ranked_day_inputs.load_contributions, connection, player_id, ranked_day_for(ranked_day.end)
         )
-        previous_day_contributions = ranked_day_inputs.load_contributions(
-            connection, player_id, ranked_day_for(ranked_day.start - timedelta(days=1))
+        previous_day_contributions = yield from steps_of(
+            ranked_day_inputs.load_contributions, connection, player_id, ranked_day_for(ranked_day.start - timedelta(days=1))
         )
-        day_unshown_report, first_unshown_report = ranked_day_inputs.load_unshown_reports(
-            connection, player_id, ranked_day)
+        day_unshown_report, first_unshown_report = (
+            yield from steps_of(ranked_day_inputs.load_unshown_reports, connection, player_id, ranked_day))
         attack_ends = ranked_day_inputs.load_attack_ends(
             connection, ranked_day, contributions, new_day_contributions)
         if not any(reading.read_at <= ranked_day.end and not reading.confirm_only
                    for reading in readings):
             older_reading = ranked_day_inputs.load_older_reading(connection, player_id, ranked_day)
         if end_baseline is not None and end_baseline["id"] is not None:
-            next_day_start = ranked_day_inputs.load_next_day_start(
-                connection, player_id, ranked_day, int(end_baseline["id"]))
+            next_day_start = yield from steps_of(
+                ranked_day_inputs.load_next_day_start, connection, player_id, ranked_day, int(end_baseline["id"]))
     data = ReconciliationInput(
         ranked_day=ranked_day,
         now=now,
@@ -617,18 +694,29 @@ def recalculate_ranked_day(
     ).hexdigest()
     input_evidence = result.input_evidence
     contribution_evidence = input_evidence.get("contributions", [])
-    previous_version = connection.execute(
-        """
-        SELECT id, version, result_hash, replaces_version_id, state,
-               final_trophies_before_reset, next_start_trophies, confidence
-        FROM ranked_day_versions
-        WHERE player_id = %s AND ranked_day_start = %s
-          AND reconciliation_rule_version = %s
-        ORDER BY version DESC LIMIT 1
-        FOR NO KEY UPDATE
-        """,
-        (player_id, ranked_day.start, RECONCILIATION_RULE_VERSION),
-    ).fetchone()
+    [versions, [(previous_publication,)]] = yield [
+        Ask(
+            """
+            SELECT id, version, result_hash, replaces_version_id, state,
+                   final_trophies_before_reset, next_start_trophies, confidence
+            FROM ranked_day_versions
+            WHERE player_id = %s AND ranked_day_start = %s
+              AND reconciliation_rule_version = %s
+            ORDER BY version DESC LIMIT 1
+            FOR NO KEY UPDATE
+            """,
+            "bigint, timestamptz, text",
+            (player_id, ranked_day.start, RECONCILIATION_RULE_VERSION),
+        ),
+        Ask(
+            """
+            SELECT max(version) FROM api_player_daily_logs
+            WHERE player_id = %s AND ranked_day_start = %s
+            """,
+            "bigint, timestamptz", (player_id, ranked_day.start),
+        ),
+    ]
+    previous_version = versions[0] if versions else None
     existing = None
     if previous_version is not None and text_value(previous_version[2]) in (
         result_hash,
@@ -648,23 +736,14 @@ def recalculate_ranked_day(
         # reading the replaced one; the hash names what it replaces.
         result_hash = _restored_result_hash(result_hash, previous_version[0])
     if existing is None:
-        previous_publication = connection.execute(
-            """
-            SELECT max(version)
-            FROM api_player_daily_logs
-            WHERE player_id = %s AND ranked_day_start = %s
-            """,
-            (player_id, ranked_day.start),
-        ).fetchone()
         next_ranked_day_version = (
             int(previous_version[1]) + 1
             if previous_version is not None
             else 1
         )
         next_publication_version = (
-            int(previous_publication[0]) + 1
+            int(previous_publication) + 1
             if previous_publication is not None
-            and previous_publication[0] is not None
             else 1
         )
         # ``api_player_daily_logs.version`` predates the
@@ -682,7 +761,7 @@ def recalculate_ranked_day(
             and end_baseline is not None
             and end_baseline["complete"]
         )
-        version = connection.execute(
+        [[(version_id,)]] = yield [Save(
             """
             INSERT INTO ranked_day_versions (
                 player_id, ranked_day_start, ranked_day_end,
@@ -770,10 +849,9 @@ def recalculate_ranked_day(
                 ),
                 (end_baseline["id"] if end_baseline is not None else None),
             ),
-        ).fetchone()
-        assert version is not None
-        version_id = int(version[0])
-        _store_ranked_day_adjustments(connection, version_id, result)
+            returns=True,
+        )]
+        yield from steps_of(_store_ranked_day_adjustments, connection, version_id, result)
         note = _saved_again_note(connection, trigger, player_id, ranked_day,
                                  previous_version, result, contribution_evidence)
         if note is not None and saved_again is not None:
@@ -781,7 +859,8 @@ def recalculate_ranked_day(
     else:
         version_id = int(existing[0])
         version_number = int(existing[1])
-    _publish_player_daily_log(database,
+    yield from steps_of(
+        _publish_player_daily_log, database,
         connection,
         player_id=player_id,
         ranked_day_start=ranked_day.start,
@@ -794,9 +873,9 @@ def recalculate_ranked_day(
         contribution_evidence=contribution_evidence,
     )
     if result.state == "Live" or now < ranked_day.end + DAY_END_RECALCULATION_DELAY:
-        _enqueue_day_end_reconciliation(connection, player_id, ranked_day)
+        yield from steps_of(_enqueue_day_end_reconciliation, connection, player_id, ranked_day)
     if "start_automatic_loss_charged" in result.formula_components:
-        queue_refresh.queue_for_next_day_start(connection, player_id, ranked_day.start, version_id)
+        yield from steps_of(queue_refresh.queue_for_next_day_start, connection, player_id, ranked_day.start, version_id)
     if not league.starts_at_5000 and start_baseline is not None and start_baseline[
         "evidence"
     ].get("start_trophies_source") == "season_rule":
@@ -908,13 +987,14 @@ def _restored_result_hash(result_hash: str, replaces_version_id: Any) -> str:
     ).hexdigest()
 
 
+@stepped
 def _store_ranked_day_adjustments(
     connection: Any,
     ranked_day_version_id: int,
     result: ReconciliationResult,
-) -> None:
+) -> Steps:
     if result.automatic_defense_loss is not None:
-        connection.execute(
+        yield [Save(
             """
             INSERT INTO ranked_day_adjustments (
                 ranked_day_version_id, adjustment_type, amount,
@@ -933,7 +1013,7 @@ def _store_ranked_day_adjustments(
                     }
                 ),
             ),
-        )
+        )]
     if result.boundary_adjustment_type is not None:
         connection.execute(
             """
@@ -951,6 +1031,7 @@ def _store_ranked_day_adjustments(
         )
 
 
+@stepped
 def _publish_player_daily_log(
     database: Database,
     connection: Any,
@@ -964,7 +1045,7 @@ def _publish_player_daily_log(
     ranked_day_version_id: int,
     result: ReconciliationResult,
     contribution_evidence: list[dict[str, Any]],
-) -> None:
+) -> Steps:
     if official_season_id != "unknown":
         from .season_lifecycle import (
             SEASON_DETAIL_RETIRED,
@@ -972,13 +1053,13 @@ def _publish_player_daily_log(
             is_season_detail_retired,
         )
 
-        acquire_season_lock_shared(connection, official_season_id)
-        if is_season_detail_retired(connection, official_season_id):
+        yield from steps_of(acquire_season_lock_shared, connection, official_season_id)
+        if (yield from steps_of(is_season_detail_retired, connection, official_season_id)):
             raise DomainRuleError(
                 SEASON_DETAIL_RETIRED,
                 f"season {official_season_id} detail is retired",
             )
-    adjustment_rows = connection.execute(
+    [adjustment_rows] = yield [Ask(
         """
         SELECT adjustment_type, amount, evidence_state, rule_version,
                evidence_json
@@ -986,8 +1067,8 @@ def _publish_player_daily_log(
         WHERE ranked_day_version_id = %s
         ORDER BY id
         """,
-        (ranked_day_version_id,),
-    ).fetchall()
+        "bigint", (ranked_day_version_id,),
+    )]
     adjustments = [
         {
             "type": text_value(row[0]),
@@ -1086,7 +1167,7 @@ def _publish_player_daily_log(
         (league_week.week_start(ranked_day_start), league_week.League.LEGEND_I.value)
         if ranked_day_start >= league_week.RECORDED_FROM else (None, None)
     )
-    connection.execute(
+    yield [Save(
         """
         INSERT INTO api_player_daily_logs (
             player_id, ranked_day_start, ranked_day_version_id, version, state, coverage,
@@ -1106,7 +1187,7 @@ def _publish_player_daily_log(
             *daily_log_values[2:],
             *week,
         ),
-    )
+    )]
     # Refresh the compact historical summary in the same transaction:
     # a late correction updates an already-summarized season, and a
     # completed day-28 publication establishes one. Active seasons stay
@@ -1119,19 +1200,17 @@ def _publish_player_daily_log(
             # backfill commits or is fenced out before the check, the
             # same serialization the retired exclusive season lock
             # used to give this read for free.
-            acquire_player_season_lock(
-                connection, player_id, official_season_id
+            yield from steps_of(
+                acquire_player_season_lock, connection, player_id, official_season_id
             )
-            refresh = (
-                connection.execute(
-                    """
-                    SELECT 1 FROM player_season_summaries
-                    WHERE player_id = %s AND official_season_id = %s
-                    """,
-                    (player_id, official_season_id),
-                ).fetchone()
-                is not None
-            )
+            [summaries] = yield [Ask(
+                """
+                SELECT 1 FROM player_season_summaries
+                WHERE player_id = %s AND official_season_id = %s
+                """,
+                "bigint, text", (player_id, official_season_id),
+            )]
+            refresh = bool(summaries)
         if refresh:
             materialize_player_season(
                 connection,
@@ -1187,28 +1266,27 @@ statistics knew no day after 16 December 2026 read all 94,182 battles of a
 day to return one player's 16, in 78 ms."""
 
 
+@stepped
 def _enqueue_live_reconciliation(
     connection: Any,
     *,
     player_id: int,
     ranked_day_start: datetime,
     source_quality: dict[str, Any] | None,
-) -> None:
+) -> Steps:
     ranked_day = ranked_day_for(ranked_day_start)
     ranked_day_start = ranked_day.start.astimezone(UTC)
-    live = connection.execute(
+    [[(live,)]] = yield [Ask(
         "SELECT clock_timestamp() >= %s AND clock_timestamp() < %s",
-        (ranked_day.start, ranked_day.end),
-    ).fetchone()
-    assert live is not None
-    if not bool(live[0]):
+        "timestamptz, timestamptz", (ranked_day.start, ranked_day.end),
+    )]
+    if not live:
         return
-    ranked_day_start_text = ranked_day_start.strftime("%Y-%m-%dT%H:%M:%SZ")
     since, until = domain.battle_window(ranked_day.start)
-    rows = connection.execute(
-        _LIVE_PROJECTION,
+    [rows] = yield [Ask(
+        _LIVE_PROJECTION, "timestamptz, bigint, timestamptz, timestamptz",
         {"day": ranked_day.start, "player": player_id, "since": since, "until": until},
-    ).fetchall()
+    )]
     projection_rows = [
         {
             "battle_id": int(row[0]),
@@ -1241,16 +1319,26 @@ def _enqueue_live_reconciliation(
             ensure_ascii=False,
         ).encode()
     ).hexdigest()
-    deduplication_key = (
-        f"reconcile:live:{player_id}:{ranked_day_start_text}:"
-        f"{RECONCILIATION_RULE_VERSION}:{projection_hash}"
-    )
-    # A day usually waits in one live calculation at most (migration 0104).
-    # One not started reads these battles when it runs, and stays locked
-    # until they are saved; one a worker is starting is skipped, so these
-    # battles queue the next. At 09:42 on 12 Oct 2026, 62,519 waited for
-    # 10,696 player days.
-    connection.execute(
+    yield from steps_of(
+        _queue_live_day, connection, player_id, ranked_day_start,
+        f"{RECONCILIATION_RULE_VERSION}:{projection_hash}", "live_battle_projection",
+        projection_hash=projection_hash)
+
+
+@stepped
+def _queue_live_day(
+    connection: Any, player_id: int, day_start: datetime, key: str, trigger: str,
+    *, wait: timedelta = timedelta(0), **named: str,
+) -> Steps:
+    """Queue one more calculation of a day for the new battles, or the new
+    result of the day before, that ``key`` names, due after ``wait``.
+
+    A day usually waits in one live calculation at most (migration 0104).
+    One not started reads them when it runs, and stays locked until they
+    are saved; one a worker is starting is skipped, so they queue the next.
+    At 09:42 on 12 Oct 2026, 62,519 waited for 10,696 player days."""
+    day = day_start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    yield [Save(
         f"""
         WITH waiting AS MATERIALIZED (
             SELECT job.id FROM python_processing_jobs_worker AS job
@@ -1265,35 +1353,31 @@ def _enqueue_live_reconciliation(
             state, due_at, parser_version, processing_version,
             domain_rule_version, analytics_rule_version, priority
         ) SELECT NULL, 'reconcile_ranked_day', %(key)s, %(input)s, 'pending',
-                 clock_timestamp(), %(parser)s, %(processing)s, %(domain)s,
+                 clock_timestamp() + %(wait)s, %(parser)s, %(processing)s, %(domain)s,
                  %(analytics)s, %(priority)s
         WHERE NOT EXISTS (SELECT FROM waiting)
         ON CONFLICT (deduplication_key) DO NOTHING
         """,
         {
             "player": str(int(player_id)),
-            "day": ranked_day_start_text,
-            "key": deduplication_key,
-            "input": Jsonb(
-                {
-                    "player_id": int(player_id),
-                    "ranked_day_start": ranked_day_start_text,
-                    "trigger": "live_battle_projection",
-                    "projection_hash": projection_hash,
-                }
-            ),
+            "day": day,
+            "key": f"reconcile:live:{player_id}:{day}:{key}",
+            "wait": wait,
+            "input": Jsonb({"player_id": int(player_id), "ranked_day_start": day,
+                            "trigger": trigger, **named}),
             "parser": DEFAULT_PARSER_VERSION,
             "processing": PROCESSING_VERSION,
             "domain": DOMAIN_RULE_VERSION,
             "analytics": ANALYTICS_RULE_VERSION,
-            "priority": ended_day_priority(ranked_day_start),
+            "priority": ended_day_priority(day_start),
         },
-    )
+    )]
 
 
+@stepped
 def _enqueue_day_end_reconciliation(
     connection: Any, player_id: int, ranked_day: RankedDay
-) -> None:
+) -> Steps:
     """Queue one calculation of a day saved before
     DAY_END_RECALCULATION_DELAY after its Reset, or saved Live, due then.
 
@@ -1306,7 +1390,7 @@ def _enqueue_day_end_reconciliation(
     is settled by then (``queue_refresh.settled``).
     """
     day_text = ranked_day.start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    connection.execute(
+    yield [Save(
         """
         INSERT INTO python_processing_jobs_worker (
             observation_id, work_type, deduplication_key, input_json,
@@ -1334,7 +1418,7 @@ def _enqueue_day_end_reconciliation(
             ANALYTICS_RULE_VERSION,
             PYTHON_BACKFILL_PRIORITY,
         ),
-    )
+    )]
 
 
 def enqueue_reconciliation(

@@ -38,13 +38,20 @@ from clashlens import (
     day_recalculation,
     db,
     queue_refresh,
+    ranked_day_inputs,
     reconciliation_db,
     reset_baselines,
     snapshots,
 )
+from clashlens.archive import SpoolFirstReader
 from clashlens.db import Database
+from clashlens.in_step import stepped
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
-from clashlens.worker import DERIVED_WITHOUT_BUILDS, process_until_stopped
+from clashlens.worker import (
+    DERIVED_WITHOUT_BUILDS,
+    ObservationProcessor,
+    process_until_stopped,
+)
 from clashlens.worker_claims import ClaimStage
 
 TAGS = ("#2PP", "#8PP", "#9PP", "#PPP")
@@ -579,3 +586,253 @@ def test_jobs_leased_for_stuck_threads_are_given_back_with_no_try_used(
             go_on.set()
         assert given_back == [("pending", 0)]
         _assert_nothing_lost(story)
+
+
+def _run_one_lane(
+    story: Story, archive_server, spool_root, batch: int, lanes: tuple[tuple[str, ...], ...] = (
+        RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS, POPULATION_BUILD_WORK_TYPES),
+) -> None:
+    """One worker thread takes ``batch`` jobs at a time, responses, then
+    results, then builds, or only ``lanes``, until idle. It reads responses
+    from this machine's disk, as production's worker does."""
+    database, processor = _processor(story.connection_info, story.archive_server)
+    processor.claim_batch = batch
+    processor.archive = SpoolFirstReader(
+        processor.archive, spool_root=str(spool_root), validate_database=False)
+    for key, body in archive_server[3].objects.items():
+        processor.archive.spool.publish(body, key.rsplit("/", 1)[1])
+    try:
+        finished = True
+        while finished:
+            boundary_publication.reevaluate_boundary_publications(database)
+            finished = False
+            for kinds in lanes:
+                while processor.process_once(
+                        owner="story.lane-9", work_types=kinds, others=[]) is not None:
+                    finished = True
+    finally:
+        database.close()
+
+
+def _saved_together(story: Story, table: str, only: str) -> int:
+    """The most of these rows one transaction saved."""
+    return _query(story, f"SELECT count(*) AS n FROM {table} WHERE {only}"
+                         " GROUP BY xmin ORDER BY n DESC LIMIT 1")[0][0]
+
+
+def _without_ids(value):
+    """A saved result less what names its rows: IDs, hashes of them and times
+    they were saved."""
+    if isinstance(value, dict):
+        return {key: _without_ids(part) for key, part in value.items()
+                if not key.endswith((
+                    "id", "ids", "hash", "created_at", "version", "identity", "identities", "evidence_key"))}
+    return [_without_ids(part) for part in value] if isinstance(value, list | tuple) else value
+
+
+def _saved_results(story: Story) -> dict[str, list[tuple]]:
+    """What the Reset left behind, with no database IDs or times: its board,
+    each player's newest day results with the evidence saved for them, their
+    battles, their Reset readings and every job with how it ended."""
+    newest_days = """
+        SELECT DISTINCT ON (player.normalized_tag, day.ranked_day_start)
+               player.normalized_tag, day.ranked_day_start::text,
+               to_jsonb(day)
+        FROM ranked_day_versions AS day JOIN players AS player ON player.id = day.player_id
+        ORDER BY player.normalized_tag, day.ranked_day_start, day.version DESC"""
+    battles = """
+        SELECT battle.ranked_day_start::text, attacker.normalized_tag, defender.normalized_tag,
+               battle.disagreement_state::text,
+               (SELECT array_agg(side.perspective::text ORDER BY side.perspective::text)
+                FROM battle_perspectives AS side WHERE side.battle_id = battle.id),
+               (SELECT count(*) FROM battle_army_decodes AS army
+                WHERE army.battle_id = battle.id AND army.is_active)
+        FROM legend_battles AS battle
+        JOIN players AS attacker ON attacker.id = battle.attacker_player_id
+        JOIN players AS defender ON defender.id = battle.defender_player_id
+        ORDER BY 1, 2, 3, 4, 5"""
+    readings = """
+        SELECT player.normalized_tag, pair.boundary_at::text, pair.state::text, pair.failure_reasons
+        FROM reset_baseline_evidence AS pair JOIN players AS player ON player.id = pair.player_id
+        WHERE pair.version = (SELECT max(version) FROM reset_baseline_evidence AS later
+                              WHERE later.collector_work_id = pair.collector_work_id)
+        ORDER BY 1, 2"""
+    jobs = """
+        SELECT job.work_type::text, job.input_json ->> 'trigger', job.input_json ->> 'ranked_day_start',
+               source.endpoint::text, player.normalized_tag, job.status::text, job.outcome::text,
+               job.failure_category, count(*)
+        FROM python_processing_jobs AS job
+        LEFT JOIN collector_observations AS source ON source.id = job.observation_id
+        LEFT JOIN players AS player
+          ON player.id = COALESCE((job.input_json ->> 'player_id')::bigint, source.player_id)
+        GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8"""
+    return {"board": _board(story), "days": _without_ids(_query(story, newest_days)),
+            "battles": _query(story, battles), "readings": _query(story, readings),
+            "jobs": _query(story, jobs)}
+
+
+def _reset_saved_by(database_url: str, archive_server, monkeypatch, spool_root, batch: int,
+                    alter: Callable[[Story], None] = lambda _story: None) -> tuple:
+    """The Reset's saved results with ``batch`` jobs claimed at a time, and
+    how many players' profiles, battle logs and ended days one transaction
+    saved."""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        alter(story)
+        _run_one_lane(story, archive_server, spool_root, batch)
+        assert _published(story.connection_info)
+        _assert_nothing_lost(story)
+        together = [_saved_together(story, table, only) for table, only in (
+            ("player_profile_effects", f"observed_at = '{RESET + timedelta(minutes=4)}'"),
+            ("battle_log_observations", f"observed_at = '{RESET + timedelta(minutes=4)}'"),
+            ("ranked_day_versions", f"ranked_day_start = '{day(3)}'"))]
+        story.run_worker()
+        return _saved_results(story), together
+
+
+def test_a_reset_saved_together_is_the_reset_saved_one_by_one(
+    database_url: str, archive_server, monkeypatch, tmp_path,
+) -> None:
+    """The Reset's 4 ended days are worked out together, all 4 players' rows
+    saved by one transaction, and leave the board, day results, battles and
+    Reset readings they leave when each job runs alone."""
+    alone, one = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=1)
+    together, several = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=8)
+
+    assert (one, several) == ([1, 1, 1], [1, 1, 4])
+    assert together == alone
+    assert alone["board"] == BOARD
+
+
+def test_one_players_error_undoes_no_other_players_reset(
+    database_url: str, archive_server, monkeypatch, tmp_path, capsys,
+) -> None:
+    """Working out one player's ended day fails the first time, once other
+    players' results are written in the same transaction: those are undone,
+    each player is then saved on its own, and nothing is lost or saved twice.
+    A player keeps its claim however long it waits for those before it."""
+    calculate, worked_out, undone = reconciliation_db.recalculate_ranked_day, [], []
+    run_alone, waiting_leases = ObservationProcessor._process_claim, []
+
+    @stepped
+    def fail_the_third(database, connection, **day_of):
+        result = yield from calculate.steps(database, connection, **day_of)
+        worked_out.append(day_of["day_start"])
+        if worked_out.count(day(3)) == 3 and not undone:
+            undone.extend(connection.execute(
+                "SELECT player_id FROM ranked_day_versions WHERE ranked_day_start = %s"
+                " AND player_id <> %s AND xmin = pg_current_xact_id()::xid",
+                (day(3), day_of["player_id"])).fetchall())
+            raise RuntimeError("one player's error")
+        return result
+
+    def slowly(story, processor, claim, **lease):
+        with psycopg.connect(story.connection_info, autocommit=True) as connection:
+            waiting_leases.extend(row[0] for row in connection.execute(
+                "UPDATE python_domain.python_processing_jobs_worker AS job"
+                " SET lease_expires_at = clock_timestamp() + interval '10 seconds'"
+                " FROM python_domain.python_processing_jobs_worker AS before"
+                " WHERE job.state = 'leased' AND job.id <> %s AND before.id = job.id"
+                " AND job.input_json ->> 'ranked_day_start' = %s"
+                " RETURNING extract(epoch FROM before.lease_expires_at - clock_timestamp())",
+                (claim.job_id, claim.input_json.get("ranked_day_start"))))
+        return run_alone(processor, claim, **lease)
+
+    def alter(story: Story) -> None:
+        monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", fail_the_third)
+        monkeypatch.setattr(ObservationProcessor, "_process_claim",
+                            lambda *claim, **lease: slowly(story, *claim, **lease))
+
+    after_error, together = _reset_saved_by(
+        database_url, archive_server, monkeypatch, tmp_path, batch=8, alter=alter)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+             if line.startswith("{")]
+
+    assert len(undone) >= 2 and after_error["board"] == BOARD
+    assert together == [1, 1, 1]
+    assert min(waiting_leases) > 14
+    assert [line["error"] for line in lines if line.get("event") == "jobs_in_step"] == ["RuntimeError"]
+
+
+def test_jobs_out_of_time_together_lose_no_try(
+    database_url: str, archive_server, monkeypatch, tmp_path,
+) -> None:
+    """The database's time limit stops the 4 ended days' shared transaction,
+    perhaps after their claims ran out: they are handed back to run later,
+    with no try used, and the board is then published."""
+    calculate, stopped = reconciliation_db.recalculate_ranked_day, []
+
+    @stepped
+    def out_of_time_once(database, connection, **day_of):
+        if not stopped:
+            stopped.append(day_of["player_id"])
+            raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+        return (yield from calculate.steps(database, connection, **day_of))
+
+    handed_back = """python_processing_jobs_worker
+        WHERE state = 'waiting_dependency' AND failure_category = 'database_timeout'"""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", out_of_time_once)
+        _run_one_lane(story, archive_server, tmp_path, batch=8)
+        tries = _query(story, f"SELECT attempt_count - dependency_deferral_count FROM {handed_back}")
+        with psycopg.connect(story.connection_info) as connection:
+            connection.execute("SET search_path = python_domain")
+            connection.execute(handed_back.replace(
+                "python_processing_jobs_worker", "UPDATE python_processing_jobs_worker SET due_at = now()", 1))
+        _run_one_lane(story, archive_server, tmp_path, batch=8)
+        assert tries == [(0,)] * 4
+        assert _published(story.connection_info)
+        _assert_nothing_lost(story)
+
+
+@pytest.mark.parametrize("batch", [1, 8])
+def test_a_day_calculated_while_the_day_before_is_saved_starts_from_its_result(
+    database_url: str, archive_server, monkeypatch, tmp_path, batch: int,
+) -> None:
+    """One worker calculating Day 4 has just read that Day 3 has no result
+    when another saves each player's Day 3 at its Reset. Neither sees what the
+    other saves, yet every day ends as it does when Day 3 is saved first."""
+    usual, _ = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=batch)
+    read, day_3_saved, before = ranked_day_inputs.load_previous_day, threading.Event(), []
+
+    @stepped
+    def slow_after_reading(connection, player_id, ranked_day):
+        previous = yield from read.steps(connection, player_id, ranked_day)
+        if threading.current_thread() is not threading.main_thread() and not before:
+            before.append((ranked_day.start, previous))
+            assert day_3_saved.wait(60)
+        return previous
+
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+
+        def later(which: str) -> None:
+            with psycopg.connect(story.connection_info) as connection:
+                connection.execute(
+                    f"""UPDATE python_processing_jobs_worker
+                    SET due_at = now() + ({which})::integer * interval '1 day'
+                    WHERE work_type = 'reconcile_ranked_day' AND state IN ('pending', 'waiting_retry')""",
+                    {"day_3": f"{day(3):%Y-%m-%dT%H:%M:%SZ}"})
+
+        _run_one_lane(story, archive_server, tmp_path, batch, lanes=(RESPONSE_WORK_TYPES,))
+        later("input_json ->> 'ranked_day_start' = %(day_3)s")
+        monkeypatch.setattr(ranked_day_inputs, "load_previous_day", slow_after_reading)
+        other = threading.Thread(target=_run_one_lane, args=(story, archive_server, tmp_path, batch),
+                                 kwargs={"lanes": (DERIVED_WITHOUT_BUILDS,)})
+        other.start()
+        assert _until(lambda: bool(before))
+        later("input_json ->> 'ranked_day_start' <> %(day_3)s")
+        _run_one_lane(story, archive_server, tmp_path, batch, lanes=(DERIVED_WITHOUT_BUILDS,))
+        day_3_saved.set()
+        other.join(60)
+        assert not other.is_alive()
+        later("FALSE")
+        _run_one_lane(story, archive_server, tmp_path, batch)
+        story.run_worker()
+        saved = _saved_results(story)
+        _assert_nothing_lost(story)
+
+    assert before == [(RESET, None)]
+    assert saved["days"] == usual["days"]
+    assert saved["board"] == usual["board"] == BOARD

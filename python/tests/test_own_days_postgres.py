@@ -1,4 +1,5 @@
-"""Each reading looks up its own player's saved days, not the League's."""
+"""A Reset reads each player's own saved days, not the League's, and a battle
+log with none after it is not read again row by row to see what follows it."""
 
 from __future__ import annotations
 
@@ -21,13 +22,14 @@ from reset_scenarios_postgres_support import (
 
 from clashlens.domain import ranked_day_for
 from clashlens.queue_refresh import queue_for_reading
+from clashlens.ranked_day_inputs import _load_reset_log_alone
 from clashlens.reconciliation import RECONCILIATION_RULE_VERSION
 
 OTHERS, OTHER_PLAYERS = 10**12, 1500
 TAGS = ("#2PP", "#8PP", "#9PP")
 
 
-def test_a_reset_reads_only_its_players_own_saved_days(
+def test_a_reset_reads_its_players_own_days_and_no_log_only_to_see_what_follows(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """The database's statistics know every player's days up to the one that
@@ -48,11 +50,14 @@ def test_a_reset_reads_only_its_players_own_saved_days(
             connection.execute("ALTER TABLE ranked_day_versions SET (autovacuum_enabled = off)")
             connection.execute("ANALYZE ranked_day_versions")
         _save_other_players(connection_info, day(4))
-        lookups = _watch(monkeypatch)
+        lookups, log_reads = _watch(monkeypatch)
         story.reset(day(4), dict.fromkeys(TAGS, (5330, SEASON)))
         monkeypatch.undo()
         unfinished, board = story.unfinished_jobs(), story.served_board(day(4))
         saved = [story.saved_day(tag, day(3)) for tag in TAGS]
+        unread = {change: _rows_left_unread(connection_info, change) for change in (
+            "", "UPDATE battle_log_observations SET has_row_gap = true",
+            "UPDATE observation_processing_outcomes SET outcome = 'processed_with_gaps'")}
 
     assert unfinished == []
     assert _ranked(board) == dict.fromkeys(TAGS, 5330)
@@ -60,6 +65,25 @@ def test_a_reset_reads_only_its_players_own_saved_days(
         ("Complete", 1, 1)] * len(TAGS)
     assert len(lookups) == 2 * len(TAGS)
     assert max(lookups) <= 10, lookups
+    assert log_reads
+    logs_after_a_reset_log = [read for read in log_reads if read[1] and read[3] is None]
+    assert logs_after_a_reset_log == []
+    assert list(unread.values()) == [True, False, False]
+
+
+def _rows_left_unread(connection_info: str, change: str) -> bool:
+    """Whether the newest battle log, after ``change``, needs none of its rows
+    read as a day's end Reset log. The change is undone."""
+    with psycopg.connect(connection_info) as connection:
+        connection.execute("SET session_replication_role = replica")
+        if change:
+            connection.execute(change)
+        [(player, log)] = connection.execute(
+            "SELECT player_id, observation_id FROM battle_log_observations"
+            " ORDER BY observed_at DESC, id DESC LIMIT 1").fetchall()
+        alone = _load_reset_log_alone(connection, player, log, day(5))
+        connection.rollback()
+        return alone is not None
 
 
 @pytest.mark.parametrize(("read_at", "judged"), [
@@ -126,9 +150,11 @@ def _save_other_players(connection_info: str, *days: Any) -> None:
         )
 
 
-def _watch(monkeypatch) -> list[int]:
-    """From now on, the saved days each lookup of a reading's days reads."""
+def _watch(monkeypatch) -> tuple[list[int], list[Any]]:
+    """From now on, the saved days each lookup of a reading's days reads, and
+    each read of a player's battle logs with their rows."""
     lookups: list[int] = []
+    log_reads: list[Any] = []
     execute = psycopg.Connection.execute
 
     def watched(connection, query, params=None, **options):
@@ -136,7 +162,9 @@ def _watch(monkeypatch) -> list[int]:
             plan = execute(connection, f"EXPLAIN (ANALYZE, FORMAT JSON) {query}",
                            params).fetchone()[0][0]["Plan"]
             lookups.append(_rows_read(plan, "ranked_day_versions"))
+        if "listed AS MATERIALIZED" in str(query):
+            log_reads.append(params)
         return execute(connection, query, params, **options)
 
     monkeypatch.setattr(psycopg.Connection, "execute", watched)
-    return lookups
+    return lookups, log_reads

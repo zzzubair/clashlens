@@ -44,6 +44,7 @@ from clashlens import (
     snapshots,
 )
 from clashlens.db import Database
+from clashlens.in_step import in_step, steps_of
 
 
 def _run_rebuild_while_build_runs(
@@ -433,12 +434,13 @@ def test_battle_logs_sharing_a_reset_when_its_sweep_is_saved_both_finish(
     assert results == {"#2PP": "saved", "#2PQ": "saved"}
 
 
+@pytest.mark.parametrize("together", [1, 3])
 def test_jobs_queued_while_a_board_is_begun_then_share_its_reset(
-    database_url: str, monkeypatch
+    database_url: str, monkeypatch, together: int
 ) -> None:
-    """Two jobs queue for a Reset with no board while another begins it, then
-    save their results side by side. Before, each kept the Reset to itself to
-    the end of its job, and the rest waited in line."""
+    """Two jobs, or two groups of jobs in step, queue for a Reset with no board
+    while another begins it, then save their results side by side. Before, each
+    kept the Reset to itself to the end of its job, and the rest waited in line."""
     monkeypatch.setattr(boundary, "OPEN_GENERATION_TAIL", 1)
     with domain_database(database_url) as connection_info:
         database = Database(connection_info)
@@ -446,7 +448,9 @@ def test_jobs_queued_while_a_board_is_begun_then_share_its_reset(
 
         def save() -> None:
             with psycopg.connect(connection_info) as connection:
-                shared = boundary.lock_boundary_members(connection, BOUNDARY, "20s")
+                [shared] = set(in_step(connection, [
+                    steps_of(boundary.lock_boundary_members, connection, BOUNDARY, "20s")
+                    for _ in range(together)]))
                 try:
                     both_hold_it.wait(10)
                 except threading.BrokenBarrierError:

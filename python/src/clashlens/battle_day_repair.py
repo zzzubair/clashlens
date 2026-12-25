@@ -27,6 +27,7 @@ from psycopg.types.json import Jsonb
 from .db import DEFAULT_PARSER_VERSION, PYTHON_LIVE_PRIORITY, Database
 from .db_rows import text_value
 from .domain import SEASON_DURATION
+from .in_step import Ask, Steps, stepped
 from .job_contracts import (
     ANALYTICS_RULE_VERSION,
     DOMAIN_RULE_VERSION,
@@ -35,9 +36,10 @@ from .job_contracts import (
 )
 
 
+@stepped
 def merged_battles(
     connection: Any, battle_ids: list[int], evidence_ids: list[int]
-) -> tuple[dict[tuple[int, str], int], list[int]]:
+) -> Steps:
     """Map each listed (battle, lens) that 0057 moved to its new battle.
 
     A side with a listed report still saved on its listed battle stays there.
@@ -53,7 +55,7 @@ def merged_battles(
         return {}, []
     moved: dict[tuple[int, str], int] = {}
     unlisted: list[int] = []
-    for from_id, perspective, to_id, report, listed in connection.execute(
+    [repairs] = yield [Ask(
         """
         SELECT repair.from_battle_id, repair.perspective, repair.to_battle_id,
                repair.evidence_id,
@@ -72,8 +74,9 @@ def merged_battles(
                 AND evidence.id = ANY(%s::bigint[])
           )
         """,
-        (evidence_ids, battle_ids, evidence_ids),
-    ).fetchall():
+        "bigint[], bigint[], bigint[]", (evidence_ids, battle_ids, evidence_ids),
+    )]
+    for from_id, perspective, to_id, report, listed in repairs:
         lens = "offense" if text_value(perspective) == "attacker" else "defense"
         moved[(int(from_id), lens)] = int(to_id)
         if not listed:

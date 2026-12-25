@@ -88,6 +88,7 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **Weekly league record**: one saved answer per player per week, Monday Reset to Monday Reset, saying Legend I, below Legend I or league unknown, with the evidence that decided it; Legend days, Daily board members, tracking and the Live board follow it.
 - **Missing-player pause**: when the latest profile check says "not found" after at least 30 days without a successful profile, one daily check replaces ordinary, Reset, weekly and discovery checks until a profile succeeds, without changing the Weekly league record.
 - **Saved newest reading**: a player's newest profile reading of a Legend day, kept for each of their last three days with one as readings are saved, so a Daily board need not search their history for it.
+- **In step**: how several players' jobs of one kind run together after a Reset, in one database transaction with each question they share asked once for all of them; if one fails, all are undone and each runs on its own.
 - **Operations runbook**: the private step-by-step guide to running production (deploys, alerts, backups and restores, importing player lists), kept outside this repo and given to agents with their instructions.
 
 If you introduce a new term, add it here in the same PR. One plain sentence.
