@@ -131,10 +131,9 @@ def complete_days(database: Database, claims: list[Claim]) -> list[Claim]:
                 domain_rule_version=claim.domain_rule_version,
                 analytics_rule_version=claim.analytics_rule_version,
                 boundary_members=members, trigger=trigger, saved_again=saved_again,
-            )) and same_season(day_start, following := day_start + timedelta(days=1)):
-                [saved] = yield [_saved_day(player_id, following)]
-                if not saved:
-                    break
+            )) and same_season(day_start, following := day_start + timedelta(days=1)) and (
+                yield from steps_of(_next_day_follows, connection, claim, player_id, following)
+            ):
                 day_start, trigger = following, "previous_day_changed"
 
         in_step(connection, [days(claim) for claim in sorted(
@@ -148,6 +147,29 @@ def complete_days(database: Database, claims: list[Claim]) -> list[Claim]:
 def same_season(day_start: datetime, following: datetime) -> bool:
     return (ranked_day_for(following).official_season_id
             == ranked_day_for(day_start).official_season_id)
+
+
+@stepped
+def _next_day_follows(
+    connection: Any, claim: Claim, player_id: int, following: datetime
+) -> Steps:
+    """Whether ``claim``, which changed the result of the day before
+    ``following``, calculates that day again too: if it has a saved result.
+
+    Another worker calculating it now may have read the old result, and
+    what it saves cannot be seen yet: the day is queued once more instead,
+    for when that worker is done. With the day free, its lock, kept until
+    this result is saved, makes one that starts now wait to read it. In a
+    test Reset of 1,400 players, 24 new days kept a start from before the
+    ended day's result."""
+    if (yield from steps_of(
+            ranked_day_inputs.ranked_day_is_free, connection, player_id, ranked_day_for(following))):
+        [saved] = yield [_saved_day(player_id, following)]
+        return bool(saved)
+    yield from steps_of(
+        _queue_live_day, connection, player_id, following,
+        f"previous-day:{claim.job_id}", "previous_day_changed", wait=timedelta(seconds=2))
+    return False
 
 
 def _saved_day(player_id: int, day_start: datetime) -> Ask:
@@ -247,9 +269,7 @@ def complete_reconciliation(database: Database, claim: Claim) -> None:
                     saved_again=saved_again,
                 ) and following not in day_starts and same_season(
                     day_start, following
-                ) and connection.execute(
-                    *_saved_day(player_id, following)[::2]
-                ).fetchone() is not None:
+                ) and _next_day_follows(connection, claim, player_id, following):
                     day_starts.add(following)
                     followed.add(following)
                     pending.insert(0, following)
@@ -1262,7 +1282,6 @@ def _enqueue_live_reconciliation(
     )]
     if not live:
         return
-    ranked_day_start_text = ranked_day_start.strftime("%Y-%m-%dT%H:%M:%SZ")
     since, until = domain.battle_window(ranked_day.start)
     [rows] = yield [Ask(
         _LIVE_PROJECTION, "timestamptz, bigint, timestamptz, timestamptz",
@@ -1300,15 +1319,25 @@ def _enqueue_live_reconciliation(
             ensure_ascii=False,
         ).encode()
     ).hexdigest()
-    deduplication_key = (
-        f"reconcile:live:{player_id}:{ranked_day_start_text}:"
-        f"{RECONCILIATION_RULE_VERSION}:{projection_hash}"
-    )
-    # A day usually waits in one live calculation at most (migration 0104).
-    # One not started reads these battles when it runs, and stays locked
-    # until they are saved; one a worker is starting is skipped, so these
-    # battles queue the next. At 09:42 on 12 Oct 2026, 62,519 waited for
-    # 10,696 player days.
+    yield from steps_of(
+        _queue_live_day, connection, player_id, ranked_day_start,
+        f"{RECONCILIATION_RULE_VERSION}:{projection_hash}", "live_battle_projection",
+        projection_hash=projection_hash)
+
+
+@stepped
+def _queue_live_day(
+    connection: Any, player_id: int, day_start: datetime, key: str, trigger: str,
+    *, wait: timedelta = timedelta(0), **named: str,
+) -> Steps:
+    """Queue one more calculation of a day for the new battles, or the new
+    result of the day before, that ``key`` names, due after ``wait``.
+
+    A day usually waits in one live calculation at most (migration 0104).
+    One not started reads them when it runs, and stays locked until they
+    are saved; one a worker is starting is skipped, so they queue the next.
+    At 09:42 on 12 Oct 2026, 62,519 waited for 10,696 player days."""
+    day = day_start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     yield [Save(
         f"""
         WITH waiting AS MATERIALIZED (
@@ -1324,28 +1353,23 @@ def _enqueue_live_reconciliation(
             state, due_at, parser_version, processing_version,
             domain_rule_version, analytics_rule_version, priority
         ) SELECT NULL, 'reconcile_ranked_day', %(key)s, %(input)s, 'pending',
-                 clock_timestamp(), %(parser)s, %(processing)s, %(domain)s,
+                 clock_timestamp() + %(wait)s, %(parser)s, %(processing)s, %(domain)s,
                  %(analytics)s, %(priority)s
         WHERE NOT EXISTS (SELECT FROM waiting)
         ON CONFLICT (deduplication_key) DO NOTHING
         """,
         {
             "player": str(int(player_id)),
-            "day": ranked_day_start_text,
-            "key": deduplication_key,
-            "input": Jsonb(
-                {
-                    "player_id": int(player_id),
-                    "ranked_day_start": ranked_day_start_text,
-                    "trigger": "live_battle_projection",
-                    "projection_hash": projection_hash,
-                }
-            ),
+            "day": day,
+            "key": f"reconcile:live:{player_id}:{day}:{key}",
+            "wait": wait,
+            "input": Jsonb({"player_id": int(player_id), "ranked_day_start": day,
+                            "trigger": trigger, **named}),
             "parser": DEFAULT_PARSER_VERSION,
             "processing": PROCESSING_VERSION,
             "domain": DOMAIN_RULE_VERSION,
             "analytics": ANALYTICS_RULE_VERSION,
-            "priority": ended_day_priority(ranked_day_start),
+            "priority": ended_day_priority(day_start),
         },
     )]
 

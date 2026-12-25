@@ -684,6 +684,16 @@ def lock_ranked_day(connection: Any, player_id: int, ranked_day: RankedDay) -> S
 
 
 @stepped
+def ranked_day_is_free(connection: Any, player_id: int, ranked_day: RankedDay) -> Steps:
+    """Whether ``lock_ranked_day`` need not wait; its lock is then taken."""
+    [[(free,)]] = yield [Ask(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", "text",
+        (f"ranked-day:{player_id}:{ranked_day.start.isoformat()}",),
+    )]
+    return free
+
+
+@stepped
 def load_readings(
     database: Database, connection: Any, player_id: int, ranked_day: RankedDay,
     *, reset_profile_observation_id: int | None,
