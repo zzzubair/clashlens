@@ -50,6 +50,7 @@ from .api_http import (
     safe_uuid,
 )
 from .api_player_presentation import calendar_payload, season_bounds_payload
+from .api_player_view import read_player_view
 from .army_analytics import (
     ArmyAnalyticsSelection,
     ArmyAnalyticsUnavailable,
@@ -406,6 +407,22 @@ def create_app(
             )
         if result is None:
             raise ApiError(404, "player_not_found")
+        return JSONResponse(status_code=200, content=json_safe(result))
+
+    @app.get("/v1/players/{tag}/view")
+    def player_view(tag: str, request: Request) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        normalized_tag = safe_tag(tag)
+        now = current_time()
+        with production_database.pool.connection() as connection:
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            result = read_player_view(
+                connection,
+                normalized_tag,
+                now=now,
+                freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
+                battle_details=profile_extras.enabled(),
+            )
         return JSONResponse(status_code=200, content=json_safe(result))
 
     @app.get("/v1/players/{tag}/clan")

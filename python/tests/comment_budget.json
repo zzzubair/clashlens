@@ -25,7 +25,7 @@
   "python/src/clashlens/api_overlays.py": 8,
   "python/src/clashlens/api_player_lookup.py": 16,
   "python/src/clashlens/api_player_presentation.py": 6,
-  "python/src/clashlens/api_players.py": 55,
+  "python/src/clashlens/api_players.py": 50,
   "python/src/clashlens/archive.py": 4,
   "python/src/clashlens/archive_retention.py": 9,
   "python/src/clashlens/army_decoder.py": 15,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import api_db, api_leaderboard, api_requests, live_board, missing_profiles
 from .api_db import ApiDatabase
@@ -71,10 +71,28 @@ def _check_progress(
     return LookupState.UNKNOWN
 
 
+class PageLookup(NamedTuple):
+    """What reading a player's page also says of their lookup. ``explained``
+    is whether the page's own profile is the player's newest processed one,
+    accepted and in a known league: a tracked player needs no other answer."""
+
+    player_id: int
+    active: bool
+    eligibility: str
+    no_current_profile: bool
+    deciding: bool
+    explained: bool
+
+
 def read_lookup(
-    connection: Any, tag: str, now: datetime | None = None
+    connection: Any,
+    tag: str,
+    now: datetime | None = None,
+    page: PageLookup | None = None,
 ) -> dict[str, Any]:
-    row = connection.execute(
+    if page is not None and page.active and page.explained and not page.no_current_profile:
+        return {"tag": tag, "state": LookupState.TRACKING}
+    row = (*page[:3], True, *page[3:5]) if page is not None else connection.execute(
         f"""
         SELECT player.id, {missing_profiles.TRACKED}, player.eligibility_state,
                EXISTS (SELECT 1 FROM player_profile_versions AS profile
@@ -151,9 +169,24 @@ def read_lookup(
             if work_row is not None:
                 work, failure, processing, saved_since = work_row
                 if saved_since:
-                    return read_lookup(connection, tag)
+                    return read_lookup(connection, tag, now)
                 state = _check_progress(text_value(work), text_value(failure), text_value(processing))
     return {"tag": tag, "state": state}
+
+
+LAST_SIGHTED_PROFILE_SQL = """(
+        SELECT effect.profile_version_id
+        FROM collector_response_state AS checked
+        JOIN player_profile_effects AS effect
+            ON effect.observation_id = checked.last_observation_id
+           AND (effect.observed_at = checked.last_success_at
+                OR effect.profile_version_id = player.current_profile_version_id)
+        WHERE checked.scope = 'player'
+          AND checked.identity_key = player.normalized_tag
+          AND checked.endpoint = 'profile'
+        ORDER BY effect.observed_at DESC, effect.profile_version_id DESC
+        LIMIT 1
+    )"""
 
 
 def newest_profile_id_sql(versions: str) -> str:
@@ -168,19 +201,7 @@ def newest_profile_id_sql(versions: str) -> str:
     profile (a "not found" answer) or is not processed yet, every saved profile
     matching ``versions`` is compared, which a player with a long history pays
     for in thousands of reads."""
-    return f"""COALESCE((
-        SELECT effect.profile_version_id
-        FROM collector_response_state AS checked
-        JOIN player_profile_effects AS effect
-            ON effect.observation_id = checked.last_observation_id
-           AND (effect.observed_at = checked.last_success_at
-                OR effect.profile_version_id = player.current_profile_version_id)
-        WHERE checked.scope = 'player'
-          AND checked.identity_key = player.normalized_tag
-          AND checked.endpoint = 'profile'
-        ORDER BY effect.observed_at DESC, effect.profile_version_id DESC
-        LIMIT 1
-    ), (
+    return f"""COALESCE({LAST_SIGHTED_PROFILE_SQL}, (
         SELECT version.id
         FROM player_profile_versions AS version
         CROSS JOIN LATERAL (

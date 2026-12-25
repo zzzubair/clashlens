@@ -21,8 +21,15 @@ from domain_test_support import _processor, decide_leagues, store_observation
 from psycopg.conninfo import make_conninfo
 from test_reset_history_reads_postgres import _history_rows
 
-from clashlens import api_leaderboard, api_player_lookup, api_players, live_board
+from clashlens import (
+    api_leaderboard,
+    api_player_lookup,
+    api_player_view,
+    api_players,
+    live_board,
+)
 from clashlens.api_db import ApiDatabase
+from clashlens.api_player_view import read_player_view
 from clashlens.collector_db import CollectorDatabase
 from clashlens.domain import ranked_day_for
 from clashlens.profile import PROFILE_PARSER_VERSION
@@ -1055,3 +1062,116 @@ def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
         listed = api_players.linked_players(explaining, 1)
     assert sorted(name for _id, _tag, name, _clan, _league in listed) == ["Name 0"] * players
     assert _history_rows(plans) == 2 * players
+
+
+def test_the_player_page_explains_a_player_as_their_lookup_does(
+    database_url, archive_server
+):
+    """At the time the page is read for, not today's: the last reading's
+    Season is in doubt because of a battle in the Season of ``NOW``."""
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info:
+        database = ApiDatabase(info)
+        worker, processor = _processor(info, archive_server)
+
+        def shown(minute: int, *, process: bool = True, **changes) -> tuple:
+            """The trophies and lookup the page gets after one more reading."""
+            body = {**LEGEND_I, **changes} if changes else None
+            _read_profile(
+                info, archive_server, worker, processor, minute, body, process=process
+            )
+            with database.pool.connection() as connection:
+                view = read_player_view(
+                    connection, "#2PP", now=NOW, freshness_seconds=900,
+                    battle_details=False,
+                )
+                lookup = api_player_lookup.read_lookup(connection, "#2PP", NOW)
+            assert view["lookup"] == lookup
+            page = view["player"]
+            return page and page["trophies"], lookup["state"], lookup.get("reason")
+
+        unknown = {"leagueTier": {"id": 123, "name": "Unknown tier"}}
+        try:
+            assert shown(0, currentLeagueSeasonId=0, trophies=6000) == (
+                None, "tracking", "no_legend_battles"
+            )
+            assert shown(1, trophies=6100) == (6100, "tracking", None)
+            assert shown(2, trophies=6150, **unknown) == (6100, "tracking", "unknown_tier")
+            assert shown(3, trophies=6100) == (6100, "tracking", None)
+            assert shown(4, process=False, trophies=6200) == (6100, "tracking", None)
+            assert shown(5) == (6100, "tracking", None)
+            with database.pool.connection() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO api_player_daily_logs (
+                        player_id, ranked_day_start, version, state, coverage, battles
+                    ) SELECT id, %s, 1, 'Live', 'partial', '[{}]' FROM players
+                    """,
+                    (ranked_day_for(NOW).season_start,),
+                )
+            assert shown(6, currentLeagueSeasonId=0, trophies=6000) == (
+                6100, "tracking", "season_unconfirmed"
+            )
+        finally:
+            worker.close()
+            database.close()
+
+
+def test_the_page_of_a_season_that_just_ended_has_all_its_days(
+    database_url, monkeypatch
+):
+    """A Discord alert sent after the Reset asks for the ended Season's page
+    as of its last moment, when the player's 28 latest days already hold the
+    new Season's Day 1. Past Seasons that cannot be read in time, or that a
+    slow page leaves no time for, are left out and the rest still answers."""
+    season = ranked_day_for(datetime(2026, 8, 20, tzinfo=UTC))
+    starts = [season.season_start + n * timedelta(days=1) for n in range(29)]
+    last_moment = season.season_end - timedelta(microseconds=1)
+    with migrated_production_database(database_url, include_compact_collector=True) as info:
+        database = ApiDatabase(info)
+        try:
+            seed_profile(database, "#2PP", 5900, observed_at=last_moment)
+            with database.pool.connection() as connection:
+                connection.cursor().executemany(
+                    """
+                    INSERT INTO api_player_daily_logs (
+                        player_id, ranked_day_start, ranked_day_end, official_season_id,
+                        season_day_number, version, state, coverage, attack_count, attack_gain
+                    ) VALUES (
+                        (SELECT id FROM players), %s, %s, %s, %s, 1, 'Complete', 'complete', 8, %s
+                    )
+                    """,
+                    [
+                        (day.start, day.end, day.official_season_id, day.day_number, 200 + n)
+                        for n, day in enumerate(map(ranked_day_for, starts))
+                    ],
+                )
+
+            def read() -> dict:
+                with database.pool.connection() as connection:
+                    return read_player_view(
+                        connection, "#2PP", now=last_moment, freshness_seconds=900,
+                        battle_details=False,
+                    )
+
+            whole = read()
+            with psycopg.connect(info) as other:
+                other.execute("LOCK TABLE clashking_season_finishes")
+                view = read()
+            clock = iter((0.0, api_player_view.VIEW_SECONDS))
+            monkeypatch.setattr(api_player_view, "monotonic", lambda: next(clock))
+            slow = read()
+        finally:
+            database.close()
+
+    ready = view["player"]["screen_ready"]
+    assert ready["season"]["start"] == starts[0].isoformat()
+    assert ready["season_day_starts"] == [start.isoformat() for start in reversed(starts[:28])]
+    assert [day["ranked_day_start"] for day in ready["days"]] == [
+        start.isoformat() for start in reversed(starts)
+    ]
+    assert ready["days"][-1]["attack_gain"] == 200
+    assert view["lookup"]["state"] == "tracking"
+    assert whole["past_seasons"] is not None
+    assert view == slow == {**whole, "past_seasons": None}

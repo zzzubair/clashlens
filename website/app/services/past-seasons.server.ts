@@ -16,6 +16,10 @@ export async function getPastSeasons(tag: string): Promise<PastSeasonFinish[]> {
     `/v1/players/${encodeURIComponent(tag)}/past-seasons`,
     { method: "GET", timeoutMs: PAST_SEASONS_TIMEOUT_MS },
   );
+  return mapPastSeasons(payload, tag);
+}
+
+export function mapPastSeasons(payload: unknown, tag: string): PastSeasonFinish[] {
   if (!isRecord(payload) || payload.tag !== tag || !Array.isArray(payload.seasons))
     throw new PythonApiError(502, { error: "malformed" });
   return payload.seasons.map((item) => {

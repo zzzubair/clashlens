@@ -423,28 +423,33 @@ def reset_board_ranks(
     such board is left out; one whose board omits the player maps to None.
     """
     rows = connection.execute(
-        """
+        f"""
         SELECT reset.at, board.position
         FROM unnest(%s::timestamptz[]) AS reset(at)
-        JOIN LATERAL (
-            SELECT entry.position
-            FROM leaderboard_snapshots AS snapshot
-            LEFT JOIN leaderboard_snapshot_entries AS entry
-              ON entry.snapshot_id = snapshot.id AND entry.player_id = %s
-            WHERE snapshot.snapshot_kind = 'frozen' AND snapshot.state = 'published'
-              AND snapshot.boundary_at = reset.at
-              AND (NOT EXISTS (SELECT 1 FROM boundary_publication_generations AS g
-                               WHERE g.snapshot_id = snapshot.id)
-                   OR EXISTS (SELECT 1 FROM boundary_publication_generations AS g
-                              WHERE g.snapshot_id = snapshot.id
-                                AND g.snapshot_state <> 'superseded'))
-            ORDER BY snapshot.version DESC, snapshot.id DESC
-            LIMIT 1
-        ) AS board ON true
+        JOIN LATERAL ({reset_board_position_sql("%s", "reset.at")}) AS board ON true
         """,
         (resets, player_id),
     ).fetchall()
     return {row[0]: None if row[1] is None else int(row[1]) for row in rows}
+
+
+def reset_board_position_sql(player_id: str, reset_at: str) -> str:
+    """One row with the player's ``position`` on the frozen board of the Reset
+    at ``reset_at``, NULL when the board omits them; none without a board."""
+    return f"""
+        SELECT entry.position
+        FROM leaderboard_snapshots AS snapshot
+        LEFT JOIN leaderboard_snapshot_entries AS entry
+          ON entry.snapshot_id = snapshot.id AND entry.player_id = {player_id}
+        WHERE snapshot.snapshot_kind = 'frozen' AND snapshot.state = 'published'
+          AND snapshot.boundary_at = {reset_at}
+          AND (NOT EXISTS (SELECT 1 FROM boundary_publication_generations AS g
+                           WHERE g.snapshot_id = snapshot.id)
+               OR EXISTS (SELECT 1 FROM boundary_publication_generations AS g
+                          WHERE g.snapshot_id = snapshot.id
+                            AND g.snapshot_state <> 'superseded'))
+        ORDER BY snapshot.version DESC, snapshot.id DESC
+        LIMIT 1"""
 
 
 _SUMMARY_COLUMNS = (
