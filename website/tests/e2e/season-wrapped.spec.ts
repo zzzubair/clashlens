@@ -27,13 +27,13 @@ async function savedData(page: Page, path: string) {
 }
 
 async function openWith(page: Page, path: string, saved: Saved) {
+  saved.root!.data!.newLook = true;
   await page.route(`**${path}.data*`, (request) =>
     request.fulfill({ contentType: "text/x-script", body: encodePageData(saved) }),
   );
   await page.goto("/blog");
   await page.waitForFunction(() => "__reactRouterDataRouter" in window);
   await page.evaluate((path) => {
-    document.documentElement.dataset.look = "a";
     history.pushState(null, "", path);
     dispatchEvent(new PopStateEvent("popstate"));
   }, path);
