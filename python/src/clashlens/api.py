@@ -21,6 +21,8 @@ from . import (
     api_analytics,
     api_dashboard,
     api_dashboard_legends,
+    api_dashboard_peers,
+    api_dashboard_review,
     api_discord_alerts,
     api_groups,
     api_leaderboard,
@@ -191,6 +193,7 @@ def create_app(
     field_days = api_dashboard_legends.SharedRead(
         "dashboard_field_movers", api_dashboard_legends.FieldDays().read
     )
+    peer_bands = api_dashboard_peers.PeerBands()
     known_players = api_players.KnownPlayerNames()
     live_clans = api_live_clan.LiveClans(
         database,
@@ -521,6 +524,42 @@ def create_app(
                 field_days, production_database, days, current_time()
             )
         ))
+
+    @app.get("/v1/players/{tag}/attacks/review")
+    def player_attack_review(
+        tag: str,
+        request: Request,
+        days: int = Query(),
+        army: int | None = Query(default=None),
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        if days not in api_dashboard_review.REVIEW_DAYS or (
+            army is not None
+            and army not in army_types.TYPE_NAMES.keys() - api_dashboard_review.UNNAMED_TYPES
+        ):
+            raise ApiError(422, "invalid_request")
+        result = api_dashboard_review.get_review_queue(
+            production_database, safe_tag(tag), days=days, army=army, now=current_time()
+        )
+        if result is None:
+            raise ApiError(404, "player_not_found")
+        return JSONResponse(content=json_safe(result))
+
+    @app.get("/v1/players/{tag}/peers")
+    def player_peers(tag: str, request: Request, days: int = Query()) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        if days not in api_dashboard_peers.PEER_DAYS:
+            raise ApiError(422, "invalid_request")
+        result = api_dashboard_peers.peers_payload(
+            peer_bands, production_database, safe_tag(tag), days=days, now=current_time()
+        )
+        if result is None:
+            raise ApiError(404, "player_not_found")
+        return JSONResponse(content=json_safe(result))
 
     @app.get("/v1/players/{tag}/lookup")
     def player_lookup(tag: str, request: Request) -> JSONResponse:

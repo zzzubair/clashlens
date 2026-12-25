@@ -13,10 +13,10 @@ from typing import Any
 
 # After a shared copy's background read fails, the next for the same period
 # (``key``) waits as long as the copy's own refresh interval, then twice as
-# long after each further failure, never longer than this, and no wait once a
-# read succeeds or the period changes. At this cap no read for that period
-# starts for 300 seconds after each failure; each read holds a pool
-# connection until its own statement timeout.
+# long after each further failure, never longer than this or than that interval
+# when it is longer, and no wait once a read succeeds or the period changes. At
+# this cap no read for that period starts for 300 seconds after each failure;
+# each read holds a pool connection until its own statement timeout.
 SHARED_COPY_RETRY_CAP_SECONDS = 300
 # A request that finds no copy to serve waits this long for the read under
 # way, then is refused as busy (a retryable 503). Waiting longer held one of
@@ -273,7 +273,7 @@ class SharedCopy[Copy]:
             self._retry_delay = (
                 min(
                     2 * self._retry_delay or self._seconds,
-                    SHARED_COPY_RETRY_CAP_SECONDS,
+                    max(self._seconds, SHARED_COPY_RETRY_CAP_SECONDS),
                 )
                 if self._retry_key == key
                 else self._seconds

@@ -170,7 +170,19 @@ def test_a_copy_read_only_in_the_background_lets_few_requests_wait_for_it():
     assert outcomes == ["copy"] * SHARED_COPY_FIRST_WAITERS
 
 
-def test_shared_copy_waits_longer_after_each_failed_background_read(capsys):
+@pytest.mark.parametrize(
+    ("seconds", "waited", "failed_at"),
+    [
+        (60, [60, 120, 240, 300, 300, 300], [60, 120, 240, 480, 780, 1080]),
+        (3600, [3600] * 6, [3600, 7200, 10800, 14400, 18000, 21600]),
+    ],
+)
+def test_shared_copy_waits_longer_after_each_failed_background_read(
+    capsys, seconds, waited, failed_at
+):
+    """The wait starts at the copy's own refresh interval and doubles after
+    each further failure up to 5 minutes, but is never shorter than that
+    interval: a copy read once an hour tries once an hour while it fails."""
     clock = [0.0]
     refreshes = []
     reads = []
@@ -185,7 +197,7 @@ def test_shared_copy_waits_longer_after_each_failed_background_read(capsys):
     copy = SharedCopy(
         read,
         key=lambda _now: None,
-        seconds=60,
+        seconds=seconds,
         longest=24 * 60 * 60,
         name="test_copy",
         clock=lambda: clock[0],
@@ -203,36 +215,32 @@ def test_shared_copy_waits_longer_after_each_failed_background_read(capsys):
                     break
                 clock[0] += 1
             refreshes.pop()()
-            failed_at = clock[0]
+            ended = clock[0]
             for _request in range(50):
                 assert copy.current(None, NOW) == 1
             assert refreshes == []
             out = capsys.readouterr().out
             assert out.count('"status": "refresh_failed"') == 1
             assert '"error": "RuntimeError"' in out and "statement" not in out
-            waits.append((failed_at, json.loads(out)["retry_in_seconds"]))
+            waits.append((ended, json.loads(out)["retry_in_seconds"]))
         return waits
 
-    # Starting 60 seconds after the copy was read: 60 seconds, then double
-    # after each further failure, never more than 5 minutes.
-    clock[0] = 60
-    waits = failed_reads_and_waits()
-    assert [wait for _at, wait in waits] == [60, 120, 240, 300, 300, 300]
-    assert [at for at, _wait in waits] == [60, 120, 240, 480, 780, 1080]
-    # A read that succeeds ends the wait: the copy is fresh for 60 seconds
-    # and the next failure waits 60 seconds again.
+    clock[0] = seconds
+    assert failed_reads_and_waits() == list(zip(failed_at, waited, strict=True))
+    # A read that succeeds ends the wait: the copy is fresh for its interval
+    # and the next failure waits that interval again.
     failing[0] = False
-    clock[0] = 1380
+    clock[0] += waited[-1]
     assert copy.current(None, NOW) == 1
     refreshes.pop()()
     assert copy.current(None, NOW) == 8
-    clock[0] = 1439
+    clock[0] += seconds - 1
     assert copy.current(None, NOW) == 8 and refreshes == []
-    clock[0] = 1440
+    clock[0] += 1
     assert copy.current(None, NOW) == 8
     failing[0] = True
     refreshes.pop()()
-    assert json.loads(capsys.readouterr().out)["retry_in_seconds"] == 60
+    assert json.loads(capsys.readouterr().out)["retry_in_seconds"] == seconds
     assert len(reads) == 9
 
 
