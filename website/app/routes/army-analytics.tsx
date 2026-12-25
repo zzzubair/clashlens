@@ -40,6 +40,7 @@ import {
 } from "../lib/army-stats";
 import { publicPageMeta } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
+import { packForPage, useUnpacked } from "../lib/packed";
 import { seasonDates, unavailableSeasonDates } from "../lib/season-end";
 import type { Route } from "./+types/army-analytics";
 
@@ -169,7 +170,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       }
       return {
         recentAvailable,
-        analytics,
+        analytics: packForPage(request, analytics),
         error: null,
         seasonEmpty: null,
         historicalSummary: true,
@@ -185,7 +186,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     });
     return {
       recentAvailable,
-      analytics: await getArmyAnalytics(query),
+      analytics: packForPage(request, await getArmyAnalytics(query)),
       error: null,
       seasonEmpty: null,
       historicalSummary: false,
@@ -741,7 +742,8 @@ function ArmyResultRow({
 }
 
 export default function ArmyAnalyticsRoute() {
-  const result = useLoaderData<typeof loader>();
+  const sent = useLoaderData<typeof loader>();
+  const result = { ...sent, analytics: useUnpacked(sent.analytics) };
   const { error, historicalSummary, requestedSeason, pastSeasons } = result;
   const [clock, setClock] = useState(0);
   // A current-season result stops being current when its 28 days end, even

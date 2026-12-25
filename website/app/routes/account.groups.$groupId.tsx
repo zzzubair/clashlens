@@ -26,6 +26,7 @@ import {
   type MemberStatus,
 } from "../lib/group-comparison";
 import { leftLine } from "../lib/left-legend";
+import { packForPage, useUnpacked, type Packed } from "../lib/packed";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import { expireSeasonTrophies, useSeasonEnded } from "../lib/season-end";
 import { isCanonicalUuid } from "../lib/validation";
@@ -50,7 +51,7 @@ export const handle: BackHandle = {
 };
 
 export interface GroupCompareLoaderData {
-  comparison: GroupComparison | null;
+  comparison: GroupComparison | Packed<GroupComparison> | null;
   days: ComparisonDays;
   sort: SortKey;
   notFound: boolean;
@@ -87,7 +88,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     const { getGroupComparison } = await import("../services/group-comparison.server");
     const comparison = await getGroupComparison(identity, groupId, days);
     return data<GroupCompareLoaderData>(
-      { ...empty, comparison, days },
+      { ...empty, comparison: packForPage(request, comparison), days },
       { headers: NO_STORE },
     );
   } catch (cause) {
@@ -128,8 +129,9 @@ export function headers() {
 }
 
 export default function GroupCompareRoute() {
-  const { comparison, days, sort, notFound, tooLarge, error } =
-    useLoaderData<typeof loader>();
+  const sent = useLoaderData<typeof loader>();
+  const comparison = useUnpacked<GroupComparison | null>(sent.comparison);
+  const { days, sort, notFound, tooLarge, error } = sent;
   const location = useLocation();
   const seasonEnded = useSeasonEnded(comparison?.calendar.season_end ?? null);
   const navigate = useNavigate();

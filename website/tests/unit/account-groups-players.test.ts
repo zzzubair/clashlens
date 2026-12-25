@@ -10,6 +10,7 @@ import {
 } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mapGroups } from "../../app/lib/account-contracts";
+import { unpack } from "../../app/lib/packed";
 
 const mocks = vi.hoisted(() => ({
   getWebsiteConfig: vi.fn(),
@@ -350,9 +351,11 @@ describe("adding and removing one group player", () => {
       if (groupId === full!.groupId) return comparison;
       throw new PythonApiError(503, { error: "unavailable" });
     });
-    const loaded = await loader({
-      request: new Request(`${ORIGIN}/account/watchlists`),
-    } as never);
+    const loaded = unpack(
+      await loader({
+        request: new Request(`${ORIGIN}/account/watchlists`),
+      } as never),
+    );
     expect(mocks.getGroupComparison).toHaveBeenCalledTimes(2);
     expect(mocks.getGroupComparison).toHaveBeenCalledWith(IDENTITY, full!.groupId, 7);
     expect(Object.keys(loaded.previews ?? {})).toEqual([full!.groupId]);

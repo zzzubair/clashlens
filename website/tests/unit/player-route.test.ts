@@ -1,4 +1,5 @@
 import { UNKNOWN_END, VERIFIED, logFacts } from "../fixtures/player-route-data";
+import { openPlayer } from "../fixtures/open-player";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
@@ -639,10 +640,9 @@ describe("automatic tag lookup", () => {
       expect(html).toContain("Saved opponent");
       expect(html).not.toContain("Current trophies");
       expect(html).not.toContain("player-refresh-form");
-      expect(result.player?.season).toBeNull();
-      expect(
-        (result.player?.currentDay ?? result.player?.recentDays[0])?.dayNumber,
-      ).toBeNull();
+      const player = openPlayer(result.player!);
+      expect(player.season).toBeNull();
+      expect((player.currentDay ?? player.recentDays[0])?.dayNumber).toBeNull();
       if (lookupFailed) expect(html).toContain(result.lookupError!.error.message);
     },
   );
@@ -665,7 +665,7 @@ describe("automatic tag lookup", () => {
     const html = await renderRoute(result);
     expect(html).toContain("Current trophies");
     expect(html.match(/id="battle-saved-attack"/g)).toHaveLength(1);
-    expect(result.player?.season).toBeNull();
+    expect(openPlayer(result.player!).season).toBeNull();
   });
 
   it("shows an old profile's age and, on a tap, when it and its battle history were saved", async () => {

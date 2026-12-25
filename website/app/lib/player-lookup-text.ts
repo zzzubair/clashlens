@@ -8,6 +8,7 @@ import type {
   RefreshWork,
   SummarizedSeasonRef,
 } from "./contracts";
+import type { SentPlayer } from "./sent-player";
 
 export const LOOKUP_MESSAGES: Record<PlayerLookup["state"], string> = {
   unknown: "Waiting to check this tag with Clash of Clans.",
@@ -32,8 +33,8 @@ export function lookupMessage(lookup: PlayerLookup): string {
 
 export function newestPlayer(
   status: RefreshStatus | RefreshWork | null,
-  data: { requestedTag: string | null; player: PlayerPage | null },
-): PlayerPage | null {
+  data: { requestedTag: string | null; player: SentPlayer | null },
+): SentPlayer | null {
   const refreshed =
     status && "player" in status && status.tag === data.requestedTag
       ? status.player
@@ -50,11 +51,9 @@ export function explainsNoResults(lookup: PlayerLookup | null): boolean {
   return lookup?.state === "tracking" && (lookup.reason ?? "pending") !== "pending";
 }
 
-export function playerLookupView(
-  player: PlayerPage | null,
-  fetched: PlayerLookup | null,
-  explainedVisit: boolean,
-) {
+export function playerLookupView<
+  Player extends Pick<PlayerPage, "tag" | "trackingState" | "profile">,
+>(player: Player | null, fetched: PlayerLookup | null, explainedVisit: boolean) {
   const current =
     fetched === null
       ? !explainedVisit
@@ -281,11 +280,14 @@ export function dayEnd(day: RankedDaySummary) {
   };
 }
 
-export function selectPlayerHistory(player: PlayerPage | null) {
-  return (player?.historyDays ?? []).map((day) => ({
+export function selectPlayerHistory({
+  historyDays,
+  historyDayNumbers,
+}: Pick<PlayerPage, "historyDays" | "historyDayNumbers"> & Partial<PlayerPage>) {
+  return historyDays.map((day) => ({
     day,
-    dayNumber: player!.historyDayNumbers[day.start],
-    seasonDay: `Day ${player!.historyDayNumbers[day.start]}`,
+    dayNumber: historyDayNumbers[day.start],
+    seasonDay: `Day ${historyDayNumbers[day.start]}`,
   }));
 }
 

@@ -18,6 +18,7 @@ import {
   StaticRouterProvider,
 } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { unpack } from "../../app/lib/packed";
 import { loader as accountLoader } from "../../app/routes/account";
 import GroupsRoute, {
   action as groupsAction,
@@ -559,9 +560,11 @@ describe("account routes", () => {
           },
         ],
       }));
-      const result = await groupsLoader({
-        request: new Request(`${ORIGIN}/account/watchlists`),
-      } as never);
+      const result = unpack(
+        await groupsLoader({
+          request: new Request(`${ORIGIN}/account/watchlists`),
+        } as never),
+      );
       expect(result.groups).toHaveLength(1);
       expect(UUID_PATTERN.test(result.createIdempotencyKey)).toBe(true);
       expect(UUID_PATTERN.test(result.updateIdempotencyKeys[GROUP_ID])).toBe(true);
