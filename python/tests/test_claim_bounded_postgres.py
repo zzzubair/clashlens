@@ -64,7 +64,7 @@ def _seed_production_depth(connection: psycopg.Connection) -> None:
     connection.execute(
         """
         INSERT INTO archive_catalogue (
-            response_hash, archive_reference, byte_size, archive_instance_id
+            saved_response_hash, archive_reference, byte_size, archive_instance_id
         )
         SELECT lpad(to_hex(i), 64, '0'),
                's3://evidence/seed-' || i, 0, 'fixture-instance'
@@ -76,7 +76,7 @@ def _seed_production_depth(connection: psycopg.Connection) -> None:
         """
         INSERT INTO collector_observations (
             occurrence_key, player_id, scope, normalized_tag, endpoint,
-            request_started_at, response_completed_at, http_status, response_hash,
+            request_started_at, response_completed_at, http_status, saved_response_hash,
             archive_reference, archive_catalogue_hash, collector_version,
             key_label, evidence_headers, request_method, request_path,
             request_query, paging_envelope_state, source_adapter_version
@@ -421,7 +421,7 @@ def test_claim_skips_dead_queue_entries_left_before_vacuum(database_url: str) ->
             connection.execute(
                 """
                 INSERT INTO archive_catalogue (
-                    response_hash, archive_reference, byte_size,
+                    saved_response_hash, archive_reference, byte_size,
                     archive_instance_id
                 )
                 SELECT lpad(to_hex(i), 64, '0'), 's3://evidence/dead-' || i, 0,
@@ -430,7 +430,7 @@ def test_claim_skips_dead_queue_entries_left_before_vacuum(database_url: str) ->
                 INSERT INTO collector_observations (
                     occurrence_key, player_id, scope, normalized_tag, endpoint,
                     request_started_at, response_completed_at, http_status,
-                    response_hash, archive_reference, archive_catalogue_hash,
+                    saved_response_hash, archive_reference, archive_catalogue_hash,
                     collector_version, key_label, evidence_headers,
                     request_method, request_path, request_query,
                     paging_envelope_state, source_adapter_version

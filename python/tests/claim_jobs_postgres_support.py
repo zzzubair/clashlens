@@ -89,7 +89,7 @@ def _insert_observation(connection: psycopg.Connection, *, occurrence_key: str) 
     connection.execute(
         """
         INSERT INTO archive_catalogue (
-            response_hash, archive_reference, byte_size, archive_instance_id
+            saved_response_hash, archive_reference, byte_size, archive_instance_id
         ) VALUES (%s, %s, %s, 'fixture-instance')
         ON CONFLICT (archive_reference) DO NOTHING
         """,
@@ -100,7 +100,7 @@ def _insert_observation(connection: psycopg.Connection, *, occurrence_key: str) 
         INSERT INTO collector_observations (
             occurrence_key, player_id, scope, normalized_tag,
             endpoint, request_started_at, response_completed_at,
-            http_status, response_hash, archive_reference, archive_catalogue_hash,
+            http_status, saved_response_hash, archive_reference, archive_catalogue_hash,
             collector_version, key_label, evidence_headers, source_adapter_version
         ) VALUES (
             %s, %s, 'player', '#2PP', 'profile', %s, %s, 200,

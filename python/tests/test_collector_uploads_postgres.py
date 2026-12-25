@@ -803,7 +803,7 @@ def test_upload_never_reuses_a_tombstoned_legacy_location(
             connection.execute(
                 """
                 INSERT INTO archive_catalogue (
-                    response_hash, archive_reference, byte_size, archive_instance_id,
+                    saved_response_hash, archive_reference, byte_size, archive_instance_id,
                     first_verified_at, retire_after, availability
                 ) VALUES (%s, %s, 1, 'fixture-instance', %s, %s, %s)
                 """,
@@ -1071,9 +1071,9 @@ def test_an_upload_row_saves_only_names_its_hash_does_not_give(database_url: str
         for table, change, refusal in (
             ("collector_observations", "archive_reference = %(address)s WHERE response_hash = %(odd)s",
              "verified archive location"),
-            ("collector_observations", "response_hash = %(odd)s WHERE archive_reference = %(address)s",
+            ("collector_observations", "saved_response_hash = %(odd)s WHERE archive_reference = %(address)s",
              "verified archive location"),
-            ("archive_catalogue", "response_hash = %(odd)s WHERE archive_reference = %(address)s",
+            ("archive_catalogue", "saved_response_hash = %(odd)s WHERE archive_reference = %(address)s",
              "keeps its hash"),
         ):
             with (psycopg.connect(connection_info) as connection,

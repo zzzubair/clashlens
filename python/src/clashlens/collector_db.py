@@ -820,7 +820,7 @@ class CollectorDatabase:
             INSERT INTO collector_observations (
                 occurrence_key, player_id, normalized_tag, scope, endpoint,
                 request_started_at, response_completed_at, http_status,
-                response_hash, archive_reference,
+                saved_response_hash, archive_reference,
                 collector_version, key_label, evidence_headers, request_method,
                 request_path, request_query, paging_envelope_state,
                 source_adapter_version

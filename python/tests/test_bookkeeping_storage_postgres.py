@@ -361,3 +361,87 @@ def test_a_saved_response_reads_back_whole_without_its_repeated_text(database_ur
                     SELECT min(id), 'parser', 'processing', 'non_success' FROM collector_observations
                     """
                 )
+
+
+def test_an_archived_response_saves_its_hash_only_inside_its_address(database_url: str) -> None:
+    usual, odd, waiting = "a" * 64, "b" * 64, "c" * 64
+    address = f"s3://evidence/sha256/aa/{usual}"
+    tables = ("collector_observations", "archive_catalogue")
+    with domain_database(database_url) as connection_info:
+        _archive_instance(connection_info)
+        database = CollectorDatabase(connection_info)
+        with psycopg.connect(connection_info) as connection:
+            player_id = connection.execute(
+                "INSERT INTO players (normalized_tag) VALUES ('#2PP') RETURNING id"
+            ).fetchone()[0]
+
+        def see(response_hash: str, minute: int) -> None:
+            database.record_response(_handoff(
+                occurrence_key=f"once-{minute}", response_hash=response_hash,
+                player_id=player_id, completed_at=NOW + timedelta(minutes=minute)))
+
+        def hashes(column: str) -> list[list[str | None]]:
+            with psycopg.connect(connection_info) as connection:
+                return [[row[0] for row in connection.execute(
+                    f"SELECT {column} FROM {table} ORDER BY response_hash, archive_reference"
+                ).fetchall()] for table in tables]
+
+        for minute, response_hash in enumerate((usual, odd, waiting)):
+            see(response_hash, minute)
+        assert hashes("saved_response_hash") == [[usual, odd, waiting], []]
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("UPDATE collector_response_uploads SET next_attempt_at = %s"
+                               " WHERE response_hash <> %s", (NOW, waiting))
+        for _ in range(2):
+            claim = claim_upload(database, owner="uploader", now=NOW + timedelta(minutes=9))
+            assert claim is not None
+            complete_upload(
+                database, claim, archive_instance_id="fixture-instance",
+                archive_reference=address if claim.response_hash == usual else "s3://evidence/odd",
+                now=NOW + timedelta(minutes=9))
+        see(usual, 3)
+        short = [[None, None, odd, waiting], [None, odd]]
+        whole = [[usual, usual, odd, waiting], [usual, odd]]
+        assert (hashes("saved_response_hash"), hashes("response_hash")) == (short, whole)
+
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("SET enable_seqscan = off")
+            for table in tables:
+                plan = connection.execute(
+                    f"EXPLAIN SELECT 1 FROM {table} WHERE response_hash = '{usual}'").fetchall()
+                assert f"{table}_hash_lookup" in str(plan)
+            assert connection.execute(
+                "SELECT DISTINCT response_hash, archive_catalogue_hash"
+                " FROM collector_observations_in_full WHERE archive_reference = %s", (address,)
+            ).fetchall() == [(usual, usual)]
+            connection.execute(
+                "UPDATE archive_catalogue SET availability = 'expired' WHERE response_hash = %s",
+                (usual,))
+            connection.execute("SET session_replication_role = replica")
+            for table in tables:
+                connection.execute(f"UPDATE {table} SET saved_response_hash = response_hash")
+            connection.execute(
+                "UPDATE collector_observations SET archive_catalogue_hash = response_hash"
+                " WHERE archive_reference IS NOT NULL")
+        assert hashes("saved_response_hash") == whole
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("SELECT clashlens_shorten_saved_responses(0, 9)")
+            assert connection.execute(
+                "SELECT clashlens_shorten_archive_rows('', 1)").fetchone() == ("s3://evidence/odd",)
+            assert connection.execute(
+                "SELECT clashlens_shorten_archive_rows('s3://evidence/odd', 9)").fetchone() == (address,)
+            assert connection.execute(
+                "SELECT clashlens_shorten_archive_rows(%s, 9)", (address,)).fetchone() == (None,)
+        assert (hashes("saved_response_hash"), hashes("response_hash")) == (short, whole)
+
+        for table, change, refusal in (
+            ("archive_catalogue", f"archive_reference = 's3://evidence/sha256/bb/{odd}'",
+             psycopg.errors.RaiseException),
+            ("collector_observations", f"archive_catalogue_hash = '{odd}'",
+             psycopg.errors.CheckViolation),
+        ):
+            with (psycopg.connect(connection_info) as connection, pytest.raises(refusal)):
+                connection.execute(f"UPDATE {table} SET {change} WHERE archive_reference = '{address}'")
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("UPDATE collector_observations SET archive_reference = NULL")
+        assert hashes("response_hash")[0] == hashes("saved_response_hash")[0] == whole[0]

@@ -1103,7 +1103,7 @@ def _deep_history(connection_info: str, depth: int) -> int:
     response = """
         INSERT INTO collector_observations (
             occurrence_key, player_id, normalized_tag, endpoint, request_started_at,
-            response_completed_at, http_status, response_hash, archive_reference,
+            response_completed_at, http_status, saved_response_hash, archive_reference,
             archive_catalogue_hash, collector_version, key_label, evidence_headers,
             request_method, request_path, request_query, paging_envelope_state,
             source_adapter_version)
@@ -1258,7 +1258,7 @@ def _unaccepted_run(connection_info: str, tag: str, count: int) -> None:
             """
             INSERT INTO collector_observations (
                 occurrence_key, player_id, normalized_tag, endpoint, request_started_at,
-                response_completed_at, http_status, response_hash, archive_reference,
+                response_completed_at, http_status, saved_response_hash, archive_reference,
                 archive_catalogue_hash, collector_version, key_label, evidence_headers,
                 request_method, request_path, request_query, paging_envelope_state,
                 source_adapter_version)

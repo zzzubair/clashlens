@@ -188,7 +188,7 @@ def test_replay_observation_claim_carries_source_metadata_and_processes(
             connection.execute(
                 """
                 INSERT INTO archive_catalogue (
-                    response_hash, archive_reference, byte_size, archive_instance_id
+                    saved_response_hash, archive_reference, byte_size, archive_instance_id
                 ) VALUES (%s, %s, 0, 'fixture-instance')
                 ON CONFLICT (archive_reference) DO NOTHING
                 """,
@@ -197,7 +197,7 @@ def test_replay_observation_claim_carries_source_metadata_and_processes(
             connection.execute(
                 """
                 UPDATE collector_observations
-                SET response_hash = %s, archive_reference = %s,
+                SET saved_response_hash = %s, archive_reference = %s,
                     archive_catalogue_hash = %s
                 WHERE id = %s
                 """,

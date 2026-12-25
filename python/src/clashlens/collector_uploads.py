@@ -380,15 +380,16 @@ def complete_upload(
                 connection.execute(
                     """
                     INSERT INTO archive_catalogue (
-                        response_hash, archive_reference, byte_size,
+                        saved_response_hash, archive_reference, byte_size,
                         archive_instance_id, first_verified_at, retire_after
                     ) VALUES (
-                        %s, %s, %s, %s, %s,
+                        NULLIF(%s, split_part(%s, '/', 6)), %s, %s, %s, %s,
                         clashlens_season_retire_after(%s)
                     )
                     """,
                     (
                         claim.response_hash,
+                        archive_reference,
                         archive_reference,
                         claim.byte_size,
                         archive_instance_id,
@@ -400,7 +401,7 @@ def complete_upload(
                 """
                 UPDATE collector_observations
                 SET archive_reference = %s
-                WHERE response_hash = %s AND archive_reference IS NULL
+                WHERE saved_response_hash = %s AND archive_reference IS NULL
                 """,
                 (archive_reference, claim.response_hash),
             )

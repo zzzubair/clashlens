@@ -391,7 +391,7 @@ def test_a_lost_saved_copy_is_read_back_from_the_archive(
         if history == "retired":
             with psycopg.connect(connection_info) as connection:
                 connection.execute(
-                    "INSERT INTO archive_catalogue (response_hash, archive_reference,"
+                    "INSERT INTO archive_catalogue (saved_response_hash, archive_reference,"
                     " byte_size, archive_instance_id, availability)"
                     " VALUES (%s, %s, %s, 'fixture-instance', 'expired')",
                     (digest, f"s3://evidence/{original}", len(body)),

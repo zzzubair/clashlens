@@ -55,7 +55,7 @@ def _seed(connection, count: int, *, deadline: str = "-1 minute") -> list[str]:
         connection.execute(
             """
             INSERT INTO archive_catalogue (
-                response_hash, archive_reference, byte_size, archive_instance_id, retire_after
+                saved_response_hash, archive_reference, byte_size, archive_instance_id, retire_after
             ) VALUES (%s, %s, 1000, 'fixture-instance', clock_timestamp() + %s::interval)
             """,
             (digest, "s3://evidence/" + key, deadline),
@@ -274,7 +274,7 @@ def test_retirement_fences_replay_and_keeps_active_work(
                 client.keys.add(renewed.removeprefix("s3://evidence/"))
                 connection.execute(
                     """
-                    INSERT INTO archive_catalogue(response_hash, archive_reference, byte_size, archive_instance_id)
+                    INSERT INTO archive_catalogue(saved_response_hash, archive_reference, byte_size, archive_instance_id)
                     SELECT response_hash, %s, byte_size, archive_instance_id
                     FROM archive_catalogue WHERE archive_reference = %s
                     """, (renewed, reference),
