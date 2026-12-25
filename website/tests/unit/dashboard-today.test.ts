@@ -410,6 +410,13 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
       "Sample: Legend day 23 replayed",
     );
   });
+
+  it("keeps the clock card's time zone when the clock stands without the day card, from the review", async () => {
+    expect(await render(TODAY, ["legend-clock"])).toContain(
+      '<span title="Times on the dial">UTC time</span>',
+    );
+    expect(await render(TODAY)).not.toContain("Times on the dial");
+  });
 });
 
 describe("the Season story when the Season's day is unknown, from the review (accuracy)", () => {
