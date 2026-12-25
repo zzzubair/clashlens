@@ -72,12 +72,12 @@ def command_workspace(tmp_path):
         "from pathlib import Path\n"
         "command = Path(sys.argv[0]).name\n"
         "args = sys.argv[1:]\n"
+        "print(command, *args, file=sys.stderr, flush=True)\n"
         "with open(os.environ['COMMAND_LOG'], 'a') as log:\n"
         "    log.write(json.dumps({'command': command, 'args': args, "
         "'cwd': os.getcwd(), 'environment': {key: os.environ.get(key) for key in "
         "('UV_PROJECT_ENVIRONMENT', 'CLASHLENS_TEST_DATABASE_URL', 'PYTHONPATH', "
         "'CLASHLENS_TEST_GROUP')}}) + '\\n')\n"
-        "print(command, *args, file=sys.stderr, flush=True)\n"
         "if [command, *args] == json.loads(os.environ['FAIL_COMMAND']):\n"
         "    sys.exit(23)\n"
         "if command == 'npm' and (args[:1] == ['run'] or args == ['test']):\n"
@@ -122,8 +122,6 @@ def command_workspace(tmp_path):
 
 
 def _run_step(step, command_workspace, job_environment=None, shard="1"):
-    """In the shell GitHub gives a step that names none, where a pipe reports
-    only its last command."""
     workspace, environment = command_workspace
     step_environment = {
         key: value.replace(
@@ -495,7 +493,11 @@ PACKAGED_OPERATIONS = [
 def test_any_failed_image_or_packaged_test_fails_the_container_step(
     command_workspace, failure
 ) -> None:
-    """And hides nothing: everything else still runs and every log is printed."""
+    """And hides nothing: everything else still runs and every log is printed.
+
+    Steps run here in the shell GitHub gives a step that names none, where a
+    pipe reports only its last command.
+    """
     step = next(
         step
         for step in _workflow()["jobs"]["containers"]["steps"]
