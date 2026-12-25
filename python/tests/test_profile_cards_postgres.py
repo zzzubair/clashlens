@@ -11,10 +11,26 @@ from api_db_public_ops_support import NOW, seed_profile
 from api_migration_support import migrated_production_database
 from group_comparison_postgres_support import battle, link_player, seed_day
 
-from clashlens import api_accounts, api_leaderboard
+from clashlens import api_accounts, api_leaderboard, api_players
 from clashlens.api_db import ApiDatabase
 from clashlens.api_player_presentation import calendar_payload
 from clashlens.domain import ranked_day_for
+
+
+def _own_place(
+    database: ApiDatabase, account_id: int,
+    live: api_leaderboard.LiveBoardCache, cards: list[dict[str, Any]],
+) -> tuple[str | None, int | None]:
+    """Where Jump to me goes: the rank on the public profile's card of the
+    player the dashboard leads with, its first one being tracked: none when
+    that one waits for its Season reset, though a later one is on the board."""
+    place = api_accounts.get_own_place(database, account_id, now=NOW, live_board=live)
+    lead = next((card for card in cards if card["state"] == "tracking"), None)
+    rank = None if lead is None else lead["rank"]
+    assert place == {
+        "kind": "own-place", "tag": None if rank is None else lead["tag"], "rank": rank,
+    }
+    return place["tag"], place["rank"]
 
 
 def test_profile_shows_each_linked_players_trophies_rank_league_and_today(
@@ -201,6 +217,7 @@ def test_profile_shows_each_linked_players_trophies_rank_league_and_today(
             assert api_accounts.get_public_user(
                 database, "groupowner", now=NOW, live_board=live
             )["verified_players"] == cards
+            assert _own_place(database, account_id, live, cards) == ("#2PP", 4)
             # A player who leaves Legend I loses its rank at once, while the
             # shared read still has it on the board; the others keep theirs.
             with database.pool.connection() as connection:
@@ -218,6 +235,18 @@ def test_profile_shows_each_linked_players_trophies_rank_league_and_today(
                 for card in left
                 if card["tag"] in ("#2PP", "#8PY")
             ] == [("#2PP", "tracking", board["#2PP"]), ("#8PY", "not_in_legend", None)]
+            with database.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE players SET active = false WHERE normalized_tag = '#2PP'"
+                )
+                gone = api_players.player_cards(
+                    connection, api_players.linked_players(connection, account_id), now=NOW
+                )
+            assert _own_place(database, account_id, live, gone) == (None, None)
+            with database.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE players SET active = true WHERE normalized_tag = '#2PP'"
+                )
             # A newer uncertain profile names no league, rather than the
             # older Electro League 33 staying shown.
             with database.pool.connection() as connection:
@@ -283,6 +312,7 @@ def test_profile_shows_each_linked_players_trophies_rank_league_and_today(
                 ("#9PY", "uncertain", None),
                 ("#YQ2", "not_in_legend", None),
             ]
+            assert _own_place(database, account_id, Board(), cards) == (None, None)
             assert asked == []
         finally:
             database.close()

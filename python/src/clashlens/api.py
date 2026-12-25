@@ -861,6 +861,16 @@ def create_app(
             raise ApiError(404, "account_not_found")
         return JSONResponse(status_code=200, content=result)
 
+    @app.get("/v1/account/place")
+    def get_own_place(request: Request) -> JSONResponse:
+        context = authorize(request, "account.read", production_database)
+        assert production_database is not None and context.account is not None
+        result = api_accounts.get_own_place(
+            production_database, context.account.internal_id,
+            now=current_time(), live_board=live_board,
+        )
+        return JSONResponse(status_code=200, content=result)
+
     # The website asks before trusting a login cookie and records logouts, so
     # a copied cookie stops working once its login has logged out or its
     # sign-in connection was removed.

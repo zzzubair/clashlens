@@ -18,15 +18,6 @@ vi.mock("../../app/services/leaderboard-search.server", async (importOriginal) =
       (() => mocks)().searchLeaderboard(...args),
   };
 });
-vi.mock("../../app/services/public-user.server", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../app/services/public-user.server")>();
-  return {
-    ...actual,
-    getPublicUser: async (...args: Parameters<typeof actual.getPublicUser>) =>
-      (() => mocks)().getPublicUser(...args),
-  };
-});
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
@@ -41,8 +32,7 @@ import type { TrackedLeaderboard } from "../../app/lib/contracts";
 const mocks = vi.hoisted(() => ({
   getTrackedLeaderboard: vi.fn(),
   searchLeaderboard: vi.fn(),
-  getAccount: vi.fn(),
-  getPublicUser: vi.fn(),
+  getOwnPlace: vi.fn(),
   readLoginIdentity: vi.fn(),
 }));
 vi.mock("../../app/services/python.server", async (importOriginal) => ({
@@ -134,19 +124,8 @@ async function render(query = "view=live&page=3") {
 beforeEach(() => {
   mocks.getTrackedLeaderboard.mockReset().mockResolvedValue(structuredClone(board));
   mocks.readLoginIdentity.mockReset().mockResolvedValue(null);
-  mocks.getAccount.mockReset().mockResolvedValue({ username: "nova" });
-  mocks.getPublicUser.mockReset();
+  mocks.getOwnPlace.mockReset().mockResolvedValue(null);
 });
-
-// A linked player's card as the account's public page reads it.
-const linked = {
-  clan: null,
-  reason: null,
-  trophies: null,
-  seasonResetPending: false,
-  league: null,
-  today: null,
-};
 
 it("keeps rank and update explanations off the page but in hover and screen-reader labels", async () => {
   const { html } = await render();
@@ -958,31 +937,8 @@ it("shows the newest Daily board from one read, then names its Season and day wi
 
 it("gives a signed-in Clasher one tap to the place of the player their dashboard leads with, and marks their row", async () => {
   mocks.readLoginIdentity.mockResolvedValue({ provider: "google", providerSubject: "1" });
-  mocks.getPublicUser.mockResolvedValue({
-    username: "nova",
-    displayName: "Nova",
-    // The dashboard leads with the first one being tracked, so Jump to me
-    // goes there too, whichever is the Discord bot's default.
-    verifiedPlayers: [
-      {
-        ...linked,
-        tag: "#8QU8J9LP",
-        name: "Gone",
-        state: "not_in_legend",
-        rank: null,
-      },
-      { ...linked, tag: "#2PP", name: "Nova", state: "tracking", rank: 101 },
-      {
-        ...linked,
-        tag: "#9PJYL8RQ0",
-        name: "Alt",
-        state: "tracking",
-        rank: 102,
-      },
-    ],
-  });
+  mocks.getOwnPlace.mockResolvedValue({ tag: "#2PP", rank: 101 });
   const { html } = await render();
-  expect(mocks.getPublicUser).toHaveBeenCalledWith("nova");
   expect(html).toMatch(
     /<a class="button secondary jump-to-me" aria-label="Jump to me, rank 101" href="\/leaderboards\/tracked\?view=live&amp;page=3&amp;player=%232PP"/,
   );
@@ -992,27 +948,14 @@ it("gives a signed-in Clasher one tap to the place of the player their dashboard
 
 it("shows no Jump to me when signed out, or when their player is off the board", async () => {
   expect((await render()).html).not.toContain("Jump to me");
-  expect(mocks.getAccount).not.toHaveBeenCalled();
+  expect(mocks.getOwnPlace).not.toHaveBeenCalled();
   mocks.readLoginIdentity.mockResolvedValue({ provider: "google", providerSubject: "1" });
-  mocks.getPublicUser.mockResolvedValue({
-    username: "nova",
-    displayName: "Nova",
-    verifiedPlayers: [
-      {
-        ...linked,
-        tag: "#9PJYL8RQ0",
-        name: "Gone",
-        state: "not_in_legend",
-        rank: null,
-      },
-    ],
-  });
   const { html, status } = await render();
   expect(status).toBe(200);
   expect(html).toContain("Live Leaderboard</h1>");
   expect(html).not.toContain("Jump to me");
-  // A failed read of their players never stops the board.
-  mocks.getPublicUser.mockRejectedValue(new PythonApiError(503, {}));
+  // A failed read of their place never stops the board.
+  mocks.getOwnPlace.mockRejectedValue(new PythonApiError(503, {}));
   const failed = await render();
   expect(failed.status).toBe(200);
   expect(failed.html).not.toContain("Jump to me");
