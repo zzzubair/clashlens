@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -18,6 +19,7 @@ from api_migration_support import migrated_production_database
 from collector_db_postgres_support import _handoff, _hash
 from domain_test_support import _processor, decide_leagues, store_observation
 from psycopg.conninfo import make_conninfo
+from test_reset_history_reads_postgres import _history_rows
 
 from clashlens import api_leaderboard, api_player_lookup, api_players, live_board
 from clashlens.api_db import ApiDatabase
@@ -998,3 +1000,58 @@ def test_a_rejected_reading_yields_to_an_accepted_one_saved_late(
 
     assert (before["state"], before["reason"]) == ("tracking", "no_legend_battles")
     assert after == {"tag": "#2PP", "state": "tracking"}
+
+
+def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
+    """A public profile names up to 500 players from their newest profiles.
+    Joined as one table, 100 of them read all 480,000 saved profiles; each needs
+    one profile and its last sighting."""
+    players, history, plans = 200, 40, []
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as info, psycopg.connect(info, autocommit=True) as connection:
+        for statement in (
+            "SET session_replication_role = replica",
+            f"""INSERT INTO players (id, normalized_tag, active, eligibility_state,
+                                     current_profile_version_id)
+                OVERRIDING SYSTEM VALUE
+                SELECT id, '#P' || id, true, 'eligible', id * 1000
+                FROM generate_series(1, {players}) AS id""",
+            f"""INSERT INTO player_profile_versions (
+                    id, player_id, observation_id, normalized_tag, endpoint_version,
+                    schema_version, parser_version, observed_at, source_http_status, name,
+                    trophies, league_tier_id, league_tier_name, eligibility_state,
+                    current_league_season_id, profile_json, eligibility_reason,
+                    source_contract_state)
+                OVERRIDING SYSTEM VALUE
+                SELECT player.id * 1000 + age, player.id, player.id * 1000 + age,
+                       player.normalized_tag, 'v', 's', 'p', now() - age * interval '1 hour',
+                       200, 'Name ' || age, 5000, 1, 'Legend I', 'eligible', '2026-07',
+                       jsonb_build_object('pad', repeat(md5(age::text), 12)),
+                       'confirmed_legend_i', 'accepted'
+                FROM players AS player, generate_series(0, {history - 1}) AS age""",
+            """INSERT INTO player_profile_effects (
+                   profile_version_id, observation_id, effect_kind, observed_at,
+                   source_http_status, endpoint_version, schema_version, parser_version)
+               SELECT id, observation_id, 'current_profile', observed_at, 200, 'v', 's', 'p'
+               FROM player_profile_versions""",
+            """INSERT INTO collector_response_state (
+                   scope, identity_key, endpoint, player_id, normalized_tag,
+                   last_response_hash, last_content_fingerprint, last_occurrence_key,
+                   last_applied_occurrence_key, last_seen_at, last_success_at,
+                   last_observation_id)
+               SELECT 'player', normalized_tag, 'profile', id, normalized_tag,
+                      repeat('a', 64), repeat('a', 64), 'x', 'x', now(), now(), id * 1000
+               FROM players""",
+            """INSERT INTO verified_player_links (
+                   player_id, account_id, verification_request_id)
+               SELECT id, 1, gen_random_uuid() FROM players""",
+            "ANALYZE",
+        ):
+            connection.execute(statement)
+        explaining = SimpleNamespace(execute=lambda sql, params: (plans.append(
+            connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params)
+            .fetchone()[0][0]["Plan"]), connection.execute(sql, params))[1])
+        listed = api_players.linked_players(explaining, 1)
+    assert sorted(name for _id, _tag, name, _clan, _league in listed) == ["Name 0"] * players
+    assert _history_rows(plans) == 2 * players
