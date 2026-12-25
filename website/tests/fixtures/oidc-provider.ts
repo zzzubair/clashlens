@@ -318,7 +318,8 @@ async function main(): Promise<void> {
       const rawUrl = request.url ?? "/";
       const pathname = new URL(rawUrl, ISSUER).pathname;
       if (request.method === "GET" && pathname === "/healthz") {
-        jsonResponse(response, 200, { ok: true, fixture: "oidc-provider-v1" });
+        const visitor = request.socket.remoteAddress;
+        jsonResponse(response, 200, { ok: true, fixture: "oidc-provider-v1", visitor });
         return;
       }
       if (request.method === "GET" && pathname === "/.well-known/openid-configuration") {

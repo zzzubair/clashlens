@@ -414,9 +414,9 @@ start_application() {
   start_worker
   start_collector
 
-  # Podman 4 hands on a published request from the pod's own address.
-  [[ "$PROJECT" == *-e2e ]] && "$PODMAN_BIN" exec "$POSTGRES" ip -4 -o address 2>/dev/null |
-    grep -qF ' 10.0.2.100/' && TRUSTED_PROXY_IP=10.0.2.100
+  # The address Podman gives a published request differs by version, so ask.
+  [[ "$PROJECT" == *-e2e ]] && TRUSTED_PROXY_IP=$(curl -fsS --retry 20 --retry-all-errors \
+    "http://127.0.0.1:$PUBLISHED_OIDC_PORT/healthz" | grep -oE '[0-9]+(\.[0-9]+){3}')
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$WEBSITE" \
     --volume "$STATE_DIR:/run/clashlens-dev:ro,Z" \
     --env NODE_ENV=test --env PORT=5173 \
