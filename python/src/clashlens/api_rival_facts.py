@@ -123,10 +123,12 @@ def read_rival_facts(connection: Any, tags: list[str], now: datetime) -> list[di
 def _facts(
     saved: list[Any], official: list[Any], weeks: list[Any], now: datetime
 ) -> dict[str, Any]:
-    days = [
-        {**screen_daily_log_with_events(daily_log(row), "high", now), "reset_rank": row[21]}
-        for row in saved
-    ]
+    days = []
+    for row in saved:
+        day = {**daily_log(row), "battles_complete": False}
+        if day["battles"]:
+            day = screen_daily_log_with_events(day, "high", now)
+        days.append({**day, "reset_rank": row[21]})
     current = next(
         (index for index, row in enumerate(saved) if row[1] is not None and row[0] <= now < row[1]),
         None,
