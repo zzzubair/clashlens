@@ -3,6 +3,18 @@ import { useLocation } from "react-router";
 
 import { landPitch, paintLand, type LandPlot } from "../lib/land";
 
+const TITLES_THAT_END_THE_SKY = [
+  ".page-hero, .hero, .page-head, .compare-title-row, .player-identity",
+  "h1",
+];
+const SIGNS =
+  ".standings-board, .season-summary, .legend-log, .past-seasons, .analytics-results, .compare-board, .gain-lines, .group-card, .form-panel, .empty-state, .settings-group, .crew-board, .crew-panel, .search-results, .notice, [aria-label='Player lookup']";
+const PARTS = `:scope > *, ${SIGNS}`;
+const firstVisible = (page: HTMLElement, title: string) =>
+  [...page.querySelectorAll(title)].find((words) => words.getClientRects().length > 0) ??
+  null;
+const CLEAR_ROUND_WORDS_PX = 14;
+
 export function Land() {
   const view = useRef<HTMLDivElement>(null);
   const { pathname } = useLocation();
@@ -15,28 +27,57 @@ export function Land() {
     let frame = 0;
     const paint = () => {
       frame = 0;
-      const page = document.querySelector<HTMLElement>("body > .look-a");
+      const page = document.querySelector<HTMLElement>("body > main");
       land.hidden = !page;
       if (!page) return;
       const width = root.clientWidth;
       const height = document.body.offsetHeight;
       const at = (element: Element | null, edge: "top" | "bottom") =>
         element ? element.getBoundingClientRect()[edge] + window.scrollY : null;
-      const horizon = at(page.querySelector("[data-land='horizon']"), "bottom") ?? 0;
+      const horizon =
+        at(page.querySelector("[data-land='horizon']"), "bottom") ??
+        TITLES_THAT_END_THE_SKY.map((title) =>
+          at(firstVisible(page, title), "bottom"),
+        ).find((foot) => foot !== null) ??
+        0;
       const soil = at(document.querySelector(".page-footer"), "top") ?? height;
-      const plots: LandPlot[] = [
-        ...page.querySelectorAll("[data-plot]"),
-        ...document.querySelectorAll(".page-footer > *"),
-      ].map((element) => {
+      const box = (element: Element | Range): LandPlot => {
         const rect = element.getBoundingClientRect();
         return {
           x: rect.left + window.scrollX,
           y: rect.top + window.scrollY,
           w: rect.width,
           h: rect.height,
-          open: element.getAttribute("data-plot") === "open",
         };
-      });
+      };
+      const wordsOnly = (element: Element): LandPlot => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const { x, y, w, h } = box(range);
+        return {
+          x: x - CLEAR_ROUND_WORDS_PX,
+          y: y - CLEAR_ROUND_WORDS_PX,
+          w: w + 2 * CLEAR_ROUND_WORDS_PX,
+          h: h + 2 * CLEAR_ROUND_WORDS_PX,
+          open: true,
+        };
+      };
+      const marked = [...page.querySelectorAll("[data-plot]")];
+      const unmarked = marked.length ? [] : [...page.querySelectorAll(PARTS)];
+      const plots: LandPlot[] = [
+        ...marked.map((element) => ({
+          ...box(element),
+          open: element.getAttribute("data-plot") === "open",
+        })),
+        ...unmarked.flatMap((element) => {
+          if (!element.matches(TITLES_THAT_END_THE_SKY.join()))
+            return [{ ...box(element), open: !element.matches(SIGNS) }];
+          return element.matches("h1, .player-identity")
+            ? [wordsOnly(element)]
+            : [...element.children].map(wordsOnly);
+        }),
+        ...[...document.querySelectorAll(".page-footer > *")].map(box),
+      ];
       const sunAt = page.querySelector("[data-land-sun]")?.getBoundingClientRect();
       const sun = sunAt ? sunAt.left + sunAt.width / 2 + window.scrollX : null;
       const night = root.dataset.theme === "dark";
@@ -61,7 +102,7 @@ export function Land() {
     paint();
     const sized = new ResizeObserver(queue);
     sized.observe(document.body);
-    const main = document.querySelector("body > .look-a");
+    const main = document.querySelector("body > main");
     if (main) sized.observe(main);
     const themed = new MutationObserver(queue);
     themed.observe(root, { attributeFilter: ["data-theme"] });
