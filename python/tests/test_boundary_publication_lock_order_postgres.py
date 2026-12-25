@@ -424,6 +424,47 @@ def test_battle_logs_sharing_a_reset_when_its_sweep_is_saved_both_finish(
     assert results == {"#2PP": "saved", "#2PQ": "saved"}
 
 
+def test_jobs_queued_while_a_board_is_begun_then_share_its_reset(
+    database_url: str, monkeypatch
+) -> None:
+    """Two jobs queue for a Reset with no board while another begins it, then
+    save their results side by side. Before, each kept the Reset to itself to
+    the end of its job, and the rest waited in line."""
+    monkeypatch.setattr(boundary, "OPEN_GENERATION_TAIL", 1)
+    with domain_database(database_url) as connection_info:
+        database = Database(connection_info)
+        both_hold_it, results = threading.Barrier(2), []
+
+        def save() -> None:
+            with psycopg.connect(connection_info) as connection:
+                shared = boundary.lock_boundary_members(connection, BOUNDARY, "20s")
+                try:
+                    both_hold_it.wait(10)
+                except threading.BrokenBarrierError:
+                    shared = "alone"
+                results.append(shared)
+
+        try:
+            with (psycopg.connect(connection_info) as beginner,
+                  psycopg.connect(connection_info, autocommit=True) as observer):
+                players = [_player_and_version(observer, f"#LOCK{number}", number, f"{number}" * 64)
+                           for number in (1, 2, 3)]
+                _sweep_with_members(observer, [player_id for player_id, _ in players])
+                assert boundary.lock_boundary_members(beginner, BOUNDARY) is False
+                threads = [threading.Thread(target=save) for _ in range(2)]
+                for thread in threads:
+                    thread.start()
+                _wait_for_waiters(observer, 2, [])
+                _record_correction(database, *players[0])(beginner)
+                beginner.commit()
+                for thread in threads:
+                    thread.join(60)
+        finally:
+            database.close()
+
+    assert results == [True, True]
+
+
 def test_a_board_being_begun_puts_off_no_players_battle_log(
     database_url: str, archive_server, monkeypatch
 ) -> None:
