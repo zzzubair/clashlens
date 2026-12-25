@@ -38,13 +38,13 @@ from .catalog import CATALOG_VERSION, unit_label
 from .domain import DomainRuleError, allocate_trophies
 
 CATEGORY = "army-types"
-RULES_VERSION = "army-types-v8"
+RULES_VERSION = "army-types-v9"
 
 OTHER, UNREADABLE = 1, 2
 THROWER, HYDRA, SUPER_BOWLER, FIREBALL_SUPER_MINION = 3, 4, 5, 6
 SUPER_YETI, DRAGON_RIDER, LAVALOON, RUIN_WITCH = 7, 8, 9, 10
 SUPER_ARCHER_RUIN_WITCH, ROCKET_BALLOON, ROOT_RIDER, DRAGONS = 11, 12, 13, 14
-SUPER_WITCH, THROWER_RUIN_WITCH = 15, 16
+SUPER_WITCH, THROWER_RUIN_WITCH, PEKKA_TITAN = 15, 16, 17
 TYPE_NAMES = {
     OTHER: "Other",
     UNREADABLE: "Unreadable",
@@ -62,6 +62,7 @@ TYPE_NAMES = {
     DRAGONS: "Dragons",
     SUPER_WITCH: "Fireball Super Witch",
     THROWER_RUIN_WITCH: "Thrower + Ruin Witch",
+    PEKKA_TITAN: "P.E.K.K.A Titan",
 }
 
 # Camp space per home troop, from the game data (49 troops, checked against
@@ -140,9 +141,13 @@ LEADER_TYPES = {
     "troop:110": ROOT_RIDER,
     "troop:8": DRAGONS,
     "troop:66": SUPER_WITCH,
+    "troop:95": PEKKA_TITAN,
 }
 LEADER_MINIMUM, LEADER_SHARE, LEADER_MARGIN = 3, 35, 10
-LEADING_PAIRS = {frozenset({"troop:132", "troop:109"}): THROWER_RUIN_WITCH}
+LEADING_PAIRS = {
+    frozenset({"troop:132", "troop:109"}): THROWER_RUIN_WITCH,
+    frozenset({"troop:95", "troop:9"}): PEKKA_TITAN,
+}
 PAIR_MINIMUM, PAIR_SHARE = 3, 50
 
 

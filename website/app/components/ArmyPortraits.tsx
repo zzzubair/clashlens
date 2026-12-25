@@ -64,6 +64,7 @@ const TYPE_TROOPS: Record<string, string> = {
   "14": "troop:8",
   "15": "troop:66",
   "16": "troop:132,troop:109",
+  "17": "troop:9,troop:95",
 };
 
 export function UnitArt({ unitKey }: { unitKey: string }) {
