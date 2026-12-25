@@ -330,30 +330,36 @@ def _keep_saved(connection: Any, read: GroupRead) -> bool:
     )
     connection.execute(
         """
-        UPDATE archive_catalogue AS copy SET retire_after = clashlens_season_retire_after(%(at)s)
-        FROM collector_response_uploads AS upload
-        WHERE upload.response_hash = %(h)s AND copy.response_hash = upload.response_hash
-          AND copy.archive_reference = upload.archive_reference
-          AND copy.availability = 'verified'
+        UPDATE archive_catalogue AS copy
+        SET retire_after = clashlens_season_retire_after(%(at)s), latest_sighting_at = %(at)s
+        WHERE copy.response_hash = %(h)s AND copy.availability = 'verified'
+          AND NOT EXISTS (
+              SELECT FROM collector_response_uploads AS upload
+              WHERE upload.response_hash = %(h)s
+                AND upload.archive_reference IS DISTINCT FROM copy.archive_reference)
           AND copy.retire_after < clashlens_season_retire_after(%(at)s)
         """,
         values,
     )
     kept = connection.execute(
         """
-        SELECT upload.state <> 'complete' OR EXISTS (
+        SELECT EXISTS (
+            SELECT FROM collector_response_uploads
+            WHERE response_hash = %(h)s AND state <> 'complete'
+        ) OR EXISTS (
             SELECT FROM archive_catalogue AS copy
-            WHERE copy.response_hash = upload.response_hash
-              AND copy.archive_reference = upload.archive_reference
-              AND copy.availability = 'verified'
+            WHERE copy.response_hash = %(h)s AND copy.availability = 'verified'
               AND copy.retire_after >= clashlens_season_retire_after(%(at)s)
+              AND NOT EXISTS (
+                  SELECT FROM collector_response_uploads AS upload
+                  WHERE upload.response_hash = %(h)s
+                    AND upload.archive_reference IS DISTINCT FROM copy.archive_reference)
             FOR SHARE
         )
-        FROM collector_response_uploads AS upload WHERE upload.response_hash = %(h)s
         """,
         values,
     ).fetchone()
-    return kept is not None and bool(kept[0])
+    return bool(kept[0])
 
 
 def link_archives(database: CollectorDatabase, limit: int = LINK_BATCH) -> int:
@@ -362,15 +368,15 @@ def link_archives(database: CollectorDatabase, limit: int = LINK_BATCH) -> int:
         return int(connection.execute(
             """
             WITH linkable AS (
-                SELECT r.id, upload.archive_reference
+                SELECT r.id, copy.archive_reference
                 FROM league_group_reads AS r
-                JOIN collector_response_uploads AS upload
-                  ON upload.response_hash = r.response_hash AND upload.state = 'complete'
                 JOIN archive_catalogue AS copy
-                  ON copy.response_hash = upload.response_hash
-                 AND copy.archive_reference = upload.archive_reference
-                 AND copy.availability = 'verified'
-                WHERE r.archive_reference IS NULL
+                  ON copy.response_hash = r.response_hash AND copy.availability = 'verified'
+                WHERE r.archive_reference IS NULL AND NOT EXISTS (
+                    SELECT FROM collector_response_uploads AS upload
+                    WHERE upload.response_hash = r.response_hash
+                      AND (upload.state <> 'complete'
+                           OR upload.archive_reference <> copy.archive_reference))
                 LIMIT %s
             )
             UPDATE league_group_reads AS r SET archive_reference = linkable.archive_reference

@@ -791,8 +791,8 @@ def test_identical_response_reuploads_when_its_location_is_tombstoned(
 def test_upload_never_reuses_a_tombstoned_legacy_location(
     database_url: str, at_claim: str, at_completion: str
 ) -> None:
-    # A location catalogued before upload rows existed has no upload row, so
-    # its bytes seen again would upload to the same key without a generation.
+    # An upload row queued without a generation while its location was already
+    # catalogued (before migration 0183) would upload to the same key.
     with upload_database(database_url) as connection_info:
         player_id = _player(connection_info, now=_PLAYER_NOW)
         database = CollectorDatabase(connection_info)
@@ -808,6 +808,11 @@ def test_upload_never_reuses_a_tombstoned_legacy_location(
                 ) VALUES (%s, %s, 1, 'fixture-instance', %s, %s, %s)
                 """,
                 (response_hash, reference, NOW - timedelta(days=200), NOW - timedelta(days=1), at_claim),
+            )
+            connection.execute(
+                "INSERT INTO collector_response_uploads (response_hash, byte_size, latest_sighting_at)"
+                " VALUES (%s, 1, %s)",
+                (response_hash, NOW),
             )
         observed = database.record_response(
             _handoff(
