@@ -52,6 +52,7 @@ from clashlens.archive import SpoolFirstReader
 from clashlens.db import Database
 from clashlens.in_step import stepped
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
+from clashlens.late_battle_sweep import LateBattleSweep
 from clashlens.worker import (
     DERIVED_WITHOUT_BUILDS,
     ObservationProcessor,
@@ -108,23 +109,28 @@ def _at_the_reset(story: Story, monkeypatch, clock: list[datetime],
         story.read(tag, RESET + timedelta(minutes=8))
     # The live Day 4 result each 05:08 battle log queues in production; the
     # database's clock is past Day 4, so it queues none here itself.
+    _queue_day(story, RESET, "waits", *TAGS)
+
+
+def _queue_day(story: Story, start: datetime, key: str, *tags: str) -> list[int]:
+    """Queue a live calculation of each player's day, as a new battle does."""
     with psycopg.connect(story.connection_info) as connection:
-        connection.execute(
+        return [row[0] for row in connection.execute(
             """
             INSERT INTO python_processing_jobs_worker (observation_id, work_type,
                 deduplication_key, input_json, state, due_at, parser_version,
                 processing_version, domain_rule_version, analytics_rule_version, priority)
-            SELECT NULL, 'reconcile_ranked_day', 'reconcile:live:' || player.id, jsonb_build_object(
+            SELECT NULL, 'reconcile_ranked_day', 'reconcile:live:' || player.id || %s, jsonb_build_object(
                        'player_id', player.id, 'ranked_day_start', %s::text,
                        'trigger', 'live_battle_projection'),
                    'pending', clock_timestamp(), job.parser_version, job.processing_version,
                    job.domain_rule_version, job.analytics_rule_version, %s
             FROM players AS player, (SELECT * FROM python_processing_jobs_worker
                                      WHERE work_type = 'reconcile_ranked_day' LIMIT 1) AS job
-            WHERE player.normalized_tag = ANY(%s)
+            WHERE player.normalized_tag = ANY(%s) RETURNING id
             """,
-            (RESET.strftime("%Y-%m-%dT%H:%M:%SZ"), db.PYTHON_LIVE_PRIORITY, list(TAGS)),
-        )
+            (key, start.strftime("%Y-%m-%dT%H:%M:%SZ"), db.PYTHON_LIVE_PRIORITY, list(tags)),
+        ).fetchall()]
 
 
 def _lane(processor, kinds: tuple[str, ...], claims: int | None = None) -> list[tuple]:
@@ -935,3 +941,60 @@ def test_a_day_calculated_while_the_day_before_is_saved_starts_from_its_result(
     assert before == [(RESET, None)]
     assert saved["days"] == usual["days"]
     assert saved["board"] == usual["board"] == BOARD
+
+
+def _day_4(story: Story) -> list[tuple]:
+    """Day 4's newest result, and what calculating it again now gives."""
+    results = []
+    for again in (False, True):
+        if again:
+            story.run_jobs(*_queue_day(story, RESET, "again", "#2PP"))
+        results += _query(story, """
+            SELECT start_trophies FROM ranked_day_versions WHERE ranked_day_start = %s
+              AND player_id = (SELECT id FROM players WHERE normalized_tag = '#2PP')
+            ORDER BY version DESC LIMIT 1""", RESET)
+    return results
+
+
+def test_a_late_battle_corrects_the_day_being_calculated_too(
+    database_url: str, archive_server, monkeypatch,
+) -> None:
+    """The late-battle check corrects Day 3 while the first calculation of Day
+    4 has read Day 3 and saved nothing: it tries again once Day 4 is saved,
+    which then starts from the corrected result."""
+    read, checked, before = ranked_day_inputs.load_previous_day, threading.Event(), []
+
+    @stepped
+    def slow_after_reading(connection, player_id, ranked_day):
+        previous = yield from read.steps(connection, player_id, ranked_day)
+        if threading.current_thread() is not threading.main_thread() and not before:
+            before.append(ranked_day.start)
+            assert checked.wait(60)
+        return previous
+
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, "#2PP")
+        story.players["#2PP"].battles = battles = (
+            attacks(day(2), 40, 40) + defenses(day(2), 30, 30)
+            + attacks(day(3), 40) + defenses(day(3), 30, 30))
+        for start, trophies in ((day(2), 5300), (day(3), 5320), (RESET, 5090)):
+            story.reset(start, {"#2PP": (trophies, SEASON)})
+        battles += [Battle(RESET - timedelta(seconds=30), -30, False),
+                    Battle(RESET + timedelta(minutes=6), 40, True)]
+        story.run_jobs(story.read("#2PP", RESET + timedelta(minutes=8)))
+        live = _queue_day(story, RESET, "live", "#2PP")
+        monkeypatch.setattr(ranked_day_inputs, "load_previous_day", slow_after_reading)
+        other = threading.Thread(target=story.run_jobs, args=live)
+        other.start()
+        assert _until(lambda: before == [RESET])
+        database = Database(connection_info)
+        try:
+            LateBattleSweep(database).run_when_due(now=RESET + timedelta(minutes=40))
+            checked.set()
+            other.join(60)
+            LateBattleSweep(database).run_when_due(now=RESET + timedelta(minutes=50))
+        finally:
+            checked.set()
+            database.close()
+        saved, right = _day_4(story)
+    assert saved == right

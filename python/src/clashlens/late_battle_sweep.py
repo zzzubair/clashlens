@@ -13,7 +13,9 @@ ranked-day recalculation. Their Reset board records wait until every day is
 calculated, so the check holds no Reset's lock meanwhile: holding the older
 Reset while it calculated a newer day sent another player's battle log for
 that older day to retry. The live recalculation and Reset paths are
-unchanged.
+unchanged. It first takes the running day's lock, as a calculation of that
+day not saved yet cannot be listed and would keep the result this corrects:
+while one runs, the player waits for the next check.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from enum import StrEnum
 from time import monotonic
 from typing import Any
 
-from . import reconciliation_db
+from . import ranked_day_inputs, reconciliation_db
 from .db import DEFAULT_PARSER_VERSION, Database
 from .domain import ranked_day_for
 from .job_contracts import (
@@ -265,6 +267,7 @@ def sweep_late_battles(database: Database, *, now: datetime) -> tuple[int, int] 
         try:
             with database.pool.connection() as connection, connection.transaction():
                 reconciliation_db.limit_lock_waits(connection)
+                ranked_day_inputs.lock_ranked_day(connection, player_id, ranked_day_for(now))
                 saved_days = connection.execute(
                     """
                     SELECT DISTINCT ranked_day_start
