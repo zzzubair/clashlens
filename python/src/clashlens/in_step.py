@@ -141,7 +141,11 @@ def _value(value: Any) -> Any:
 
 @lru_cache(maxsize=256)
 def _for_each(sql: str, types: str, names: tuple[str, ...] | None) -> str:
-    """``sql`` answered for each row of parameters, with that row's number."""
+    """``sql`` answered for each row of parameters, with that row's number.
+
+    Each list is a ``SELECT``, so PostgreSQL expects as many rows whether or
+    not it sees the list, and keeps one plan. Seeing 8 of them it expected 8,
+    called that cheaper than its kept plan's 10, and planned every read anew."""
     kinds = [kind.strip() for kind in types.split(",")]
     positions = iter(range(len(kinds)))
 
@@ -153,7 +157,7 @@ def _for_each(sql: str, types: str, names: tuple[str, ...] | None) -> str:
         return f"asked.p{position}" + (f"::{kinds[position]}" if listed else "")
 
     body = re.sub(r"%%|%s|%\((\w+)\)s", column, sql)
-    lists = ", ".join(f"%s::{'text' if kind.endswith('[]') else kind}[]" for kind in kinds)
+    lists = ", ".join(f"(SELECT %s::{'text' if kind.endswith('[]') else kind}[])" for kind in kinds)
     columns = ", ".join(f"p{position}" for position in range(len(kinds)))
     return (f"SELECT asked.number, answer.* FROM unnest({lists}) WITH ORDINALITY"
             f" AS asked ({columns}, number) CROSS JOIN LATERAL ({body}) AS answer")

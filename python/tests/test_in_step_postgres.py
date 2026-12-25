@@ -79,3 +79,22 @@ def test_each_job_gets_the_rows_it_gets_alone(notes) -> None:
 def test_an_error_in_one_job_stops_them_all(notes) -> None:
     with pytest.raises(psycopg.errors.InvalidTextRepresentation):
         in_step(notes, [_notes.steps(notes, player, ["a", "b"]) for player in (1, "none")])
+
+
+def test_a_shared_read_is_planned_once_not_every_time(notes) -> None:
+    """PostgreSQL plans a statement anew for its first five runs, then keeps a
+    plan if that costs no more, as it must for a read of any size."""
+    notes.connection.execute(
+        "INSERT INTO notes (player, name) SELECT number, 'x' FROM generate_series(1, 5000) AS number")
+    notes.connection.prepare_threshold = 0
+    for _ in range(12):
+        in_step(notes, [_names(notes, player) for player in range(3)])
+    plans = notes.connection.execute(
+        "SELECT generic_plans, custom_plans FROM pg_prepared_statements"
+        " WHERE statement LIKE 'SELECT asked.%'").fetchall()
+
+    assert plans == [(7, 5)]
+
+
+def _names(connection, player: int):
+    return (yield [Ask("SELECT name FROM notes WHERE player = %s ORDER BY id LIMIT 1", "bigint", (player,))])
