@@ -54,7 +54,7 @@ def _archive(connection: psycopg.Connection, response_hash: str) -> str:
     connection.execute(
         """
         INSERT INTO archive_catalogue (
-            response_hash, archive_reference, byte_size, archive_instance_id
+            saved_response_hash, archive_reference, byte_size, archive_instance_id
         ) VALUES (%s, %s, 27512, 'fixture-instance')
         """,
         (response_hash, reference),

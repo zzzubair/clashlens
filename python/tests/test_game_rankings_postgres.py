@@ -149,7 +149,7 @@ def _seed(info: str) -> None:
             INSERT INTO collector_observations (
                 occurrence_key, scope, player_id, normalized_tag, endpoint,
                 request_started_at, response_completed_at, http_status,
-                response_hash, collector_version, key_label, evidence_headers,
+                saved_response_hash, collector_version, key_label, evidence_headers,
                 request_method, request_path, request_query,
                 paging_envelope_state, source_adapter_version
             ) VALUES (

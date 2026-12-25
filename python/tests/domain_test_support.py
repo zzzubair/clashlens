@@ -456,7 +456,7 @@ def store_observation(
         connection.execute(
             """
             INSERT INTO archive_catalogue (
-                response_hash, archive_reference, byte_size, archive_instance_id
+                saved_response_hash, archive_reference, byte_size, archive_instance_id
             ) VALUES (%s, %s, %s, 'fixture-instance')
             ON CONFLICT (archive_reference) DO NOTHING
             """,
@@ -467,7 +467,7 @@ def store_observation(
             INSERT INTO collector_observations (
                 occurrence_key, player_id, scope, normalized_tag,
                 endpoint, request_started_at, response_completed_at, http_status,
-                response_hash, archive_reference, archive_catalogue_hash,
+                saved_response_hash, archive_reference, archive_catalogue_hash,
                 collector_version, key_label, evidence_headers
             ) VALUES (
                 %s, %s, %s, %s, %s,
