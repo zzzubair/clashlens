@@ -5,16 +5,17 @@ a pixel-art lake with a castle, then its attacks and defences, newest first,
 on two metal trays. The lake is in daylight unless the Clasher chose dark, for
 Discord on the website's Discord alerts page, which shows it at night.
 
-The Sundown look, drawn only when `draw` is asked for it, is the evening
-meadow of the website's Sundown look instead: its sky, sun, mountains and
-castles painted, with the website's land painter, into the `sundown-` scenes,
-the trays as wooden signs under red tiled roofs, words and figures in browns
-and creams, and the line under the signs in cream on the soil in both themes.
+The Sundown look, drawn only when `draw` is asked for it, keeps that layout
+and takes everything else from the website's Sundown look: its land, painted
+with the website's land painter into the `sundown-` scenes, its signs, roofs,
+posts, colours and flat stars, and its fonts, Tomorrow for titles, Saira for
+figures and Reddit Sans for words, copied from the website into `fonts`.
 
 Pillow draws with one font at a time, so text is split into the characters a
 reader sees, each drawn with the first font that has it: the style's own font
-(Rubik for names, Lilita One for everything else, both copied into `fonts`),
-then Noto for other scripts and symbols, then Noto's colour emoji. The
+(Rubik for names, Lilita One for everything else, both copied into `fonts`,
+or Sundown's), then Noto for other scripts and symbols, then Noto's colour
+emoji. The
 container image carries Noto (see python/Containerfile); a Noto file that is
 missing is skipped.
 """
@@ -59,9 +60,16 @@ _FACES: dict[str, tuple[Path, int, int | None]] = {
     "Tibetan": (_NOTO / "NotoSerifTibetan-Bold.ttf", 0, None),
     "Symbols2": (_NOTO / "NotoSansSymbols2-Regular.ttf", 0, None),
     "Math": (_NOTO / "NotoSansMath-Regular.ttf", 0, None),
+    "reddit": (_FONTS / "reddit-sans-latin.woff2", 0, 750),
+    "reddit-heavy": (_FONTS / "reddit-sans-latin.woff2", 0, 800),
+    "saira": (_FONTS / "saira-latin.woff2", 0, 800),
+    "saira-mid": (_FONTS / "saira-latin.woff2", 0, 600),
+    "tomorrow": (_FONTS / "tomorrow-700-latin.woff2", 0, None),
+    "tomorrow-heavy": (_FONTS / "tomorrow-800-latin.woff2", 0, None),
 }
 _RUBIK_STYLES = ("words", "bold")
-_OWN = (*_RUBIK_STYLES, "score")
+_OWN = (*_RUBIK_STYLES, "score", "reddit", "reddit-heavy", "saira", "saira-mid", "tomorrow",
+        "tomorrow-heavy")
 _FALLBACK = tuple(name for name in _FACES if name not in _OWN)
 _EMOJI = _NOTO / "NotoColorEmoji.ttf"
 _EMOJI_SIZE = 109  # the only size the colour emoji font draws at
@@ -89,8 +97,9 @@ _DAY = {
     "ridge": ("#edfaff", "#8eabc0"), "star_drop": "#7f4211", "star_rim": "#7f4211",
     "bevel": ("#9dc4e0", "#88aabf", "#395d7a", "#244662", "#23405f", "#385a72", "#5d839b",
               "#85aec8"),
-    "tray": _TRAY, "skins": _SKINS, "score_edge": "#0c1932", "roof": None,
-    "pending": None,
+    "tray": _TRAY, "skins": _SKINS, "score_edge": "#0c1932", "roof": None, "rim": None,
+    "figures": None, "stars": None, "defence": "Defence", "faces": {"title": "score", "label": "score",
+                                                     "pct": "score"},
 }
 _NIGHT = {
     **_DAY, "art": "dark", "dark": True, "title": "#f5fbff", "label": "#c7dafa",
@@ -104,33 +113,32 @@ _NIGHT = {
     "bevel": ("#6384a9", "#5681a9", "#274465", "#1c3958", "#1d3550", "#233f63", "#3a5c80",
               "#6383a4"),
 }
-_SUNDOWN_TRAY = {"title": "#fff3d6", "count": "#f6cf9c", "gain": "#a6f59a", "loss": "#ffb39a",
-                 "none": "#f0cfa4", "shadow": "#2a1008"}
-_SUNDOWN_SKINS = {**_SKINS, "rank": ("#ffffff", "#fffaf0", "#fbecd2", "#f2d8ae", "#d49a62",
-                                     "#7a4520", "#ffffff")}
 _SUNDOWN_DAY = {
     **_DAY, "look": "sundown", "art": "sundown-light", "title": "#2a1708", "label": "#4a2a12",
-    "name": "#2a1708", "pct": "#6a4a2a", "good": "#17702f", "bad": "#b3261e", "new": "#9c3f08",
-    "ink": "#ffe9c4", "secondary": "#e6c49a", "rise": "#9df0a2", "fall": "#ffab96",
-    "ground": "#fff3d6", "shade": "#fbe4ba", "rule": "#e8c38c", "light": "#fffaf0",
-    "focus": ("#ffe7a6", "#ffd47a"), "socket": ("#ecd3a8", "#caa271", "#fffaf0"),
-    "head": ("#9a4a24", "#6a2c14"), "edge": "#3a1710", "rail": "#8a3f24",
-    "ridge": ("#ffcf9a", "#a8582c"),
-    "bevel": ("#c7743f", "#b0612f", "#6e2f18", "#5a2612", "#5a2612", "#6e2f18", "#9a4e26",
-              "#b8683a"),
-    "tray": _SUNDOWN_TRAY, "skins": _SUNDOWN_SKINS, "score_edge": "#2a1008",
-    "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#3a1710"), "pending": "rank",
+    "rim": "#ffe6ae", "name": "#2a1708", "pct": "#6a4a2a", "good": "#17702f", "bad": "#b3261e",
+    "new": "#9c3f08", "ink": "#ffe9c4", "secondary": "#ffe9c4", "rise": "#74e08c",
+    "fall": "#ff9382", "sheet": "#fff3d6", "inset": "#fbe4ba", "raised": "#f3d09c",
+    "edge": "#3a1710", "lip": "#8a3f24", "cast": (28, 60, 18, 87),
+    "tray": {"title": "#2a1708", "count": "#6a4a2a", "gain": "#17702f", "loss": "#b3261e",
+             "none": "#6a4a2a", "shadow": None},
+    "figures": {"label": "#6a4a2a", "trophy": "#865000", "rank": "#2a1708",
+                "gain": "#17702f", "loss": "#b3261e"},
+    "stars": ("#d98200", "#6b3500", (42, 23, 8, 20), (42, 23, 8, 128)),
+    "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#3a1710"), "defence": "Defense",
+    "faces": {"score": "saira", "words": "reddit", "bold": "tomorrow-heavy", "title": "tomorrow",
+              "label": "reddit-heavy", "pct": "saira-mid"},
 }
 _SUNDOWN_NIGHT = {
     **_SUNDOWN_DAY, "art": "sundown-dark", "dark": True, "title": "#fff1d6", "label": "#f0cdb8",
-    "name": "#fff1d6", "pct": "#dcc09a", "good": "#74e08c", "bad": "#ff9382", "new": "#ffab5c",
-    "ink": "#f3dcc0", "secondary": "#d6b48e", "rise": "#74e08c", "fall": "#ff9382",
-    "ground": "#2a1712", "shade": "#241310", "rule": "#170b08", "light": "#3a2219",
-    "focus": ("#4e2e18", "#40251a"), "socket": ("#3e241b", "#26140e", "#5a3a2a"),
-    "head": ("#5a2e1a", "#3a1c10"), "edge": "#0c0504", "rail": "#47281d",
-    "ridge": ("#b07a50", "#4f2e1f"), "star_drop": "#120806", "star_rim": "#ffe38c",
-    "bevel": ("#7a4a30", "#6a3e27", "#2a1510", "#1e0f0b", "#1e0f0b", "#2a1510", "#4f2e1f",
-              "#6a4030"),
+    "rim": "#1c0c14", "name": "#fff1d6", "pct": "#dcc09a", "good": "#74e08c", "bad": "#ff9382",
+    "new": "#ffab5c", "ink": "#f3dcc0", "secondary": "#f3dcc0", "sheet": "#2a1712",
+    "inset": "#361e17", "raised": "#47281d", "edge": "#0c0504", "lip": "#190b08",
+    "cast": (4, 14, 9, 128),
+    "tray": {"title": "#fff1d6", "count": "#dcc09a", "gain": "#74e08c", "loss": "#ff9382",
+             "none": "#dcc09a", "shadow": None},
+    "figures": {"label": "#dcc09a", "trophy": "#ffca4f", "rank": "#fff1d6",
+                "gain": "#74e08c", "loss": "#ff9382"},
+    "stars": ("#ffb52e", "#6b3500", (255, 240, 220, 20), (255, 240, 220, 128)),
     "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#0c0504"),
 }
 _LOOKS = {"lake": (_DAY, _NIGHT), "sundown": (_SUNDOWN_DAY, _SUNDOWN_NIGHT)}
@@ -303,13 +311,14 @@ def _bevel(image: Image.Image, x: float, y: float, width: float, height: float, 
 @cache
 def _star(size: int, lit: bool, look: str, dark: bool) -> Image.Image:
     """A five-point star `size` across: gold with ten flat facets, glints
-    and a rim, or an empty socket in the look and theme's colours. Drawn 6
-    times larger, then shrunk."""
+    and a rim, or an empty socket in the look and theme's colours; in
+    Sundown flat, one colour with a thin edge, or hollow, as the website
+    draws its stars. Drawn 6 times larger, then shrunk."""
     large = size * 6
     tile = Image.new("RGBA", (large, large))
     draw = ImageDraw.Draw(tile)
 
-    def paint(points: Sequence[tuple[float, float]], colour: str, stroke: float = 0,
+    def paint(points: Sequence[tuple[float, float]], colour: Any, stroke: float = 0,
               drop: float = 0) -> None:
         corners = [(round(x * large / 100), round((y + drop) * large / 100)) for x, y in points]
         draw.polygon(corners, colour)
@@ -320,7 +329,11 @@ def _star(size: int, lit: bool, look: str, dark: bool) -> Image.Image:
                 draw.ellipse((x - reach, y - reach, x + reach, y + reach), colour)
 
     colours = _LOOKS[look][dark]
-    if not lit:
+    if colours["stars"]:
+        fill, edge, hollow, hollow_edge = colours["stars"]
+        paint(_STAR, edge if lit else hollow_edge, 3 if lit else 4)
+        paint(_STAR, fill if lit else hollow)
+    elif not lit:
         face, shade, edge = colours["socket"]
         paint(_STAR, edge, 3, 4)
         paint(_STAR, shade, 3)
@@ -348,17 +361,24 @@ class _Canvas:
     def s(value: float) -> int:
         return round(value * _SCALE)
 
+    def face(self, style: str) -> str:
+        """The font the look draws `style` in."""
+        return self.colours["faces"].get(style, style)
+
     def width(self, text: str, size: float, style: str = "score") -> float:
-        return _measure(text, self.s(size), style) / _SCALE
+        return _measure(text, self.s(size), self.face(style)) / _SCALE
 
     def text(
         self, x: float, y: float, text: str, size: float, colour: str, style: str = "words",
-        anchor: str = "left",
+        anchor: str = "left", rim: bool = False,
     ) -> float:
         """Draw `text` with its baseline at `y`, starting, centred or ending
-        at `x` by `anchor`; returns its width."""
+        at `x` by `anchor`, with `rim`, words on the land, outlined in the
+        look's rim colour when it has one; returns its width."""
+        outline = {"stroke_width": max(2, round(size * _SCALE * 0.06)),
+                   "stroke_fill": self.colours["rim"]} if rim and self.colours["rim"] else {}
         size = self.s(size)
-        runs = _runs(text, style)
+        runs = _runs(text, self.face(style))
         total = sum(_run_width(name, part, size) for name, part in runs)
         left = self.s(x) - {"left": 0, "middle": total / 2, "right": total}[anchor]
         draw = ImageDraw.Draw(self.image)
@@ -373,17 +393,20 @@ class _Canvas:
                 self.image.alpha_composite(tile, (int(left), int(self.s(y) - size * 0.98)))
             else:
                 draw.text((left, self.s(y)), part, font=_face(name, size), fill=colour,
-                          anchor="ls", features=_features(name))
+                          anchor="ls", features=_features(name), **outline)
             left += _run_width(name, part, size)
         return total / _SCALE
 
     def centred(self, x: float, middle: float, text: str, size: float, colour: str,
-                style: str = "score", anchor: str = "middle", depth: float = 0) -> float:
+                style: str = "score", anchor: str = "middle", depth: float = 0,
+                rim: bool = False) -> float:
         """`text` in Lilita One with its figures' middle at `middle`, so text
         of every size shares one centre line. A leading minus sign ending at
         `x` sits higher, level with that middle; `depth` puts a dark copy
-        that far below as a shadow. Returns the width after any such sign."""
+        that far below as a shadow where the look has one. Returns the width
+        after any such sign."""
         baseline = middle + round(size * 0.35)
+        depth = depth if self.colours["tray"]["shadow"] else 0
         if text.startswith("−") and anchor == "right":
             left = x - self.width(text[1:], size, style)
             raised = baseline - round(size * 0.10)
@@ -395,18 +418,21 @@ class _Canvas:
         if depth:
             self.text(x, baseline + depth, text, size, self.colours["tray"]["shadow"], style,
                       anchor)
-        return self.text(x, baseline, text, size, colour, style, anchor)
+        return self.text(x, baseline, text, size, colour, style, anchor, rim)
 
     def name(self, x: float, middle: float, text: str, room: float, title: bool = False) -> float:
-        """A name in Rubik with its middle at `middle`: a row's starting at
+        """A name in the look's name font (Rubik, or Reddit Sans and the
+        title in Tomorrow) with its middle at `middle`: a row's starting at
         `x`, the title's centred on it, shrunk to fit `room`, down to 36 or
         56, then cut short. In dark, the grey and black of symbols a font
         draws in its own colours, such as an emoji card suit, take the
-        name's colour, so they stay visible. Returns its width."""
+        name's colour, so they stay visible; a rim, where the look has one,
+        goes round the title afterwards, so it keeps its own colour.
+        Returns its width."""
         style, size, least = ("bold", 72.0, 56) if title else ("words", 42.0, 36)
         while size > least and self.width(text, size, style) > room:
             size -= 0.5
-        text = _fit(text, self.s(size), self.s(room), style)
+        text = _fit(text, self.s(size), self.s(room), self.face(style))
         width, height = self.width(text, size, style), round(size * 1.8)
         colour = self.colours["title" if title else "name"]
         tile = _Canvas(Image.new("RGBA", (self.s(width + 24), self.s(height))), self.colours)
@@ -421,6 +447,12 @@ class _Canvas:
             paint = Image.new("RGBA", tile.image.size, colour)
             paint.putalpha(alpha)
             tile.image.paste(paint, (0, 0), grey)
+        if title and self.colours["rim"]:
+            under = _Canvas(Image.new("RGBA", tile.image.size), self.colours)
+            under.text(12, height * 0.5 + size * 0.35, text, size, self.colours["rim"], style,
+                       rim=True)
+            under.image.alpha_composite(tile.image)
+            tile = under
         left = x - width / 2 if title else x
         self.image.alpha_composite(tile.image, (self.s(left - 12), self.s(middle - height * 0.5)))
         return width
@@ -458,7 +490,12 @@ def _score(canvas: _Canvas, centre: float, baseline: float, text: str, size: flo
     its shine and middle colours, on a block shading from its middle to side
     colour that leans toward the picture's lower middle, with a dark outline
     round it all. A leading minus sign sits higher, level with the figures'
-    middle."""
+    middle. A look with flat figures, Sundown, draws them flat in
+    Saira in `skin`'s figure colour instead."""
+    if canvas.colours["figures"]:
+        canvas.text(centre, baseline, text, size, canvas.colours["figures"][skin], "score",
+                    "middle")
+        return
     font = _face("score", canvas.s(size))
     edge, depth = max(3, round(size * 0.058)), round(size * 0.092)
     lean = round((WIDTH / 2 - centre) * 0.011)
@@ -497,12 +534,18 @@ def _score(canvas: _Canvas, centre: float, baseline: float, text: str, size: flo
 
 def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
     """The Season day and the player, then trophies, rank and net now in
-    raised figures, each unknown one as "pending", raised in Sundown so it
-    stays readable over the sun; the compact sky leaves room for 8 rows a
-    side below."""
+    raised figures, each unknown one as "pending"; the compact sky leaves
+    room for 8 rows a side below. In Sundown the words are outlined in the
+    rim colour, and the three figures sit on a sign, as on the website's
+    Dashboard, a little lower in the compact sky to clear the name and a
+    little narrower to keep apart."""
     colours = canvas.colours
+    drop = 16 if colours["figures"] and compact else 0
+    if colours["figures"]:
+        _sign(canvas, 240, 144 if compact else 180, 1120, 184 if compact else 204)
+    labels = colours["figures"]["label"] if colours["figures"] else colours["label"]
     canvas.centred(WIDTH / 2, 36 if compact else 48, f"Day {day['day_number']}", 40,
-                   colours["label"])
+                   colours["label"], "label", rim=True)
     canvas.name(WIDTH / 2, 96 if compact else 132, day["name"], 976, title=True)
     start, now, rank = day["start_trophies"], day["trophies"], day["rank"]
     net = day.get("net", None if start is None or now is None else now - start)
@@ -514,26 +557,35 @@ def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
     )
     centres = (464, 800, 1136) if compact else (432, 800, 1168)
     for centre, (label, value, skin) in zip(centres, values, strict=True):
-        canvas.centred(centre, 160 if compact else 224, label, 40, colours["label"])
-        size, baseline = (100, 276) if compact else (108, 352)
-        middle = baseline - round(size * 0.35)
-        if value is None and colours["pending"]:
-            _score(canvas, centre, middle + round(48 * 0.35), "pending", 48, colours["pending"])
-            continue
+        canvas.centred(centre, (160 if compact else 224) + drop, label, 40, labels, "label")
+        size, baseline = (100, 276 + drop) if compact else (108, 352)
         if value is None:
-            canvas.centred(centre, middle, "pending", 48, colours["label"])
+            canvas.centred(centre, baseline - round(size * 0.35), "pending", 48, labels, "label")
             continue
-        while canvas.width(value, size) > (396 if centre == 800 else 308):
+        room = (360, 290) if colours["figures"] else (396, 308)
+        while canvas.width(value, size) > (room[0] if centre == 800 else room[1]):
             size -= 1
         _score(canvas, centre, baseline, value, size, skin)
 
 
 def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) -> None:
-    """A tray, die-cast metal in the lake look and a wooden sign under a red
-    tiled roof in Sundown: its rim, a planed top edge facing the sun and a
-    header band, then `rows` rows, row `marked` lit up."""
+    """A die-cast metal tray: its rim, a planed top edge facing the sun and
+    a header band, then `rows` rows, row `marked` lit up. In Sundown it is
+    the website's sign under a tiled roof instead, its rows planks, every
+    other one a shade deeper, on two posts where the grass shows below."""
     image, colours = canvas.image, canvas.colours
     width, height, corner = 776, 96 + _ROW * rows + (16 if rows else 0), 24
+    if colours["figures"]:
+        if y + height + 40 <= 1100:
+            for left in (x + round(width * 0.12), x + width - round(width * 0.12) - 24):
+                _cut(image, left, y + height + 12, 24, 28, 0, colours["edge"])
+                _cut(image, left + 4, y + height + 12, 16, 28, 0, colours["lip"])
+        _sign(canvas, x, y, width, height)
+        for index in range(rows):
+            shade = "raised" if index == marked else "sheet" if index % 2 else "inset"
+            _cut(image, x, y + 96 + _ROW * index, width, _ROW, 0, colours[shade])
+        _roof(canvas, x - 4, y - 24, width + 8)
+        return
     _cut(image, x, y + 8, width, height, corner, colours["edge"])
     _cut(image, x, y, width, height + 4, corner, colours["edge"])
     _cut(image, x + 5, y + 5, width - 10, height - 8, 21, colours["rail"])
@@ -546,8 +598,6 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) ->
     _cut(image, x + 10, y + 10, width - 20, band, 17,
          [(0, high), (34 / band, _mix(high, low, 0.30)), (40 / band, _mix(high, low, 0.57)),
           (76 / band, low), (1, low)])
-    if colours["roof"]:
-        _roof(canvas, x - 4, y - 28, width + 8)
     if not rows:
         return
     _cut(image, x + 10, y + 88, width - 20, rows * _ROW + 14, 12, colours["edge"])
@@ -568,14 +618,32 @@ def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) ->
 
 
 def _roof(canvas: _Canvas, x: float, y: float, width: float) -> None:
-    """A sign's red tiled roof as the website draws it, in art pixels 4 wide:
-    an outline, then a row of tiles each with a dark seam and a lit top."""
+    """A sign's tiled roof as the website draws it, 7 art pixels of 4 tall:
+    an edge round it with its top corners notched 2 pixels, inside it red
+    tiles 5 pixels wide with a dark seam between each, and a lit top row."""
     tile, seam, lit, edge = canvas.colours["roof"]
-    _cut(canvas.image, x, y, width, 32, 8, edge)
-    _cut(canvas.image, x + 4, y + 4, width - 8, 24, 4, tile)
+    image = canvas.image
+    for box in ((x, y + 8, width, 20), (x + 8, y, width - 16, 4)):
+        _cut(image, *box, 0, edge)
+    for box in ((x + 4, y + 8, width - 8, 16), (x + 8, y + 4, width - 16, 4)):
+        _cut(image, *box, 0, tile)
     for left in range(round(x) + 24, round(x + width) - 4, 24):
-        _cut(canvas.image, left, y + 4, 4, 24, 0, seam)
-    _cut(canvas.image, x + 4, y + 4, width - 8, 4, 0, lit)
+        _cut(image, left, y + 8, 4, 16, 0, seam)
+    _cut(image, x + 8, y + 4, width - 16, 4, 0, lit)
+
+
+def _sign(canvas: _Canvas, x: float, y: float, width: float, height: float) -> None:
+    """A sign as the website draws it, in art pixels 4 wide: a sheet with an
+    edge round it, its corners notched, then under it a lip a pixel wider
+    each side, another edge and its shadow on the land."""
+    image, colours = canvas.image, canvas.colours
+    shadow = Image.new("RGBA", (canvas.s(width), canvas.s(8)), colours["cast"])
+    image.alpha_composite(shadow, (canvas.s(x), canvas.s(y + height + 12)))
+    _cut(image, x - 4, y + height, width + 8, 8, 0, colours["lip"])
+    for box in ((x, y + height, width, 4), (x, y + height + 8, width, 4),
+                (x - 4, y, width + 8, height), (x, y - 4, width, 4)):
+        _cut(image, *box, 0, colours["edge"])
+    _cut(image, x, y, width, height, 0, colours["sheet"])
 
 
 def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, Any]],
@@ -586,14 +654,15 @@ def _side(canvas: _Canvas, x: float, top: float, battles: Sequence[Mapping[str, 
     _tray(canvas, x, top, len(shown),
           next((index for index, battle in enumerate(shown) if battle["new"]), None))
     middle, tray = top + 48, canvas.colours["tray"]
-    title = canvas.centred(x + 36, middle, "Attacks" if attack else "Defences", 52,
-                           tray["title"], anchor="left", depth=3)
+    defences = f"{canvas.colours['defence']}s"
+    title = canvas.centred(x + 36, middle, "Attacks" if attack else defences, 52,
+                           tray["title"], "title", anchor="left", depth=3)
     canvas.centred(x + 36 + title + 16, middle,
                    f"{'–' if count is None else count}/{_BATTLES_PER_SIDE}", 40,
                    tray["count"], anchor="left", depth=2)
     if count == 0:
-        canvas.centred(x + 744, middle, f"No {'attacks' if attack else 'defences'} yet", 40,
-                       tray["none"], anchor="right", depth=2)
+        canvas.centred(x + 744, middle, f"No {'attacks' if attack else defences.lower()} yet",
+                       40, tray["none"], "label", anchor="right", depth=2)
     elif total is not None:
         canvas.centred(x + 744, middle, _signed(total), 56, tray["gain" if attack else "loss"],
                        anchor="right", depth=3)
@@ -608,12 +677,13 @@ def _row(canvas: _Canvas, x: float, middle: float, battle: Mapping[str, Any],
     room = 356 - (canvas.width("New", 36) + 14 if new else 0)
     named = canvas.name(x + 32, middle, battle["name"], room)
     if new:
-        canvas.centred(x + 32 + named + 14, middle, "New", 36, colours["new"], anchor="left")
+        canvas.centred(x + 32 + named + 14, middle, "New", 36, colours["new"], "label",
+                       anchor="left")
     for index in range(3):
         canvas.image.alpha_composite(_star(38, index < battle["stars"], colours["look"],
                                            colours["dark"]),
                                      (canvas.s(x + 400 + 42 * index), canvas.s(middle - 19)))
-    canvas.centred(x + 636, middle, f"{battle['destruction']}%", 38, colours["pct"],
+    canvas.centred(x + 636, middle, f"{battle['destruction']}%", 38, colours["pct"], "pct",
                    anchor="right")
     canvas.centred(x + 744, middle, _signed(battle["trophies"]), 44,
                    colours["good" if attack else "bad"], anchor="right")
@@ -626,7 +696,8 @@ def _foot(canvas: _Canvas, day: Mapping[str, Any]) -> None:
     middle, size, x = 1156, 52, 44
     start, rank, now = day["start_trophies"], day["start_rank"], day["rank"]
     if start is not None:
-        x += canvas.centred(x, middle, "Start", size, colours["secondary"], anchor="left") + 16
+        x += canvas.centred(x, middle, "Start", size, colours["secondary"], "label",
+                            anchor="left") + 16
         x += canvas.centred(x, middle, _number(start), size, colours["ink"], anchor="left") + 32
     if rank is not None:
         x += canvas.centred(x, middle, f"#{_number(rank)}", size, colours["ink"],
@@ -635,7 +706,8 @@ def _foot(canvas: _Canvas, day: Mapping[str, Any]) -> None:
             colour = colours["rise" if now < rank else "fall"]
             x += canvas.arrow(x, middle + size * 0.35, size, now < rank, colour) + 8
             canvas.centred(x, middle, _number(abs(now - rank)), size, colour, anchor="left")
-    site = canvas.centred(1556, middle, "clashlens.net", size, colours["ink"], anchor="right")
+    site = canvas.centred(1556, middle, "clashlens.net", size, colours["ink"], "label",
+                          anchor="right")
     canvas.mark(1556 - site - 80, middle - 36, 72)
 
 
