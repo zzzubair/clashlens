@@ -246,6 +246,40 @@ def load_coverage(
     )
 
 
+@stepped
+def _load_reset_log_alone(
+    connection: Any, player_id: int, reset_log_observation_id: int | None, until: datetime,
+) -> Steps:
+    """The end Reset log, as ``load_coverage`` gives it without its rows, when
+    it is the player's only log from then to ``until`` and was saved with every
+    row read; else None. Such a log hides no battle, and with no log after it
+    no row is compared, so its 50 rows and their reports need not be read."""
+    [logs] = yield [Ask(
+        """
+        SELECT log.observation_id, log.observed_at, log.row_count,
+               NOT log.has_row_gap AND COALESCE((
+                   SELECT processing.outcome = 'processed'
+                   FROM observation_processing_outcomes AS processing
+                   WHERE processing.observation_id = log.observation_id
+                     AND processing.parser_version = log.parser_version), false)
+        FROM battle_log_observations AS log
+        WHERE log.player_id = %(player)s
+          AND log.observed_at >= (SELECT reset_log.observed_at
+              FROM battle_log_observations AS reset_log
+              WHERE reset_log.observation_id = %(reset_log)s)
+          AND log.observed_at <= %(until)s
+        ORDER BY log.observed_at, log.id LIMIT 2
+        """,
+        "bigint, bigint, timestamptz",
+        {"player": player_id, "reset_log": reset_log_observation_id, "until": until},
+    ) if reset_log_observation_id is not None else None]
+    if [(int(log[0]), log[3]) for log in logs] != [(reset_log_observation_id, True)]:
+        return None
+    [(observation_id, observed_at, row_count, _)] = logs
+    return CoverageObservation(
+        observed_at, int(row_count), (), False, observation_id=int(observation_id))
+
+
 def players_battles_sql(days: str) -> str:
     """SQL: the ``id``, ``disagreement_state`` and ``side`` (``attacker`` or
     ``defender``) of each battle of the player ``%(player)s`` whose
@@ -675,10 +709,13 @@ def load_readings(
         load_unreadable_report_times, database, connection, player_id, ranked_day.end, until
     )
     cut = max(ranked_day.end, min(at or ranked_day.end for at in unreadable)) if unreadable else None
-    logs = yield from steps_of(
+    alone = yield from steps_of(
+        _load_reset_log_alone, connection, player_id, end_battle_log_observation_id, until
+    )
+    logs = (alone,) if alone is not None else (yield from steps_of(
         load_coverage, database, connection, player_id, domain.ranked_day_for(ranked_day.end),
         end_battle_log_observation_id, None,
-    )
+    ))
     known_until = None
     for previous, current in pairwise((None, *logs)):
         if log_has_row_gap(current) or (
