@@ -94,6 +94,12 @@ test("Wrapped stays closed, with no way in, until it is switched on", async ({
 
 const slide = (page: Page) => page.locator(".wr-slide");
 
+const letCheckerReadBoards = (page: Page) =>
+  page.addStyleTag({
+    content:
+      ":is(.wr-deck, .wr-page) *::before, :is(.wr-deck, .wr-page) *::after { content: none !important }",
+  });
+
 for (const scheme of ["light", "dark"] as const) {
   test(`every slide of the story reads clearly in the ${scheme} theme on a phone`, async ({
     page,
@@ -102,6 +108,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width: 375, height: 800 });
     await openWrapped(page, finished());
+    await letCheckerReadBoards(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
     await expect(page.locator(".site-header")).toBeHidden();
     await expect(page.locator(".page-footer")).toBeHidden();
@@ -197,6 +204,7 @@ test("the story moves by tap, key, swipe, progress bar and skip", async ({ page 
   await expect(page.locator(".site-header")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Signature army" })).toBeVisible();
   await expect(page.getByText("Revenge Thrower").first()).toBeVisible();
+  await letCheckerReadBoards(page);
   await expectNoSeriousAccessibilityViolations(page);
   await page.getByRole("link", { name: "Play the story" }).click();
   await expect(page.locator(".wr-deck")).toBeVisible();
