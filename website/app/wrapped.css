@@ -1,0 +1,517 @@
+/* ---------- Season Wrapped: a finished Season as a full-screen story ----------
+   Drawn in the new look only: the switch that opens the page needs that look,
+   so every colour and font here is look.css's. The land behind it is the
+   story's own (WrappedScene), with a sun that sets by the last slide. */
+
+/* While the story plays it is the whole page: no site header, footer or tabs. */
+:root[data-look="a"] body:has(.wr-deck) {
+  overflow: hidden;
+}
+:root[data-look="a"]
+  body:has(.wr-deck)
+  :is(.site-header, .page-footer, .page-back, .bottom-tabs, .updates-notice) {
+  display: none;
+}
+
+:root[data-look="a"] body > .wr-deck {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  color: var(--lk-on-land);
+  background: var(--lk-bar);
+}
+.wr-deck:focus {
+  outline: none;
+}
+/* Under the boards' own posts, which stand at -1. */
+.wr-scene {
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+/* ---------- Top: progress bars, mark and Season, then the way out ---------- */
+.wr-chrome {
+  padding: max(0.25rem, env(safe-area-inset-top)) 0.75rem 0;
+}
+.wr-progress {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wr-progress li {
+  flex: 1;
+}
+/* A thin bar with a full-height target around it. */
+.wr-segment {
+  display: grid;
+  align-content: center;
+  width: 100%;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.wr-segment span {
+  position: relative;
+  display: block;
+  height: 8px;
+  background: var(--lk-sheet);
+  border: 2px solid var(--lk-edge);
+}
+.wr-segment[data-state="done"] span,
+.wr-segment[data-state="current"] span:not(:has(.wr-fill)),
+.wr-fill {
+  background: #ff8a1f;
+}
+/* The playing slide's clock: its bar fills over the slide's seconds. */
+.wr-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  animation: wr-clock linear both;
+}
+@keyframes wr-clock {
+  from {
+    transform: scaleX(0);
+  }
+}
+.wr-chrome-row,
+.wr-chrome-side {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+.wr-chrome-row {
+  justify-content: space-between;
+}
+.wr-mark {
+  display: inline-grid;
+  place-items: center;
+  min-height: 2.75rem;
+}
+.wr-mark img {
+  display: block;
+  width: auto;
+  height: 2rem;
+}
+
+/* Every control is a small square-cornered sign. */
+.wr-chip,
+.wr-picker select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge);
+  font: 700 0.9375rem/1 var(--lk-font);
+  text-decoration: none;
+  cursor: pointer;
+}
+.wr-chip:hover,
+.wr-picker select:hover {
+  background: var(--lk-raised);
+}
+.wr-square {
+  width: 2.75rem;
+  padding: 0;
+}
+.wr-chip svg {
+  fill: currentColor;
+}
+.wr-deck :is(a, button, select):focus-visible {
+  outline: 3px solid var(--lk-ink);
+  outline-offset: 4px;
+}
+
+/* ---------- The stage: one board, scrolling only if it must ---------- */
+.wr-stage {
+  display: grid;
+  overflow: hidden auto;
+  padding: 1.25rem 1rem;
+  cursor: pointer;
+  overscroll-behavior: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+/* On a phone the board stands low, so the sun has the sky above it. */
+:root[data-look="a"] .wr-slide.wr-slide {
+  width: min(100%, 36rem);
+  margin: auto auto 1.25rem;
+  padding: 1.25rem 1.125rem 1.375rem;
+  container-type: inline-size;
+  cursor: auto;
+}
+@media (min-width: 48rem) {
+  :root[data-look="a"] .wr-slide.wr-slide {
+    margin-block: auto;
+    padding: 2rem 2.25rem 2.25rem;
+  }
+}
+
+.wr-setup {
+  margin: 0;
+  color: var(--lk-soft);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.wr-month {
+  margin: 0.35rem 0 0;
+  color: var(--lk-link);
+  font: 700 1.25rem/1.2 var(--lk-title);
+}
+/* Names, armies and badges are titles; everything counted is a number. Each
+   is as large as its longest word lets it be. */
+.wr-name,
+.wr-persona,
+.wr-big {
+  --chars: 6;
+  margin: 0.35rem 0 0;
+  overflow-wrap: anywhere;
+}
+:root[data-look="a"] main .wr-name {
+  font: 800 min(4.75rem, 132cqi / var(--chars)) / 1.02 var(--lk-title);
+  letter-spacing: -0.02em;
+}
+.wr-persona,
+.wr-big-words.wr-big-words {
+  color: var(--lk-trophy);
+  font: 800 min(3.5rem, 128cqi / var(--chars)) / 1.02 var(--lk-title);
+  letter-spacing: -0.02em;
+}
+.wr-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0.5rem 0 0;
+  color: var(--lk-soft);
+  font-weight: 700;
+}
+.wr-big {
+  color: var(--lk-trophy);
+  font: 800 min(6.5rem, 150cqi / var(--chars)) / 0.95 var(--lk-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.wr-big-label {
+  display: block;
+  margin-top: 0.4rem;
+  color: var(--lk-ink);
+  font: 700 1.0625rem/1.3 var(--lk-font);
+  letter-spacing: 0;
+}
+.wr-after {
+  margin: 0.85rem 0 0;
+  font-size: 1.0625rem;
+  line-height: 1.45;
+}
+.wr-visual {
+  margin-top: 1.1rem;
+}
+.wr-note {
+  margin: 0.75rem 0 0;
+  color: var(--lk-soft);
+  font-size: 0.9375rem;
+}
+
+/* ---------- Bottom: back, the two ways out of order, and next ---------- */
+.wr-controls {
+  display: flex;
+  gap: 0.9rem;
+  justify-content: center;
+  padding: 0.5rem 1rem max(1rem, env(safe-area-inset-bottom));
+}
+:root[data-look="a"] .wr-start.lk-primary {
+  min-height: 2.75rem;
+  font-family: var(--lk-font);
+  cursor: pointer;
+}
+.wr-noscript {
+  margin: 0;
+  padding: 0 1rem 1rem;
+  text-align: center;
+}
+.wr-noscript a {
+  color: inherit;
+}
+
+/* ---------- The reveal: setup, then the number, then what it means ---------- */
+@keyframes wr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes wr-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.wr-deck .wr-step-1 {
+  animation: wr-rise 400ms var(--cl-ease-out) both;
+}
+.wr-deck .wr-step-2 {
+  animation: wr-rise 500ms var(--cl-ease-out) 350ms both;
+}
+.wr-deck .wr-step-3 {
+  animation: wr-rise 500ms var(--cl-ease-out) 750ms both;
+}
+.wr-deck .wr-visual rect {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: wr-grow 600ms steps(6) 900ms both;
+}
+.wr-deck .wr-visual rect.wr-day-down {
+  transform-origin: top;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wr-deck,
+  .wr-deck * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ---------- All numbers: every slide as a sign, in the site ---------- */
+.wr-page {
+  display: grid;
+  gap: 1.75rem;
+  width: min(100% - 1.5rem, 40rem);
+}
+.wr-all-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.wr-card {
+  min-width: 0;
+  padding: 1.125rem 1.125rem 1.375rem;
+  container-type: inline-size;
+}
+@media (min-width: 48rem) {
+  .wr-card {
+    padding: 1.5rem 1.75rem 1.75rem;
+  }
+}
+.wr-kicker {
+  margin: 0 0 0.6rem;
+  font-size: 1.0625rem;
+}
+.wr-page .wr-big {
+  font-size: min(4rem, 150cqi / var(--chars));
+}
+.wr-page :is(.wr-persona, .wr-big-words.wr-big-words) {
+  font-size: min(2.5rem, 128cqi / var(--chars));
+}
+.wr-empty p {
+  margin: 0.6rem 0 0;
+}
+.wr-empty a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--lk-link);
+  font-weight: 700;
+}
+
+/* ---------- Charts, square-cornered and in the board's own colours ---------- */
+.wr-chart {
+  margin: 0;
+}
+.wr-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  shape-rendering: crispEdges;
+}
+.wr-bar {
+  fill: var(--lk-lip);
+  opacity: 0.45;
+}
+:root[data-theme="dark"] .wr-bar {
+  fill: var(--lk-soft);
+}
+:root .wr-bar-you.wr-bar-you {
+  fill: #ff8a1f;
+  opacity: 1;
+}
+.wr-average line {
+  stroke: var(--lk-ink);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+.wr-average text,
+.wr-axis {
+  fill: var(--lk-soft);
+  font: 600 14px var(--lk-num);
+}
+.wr-you {
+  fill: var(--lk-link);
+  font: 800 15px var(--lk-num);
+}
+.wr-zero {
+  stroke: var(--lk-soft);
+}
+.wr-day-up {
+  fill: var(--lk-up);
+}
+.wr-day-down {
+  fill: var(--lk-down);
+}
+.wr-day-best,
+.wr-day-worst {
+  stroke: var(--lk-ink);
+  stroke-width: 3;
+}
+.wr-day-unplayed,
+.wr-day-outside {
+  fill: var(--lk-line);
+}
+.wr-day-missing {
+  fill: none;
+  stroke: var(--lk-soft);
+  stroke-dasharray: 3 2;
+}
+@media (max-width: 30rem) {
+  /* Charts shrink to about half their drawn size on a phone. */
+  .wr-average text,
+  .wr-axis {
+    font-size: 23px;
+  }
+  .wr-you {
+    font-size: 24px;
+  }
+}
+
+.wr-stars {
+  display: flex;
+  overflow: hidden;
+  min-height: 1.9rem;
+  color: #1a1206;
+  font: 700 0.875rem/1 var(--lk-num);
+}
+.wr-stars span {
+  display: grid;
+  place-items: center;
+  min-width: 2px;
+}
+.wr-star-3 {
+  background: #ffb52e;
+}
+.wr-star-2 {
+  background: #e8873a;
+}
+.wr-star-1 {
+  background: #c9a878;
+}
+.wr-star-0 {
+  color: var(--lk-ink);
+  background: var(--lk-raised);
+}
+
+.wr-armies {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wr-armies li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30% 3rem;
+  gap: 0.75rem;
+  align-items: center;
+  font-weight: 700;
+}
+.wr-army-rate {
+  font-family: var(--lk-num);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wr-army-share {
+  height: 0.6rem;
+  background: var(--lk-raised);
+}
+.wr-army-share span {
+  display: block;
+  height: 100%;
+  background: #ff8a1f;
+}
+
+/* ---------- Poster: the drawn picture, hung on the board ---------- */
+.wr-poster {
+  display: grid;
+  gap: 1.1rem;
+  margin-top: 1.1rem;
+}
+.wr-poster-frame {
+  margin: 0;
+}
+.wr-poster-frame img,
+.wr-poster-wait {
+  display: block;
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+  margin-inline: auto;
+}
+.wr-poster-wait {
+  aspect-ratio: 3 / 4;
+  background: var(--lk-raised);
+}
+.wr-share {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 0.9rem;
+  align-items: center;
+}
+.wr-share .lk-primary {
+  min-height: 2.75rem;
+  font-family: var(--lk-font);
+  cursor: pointer;
+}
+.wr-share .wr-chip:disabled {
+  color: var(--lk-soft);
+  cursor: default;
+}
+.wr-share-status {
+  color: var(--lk-soft);
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.wr-share-status:empty {
+  display: none;
+}
+.wr-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--lk-link);
+  font-weight: 700;
+}
+@media (max-width: 899px) {
+  /* On a phone the balloon would float over the Back link. */
+  :root[data-look="a"]:has(.wr-card) .land-balloon {
+    display: none;
+  }
+}
