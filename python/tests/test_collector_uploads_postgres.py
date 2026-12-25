@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -19,7 +20,7 @@ from collector_uploads_postgres_support import NOW as _PLAYER_NOW
 
 from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_uploads import (
-    NEXT_DUE_UPLOAD_SQL,
+    CLAIM_NEXT_UPLOAD_SQL,
     RELEASE_EXPIRED_UPLOADS_SQL,
     UploadLeaseLost,
     claim_upload,
@@ -1056,8 +1057,8 @@ def test_claim_reads_only_the_next_due_row_in_a_production_sized_backlog(
         with psycopg.connect(connection_info) as connection:
             with connection.transaction(force_rollback=True):
                 plan = connection.execute(
-                    "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + NEXT_DUE_UPLOAD_SQL,
-                    (NOW,),
+                    "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + CLAIM_NEXT_UPLOAD_SQL,
+                    (NOW, "uploader", str(uuid4()), 60, ""),
                 ).fetchone()[0][0]["Plan"]
         pages = plan["Shared Hit Blocks"] + plan["Shared Read Blocks"]
         assert pages < 50, plan
