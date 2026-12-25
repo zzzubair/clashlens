@@ -582,8 +582,8 @@ def test_army_fact_statements_are_bounded_and_pinned_failed_decodes_survive(
     archive_server,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """However many battles a day holds, saving its army facts takes one INSERT
-    (issue 71)."""
+    """One INSERT saves the new army facts of one batch of players, however many
+    battles they fought (issue 71)."""
     small_app, small_inserts, small_facts, _small_failed = _build_fact_population(
         database_url, archive_server, 1, monkeypatch
     )

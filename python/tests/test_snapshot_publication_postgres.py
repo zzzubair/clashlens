@@ -178,7 +178,7 @@ def test_snapshot_entry_statements_are_bounded_as_population_grows(
     archive_server,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """However many players a board holds, saving it takes one INSERT (issue 71)."""
+    """One INSERT saves a board's entries, however many it has (issue 71)."""
     with domain_database(database_url) as connection_info:
         count_insert_statements(connection_info, "leaderboard_snapshot_entries")
         small_app, small_inserts = _publish_snapshot_population(
