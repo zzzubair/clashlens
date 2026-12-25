@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from api_db_public_ops_support import (
 from api_migration_support import migrated_production_database
 from collector_db_postgres_support import _handoff, _hash
 from domain_test_support import _processor, decide_leagues, store_observation
+from freshness_metrics_postgres_support import seed_check
 from psycopg.conninfo import make_conninfo
 from test_reset_history_reads_postgres import _history_rows
 
@@ -1012,7 +1014,8 @@ def test_a_rejected_reading_yields_to_an_accepted_one_saved_late(
 def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
     """A public profile names up to 500 players from their newest profiles.
     Joined as one table, 100 of them read all 480,000 saved profiles; each needs
-    one profile and its last sighting."""
+    one profile and its last sighting. Their lookups read the same, and the
+    saved days only of a Season 0 player, here every tenth."""
     players, history, plans = 200, 40, []
     with migrated_production_database(
         database_url, include_compact_collector=True
@@ -1053,6 +1056,16 @@ def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
             """INSERT INTO verified_player_links (
                    player_id, account_id, verification_request_id)
                SELECT id, 1, gen_random_uuid() FROM players""",
+            """UPDATE player_profile_versions
+               SET current_league_season_id = '0', source_contract_state = 'conflict'
+               WHERE id % 10000 = 0""",
+            f"""INSERT INTO api_player_daily_logs (
+                    player_id, ranked_day_start, ranked_day_end, version, state,
+                    coverage, battles)
+                SELECT id, start, start + interval '1 day', 1, 'Partial', 'partial', '[{{}}]'
+                FROM players, generate_series(
+                    '{ranked_day_for(NOW).season_start}'::timestamptz,
+                    '{ranked_day_for(NOW).start}'::timestamptz, interval '1 day') AS start""",
             "ANALYZE",
         ):
             connection.execute(statement)
@@ -1060,8 +1073,104 @@ def test_a_long_list_of_players_reads_one_saved_profile_each(database_url):
             connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params)
             .fetchone()[0][0]["Plan"]), connection.execute(sql, params))[1])
         listed = api_players.linked_players(explaining, 1)
+        found = api_player_lookup.read_lookups(explaining, [row[1] for row in listed], NOW)
     assert sorted(name for _id, _tag, name, _clan, _league in listed) == ["Name 0"] * players
-    assert _history_rows(plans) == 2 * players
+    named, standing, newest = plans
+    assert _history_rows([named]) == 2 * players
+    reasons = Counter(lookup.get("reason") for lookup in found.values())
+    assert reasons == {None: players * 9 // 10, "season_unconfirmed": players // 10}
+    assert _history_rows([standing]) == players
+    assert _history_rows([newest]) == 2 * players
+    assert _history_rows([newest], ("api_player_daily_logs",)) == players // 10
+
+
+def test_players_in_every_state_are_looked_up_together(database_url):
+    """Each player keeps their own answer however many are asked for, and the
+    players the game has confirmed cost two reads in all."""
+    outside = {"active": False, "eligibility_state": "ineligible"}
+    confirmed = {
+        "#2PP": ({}, {}), "#8PY": ({}, {}),
+        "#LQ2": ({}, {"source_contract_state": "conflict", "current_league_season_id": "0",
+                      "eligibility_reason": "confirmed_legend_i"}),
+        "#9PY": ({}, {"eligibility_state": "uncertain"}),
+        "#PQ2": ({}, {"source_contract_state": "conflict"}),
+        "#YQ2": (outside, {"eligibility_state": "ineligible", "league_tier_name": "Electro League 33"}),
+        "#8YY": (outside, {}),
+        "#RQ2": ({**outside, "eligibility_state": "uncertain"}, {}),
+        "#GQ2": ({**outside, "next_due_at": NOW}, {}),
+        "#CQ2": (outside, {}),
+    }
+    first_checks = {
+        "#JQ2": None, "#UQ2": ("pending", None), "#VQ2": ("cancelled", "player_not_found"),
+        "#QC2": ("failed", "provider_failure"),
+    }
+    with migrated_production_database(database_url, include_compact_collector=True) as info:
+        database = ApiDatabase(info)
+        try:
+            for number, tag in enumerate(confirmed):
+                seed_profile(database, tag, 5000 + number)
+            for tag in ("#CC2", *first_checks):
+                submit(database, tag)
+            with psycopg.connect(info) as connection:
+                for tag, (player, profile) in confirmed.items():
+                    for table, changes in (("players", player), ("player_profile_versions", profile)):
+                        for column, value in changes.items():
+                            connection.execute(
+                                f"UPDATE {table} SET {column} = %s WHERE normalized_tag = %s",
+                                (value, tag))
+                connection.execute("UPDATE players SET active = true WHERE normalized_tag = '#CC2'")
+                connection.execute("DELETE FROM league_week_dirty")
+                connection.execute(
+                    "INSERT INTO league_week_dirty (player_id, week_start, source, failed_at)"
+                    " SELECT id, %s, 'profile', CASE normalized_tag WHEN '#8YY' THEN now() END"
+                    " FROM players WHERE normalized_tag IN ('#CQ2', '#8YY')",
+                    (ranked_day_for(NOW).start,))
+                seed_check(connection, "#GQ2", "profile", NOW - timedelta(days=31), not_found=NOW)
+                for tag, check in first_checks.items():
+                    connection.execute(
+                        "UPDATE collector_work SET status = %s, failure_category = %s"
+                        " WHERE normalized_tag = %s", (*check, tag),
+                    ) if check else connection.execute(
+                        "DELETE FROM collector_work WHERE normalized_tag = %s", (tag,))
+
+            class Counted:
+                def __init__(self, connection) -> None:
+                    self.connection, self.reads = connection, 0
+
+                def execute(self, *args):
+                    self.reads += 1
+                    return self.connection.execute(*args)
+
+            tags = ["#QQ2", "#CC2", *first_checks, *reversed(confirmed)]
+            with database.pool.connection() as connection:
+                together = api_player_lookup.read_lookups(connection, tags, NOW)
+                alone = [api_player_lookup.read_lookup(connection, tag, NOW) for tag in tags]
+                known, everyone, nobody = (Counted(connection) for _ in range(3))
+                api_player_lookup.read_lookups(known, [tag for tag in confirmed if tag != "#LQ2"], NOW)
+                api_player_lookup.read_lookups(everyone, tags, NOW)
+                assert api_player_lookup.read_lookups(nobody, [], NOW) == {}
+        finally:
+            database.close()
+    assert list(together.values()) == alone
+    assert list(together) == tags
+
+    def named(tag, trophies, **league):
+        return {"name": f"Player {tag}", "clan": None, "clan_tag": None, "trophies": trophies, **league}
+
+    assert together == {tag: {"tag": tag, **answer} for tag, answer in {
+        "#2PP": {"state": "tracking"}, "#8PY": {"state": "tracking"},
+        "#LQ2": {"state": "tracking", "reason": "no_legend_battles", "profile": named("#LQ2", 5002)},
+        "#9PY": {"state": "tracking", "reason": "unknown_tier"},
+        "#PQ2": {"state": "tracking", "reason": "profile_rejected"},
+        "#YQ2": {"state": "not_in_legend", "profile": named("#YQ2", 5005, league="Electro League 33")},
+        "#8YY": {"state": "not_in_legend", "profile": named("#8YY", 5006)},
+        "#RQ2": {"state": "uncertain", "profile": named("#RQ2", 5007)},
+        "#GQ2": {"state": "tracking"}, "#CQ2": {"state": "checking"},
+        "#JQ2": {"state": "unknown"}, "#UQ2": {"state": "checking"},
+        "#VQ2": {"state": "not_found"}, "#QC2": {"state": "failed"}, "#QQ2": {"state": "unknown"},
+        "#CC2": {"state": "tracking", "reason": "pending"},
+    }.items()}
+    assert (known.reads, everyone.reads, nobody.reads) == (2, 2 + 1 + len(first_checks), 0)
 
 
 def test_the_player_page_explains_a_player_as_their_lookup_does(

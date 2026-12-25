@@ -387,14 +387,22 @@ def test_profile_days_read_every_linked_player_at_once_up_to_the_cards_limit(
 
             counted = _CountedReads(database)
             days = api_accounts.get_public_user_days(counted, "groupowner", now=NOW)
+            counted_cards = _CountedReads(database)
+            cards = api_accounts.get_public_user(
+                counted_cards, "groupowner", now=NOW,
+                live_board=api_leaderboard.LiveBoardCache(clock=lambda: 0.0),
+            )["verified_players"]
             assert api_accounts.get_public_user_days(database, "nobody", now=NOW) is None
         finally:
             database.close()
 
     assert days is not None
     print(f"public user days: players={len(days['players'])}, bytes={len(json.dumps(days, separators=(',', ':')).encode())}, statements={counted.reads}")
-    # The 500-player response takes four reads, including their weeks.
+    # 500 players take four reads, and their cards eight, two for the Live board.
     assert counted.reads == 4
+    print(f"public user cards: players={len(cards)}, statements={counted_cards.reads}")
+    assert counted_cards.reads == 8
+    assert [card["tag"] for card in cards] == [player["tag"] for player in days["players"]]
     players = days["players"]
     assert [player["tag"] for player in players] == sorted(["#2PP", *more])[:500]
     assert days["season_start"] == "2026-07-13T05:00:00+00:00"

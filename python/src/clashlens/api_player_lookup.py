@@ -84,6 +84,17 @@ class PageLookup(NamedTuple):
     explained: bool
 
 
+_STANDING_SQL = f"""
+        player.id, {missing_profiles.TRACKED}, player.eligibility_state,
+               EXISTS (SELECT 1 FROM player_profile_versions AS profile
+                       WHERE profile.player_id = player.id),
+               player.current_profile_version_id IS NULL,
+               EXISTS (SELECT 1 FROM league_week_dirty AS mark
+                       WHERE mark.player_id = player.id AND mark.failed_at IS NULL)
+        FROM players AS player
+        WHERE player.normalized_tag"""
+
+
 def read_lookup(
     connection: Any,
     tag: str,
@@ -93,18 +104,37 @@ def read_lookup(
     if page is not None and page.active and page.explained and not page.no_current_profile:
         return {"tag": tag, "state": LookupState.TRACKING}
     row = (*page[:3], True, *page[3:5]) if page is not None else connection.execute(
-        f"""
-        SELECT player.id, {missing_profiles.TRACKED}, player.eligibility_state,
-               EXISTS (SELECT 1 FROM player_profile_versions AS profile
-                       WHERE profile.player_id = player.id),
-               player.current_profile_version_id IS NULL,
-               EXISTS (SELECT 1 FROM league_week_dirty AS mark
-                       WHERE mark.player_id = player.id AND mark.failed_at IS NULL)
-        FROM players AS player
-        WHERE player.normalized_tag = %s
-        """,
-        (tag,),
+        f"SELECT {_STANDING_SQL} = %s", (tag,)
     ).fetchone()
+    return _explain(connection, tag, row, now)
+
+
+def read_lookups(
+    connection: Any, tags: list[str], now: datetime | None = None
+) -> dict[str, dict[str, Any]]:
+    """``read_lookup`` of each tag, by tag. Two reads answer every player the
+    game has confirmed, however many; only an unusual one, such as a tag whose
+    first check is still running or a Season 0 player, needs one more."""
+    rows = {
+        text_value(tag): row for tag, *row in connection.execute(
+            f"SELECT player.normalized_tag, {_STANDING_SQL} = ANY(%s)", (tags,)
+        ).fetchall()
+    } if tags else {}
+    confirmed = [row[0] for row in rows.values() if row[3]]
+    newest = {
+        player_id: row for player_id, *row in connection.execute(
+            _newest_profile_sql("player.id, "), _newest_profile_params(confirmed, now)
+        ).fetchall()
+    } if confirmed else {}
+    return {tag: _explain(connection, tag, rows.get(tag), now, newest) for tag in tags}
+
+
+def _explain(
+    connection: Any, tag: str, row: Any, now: datetime | None,
+    newest: dict[int, Any] | None = None,
+) -> dict[str, Any]:
+    """The lookup of the player in ``row``. ``newest`` holds the newest
+    profiles by player id when they are already read."""
     state = LookupState.UNKNOWN
     if row is not None:
         player_id, active, eligibility, confirmed, no_current_profile, deciding = row
@@ -113,7 +143,7 @@ def read_lookup(
             # player whose profile was just saved is tracked.
             state = LookupState.CHECKING
         elif active:
-            why = _why_no_results(connection, player_id, tag, now or datetime.now(UTC))
+            why = _why_no_results(connection, player_id, tag, now or datetime.now(UTC), newest)
             # A newest rejected profile is explained even after accepted ones.
             if no_current_profile or why.get("reason", "pending") != "pending":
                 return {"tag": tag, "state": LookupState.TRACKING, **why}
@@ -126,8 +156,8 @@ def read_lookup(
             )
             # Off the board, the newest saved profile still names the player,
             # and its league when that profile is itself outside Legend I.
-            _, _, newest, _, name, clan, trophies, _, league, clan_tag = (
-                _newest_profile(connection, player_id)
+            _, _, newest_league, _, name, clan, trophies, _, league, clan_tag = (
+                _newest_profile(connection, player_id, now, newest)
             )
             profile = {
                 "name": text_value(name),
@@ -135,7 +165,7 @@ def read_lookup(
                 "clan_tag": text_value(clan_tag),
                 "trophies": trophies,
             }
-            if text_value(newest) == "ineligible" and league is not None:
+            if text_value(newest_league) == "ineligible" and league is not None:
                 profile["league"] = text_value(league)
             return {"tag": tag, "state": state, "profile": profile}
         else:
@@ -215,16 +245,19 @@ def newest_profile_id_sql(versions: str) -> str:
     ))"""
 
 
-def _newest_profile(
-    connection: Any, player_id: int, now: datetime | None = None
-) -> Any:
-    """The player's newest processed profile, read without accepting it."""
-    return connection.execute(
-        f"""
-        SELECT profile.current_league_season_id, profile.eligibility_reason,
+def _newest_profile_sql(first: str = "") -> str:
+    """Only a Season 0 profile of a Legend I player says whether they have a
+    battle this Season; reading that for everyone opened every saved day.
+    OFFSET 0 keeps one indexed lookup per player: without it, a list of 100 or
+    more could read every saved profile and day instead."""
+    return f"""
+        SELECT {first}profile.current_league_season_id, profile.eligibility_reason,
                profile.eligibility_state, profile.source_contract_state,
                profile.name, profile.profile_json->'clan'->>'name',
                profile.trophies,
+               CASE WHEN profile.current_league_season_id = '0'
+                     AND profile.eligibility_reason = 'confirmed_legend_i'
+                     AND profile.source_contract_state = 'conflict' THEN
                EXISTS (SELECT 1 FROM api_player_daily_logs AS day
                        WHERE day.player_id = profile.player_id
                          AND day.ranked_day_start >= %s
@@ -233,20 +266,39 @@ def _newest_profile(
                              SELECT 1 FROM api_player_daily_logs AS newer
                              WHERE newer.player_id = day.player_id
                                AND newer.ranked_day_start = day.ranked_day_start
-                               AND newer.version > day.version)),
+                               AND newer.version > day.version)
+                       OFFSET 0) END,
                profile.league_tier_name, profile.profile_json->'clan'->>'tag'
-        FROM player_profile_versions AS profile
-        WHERE profile.id = (
-            SELECT {newest_profile_id_sql("version.player_id = player.id")}
-            FROM players AS player WHERE player.id = %s
-        )
-        """,
-        (ranked_day_for(now or datetime.now(UTC)).season_start, player_id),
+        FROM players AS player
+        CROSS JOIN LATERAL (
+            SELECT * FROM player_profile_versions AS version
+            WHERE version.id = {newest_profile_id_sql("version.player_id = player.id")}
+            OFFSET 0
+        ) AS profile
+        WHERE player.id = ANY(%s)
+        """
+
+
+def _newest_profile_params(player_ids: list[int], now: datetime | None) -> tuple[Any, ...]:
+    return ranked_day_for(now or datetime.now(UTC)).season_start, player_ids
+
+
+def _newest_profile(
+    connection: Any, player_id: int, now: datetime | None = None,
+    newest: dict[int, Any] | None = None,
+) -> Any:
+    """The player's newest processed profile, read without accepting it, or
+    from ``newest`` when several players' are already read."""
+    if newest is not None:
+        return newest.get(player_id)
+    return connection.execute(
+        _newest_profile_sql(), _newest_profile_params([player_id], now)
     ).fetchone()
 
 
 def _why_no_results(
-    connection: Any, player_id: int, tag: str, now: datetime
+    connection: Any, player_id: int, tag: str, now: datetime,
+    newest: dict[int, Any] | None = None,
 ) -> dict[str, Any]:
     """Explain why a tracked player's newest processed profile gives no
     current results.
@@ -256,7 +308,7 @@ def _why_no_results(
     Live Leaderboard ranks at 5,000 needs none: the player has not played
     yet, and their page shows them at 5,000.
     """
-    row = _newest_profile(connection, player_id, now)
+    row = _newest_profile(connection, player_id, now, newest)
     if row is None:
         return {"reason": "pending"}
     season, reason, eligibility, contract, name, clan, trophies, battles, _, clan_tag = row

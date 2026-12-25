@@ -294,10 +294,20 @@ def _players(
         """,
         (opening, opening, ranked_day_for(now).season_start, *params),
     ).fetchall()
-    left = left_legend_i(connection, [int(row[9]) for row in rows], now)
+    lookups = api_player_lookup.read_lookups(
+        connection, [text_value(row[1]) for row in rows if not row[2]], now
+    )
+    known = [
+        group_player(connection, row[1:8], now, lookups.get(text_value(row[1]))) for row in rows
+    ]
+    left = left_legend_i(
+        connection,
+        [int(row[9]) for row, player in zip(rows, known, strict=True)
+         if player["state"] != "tracking"],
+        now,
+    )
     players = []
-    for row in rows:
-        player = group_player(connection, row[1:8], now)
+    for row, player in zip(rows, known, strict=True):
         if player["state"] != "tracking":
             status = "not_in_legend"
         else:
@@ -311,9 +321,7 @@ def _players(
                     "trophies": player["trophies"],
                     "lookup": player["state"],
                     "status": status,
-                    "left_legend_i": left.get(int(row[9]))
-                    if status == "not_in_legend"
-                    else None,
+                    "left_legend_i": left.get(int(row[9])),
                 },
             )
         )
