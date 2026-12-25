@@ -33,6 +33,7 @@ from reset_scenarios_postgres_support import (
 
 from clashlens import (
     background_pacing,
+    battle_ingestion,
     boundary,
     boundary_publication,
     day_recalculation,
@@ -689,64 +690,68 @@ def _reset_saved_by(database_url: str, archive_server, monkeypatch, spool_root, 
 def test_a_reset_saved_together_is_the_reset_saved_one_by_one(
     database_url: str, archive_server, monkeypatch, tmp_path,
 ) -> None:
-    """The Reset's 4 ended days are worked out together, all 4 players' rows
-    saved by one transaction, and leave the board, day results, battles and
-    Reset readings they leave when each job runs alone."""
+    """The Reset's 4 profiles, 4 battle logs and 4 ended days, each with
+    battles no earlier log showed, are worked out together, all 4 players'
+    rows saved by one transaction, and leave the board, day results,
+    battles and Reset readings they leave when each job runs alone."""
     alone, one = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=1)
     together, several = _reset_saved_by(database_url, archive_server, monkeypatch, tmp_path, batch=8)
 
-    assert (one, several) == ([1, 1, 1], [1, 1, 4])
+    assert (one, several) == ([1, 1, 1], [4, 4, 4])
     assert together == alone
     assert alone["board"] == BOARD
 
 
+@pytest.mark.parametrize(("module", "name", "saved", "together"), [
+    (reconciliation_db, "recalculate_ranked_day",
+     f"ranked_day_versions WHERE ranked_day_start = '{day(3)}'", [4, 4, 1]),
+    (battle_ingestion, "_save_battle_log",
+     f"battle_log_observations WHERE observed_at = '{RESET + timedelta(minutes=4)}'", [4, 1, 4]),
+], ids=["ended day", "battle log"])
 def test_one_players_error_undoes_no_other_players_reset(
-    database_url: str, archive_server, monkeypatch, tmp_path, capsys,
+    database_url: str, archive_server, monkeypatch, tmp_path, capsys, module, name, saved, together,
 ) -> None:
-    """Working out one player's ended day fails the first time, once other
-    players' results are written in the same transaction: those are undone,
-    each player is then saved on its own, and nothing is lost or saved twice.
-    A player keeps its claim however long it waits for those before it."""
-    calculate, worked_out, undone = reconciliation_db.recalculate_ranked_day, [], []
-    run_alone, waiting_leases = ObservationProcessor._process_claim, []
+    """One player's job fails the first time, once other players' rows are
+    written in the same transaction: those are undone, each player is then
+    saved on its own, and nothing is lost or saved twice. A player keeps its
+    claim however long it waits for those before it."""
+    save, run_alone = getattr(module, name), ObservationProcessor._process_waiting
+    undone, waiting_leases = [], []
 
     @stepped
-    def fail_the_third(database, connection, **day_of):
-        result = yield from calculate.steps(database, connection, **day_of)
-        worked_out.append(day_of["day_start"])
-        if worked_out.count(day(3)) == 3 and not undone:
-            undone.extend(connection.execute(
-                "SELECT player_id FROM ranked_day_versions WHERE ranked_day_start = %s"
-                " AND player_id <> %s AND xmin = pg_current_xact_id()::xid",
-                (day(3), day_of["player_id"])).fetchall())
+    def fail_once(database, connection, *given, **named):
+        result = yield from save.steps(database, connection, *given, **named)
+        [(players,)] = connection.execute(
+            f"SELECT count(*) FROM {saved} AND xmin = pg_current_xact_id()::xid").fetchall()
+        if players > 1 and not undone:
+            undone.append(players)
             raise RuntimeError("one player's error")
         return result
 
-    def slowly(story, processor, claim, **lease):
-        with psycopg.connect(story.connection_info, autocommit=True) as connection:
-            waiting_leases.extend(row[0] for row in connection.execute(
-                "UPDATE python_domain.python_processing_jobs_worker AS job"
-                " SET lease_expires_at = clock_timestamp() + interval '10 seconds'"
-                " FROM python_domain.python_processing_jobs_worker AS before"
-                " WHERE job.state = 'leased' AND job.id <> %s AND before.id = job.id"
-                " AND job.input_json ->> 'ranked_day_start' = %s"
-                " RETURNING extract(epoch FROM before.lease_expires_at - clock_timestamp())",
-                (claim.job_id, claim.input_json.get("ranked_day_start"))))
-        return run_alone(processor, claim, **lease)
+    def slowly(story: Story, processor, claims, lease_seconds):
+        result = run_alone(processor, claims, lease_seconds)
+        waiting_leases.extend(_query(
+            story, """UPDATE python_processing_jobs_worker AS job
+            SET lease_expires_at = clock_timestamp() + interval '10 seconds'
+            FROM python_processing_jobs_worker AS before
+            WHERE job.id = ANY(%s) AND job.state = 'leased' AND before.id = job.id
+            RETURNING extract(epoch FROM before.lease_expires_at - clock_timestamp())""",
+            [claim.job_id for claim in claims[1:]]))
+        return result
 
     def alter(story: Story) -> None:
-        monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", fail_the_third)
-        monkeypatch.setattr(ObservationProcessor, "_process_claim",
-                            lambda *claim, **lease: slowly(story, *claim, **lease))
+        monkeypatch.setattr(module, name, fail_once)
+        monkeypatch.setattr(ObservationProcessor, "_process_waiting",
+                            lambda *waiting: slowly(story, *waiting))
 
-    after_error, together = _reset_saved_by(
+    after_error, saved_together = _reset_saved_by(
         database_url, archive_server, monkeypatch, tmp_path, batch=8, alter=alter)
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()
              if line.startswith("{")]
 
-    assert len(undone) >= 2 and after_error["board"] == BOARD
-    assert together == [1, 1, 1]
-    assert min(waiting_leases) > 14
+    assert undone and after_error["board"] == BOARD
+    assert saved_together == together
+    assert min(waiting_leases) > (14,)
     assert [line["error"] for line in lines if line.get("event") == "jobs_in_step"] == ["RuntimeError"]
 
 

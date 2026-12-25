@@ -14,6 +14,7 @@ from psycopg_pool import ConnectionPool
 from . import background_pacing, job_contracts
 from .background_pacing import DAY_RECHECK_PRIORITY
 from .db_rows import text_value
+from .in_step import Ask, Steps, stepped
 from .operating import database_pool_health
 from .past_reset_pacing import (
     build_permit_busy,
@@ -300,7 +301,7 @@ def _claim_select_statement(
             job.parser_version,
             job.processing_version, job.domain_rule_version,
             job.analytics_rule_version, job.attempt_count, job.max_attempts,
-            job.state, {dependency_column},
+            job.state, job.priority, {dependency_column},
             source_observation.normalized_tag, source_observation.endpoint,
             source_observation.endpoint_version, source_observation.schema_version,
             source_observation.response_observed_at, source_observation.http_status,
@@ -353,6 +354,7 @@ class Claim:
     # True when this claim resumed waiting_dependency work: the run re-uses
     # its original ordinary slot instead of granting a new one.
     is_dependency_resume: bool = False
+    priority: int = PYTHON_LIVE_PRIORITY
 
 
 class Database:
@@ -740,6 +742,7 @@ class Database:
                 domain_rule_version=text_value(job["domain_rule_version"]),
                 analytics_rule_version=text_value(job["analytics_rule_version"]),
                 max_attempts=int(job["max_attempts"]),
+                priority=int(job["priority"]),
             )
             for job, job_id, token, resume, number in zip(
                 jobs, ids, tokens, resumes, numbers, strict=True
@@ -974,9 +977,10 @@ def lock_wait(connection: Any, wait: str | None) -> Iterator[None]:
     connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
 
 
+@stepped
 def enqueue_discovered_players(
     connection: Any, database: Database, claim: Claim, player_ids: Iterable[int]
-) -> None:
+) -> Steps:
     """Save each new player named by a battle log or ranking as due a profile check.
 
     Players already tracked or already given this week's check are skipped
@@ -989,26 +993,24 @@ def enqueue_discovered_players(
     if not database.player_discovery_enabled or claim.work_type != "process_observation":
         return
     # The week key matches clashlens_eligibility_week, which this role cannot run.
-    candidates = [
-        int(row[0])
-        for row in connection.execute(
-            """
-            SELECT player.id FROM players AS player
-            WHERE player.id = ANY(%s::bigint[])
-              AND (NOT player.active OR player.eligibility_state <> 'eligible')
-              AND player.eligibility_due_at IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM collector_work AS work
-                  WHERE work.kind = 'discovery_profile'
-                    AND work.coalescing_key = 'discovery-profile:' || player.id || ':'
-                      || (SELECT to_char(date_bin(interval '7 days', clock_timestamp(),
-                                                  timestamptz '2000-01-03 05:00:00+00')
-                                         AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))
-            ORDER BY player.id
-            """,
-            (sorted(set(player_ids)),),
-        )
-    ]
+    [rows] = yield [Ask(
+        """
+        SELECT player.id FROM players AS player
+        WHERE player.id = ANY(%s::bigint[])
+          AND (NOT player.active OR player.eligibility_state <> 'eligible')
+          AND player.eligibility_due_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM collector_work AS work
+              WHERE work.kind = 'discovery_profile'
+                AND work.coalescing_key = 'discovery-profile:' || player.id || ':'
+                  || (SELECT to_char(date_bin(interval '7 days', clock_timestamp(),
+                                              timestamptz '2000-01-03 05:00:00+00')
+                                     AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))
+        ORDER BY player.id
+        """,
+        "bigint[]", (sorted(set(player_ids)),),
+    )]
+    candidates = [int(row[0]) for row in rows]
     if candidates:
         with lock_wait(connection, "1s"):
             connection.execute(

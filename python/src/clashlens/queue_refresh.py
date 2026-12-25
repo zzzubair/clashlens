@@ -48,7 +48,7 @@ from .background_pacing import (
     LIVE_LAG_PAUSE_SECONDS,
     LIVE_WORK_TYPES,
 )
-from .in_step import Save, Steps, stepped, steps_of
+from .in_step import Ask, Save, Steps, stepped, steps_of
 from .reading_rule import SETTLE_WINDOW
 from .reconciliation import RECONCILIATION_RULE_VERSION
 from .season_lifecycle import SEASON_CLOSE_WAIT
@@ -185,8 +185,9 @@ _FIRST_COVERED = """COALESCE((
             AND earlier.observed_at < %(at)s))), %(at)s)"""
 
 
+@stepped
 def queue_for_reading(connection: Any, player_id: int, evidence: str, at: datetime,
-                      log_parser: str | None = None) -> None:
+                      log_parser: str | None = None) -> Steps:
     """A profile or battle log read at ``at`` can judge the newest ended day,
     and its own day once that has ended, when it is processed late. So can
     one naming the Season of a day saved before any profile named it, as a
@@ -196,7 +197,8 @@ def queue_for_reading(connection: Any, player_id: int, evidence: str, at: dateti
     player's days by their start: searched by their end, PostgreSQL could read
     every player's row of the day for each reading."""
     read_at = "%(at)s" if log_parser is None else _FIRST_COVERED
-    rows = connection.execute(
+    by_log = {} if log_parser is None else {"log_parser": log_parser}
+    [rows] = yield [Ask(
         f"""
         WITH own AS MATERIALIZED (
             SELECT ranked_day_start, ranked_day_end FROM ranked_day_versions
@@ -215,11 +217,13 @@ def queue_for_reading(connection: Any, player_id: int, evidence: str, at: dateti
         ) AS day
         WHERE NOT {settled("%(player)s", "day.ranked_day_start", read_at)}
         """,
-        {**_VERSIONS, "player": player_id, "at": at, "window": EVIDENCE_REFRESH_WINDOW,
-         "log_parser": log_parser, **_seasons(at)},
-    ).fetchall()
+        "text, bigint, timestamptz, interval, text, text" + ", text" * len(by_log),
+        {"rule": RECONCILIATION_RULE_VERSION, "player": player_id, "at": at,
+         "window": EVIDENCE_REFRESH_WINDOW, **_seasons(at), **by_log},
+    )]
     for (day_start,) in rows:
-        _queue_day(connection, player_id, day_start, f"reconcile:{evidence}:{player_id}")
+        yield from steps_of(
+            _queue_day, connection, player_id, day_start, f"reconcile:{evidence}:{player_id}")
 
 
 @stepped
@@ -413,9 +417,10 @@ def queue_for_attack_ends(connection: Any, observation_id: int, at: datetime) ->
 RESET_PROOF_ROUNDS = 60
 
 
+@stepped
 def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetime,
                           observation_id: int | None = None,
-                          jobs: tuple[str, str] = _WORKER_JOBS) -> None:
+                          jobs: tuple[str, str] = _WORKER_JOBS) -> Steps:
     """A profile read at ``at``, or a battle log or unchanged check then that
     covers the readings before it, may prove the Reset total the newest
     result of the day the latest Reset ended stores unproven
@@ -461,11 +466,11 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
               WHERE pair.boundary_at = %(reset)s AND pair.player_id = %(player)s
                 AND %(observation)s IN (pair.profile_observation_id,
                                         pair.battle_log_observation_id))"""
-    params = {**_VERSIONS, "player": player_id, "day": day_start, "reset": reset,
-              "observation": observation_id, "priority": db.ended_day_priority(day_start),
+    params = {**_VERSIONS, "priority": db.ended_day_priority(day_start),
               "input": Jsonb({"player_id": int(player_id), "ranked_day_start": day,
                               "trigger": "reset_proof"})}
-    if connection.execute(
+    response = {} if observation_id is None else {"reset": reset, "observation": observation_id}
+    [unproven] = yield [Ask(
         f"""
         SELECT FROM (
             SELECT state, formula_components FROM ranked_day_versions
@@ -475,8 +480,10 @@ def queue_for_reset_proof(connection: Any, player_id: int, key: str, at: datetim
         WHERE newest.state <> 'Live'
           AND newest.formula_components -> 'reset_total' ->> 'proven' = 'false'{reset_response}
         """,
-        params,
-    ).fetchone() is None:
+        "bigint, timestamptz, text" + (", timestamptz, bigint" if response else ""),
+        {"player": player_id, "day": day_start, "rule": RECONCILIATION_RULE_VERSION, **response},
+    )]
+    if not unproven:
         return
     rounds = [f"reconcile:reset-proof:{player_id}:{day}:{n}" for n in range(RESET_PROOF_ROUNDS)]
     queued = {round_key: waiting for round_key, waiting in connection.execute(

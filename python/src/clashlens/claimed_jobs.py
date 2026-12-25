@@ -18,6 +18,7 @@ from psycopg_pool import PoolTimeout, TooManyRequests
 
 from . import reset_baselines
 from .db import PYTHON_RESET_PRIORITY, Claim, Database, LeaseLost
+from .in_step import Save, Steps, stepped
 from .job_contracts import DATABASE_CONFLICT_RETRIES
 from .past_reset_pacing import take_build_permit
 
@@ -63,6 +64,7 @@ def observation_source(
     )
 
 
+@stepped
 def record_processing_outcome(
     connection: Any,
     claim: Claim,
@@ -70,11 +72,11 @@ def record_processing_outcome(
     outcome: str,
     failure_category: str | None = None,
     parsed_payload_id: int | None = None,
-) -> int:
+) -> Steps:
     observation_id, http_status, response_hash, observed_at, endpoint, _schema = (
         observation_source(claim)
     )
-    row = connection.execute(
+    [[(outcome_id,)]] = yield [Save(
         """
         INSERT INTO observation_processing_outcomes (
             observation_id, attempt_id, parser_version, processing_version, endpoint,
@@ -102,9 +104,9 @@ def record_processing_outcome(
             failure_category,
             parsed_payload_id,
         ),
-    ).fetchone()
-    assert row is not None
-    return int(row[0])
+        returns=True,
+    )]
+    return int(outcome_id)
 
 
 def _failure_outcome(category: str) -> str:
@@ -360,8 +362,6 @@ def complete_superseded(
     with database.connection() as connection:
         with connection.transaction():
             job = lock_live_claim(connection, claim)
-            if not covered(connection):
-                return False
             owned = connection.execute(
                 """
                 SELECT EXISTS (
@@ -377,7 +377,7 @@ def complete_superseded(
                 """,
                 (claim.observation_id,) * 3,
             ).fetchone()
-            if owned[0]:
+            if owned[0] or not covered(connection):
                 return False
             finish_claim(connection, claim, job, state="complete", outcome="superseded")
             return True
