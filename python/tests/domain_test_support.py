@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -174,6 +175,22 @@ def migrations_lock(database_url: str) -> Iterator[psycopg.Connection[Any]]:
     ) as admin:
         admin.execute("SELECT pg_advisory_lock(hashtext('clashlens domain template'))")
         yield admin
+
+
+def wait_for_older_writes(connection: psycopg.Connection[Any]) -> None:
+    """Return once every transaction already open on the server has ended.
+
+    PostgreSQL reads past replaced rows until then, whichever database the
+    transaction writes to, and other tests' databases share the server. For
+    tests that count the rows a query reads; ``connection`` is in autocommit.
+    """
+    (now,) = connection.execute("SELECT pg_current_xact_id()::text").fetchone()
+    deadline = time.monotonic() + 60
+    while not connection.execute(
+        "SELECT pg_snapshot_xmin(pg_current_snapshot()) > %s::text::xid8", (now,)
+    ).fetchone()[0]:
+        assert time.monotonic() < deadline, "an older transaction never ended"
+        time.sleep(0.01)
 
 
 def _domain_template(database_url: str, through: int | None) -> str:
