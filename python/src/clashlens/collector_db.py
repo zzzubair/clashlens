@@ -847,7 +847,7 @@ class CollectorDatabase:
                 %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s
             )
-            ON CONFLICT (occurrence_key) DO NOTHING
+            ON CONFLICT ((md5(occurrence_key)::uuid)) DO NOTHING
             RETURNING id
             """,
             (
@@ -877,9 +877,10 @@ class CollectorDatabase:
             """
             SELECT id, scope, endpoint, player_id, normalized_tag, response_hash
             FROM collector_observations
-            WHERE occurrence_key = %s
+            WHERE md5(occurrence_key)::uuid = md5(%(key)s)::uuid
+              AND occurrence_key = %(key)s
             """,
-            (handoff.occurrence_key,),
+            {"key": handoff.occurrence_key},
         ).fetchone()
         expected = (
             handoff.scope,
@@ -970,9 +971,10 @@ class CollectorDatabase:
             LEFT JOIN python_processing_jobs AS job
               ON job.observation_id = observation.id
              AND job.work_type = 'process_observation'
-            WHERE observation.occurrence_key = %s
+            WHERE md5(observation.occurrence_key)::uuid = md5(%(key)s)::uuid
+              AND observation.occurrence_key = %(key)s
             """,
-            (handoff.occurrence_key,),
+            {"key": handoff.occurrence_key},
         ).fetchone()
         if existing is None:
             return None

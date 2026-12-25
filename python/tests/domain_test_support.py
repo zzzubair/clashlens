@@ -458,7 +458,7 @@ def store_observation(
             INSERT INTO archive_catalogue (
                 saved_response_hash, archive_reference, byte_size, archive_instance_id
             ) VALUES (%s, %s, %s, 'fixture-instance')
-            ON CONFLICT (archive_reference) DO NOTHING
+            ON CONFLICT DO NOTHING
             """,
             (digest, reference, len(body)),
         )

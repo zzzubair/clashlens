@@ -91,7 +91,7 @@ def _insert_observation(connection: psycopg.Connection, *, occurrence_key: str) 
         INSERT INTO archive_catalogue (
             saved_response_hash, archive_reference, byte_size, archive_instance_id
         ) VALUES (%s, %s, %s, 'fixture-instance')
-        ON CONFLICT (archive_reference) DO NOTHING
+        ON CONFLICT DO NOTHING
         """,
         (digest, archive_reference, 0),
     )
