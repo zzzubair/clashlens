@@ -1102,14 +1102,14 @@ trial_probe_counts() {
 }
 
 trial_upload_count() {
-  # Upload rows keyed by hashes that #2PP actually stored; other players'
-  # in-flight uploads must not move this count.
+  # Uploads, waiting or finished, of hashes that #2PP actually stored; other
+  # players' in-flight uploads must not move this count.
   "$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens -c "
-    SELECT count(*) FROM collector_response_uploads AS u
-    WHERE EXISTS (
-      SELECT 1 FROM collector_observations AS o
-      JOIN players AS p ON p.id = o.player_id
-      WHERE p.normalized_tag = '#2PP' AND o.response_hash = u.response_hash
+    SELECT count(DISTINCT o.response_hash) FROM collector_observations AS o
+    JOIN players AS p ON p.id = o.player_id
+    WHERE p.normalized_tag = '#2PP' AND o.response_hash IN (
+      SELECT response_hash FROM collector_response_uploads
+      UNION SELECT response_hash FROM archive_catalogue
     )"
 }
 

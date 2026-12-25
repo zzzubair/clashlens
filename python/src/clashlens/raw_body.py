@@ -16,8 +16,8 @@ class RawBodyStage(StrEnum):
       deleted locally, or an observation with no archived copy. Processing and
       the archive upload finish independently, in either order.
     - ``DELETABLE``: its upload is complete and every job processing it is
-      complete (``DELETABLE_SQL``). Cleanup deletes it and sets the upload's
-      ``local_deleted_at``.
+      complete (``DELETABLE_SQL``). Cleanup deletes it and ends the upload's
+      row (migration 0183).
     - ``UNREFERENCED``: nothing names it: an unchanged response the database
       compacted away, or a body a crash left before its sidecar. The
       once-a-minute sweep deletes it.
@@ -61,9 +61,9 @@ def may_delete(stage: RawBodyStage) -> bool:
 # Two single-table reads, no join, so stale statistics leave the planner no
 # join to get wrong. After the 7 October 2026 Reset the planner expected 1 kept
 # upload, found 4,287, and rescanned every response-state row for each (286
-# million rows, about 60 s). That state branch added nothing: a copy is only
-# marked deleted while complete, and every path away from complete clears the
-# mark, so its rows all have no mark already.
+# million rows, about 60 s). That state branch added nothing: only a complete
+# upload's row ends or is marked deleted, and every path away from complete
+# clears the mark, so its rows all have no mark already.
 RECORDED_SQL = """
     SELECT response_hash
     FROM collector_response_uploads
