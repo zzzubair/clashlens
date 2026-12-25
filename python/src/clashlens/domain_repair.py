@@ -897,7 +897,8 @@ SELECT 'source', 'evidence:' || evidence_id,
        from_day, to_day, NULL, NULL::timestamptz, NULL::bigint[],
        CASE WHEN 'payout' = ANY(reasons) AND NOT EXISTS (
            SELECT 1 FROM collector_observations AS o
-           JOIN archive_catalogue AS a ON a.archive_reference = o.archive_reference
+           JOIN archive_catalogue AS a
+             ON a.response_hash = o.response_hash AND a.archive_reference = o.archive_reference
            WHERE o.id = sources.observation_id AND a.availability = 'verified'
        ) THEN 'raw_unavailable' END
 FROM sources

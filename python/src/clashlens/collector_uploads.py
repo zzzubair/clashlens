@@ -345,10 +345,11 @@ def complete_upload(
                 """
                 SELECT response_hash, byte_size, archive_instance_id, availability
                 FROM archive_catalogue
-                WHERE archive_reference = %s
+                WHERE md5(archive_reference)::uuid = md5(%(address)s)::uuid
+                  AND archive_reference = %(address)s
                 FOR UPDATE
                 """,
-                (archive_reference,),
+                {"address": archive_reference},
             ).fetchone()
             if existing is not None and (
                 existing[0] != claim.response_hash
@@ -377,10 +378,15 @@ def complete_upload(
                     """
                     UPDATE archive_catalogue
                     SET retire_after = clashlens_season_retire_after(%s)
-                    WHERE archive_reference = %s
+                    WHERE response_hash = %s AND archive_reference = %s
                       AND retire_after < clashlens_season_retire_after(%s)
                     """,
-                    (row.latest_sighting_at, archive_reference, row.latest_sighting_at),
+                    (
+                        row.latest_sighting_at,
+                        claim.response_hash,
+                        archive_reference,
+                        row.latest_sighting_at,
+                    ),
                 )
             else:
                 connection.execute(
@@ -537,8 +543,9 @@ def archived_copy(
             return None
         reference = immutable_reference(bucket, response_hash, generation or None)
         catalogued = connection.execute(
-            "SELECT availability FROM archive_catalogue WHERE archive_reference = %s",
-            (reference,),
+            "SELECT availability FROM archive_catalogue"
+            " WHERE response_hash = %s AND archive_reference = %s",
+            (response_hash, reference),
         ).fetchone()
     if catalogued is None:
         return ArchivedCopy(reference, False, uploading)

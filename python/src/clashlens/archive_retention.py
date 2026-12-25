@@ -85,8 +85,9 @@ def archive_copy(connection: Any, reference: str) -> ArchiveCopy | None:
             WHEN {_ACTIVE} THEN 'protected'
             ELSE 'due'
         END
-        FROM archive_catalogue AS c WHERE c.archive_reference = %s
-        """, (RECOVERY_HOLD, reference),
+        FROM archive_catalogue AS c
+        WHERE md5(c.archive_reference)::uuid = md5(%s)::uuid AND c.archive_reference = %s
+        """, (RECOVERY_HOLD, reference, reference),
     ).fetchone()
     return None if row is None else ArchiveCopy(_text(row[0]))
 
@@ -152,8 +153,9 @@ def retire_archive_objects(
             if apply:
                 client.remove_object(bucket, reference.removeprefix(f"s3://{bucket}/"))
                 connection.execute(
-                    "UPDATE archive_catalogue SET availability = 'expired' WHERE archive_reference = %s AND availability = 'retiring'",
-                    (reference,),
+                    "UPDATE archive_catalogue SET availability = 'expired'"
+                    " WHERE response_hash = %s AND archive_reference = %s AND availability = 'retiring'",
+                    (digest, reference),
                 )
             report["deleted_objects"] += 1
             report["deleted_bytes"] += size
@@ -195,8 +197,8 @@ def retire_archive_objects(
                         """
                         UPDATE archive_catalogue
                         SET availability = 'retiring', retiring_since = clock_timestamp()
-                        WHERE archive_reference = %s
-                        """, (reference,),
+                        WHERE response_hash = %s AND archive_reference = %s
+                        """, (digest, reference),
                     )
             report["marked_objects"] += 1
             report["marked_bytes"] += size
