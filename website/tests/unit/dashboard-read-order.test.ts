@@ -114,7 +114,7 @@ it("drops a failed Season list read when the player page is missing", async () =
   await expect(cards["season-graph"]).resolves.toBeNull();
 });
 
-it("asks once for the live rivals' numbers and reads each Watchlist player's page once, without battles", async () => {
+it("asks once for the live rivals' numbers and once for the Watchlist's players'", async () => {
   const entry = (rank: number) => ({
     tag: rank === 4 ? TAG : `#P${rank}`,
     name: `P${rank}`,
@@ -144,15 +144,16 @@ it("asks once for the live rivals' numbers and reads each Watchlist player's pag
     .mockResolvedValue({ kind: "rival-facts", players: [] } as never);
   const cards = readCards(["rivals-watch", "group-watch"], ctx, IDENTITY);
   await Promise.all(Object.values(cards));
-  expect(reads.requestJson.mock.calls.map(([path]) => path)).toEqual([
-    `/v1/players/rival-facts?tags=${["P1", "P2", "P3", TAG.slice(1), "P5", "P6", "P7"].map((tag) => `%23${tag}`).join(",")}`,
-  ]);
+  const facts = (tags: string[]) =>
+    `/v1/players/rival-facts?tags=${tags.map((tag) => `%23${tag}`).join(",")}`;
+  expect(reads.requestJson.mock.calls.map(([path]) => path).sort()).toEqual(
+    [
+      facts(["P1", "P2", "P3", TAG.slice(1), "P5", "P6", "P7"]),
+      facts(["P1", "Q9", TAG.slice(1)]),
+    ].sort(),
+  );
   const calls = client.getPlayer.mock.calls.map((call) => call.join(" "));
-  expect(calls.sort()).toEqual([
-    "#LQ2V8PJ0 true true",
-    "#P1 false true",
-    "#Q9 false true",
-  ]);
+  expect(calls).toEqual(["#LQ2V8PJ0 true true"]);
 });
 
 it("keeps the supplied Live calendar on Cutoffs when the player page is missing", async () => {

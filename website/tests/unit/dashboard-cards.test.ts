@@ -518,7 +518,6 @@ function answer(url: URL): [status: number, body: unknown] {
   const page = python.pages[path.replace("/v1/players/", "")];
   if (path.startsWith("/v1/players/") && page) {
     const result = structuredClone(page) as ReturnType<typeof mainPage>;
-    if (path.endsWith(TUNDRA)) result.screen_ready.rival_season = TUNDRA_SEASON;
     const goalRank = url.searchParams.get("goal_rank");
     if (goalRank) {
       const goals = cases.filter((c) => c.rule === "goal_plan");
@@ -549,27 +548,6 @@ function answer(url: URL): [status: number, body: unknown] {
         dashboard_goal: { ...raw, plan: goalCase.expected },
       });
     }
-    if (url.searchParams.get("battles") === "false") {
-      for (const key of [
-        "dashboard_season",
-        "dashboard_windows",
-        "dashboard_goal",
-        "battle_statistics",
-        "trophy_trends",
-      ])
-        delete (result.screen_ready as Record<string, unknown>)[key];
-      for (const day of result.screen_ready.days) {
-        day.offense_events = [];
-        day.defense_events = [];
-        for (const key of [
-          "presentation",
-          "display_start",
-          "display_start_by_reference",
-          "display_end",
-        ])
-          delete (day as Record<string, unknown>)[key];
-      }
-    }
     return [200, result];
   }
   if (path === "/v1/leaderboards/live" || path === "/v1/leaderboards/frozen") {
@@ -599,6 +577,9 @@ function rivalFacts(tag: string) {
   return [
     {
       tag,
+      name: page.name,
+      trophies: page.season_reset_pending ? null : page.trophies,
+      outside_legend_i: !page.active && page.eligibility === "ineligible",
       today: today ? { ...today, published_at: current_day_published_at } : null,
       season: tag === TUNDRA ? TUNDRA_SEASON : rival_season,
     },
@@ -1141,12 +1122,58 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     expect(data.cards.cutoffs?.live.lines.map((line) => line.top)).toEqual([
       10, 20, 50, 100, 200, 300, 400,
     ]);
-    // Whole Season reads each member's page, plus yours; no 7-day comparison.
+    // Whole Season reads the members and you together; no 7-day comparison.
     expect(python.requests.some(({ path }) => path.endsWith("/comparison"))).toBe(false);
+    const readTogether = python.requests.filter(
+      ({ path }) => path === "/v1/players/rival-facts",
+    );
+    expect(readTogether.map(({ query }) => query.tags!.split(",").sort())).toEqual([
+      [MAIN, TUNDRA].sort(),
+    ]);
+    expect(python.requests.some(({ path }) => path === `/v1/players/${TUNDRA}`)).toBe(
+      false,
+    );
     const group = text(cards["group-watch"]!);
     expect(group).toContain("Whole Season · 8 days");
     expect(group).toContain("1. Tundra 5,375 +128 100% +320 −192");
     expect(group).toContain("2. Lens Main 5,370 +46 77% +302 −256");
+  });
+
+  it("leaves players outside Legend I off the whole Season, and unknown trophies blank", async () => {
+    const groupCard = async () => {
+      python.preferences = {
+        dashboard: serializeSettings({
+          ...defaultsWith(["group-watch"]),
+          group: ALPHA,
+          groupWindow: "season",
+        }),
+      };
+      return text(cardsIn(await render(await load()))["group-watch"]!);
+    };
+    python.pages[TUNDRA] = { ...tundraPage(), season_reset_pending: true };
+    expect(await groupCard()).toContain("1. Tundra – +128 100% +320 −192");
+    python.pages[TUNDRA] = { ...tundraPage(), active: false, eligibility: "ineligible" };
+    expect(await groupCard()).not.toContain("Tundra");
+  });
+
+  it("reads a large group's whole Season 20 players at a time", async () => {
+    python.preferences = {
+      dashboard: serializeSettings({
+        ...defaultsWith(["group-watch"]),
+        group: ALPHA,
+        groupWindow: "season",
+      }),
+    };
+    const others = [..."0289PYLQGRJCUV"].map((end) => `#2PP2${end}`);
+    const more = [..."0289PYLQGR"].map((end) => `#8YY8${end}`);
+    python.groups = [{ ...GROUPS[0], tags: [...others, ...more, TUNDRA] }];
+    const group = text(cardsIn(await render(await load()))["group-watch"]!);
+    expect(group).toContain("1. Tundra 5,375");
+    expect(group).toContain("2. Lens Main 5,370");
+    const sizes = python.requests
+      .filter(({ path }) => path === "/v1/players/rival-facts")
+      .map(({ query }) => query.tags!.split(",").length);
+    expect(sizes.sort()).toEqual([20, 6]);
   });
 
   it("shows one card as unavailable when only its reads fail", async () => {

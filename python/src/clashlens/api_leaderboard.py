@@ -106,11 +106,17 @@ _LIVE_CANDIDATES_SQL = _live_candidates_sql()
 _LIVE_PLAYERS_SQL = f"""
 SELECT * FROM ({_LIVE_CANDIDATES_SQL}) AS candidate WHERE season_current
 """
-UNPLAYED_PROFILE_SQL = f"""
-SELECT unplayed.id, unplayed.observed_at
+_UNPLAYED_FROM = f"""
 FROM players AS player
 {CURRENT_PROFILE_JOINS}JOIN LATERAL ({UNPLAYED_SEARCH_SQL}) AS unplayed ON true
+"""
+UNPLAYED_PROFILE_SQL = f"""
+SELECT unplayed.id, unplayed.observed_at {_UNPLAYED_FROM}
 WHERE player.normalized_tag = %(tag)s
+"""
+UNPLAYED_PROFILES_SQL = f"""
+SELECT player.normalized_tag, unplayed.name, unplayed.trophies {_UNPLAYED_FROM}
+WHERE player.normalized_tag = ANY(%(tags)s)
 """
 
 _LIVE_ORDER_VERSION = "tracked-trophies-attack-destruction-v2"

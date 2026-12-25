@@ -30,8 +30,9 @@ def assert_one_call_page(client, tag):
 
 
 def assert_rival_facts(client, pages):
-    """The Rivals card's one small answer holds what each player's own page
-    says of their day so far and their Season, and nothing of an unknown one."""
+    """The Rivals and Watchlist cards' one small answer holds what each player's
+    own page says of their trophies, day so far and Season, and nothing of an
+    unknown one."""
     path = f"/v1/players/rival-facts?tags=%23QQQQ,{','.join(f'%23{tag[1:]}' for tag in pages)}"
     response = client.get(path, headers=signed_headers(path))
     assert response.status_code == 200, response.text
@@ -44,8 +45,12 @@ def assert_rival_facts(client, pages):
             today = {**{key: day[key] for key in (
                 "attack_count", "attack_three_star_count", "attack_gain", "defense_count", "defense_loss",
             )}, "published_at": ready["current_day_published_at"]}
-        season = {key: value for key, value in ready["rival_season"].items() if key != "net_per_day"}
-        expected.append({"tag": tag, "today": today, "season": season})
+        expected.append({
+            "tag": tag, "name": page["name"],
+            "trophies": None if page["season_reset_pending"] else page["trophies"],
+            "outside_legend_i": not page["active"] and page["eligibility"] == "ineligible",
+            "today": today, "season": ready["rival_season"],
+        })
     assert response.json() == {"kind": "rival-facts", "players": expected}
 
 

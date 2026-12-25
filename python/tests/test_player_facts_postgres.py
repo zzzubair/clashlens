@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import psycopg
 from api_db_public_ops_support import seed_league_history
 from crews_postgres_support import Site
 from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
+from freshness_metrics_postgres_support import seed_check
 from player_facts_postgres_support import (
     day_at,
     served_player,
@@ -26,6 +28,7 @@ from bot.replies import season_days
 from clashlens import api_players
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
+from clashlens.api_rival_facts import read_rival_facts
 
 
 def served_public_days(story, tag, now):
@@ -198,6 +201,63 @@ def test_season_rival_excludes_shields_from_real_worker_days(database_url, archi
             assert disputed["rival_season"] != agreed["rival_season"]
         finally:
             database.close()
+
+
+def test_rival_facts_follow_the_page_through_every_saved_state(
+    database_url, archive_server, monkeypatch
+):
+    """``served_player`` compares the small answer with the page each time; the
+    values here show that each state is really reached. A day without its saved
+    net change takes it from its 16 battles, and counts for nothing once they
+    do not explain its readings."""
+    tag, now = "#2PP", day(4) + timedelta(hours=2)
+    with domain_database(database_url) as info:
+        story = Story(info, archive_server, monkeypatch, {tag: Player(tag)})
+        total = 5000
+        story.reset(day(1), {tag: (total, SEASON)})
+        for number, gain in ((1, 40), (2, 30), (3, 40)):
+            story.players[tag].battles += (
+                attacks(day(number), *[gain] * 8) + defenses(day(number), *[30] * 8))
+            total += (gain - 30) * 8
+            story.reads(day(number + 1) - timedelta(minutes=10), {tag: total})
+            story.reset(day(number + 1), {tag: (total, SEASON)})
+            story.reads(day(number + 1) + timedelta(minutes=20), {tag: total})
+
+        def after(*change, at=now):
+            with psycopg.connect(info) as connection:
+                connection.execute("SET session_replication_role = replica")
+                assert connection.execute(*change).rowcount
+            return served_player(story, tag, at)
+
+        def net_per_day(page):
+            return page["screen_ready"]["rival_season"]["net_per_day"]
+
+        assert round(net_per_day(served_player(story, tag, now)), 2) == 53.33
+        no_net = after("UPDATE api_player_daily_logs SET net_trophy_change = NULL"
+                       " WHERE ranked_day_start = %s", (day(2),))
+        assert round(net_per_day(no_net), 2) == 53.33
+        doubted = after("UPDATE api_player_daily_logs"
+                        " SET partial_reasons = '[\"trophy_equation_mismatch\"]'"
+                        " WHERE ranked_day_start = %s", (day(2),))
+        assert net_per_day(doubted) == 80
+
+        tracked = after("UPDATE players SET eligibility_state = 'ineligible'")
+        assert (tracked["active"], tracked["eligibility"]) == (True, "ineligible")
+        assert after("UPDATE players SET active = false, next_due_at = NULL")["active"] is False
+        with psycopg.connect(info) as connection:
+            seed_check(connection, tag, "profile", now - timedelta(days=31), not_found=now)
+        paused = after("UPDATE players SET next_due_at = %s", (now,))
+        assert paused["active"] is True
+
+        waiting = after("UPDATE players SET active = true, eligibility_state = 'eligible'",
+                        at=day(29) + timedelta(minutes=5))
+        assert waiting["season_reset_pending"] is True
+        with psycopg.connect(info) as connection:
+            connection.execute("SET session_replication_role = replica")
+            connection.execute("UPDATE player_profile_versions SET source_contract_state = 'rejected'")
+            assert read_rival_facts(connection, [tag], now) == []
+            assert api_players.read_player_page(
+                connection, tag, now=now, freshness_seconds=900) is None
 
 
 def test_rival_facts_takes_twenty_real_tags(database_url):

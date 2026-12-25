@@ -451,14 +451,20 @@ async function cutoffsData(
 }
 
 interface RivalFacts {
+  name: string;
+  trophies: number | null;
+  outsideLegendI: boolean;
   publishedAt: string | null;
   today: RivalNumbers;
   season: RivalNumbers;
+  netPerDay: number | null;
+  finishedDays: number | null;
   resetRank: number | null;
 }
 
 type RivalNumbers = Pick<RivalRow, "hitRate" | "offense" | "defense">;
 
+const FACTS_AT_ONCE = 20;
 const NO_NUMBERS: RivalNumbers = { hitRate: null, offense: null, defense: null };
 
 function measured(value: unknown): number | null {
@@ -470,6 +476,13 @@ function measured(value: unknown): number | null {
 /** Today's totals and the Season's averages a day of each player with a page. */
 async function getRivalFacts(tags: string[]): Promise<Map<string, RivalFacts>> {
   if (tags.length === 0) return new Map();
+  if (tags.length > FACTS_AT_ONCE) {
+    const read = await Promise.all([
+      getRivalFacts(tags.slice(0, FACTS_AT_ONCE)),
+      getRivalFacts(tags.slice(FACTS_AT_ONCE)),
+    ]);
+    return new Map(read.flatMap((facts) => [...facts]));
+  }
   const payload = await requestJson<unknown>(
     `/v1/players/rival-facts?tags=${tags.map(encodeURIComponent).join(",")}`,
     { method: "GET", expectedKind: "rival-facts" },
@@ -477,7 +490,12 @@ async function getRivalFacts(tags: string[]): Promise<Map<string, RivalFacts>> {
   if (!isRecord(payload) || !Array.isArray(payload.players)) malformed();
   return new Map(
     payload.players.map((player) => {
-      if (!isRecord(player) || !isString(player.tag) || !isRecord(player.season))
+      if (
+        !isRecord(player) ||
+        !isString(player.tag) ||
+        !isString(player.name) ||
+        !isRecord(player.season)
+      )
         malformed();
       const { today, season } = player;
       if (today !== null && !(isRecord(today) && isUtcTimestamp(today.published_at)))
@@ -488,6 +506,9 @@ async function getRivalFacts(tags: string[]): Promise<Map<string, RivalFacts>> {
       return [
         player.tag,
         {
+          name: player.name,
+          trophies: nullable(player.trophies, count),
+          outsideLegendI: player.outside_legend_i === true,
           publishedAt: today && (today.published_at as string),
           today: {
             hitRate: attacks && triples !== null ? triples / attacks : null,
@@ -499,6 +520,8 @@ async function getRivalFacts(tags: string[]): Promise<Map<string, RivalFacts>> {
             offense: measured(season.offense),
             defense: measured(season.defense),
           },
+          netPerDay: measured(season.net_per_day),
+          finishedDays: nullable(season.finished_days, count),
           resetRank: nullable(season.reset_rank, count),
         },
       ] as const;
@@ -599,7 +622,6 @@ function comparedRow(player: ComparedPlayer, name: string | null): GroupRow {
 
 async function groupWatchData(
   ctx: CardContext,
-  pages: PageReader,
   identity: LoginIdentity,
 ): Promise<GroupWatchData | null> {
   const { groups, calendar } = await ctx.client.listGroups();
@@ -640,26 +662,20 @@ async function groupWatchData(
       rows: byGain(rows),
     };
   }
-  const tags = [...new Set([...group.tags, selected])];
-  const read = await Promise.all(
-    tags.map(async (tag) => [tag, await pages(tag)] as const),
-  );
+  const facts = await getRivalFacts([...new Set([...group.tags, selected])]);
   let days: number | null = null;
-  const rows = read.flatMap(([tag, page]): GroupRow[] => {
-    if (page === null || page.trackingState === "not_in_legend") return [];
-    const season = rivalSeason(page);
-    if (season.finishedDays !== null)
-      days = Math.max(days ?? season.finishedDays, season.finishedDays);
+  const rows = [...facts].flatMap(([tag, player]): GroupRow[] => {
+    if (player.outsideLegendI) return [];
+    if (player.finishedDays !== null)
+      days = Math.max(days ?? player.finishedDays, player.finishedDays);
     return [
       {
         tag,
-        name: page.profile.name || tag,
+        name: player.name || tag,
         you: tag === selected,
-        trophies: page.profile.seasonResetPending ? null : page.profile.trophies,
-        gain: season.netPerDay,
-        hitRate: season.hitRate,
-        offense: season.offense,
-        defense: season.defense,
+        trophies: player.trophies,
+        gain: player.netPerDay,
+        ...player.season,
       },
     ];
   });
@@ -722,14 +738,6 @@ export function readCards(
         }),
       );
     return read.get(tag)!;
-  };
-  // Other players' cards show their days' totals, never their battles.
-  const totalsRead = new Map<string, Promise<PlayerPage | null>>();
-  const totals: PageReader = (tag) => {
-    if (tag === ctx.selected.tag) return pages(tag);
-    if (!totalsRead.has(tag))
-      totalsRead.set(tag, unlessMissing(getPlayer(tag, false, true)));
-    return totalsRead.get(tag)!;
   };
   const season = async () => {
     const page = await pages(ctx.selected.tag);
@@ -801,7 +809,7 @@ export function readCards(
     },
     "recent-form": season,
     "offense-consistency": season,
-    "group-watch": () => groupWatchData(ctx, totals, identity),
+    "group-watch": () => groupWatchData(ctx, identity),
   };
   return Object.fromEntries(
     cards
