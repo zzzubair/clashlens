@@ -1119,8 +1119,9 @@ def get_player_armies(
 ) -> dict[str, Any] | None:
     """One player's attacks or defenses per army type over the last ``days``
     finished Legend days of this Season, or with "season" all of them, beside
-    every tracked player's with each type; None for an unknown tag. ``days``
-    comes back as asked, even when fewer days of the Season have finished.
+    every tracked player's with each type; None for an unknown tag. A number
+    of ``days`` comes back as asked, even when fewer have finished; "season"
+    comes back as how many have.
 
     Only days whose army records are complete, for attacks also counted by
     the worker, and whose newest saved daily log for this player is Complete
