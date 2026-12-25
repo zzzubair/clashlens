@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
@@ -106,13 +110,27 @@ export async function ensureAccount(
   ).toBeVisible();
 }
 
-let lastLinkAttempt = 0;
+const LINK_TURN_PORT = 21_173;
+
+async function takeLinkTurn(): Promise<() => void> {
+  for (;;) {
+    const turn = createServer().listen(LINK_TURN_PORT, "127.0.0.1");
+    try {
+      await once(turn, "listening");
+      return () => turn.close();
+    } catch {
+      await sleep(100);
+    }
+  }
+}
 
 /**
  * Link a fake player on the open Link page, which the fixture verifies by its
- * token, and wait to land on `done`. The game answers one verify call a second,
- * so attempts stay that far apart and a busy second is tried again. Every
- * attempt counts toward six a minute per account and per address, and each
+ * token, and wait to land on `done`. The game answers one verify call a second
+ * for the whole stack, and a refused one leaves a console error behind, so
+ * browser workers link in turn and keep the turn a second past the answer. The
+ * turn is a loopback port, which the system takes back from a killed worker.
+ * Each attempt counts toward six a minute per account and per address, and each
  * identity has an address of its own, so a third try waits 11 seconds.
  */
 export async function linkPlayer(
@@ -121,12 +139,15 @@ export async function linkPlayer(
   done: RegExp | string = /\?linked=/,
 ): Promise<void> {
   await expect(async () => {
-    await page.waitForTimeout(Math.max(0, lastLinkAttempt + 1_200 - Date.now()));
-    await page.getByLabel("Player tag").fill(tag);
-    await page.getByLabel("API token", { exact: true }).fill(`VERIFY-${tag.slice(1)}`);
-    lastLinkAttempt = Date.now();
-    await page.getByRole("button", { name: "Link player" }).click();
-    await expect(page).toHaveURL(done, { timeout: 3_000 });
+    const endTurn = await takeLinkTurn();
+    try {
+      await page.getByLabel("Player tag").fill(tag);
+      await page.getByLabel("API token", { exact: true }).fill(`VERIFY-${tag.slice(1)}`);
+      await page.getByRole("button", { name: "Link player" }).click();
+      await expect(page).toHaveURL(done, { timeout: 3_000 });
+    } finally {
+      setTimeout(endTurn, 1_000);
+    }
   }).toPass({ intervals: [1_000, 11_000], timeout: 90_000 });
 }
 
