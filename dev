@@ -20,6 +20,7 @@ Usage: ./dev up [--players 200|12500]
        ./dev down [--players 200|12500]
        ./dev status [--players 200|12500]
        ./dev logs [service] [--players 200|12500]
+       ./dev build
        ./dev check
        ./dev trial [--players N] [--minutes M]
 
@@ -136,24 +137,26 @@ container_name() {
   esac
 }
 
+build_image() { "$PODMAN_BIN" build --tag "$IMAGE_PREFIX-$1" "${@:2}" 2>&1 | sed "s/^/[$1] /"; }
+
 build_runtime_images() {
+  local build builds=() failed=""
   printf 'Building development images...\n'
-  "$PODMAN_BIN" build --file "$ROOT/development/Containerfile" \
-    --tag "$IMAGE_PREFIX-fixtures" "$ROOT"
-  "$PODMAN_BIN" build --file "$ROOT/Containerfile" \
-    --tag "$IMAGE_PREFIX-collector" "$ROOT"
-  "$PODMAN_BIN" build --file "$ROOT/python/Containerfile" \
-    --tag "$IMAGE_PREFIX-python" "$ROOT/python"
-  "$PODMAN_BIN" build --file "$ROOT/website/Containerfile" \
-    --tag "$IMAGE_PREFIX-website" "$ROOT/website"
-  "$PODMAN_BIN" build --target fixtures --file "$ROOT/website/Containerfile" \
-    --tag "$IMAGE_PREFIX-login" "$ROOT/website"
+  build_image fixtures --file "$ROOT/development/Containerfile" "$ROOT" & builds+=($!)
+  build_image collector --file "$ROOT/Containerfile" "$ROOT" & builds+=($!)
+  build_image python --file "$ROOT/python/Containerfile" "$ROOT/python" & builds+=($!)
+  # The login image is a stage of the website's build, so it follows it.
+  { build_image website --file "$ROOT/website/Containerfile" "$ROOT/website" &&
+    build_image login --target fixtures --file "$ROOT/website/Containerfile" "$ROOT/website"; } & builds+=($!)
+  for build in "${builds[@]}"; do wait "$build" || failed=1; done
+  [[ -z "$failed" ]] || die "an image did not build"
 }
 
 remove_stack() {
-  local remove_volumes=${1:-false}
+  local remove_volumes=${1:-false} grace=30
+  [[ "$remove_volumes" == true ]] && grace=5 # Its data goes too: nothing to finish.
   if "$PODMAN_BIN" pod exists "$POD"; then
-    "$PODMAN_BIN" pod stop --time 30 "$POD" >/dev/null || true
+    "$PODMAN_BIN" pod stop --time "$grace" "$POD" >/dev/null || true
     "$PODMAN_BIN" pod rm --force "$POD" >/dev/null
   fi
   if [[ "$remove_volumes" == true ]]; then
@@ -243,21 +246,15 @@ wait_for_postgres() {
 }
 
 apply_migrations() {
-  local migration prefix version applied
-  "$PODMAN_BIN" exec -i "$POSTGRES" psql -v ON_ERROR_STOP=1 \
-    -U clashlens -d clashlens < "$ROOT/deploy/migrations/0001_collector.sql" >/dev/null
+  local migration name applied sql=("$PODMAN_BIN" exec -i "$POSTGRES" psql -v ON_ERROR_STOP=1 -U clashlens -d clashlens)
+  "${sql[@]}" < "$ROOT/deploy/migrations/0001_collector.sql" >/dev/null
+  applied=$("${sql[@]}" -Atq -c 'SELECT version FROM clash_lens_schema_migrations' </dev/null)
+  # One psql for every file, each in a session of its own as ./ops gives it.
   for migration in "$ROOT"/deploy/migrations/*.sql; do
-    [[ "$(basename "$migration")" == 0001_collector.sql ]] && continue
-    prefix=$(basename "$migration" | cut -d_ -f1)
-    version=$((10#$prefix))
-    applied=$("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens \
-      -c "SELECT count(*) FROM clash_lens_schema_migrations WHERE version=$version")
-    if [[ "$applied" == 0 ]]; then
-      printf 'Applying %s...\n' "$(basename "$migration")"
-      "$PODMAN_BIN" exec -i "$POSTGRES" psql -v ON_ERROR_STOP=1 \
-        -U clashlens -d clashlens < "$migration" >/dev/null
-    fi
-  done
+    name=${migration##*/}
+    [[ $'\n'"$applied"$'\n' == *$'\n'"$((10#${name%%_*}))"$'\n'* ]] && continue
+    printf '\\warn Applying %s...\n\\connect -\n' "$name" | cat - "$migration" <(echo)
+  done | "${sql[@]}" >/dev/null
 }
 
 configure_archive_contract() {
@@ -316,6 +313,10 @@ initialize_spool() {
 }
 
 start_dependencies() {
+  local postgres_options=()
+  # The browser tests' database is thrown away, so it need not survive a crash.
+  [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] &&
+    postgres_options=(-c fsync=off -c full_page_writes=off -c synchronous_commit=off)
   "$PODMAN_BIN" pod create --name "$POD" --share net,ipc \
     --publish "$WEBSITE_HOST:$PUBLISHED_WEBSITE_PORT:5173" \
     --publish "127.0.0.1:$PUBLISHED_OIDC_PORT:$OIDC_PORT" \
@@ -326,7 +327,7 @@ start_dependencies() {
     --env POSTGRES_PASSWORD=clashlens-dev \
     --env PGDATA=/var/lib/postgresql/data/pgdata \
     --volume "$POSTGRES_VOLUME:/var/lib/postgresql/data:Z" \
-    docker.io/library/postgres:18-alpine >/dev/null
+    docker.io/library/postgres:18-alpine "${postgres_options[@]}" >/dev/null
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$ARCHIVE" \
     --volume "$ARCHIVE_VOLUME:/data:Z" "$IMAGE_PREFIX-fixtures" \
     archive --host 0.0.0.0 --port 9000 --root /data >/dev/null
@@ -364,19 +365,22 @@ EOF
 }
 
 start_worker() {
+  # An idle lane asks for work every second, so 200 players get 8 lanes, not 32.
+  local lanes=(--concurrency 16 --response-lanes 12)
+  [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] && lanes=(--concurrency 4 --response-lanes 2)
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$WORKER" \
     --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
     --volume "$SPOOL_VOLUME:/spool:z" \
     "$IMAGE_PREFIX-python" worker --run-forever --max-jobs 48 --processes 2 \
-    --concurrency 16 --response-lanes 12 --database-pool-size 16 --archive-insecure-test-only \
+    "${lanes[@]}" --database-pool-size 16 --archive-insecure-test-only \
     --disable-player-discovery >/dev/null
 }
 
 start_collector() {
   local normal_api_keys='normal-1=dev-normal-key'
-  if [[ "${CLASHLENS_DEV_TRIAL:-false}" == true ]]; then
+  # The browser tests start only once every player is read.
+  [[ "${CLASHLENS_DEV_TRIAL:-false}" == true || "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] &&
     normal_api_keys='normal-1=dev-normal-key-1,normal-2=dev-normal-key-2,normal-3=dev-normal-key-3,normal-4=dev-normal-key-4'
-  fi
 
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$COLLECTOR" \
     --env-file "$STATE_DIR/archive.env" --env CLASHLENS_DATABASE_URL="$DATABASE_URL" \
@@ -410,6 +414,9 @@ start_application() {
   start_worker
   start_collector
 
+  # The address Podman gives a published request differs by version, so ask.
+  [[ "$PROJECT" == *-e2e ]] && TRUSTED_PROXY_IP=$(curl -fsS --retry 20 --retry-all-errors \
+    "http://127.0.0.1:$PUBLISHED_OIDC_PORT/healthz" | grep -oE '[0-9]+(\.[0-9]+){3}')
   "$PODMAN_BIN" run --detach --pod "$POD" --name "$WEBSITE" \
     --volume "$STATE_DIR:/run/clashlens-dev:ro,Z" \
     --env NODE_ENV=test --env PORT=5173 \
@@ -460,17 +467,14 @@ show_readiness_diagnostics() {
 
 wait_for_application() {
   local attempt profiles ranked wanted=0 history=""
-  # Browser tests read the Live board from the start, so their stacks also
-  # wait until the API's Live board lists every synthetic player. The API
-  # keeps one shared copy of the board for up to 30 seconds and the player
-  # page below reads it too: read sooner, it holds only the players on the
-  # board so far, those tracked yet and, on a Season's first Legend day, only
-  # those whose saved battles explain their trophies.
+  # Browser tests need every synthetic player on the Live board, which the API
+  # keeps for 20 seconds: nothing may ask for it before every profile is saved.
   [[ "$PROJECT" == *-e2e || "$PROJECT" == *-check ]] && wanted=$PLAYERS
   [[ "${season_lists:-false}" == true ]] && history="AND EXISTS (SELECT 1 FROM season_list_finishes WHERE normalized_tag='#Q0002')"
   for attempt in $(seq 1 120); do
     profiles=$("$PODMAN_BIN" exec "$POSTGRES" psql -Atq -U clashlens -d clashlens \
-      -c "SELECT count(*) FROM players WHERE normalized_tag='#2PP' AND current_profile_version_id IS NOT NULL $history")
+      -c "SELECT count(*) FROM players WHERE normalized_tag='#2PP' AND current_profile_version_id IS NOT NULL $history
+          AND (SELECT count(*) FROM players WHERE current_profile_version_id IS NOT NULL) >= $wanted")
     ranked=0
     if [[ "$profiles" == 1 ]] && ((wanted > 0)); then
       ranked=$("$PODMAN_BIN" exec "$API" python -m clashlens.cli probe \
@@ -1543,19 +1547,15 @@ main() {
       select_project dev
       show_logs "$service"
       ;;
-    check)
-      (($# == 0)) || die "check takes no arguments"
-      run_checks
+    build | check | e2e-server)
+      (($# == 0)) || die "$command takes no arguments"
+      case "$command" in build) build_runtime_images ;; check) run_checks ;; *) e2e_server ;; esac
       ;;
     trial)
       trial "$@"
       ;;
     trial-inner)
       trial_inner "$@"
-      ;;
-    e2e-server)
-      (($# == 0)) || die "e2e-server takes no arguments"
-      e2e_server
       ;;
     *) usage; die "unknown command: $command" ;;
   esac

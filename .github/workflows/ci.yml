@@ -107,19 +107,27 @@ jobs:
         working-directory: website
         continue-on-error: true
         run: npm audit
-      - name: Test
-        if: matrix.shard == 1
-        working-directory: website
-        run: npm test
       - name: Install rootless Podman
         working-directory: website
         run: |
           sudo apt-get update && sudo apt-get install -y podman
           sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf <<<"$DOCKER_HUB_MIRROR" >/dev/null
-      - name: Install Chromium and WebKit
+      - name: Install Chromium and WebKit beside the website checks and image builds
         working-directory: website
-        # WebKit runs the iPhone search tests.
-        run: npx playwright install --with-deps chromium webkit
+        # Website checks run once, on the first shard. WebKit runs the iPhone
+        # search tests. The logs stay out of this folder, which an image copies.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          npx playwright install --with-deps chromium webkit >"$RUNNER_TEMP/browsers.log" 2>&1 &
+          browsers=$!
+          ../dev build >"$RUNNER_TEMP/images.log" 2>&1 &
+          images=$!
+          [ "$SHARD" != 1 ] || npm test || failed=1
+          wait "$browsers" || failed=1
+          wait "$images" || failed=1
+          cat "$RUNNER_TEMP/browsers.log" "$RUNNER_TEMP/images.log"
+          exit "${failed:-0}"
       - name: Production build and development stack browser tests
         working-directory: website
         # Each shard starts its own development stack, so the halves never

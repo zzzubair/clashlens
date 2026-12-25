@@ -116,6 +116,7 @@ def command_workspace(tmp_path):
         COMMAND_LOG=str(calls),
         FAIL_COMMAND="[]",
         GITHUB_WORKSPACE=str(workspace),
+        RUNNER_TEMP=str(tmp_path),
     )
     return workspace, environment
 
@@ -346,10 +347,23 @@ def test_invalid_python_group_fails_instead_of_silently_omitting_tests() -> None
     assert completed.returncode == pytest.ExitCode.USAGE_ERROR
 
 
+BROWSER_INSTALL = ["playwright", "install", "--with-deps", "chromium", "webkit"]
+
+
 @pytest.mark.parametrize("shard", ["1", "2"])
 @pytest.mark.parametrize(
     "failure",
-    [[], ["npm", "audit"], ["react-router", "build"], ["playwright", "test"]],
+    [
+        [],
+        ["npm", "audit"],
+        ["tsc", "--noEmit"],
+        ["vitest", "run"],
+        ["npx", *BROWSER_INSTALL],
+        ["dev", "build"],
+        ["react-router", "build"],
+        ["playwright", "test"],
+    ],
+    ids=" ".join,
 )
 def test_website_job_uses_node_24_lockfile_and_browser_acceptance_gate(
     command_workspace, failure, shard
@@ -371,6 +385,8 @@ def test_website_job_uses_node_24_lockfile_and_browser_acceptance_gate(
         if failure[:1] == ["playwright"]
         else failure
     )
+    checks_fail = shard == "1" and failure[:1] in (["tsc"], ["vitest"])
+    install_fails = failure[:1] in (["npx"], ["dev"])
     failed = False
     for step in job["steps"]:
         if "run" not in step or (failed and step.get("if") != "always()"):
@@ -383,28 +399,48 @@ def test_website_job_uses_node_24_lockfile_and_browser_acceptance_gate(
         result = _run_step(step, command_workspace, shard=shard)
         if result.returncode and not step.get("continue-on-error", False):
             failed = True
-    assert failed == (failure in (["react-router", "build"], ["playwright", "test"]))
+    assert failed == (
+        checks_fail
+        or install_fails
+        or failure in (["react-router", "build"], ["playwright", "test"])
+    )
     calls = _calls(command_workspace)
     operations = [(call["command"], call["args"]) for call in calls]
-    assert operations[: 4 if shard == "1" else 1] == [
+    assert operations[: 3 if shard == "1" else 1] == [
         ("npm", ["ci", "--ignore-scripts"]),
         *(
-            [("npm", ["audit", "--omit=dev"]), ("npm", ["audit"]), ("npm", ["test"])]
+            [("npm", ["audit", "--omit=dev"]), ("npm", ["audit"])]
             if shard == "1"
             else []
         ),
     ]
+    beside_each_other = [
+        ("npx", BROWSER_INSTALL),
+        ("dev", ["build"]),
+        *(
+            [
+                ("npm", ["test"]),
+                ("react-router", ["typegen"]),
+                ("tsc", ["--noEmit"]),
+                ("vitest", ["run"]),
+            ]
+            if shard == "1"
+            else []
+        ),
+    ]
+    for check in beside_each_other:
+        assert operations.count(check) == 1
+    if shard == "1":
+        for checker in ("eslint", "prettier"):
+            assert [name for name, _ in operations].count(checker) == 1
     browser_operations = [
         operation
         for operation in operations
-        if operation[0] in ("npx", "react-router", "node", "playwright", "dev")
+        if operation[0] in ("react-router", "node", "playwright", "dev")
+        and operation not in beside_each_other
     ]
-    expected = [
-        *([("react-router", ["typegen"])] if shard == "1" else []),
-        ("npx", ["playwright", "install", "--with-deps", "chromium", "webkit"]),
-        ("react-router", ["build"]),
-    ]
-    if failure != ["react-router", "build"]:
+    expected = [] if checks_fail or install_fails else [("react-router", ["build"])]
+    if expected and failure != ["react-router", "build"]:
         expected.extend(
             [
                 ("node", ["./scripts/check-browser-assets.mjs"]),
