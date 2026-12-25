@@ -920,6 +920,7 @@
   }
   :root[data-look="a"][data-take="trail"] .ha-lead > p {
     font-size: 18px;
+    margin-top: 10px;
   }
   :root[data-look="a"][data-take="trail"] .ha-lead .search-controls input {
     font-size: 16px;
