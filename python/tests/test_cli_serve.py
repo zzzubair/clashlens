@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,14 @@ from pathlib import Path
 import pytest
 
 from clashlens import api_verification, cli
+
+
+@pytest.fixture(autouse=True)
+def _own_memory_clean_ups():
+    thresholds = gc.get_threshold()
+    yield
+    gc.unfreeze()
+    gc.set_threshold(*thresholds)
 
 
 def _secret_text(value: bytes) -> str:
@@ -224,6 +233,24 @@ def test_serve_never_writes_request_lines_to_the_log(tmp_path: Path, monkeypatch
 
     assert cli.main([*_serve_argv(tmp_path), "--log-level", "info"]) == 0
     assert started and started[0]["access_log"] is False
+
+
+def test_requests_never_wait_for_a_clean_up_of_what_start_up_loaded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app = [object()]
+    passed_by: list[bool] = []
+
+    def serve(served, **_options) -> None:
+        looked_through = {id(held) for held in gc.get_objects()}
+        passed_by.extend(id(held) not in looked_through for held in (served, cli.__dict__))
+
+    monkeypatch.setattr(cli, "_serve_app", lambda arguments: (app, None))
+    monkeypatch.setattr(cli.uvicorn, "run", serve)
+
+    assert cli.main(_serve_argv(tmp_path)) == 0
+    assert passed_by == [True, True]
+    assert gc.get_threshold() == (7_000, 10, 10)
 
 
 def _serve_argv(tmp_path: Path) -> list[str]:

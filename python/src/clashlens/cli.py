@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gc
 import getpass
 import hashlib
 import json
@@ -689,6 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arguments.command == "serve":
             app, _database = _serve_app(arguments)
+            _shorten_memory_clean_ups()
             uvicorn.run(
                 app,
                 host=arguments.host,
@@ -1232,6 +1234,16 @@ def _load_hmac_keys(arguments: argparse.Namespace) -> dict[tuple[str, str], byte
             arguments.previous_secret_file
         )
     return keys
+
+
+def _shorten_memory_clean_ups() -> None:
+    """Python's memory clean-up stops every request while it looks through all
+    the program holds, about 70 ms each time. What start-up loaded is never
+    freed, so later clean-ups pass it by, and they come once per ten times as
+    many new objects."""
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(7_000, 10, 10)
 
 
 def _serve_app(arguments: argparse.Namespace) -> tuple[Any, ApiDatabase]:
