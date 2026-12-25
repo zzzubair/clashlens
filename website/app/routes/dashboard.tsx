@@ -589,12 +589,14 @@ function SignedInDashboard({
       </DashboardHero>
     ) : null;
   const story =
-    selected && newLook && shownCards(settings.layout).includes("heat-map") ? (
-      <SeasonDaysRead
-        read={loaderData.cards["heat-map"]}
-        now={{ trophies: selected.trophies, rank: selected.rank }}
-      />
-    ) : null;
+    selected && newLook && !dayOver
+      ? (read: CardReads["heat-map"]) => (
+          <SeasonDaysRead
+            read={read}
+            now={{ trophies: selected.trophies, rank: selected.rank }}
+          />
+        )
+      : null;
   const body = (
     <>
       {viewAs ? (
@@ -645,7 +647,6 @@ function SignedInDashboard({
       ) : (
         <>
           {dayOver ? <NewDayNotice /> : null}
-          {newLook && !switching && !dayOver && !todayFirst ? story : null}
           <Dashboard
             // A card order changed in View as stays with that view alone.
             key={viewAs ? `view-as ${selected.tag}` : selected.tag}
@@ -657,7 +658,8 @@ function SignedInDashboard({
             idempotencyKey={loaderData.idempotencyKey}
             fetcher={fetcher}
             hide={newLook ? ["heat-map"] : []}
-            today={todayFirst ? { story: switching || dayOver ? null : story } : null}
+            today={todayFirst}
+            story={story}
           />
         </>
       )}
@@ -671,8 +673,14 @@ function SignedInDashboard({
     >
       <h1 className="sr-only">Dashboard</h1>
       {hero}
-      {newLook ? <div className="lk-wrap da-body">{body}</div> : body}
-      {preview ? <DashboardPicker preview={preview} /> : null}
+      {newLook ? (
+        <div className="lk-wrap da-body">
+          {body}
+          {preview ? <DashboardPicker preview={preview} /> : null}
+        </div>
+      ) : (
+        body
+      )}
     </main>
   );
 }

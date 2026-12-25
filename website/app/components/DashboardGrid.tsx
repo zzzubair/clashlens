@@ -63,6 +63,8 @@ import {
 
 interface ViewContext {
   today: boolean;
+  dayCard: boolean;
+  clock: boolean;
   tag: string;
   viewAs: string | null;
   dayOver: boolean;
@@ -86,7 +88,7 @@ const CARD_VIEWS: {
       <LegendDayCard
         {...data}
         nowMs={data.sample?.asOfMs ?? context.nowMs}
-        countdown={!context.today}
+        countdown={!context.today || !context.clock}
       />
       {data.sample ? (
         <FollowSample days={context.basesDay} day={data.sample.day} />
@@ -104,16 +106,27 @@ const CARD_VIEWS: {
   ),
   "armies-defense": (data) => <ArmiesOnDefenseCard data={data} />,
   "armies-offense": (data) => <ArmiesOnOffenseCard data={data} />,
-  "legend-clock": (data, context) =>
-    context.today ? (
-      <TodayClock data={data} nowMs={context.nowMs} timeZone={context.timeZone} />
-    ) : (
-      <ClockCard
-        data={data}
-        nowMs={data.sample?.asOfMs ?? context.nowMs}
-        timeZone={context.timeZone}
-      />
-    ),
+  "legend-clock": (data, context) => (
+    <>
+      {data.sample && !context.dayCard ? (
+        <>
+          <p className="legend-day-sample">
+            Sample: Legend day {data.sample.day} replayed
+          </p>
+          <FollowSample days={context.basesDay} day={data.sample.day} />
+        </>
+      ) : null}
+      {context.today ? (
+        <TodayClock data={data} nowMs={context.nowMs} timeZone={context.timeZone} />
+      ) : (
+        <ClockCard
+          data={data}
+          nowMs={data.sample?.asOfMs ?? context.nowMs}
+          timeZone={context.timeZone}
+        />
+      )}
+    </>
+  ),
   goal: (data, context) => <GoalCard data={data} near={context.today} />,
   "rivals-watch": (data, context) => (
     <RivalsCard data={data} title={context.today ? "Near you" : undefined} />
@@ -686,7 +699,8 @@ export function Dashboard({
   idempotencyKey,
   fetcher,
   hide = [],
-  today = null,
+  today = false,
+  story = null,
 }: {
   tag: string;
   viewAs?: string | null;
@@ -696,7 +710,8 @@ export function Dashboard({
   idempotencyKey: string;
   fetcher: FetcherWithComponents<DashboardActionData>;
   hide?: readonly CardId[];
-  today?: { story: ReactNode } | null;
+  today?: boolean;
+  story?: ((read: CardReads["heat-map"]) => ReactNode) | null;
 }) {
   const refresher = useFetcher<DashboardLoaderData>();
   const [ownLayout, setOwnLayout] = useState<DashboardSettings["layout"]>(null);
@@ -779,9 +794,13 @@ export function Dashboard({
   const save = (next: DashboardSettings) =>
     saveSettings(fetcher, viewAs, idempotencyKey, next);
 
-  const cards = shownCards(editing ? draft : settings.layout).filter(
-    (card) => editing || !hide.includes(card),
-  );
+  const layout = editing ? draft : settings.layout;
+  const layoutCards = shownCards(layout);
+  const cards = layoutCards.filter((card) => editing || !hide.includes(card));
+  const storyShown =
+    story !== null && !editing && layoutCards.includes("heat-map")
+      ? story(reads?.["heat-map"])
+      : null;
   const change = (next: CardId[], message: string) =>
     dispatch({ type: "change", draft: next, status: message });
   const cancel = () => dispatch({ type: "cancel" });
@@ -826,7 +845,9 @@ export function Dashboard({
   }, [dragging]);
 
   const context: ViewContext = {
-    today: today !== null && !editing,
+    today: today && !editing,
+    dayCard: cards.includes("legend-day"),
+    clock: cards.includes("legend-clock"),
     tag,
     viewAs,
     dayOver,
@@ -1013,18 +1034,19 @@ export function Dashboard({
       ) : null}
       {context.today ? (
         <TodayLayout
-          cards={cards}
+          cards={layoutCards}
+          custom={Array.isArray(layout)}
           body={(card) => cardBody(card, reads, false, context)}
           grid={grid}
-          story={today?.story}
+          story={storyShown}
         />
       ) : (
         <>
-          {today?.story}
+          {storyShown}
           {grid(cards)}
         </>
       )}
-      {cards.length === 0 ? (
+      {layoutCards.length === 0 ? (
         <div className="dash-empty">
           <b>Your dashboard is empty</b>
           <button

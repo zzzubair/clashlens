@@ -149,4 +149,21 @@ describe("Home in the new look", () => {
     expect(rows).toEqual([8, 8]);
     expect(html).toContain("Create a free account");
   });
+
+  it("does not call a top ten fresh when some of its rows are more than 10 minutes old, from the review", async () => {
+    const mixed = liveBoard();
+    for (const entry of mixed.entries.slice(0, 3))
+      entry.freshness.observedAt = "2030-12-22T21:10:00Z";
+    mixed.sourceObservations!.newestObservedAt = "2030-12-22T21:10:00Z";
+    const mixedHtml = await renderHome({ leaderboard: mixed });
+    expect(mixedHtml).toContain("7 of 10 more than 10 minutes old");
+    expect(mixedHtml).not.toContain("Updated");
+
+    const allOld = liveBoard();
+    allOld.sourceObservations!.newestObservedAt = "2030-12-22T21:14:00Z";
+    const allOldHtml = await renderHome({ leaderboard: allOld });
+    expect(allOldHtml).toMatch(
+      /Updated <time dateTime="2030-12-22T20:55:00Z"[^>]*>20 min ago/,
+    );
+  });
 });

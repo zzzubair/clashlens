@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 
 import type { CardId } from "../lib/dashboard";
 import type { ClockData } from "../lib/dashboard-cards";
@@ -8,53 +8,78 @@ import type { BasesDay } from "./OpponentsCard";
 
 const TODAY_CARDS: readonly CardId[] = ["legend-day", "legend-clock"];
 const NEAR_CARDS: readonly CardId[] = ["rivals-watch", "goal"];
+const FIRST: readonly CardId[] = [...TODAY_CARDS, ...NEAR_CARDS, "bases", "heat-map"];
 
 export function TodayLayout({
   cards,
+  custom,
   body,
   grid,
   story,
 }: {
   cards: CardId[];
+  custom: boolean;
   body: (card: CardId) => ReactNode;
   grid: (cards: CardId[]) => ReactNode;
   story: ReactNode;
 }) {
-  const today = TODAY_CARDS.filter((card) => cards.includes(card));
-  const near = NEAR_CARDS.filter((card) => cards.includes(card));
-  const rest = cards.filter((card) => !today.includes(card) && !near.includes(card));
+  const order = custom
+    ? cards
+    : [
+        ...FIRST.filter((card) => cards.includes(card)),
+        ...cards.filter((card) => !FIRST.includes(card)),
+      ];
   const part = (card: CardId) => (
     <div key={card} className="dt-part" data-card={card}>
       {body(card)}
     </div>
   );
-  return (
-    <div className="dt-layout">
-      {today.length ? (
-        <section
-          className="dt-sign dt-today"
-          aria-label="Today"
-          data-parts={today.length}
-          data-plot
-        >
-          {today.map(part)}
-        </section>
-      ) : null}
-      {near.length ? (
-        <section
-          className="dt-sign dt-near"
-          aria-label="Near you"
-          data-parts={near.length}
-          data-plot
-        >
-          {near.map(part)}
-        </section>
-      ) : null}
-      {rest.includes("bases") ? grid(["bases"]) : null}
-      {story}
-      {grid(rest.filter((card) => card !== "bases"))}
-    </div>
-  );
+  const sign = (label: "Today" | "Near you", members: readonly CardId[]) => {
+    const shown = members.filter((card) => cards.includes(card));
+    return (
+      <section
+        key={label}
+        className={`dt-sign ${label === "Today" ? "dt-today" : "dt-near"}`}
+        aria-label={label}
+        data-parts={shown.length}
+        data-plot
+      >
+        {shown.map(part)}
+      </section>
+    );
+  };
+  const blocks: ReactNode[] = [];
+  const placed = new Set<string>();
+  let run: CardId[] = [];
+  const flush = () => {
+    if (run.length) blocks.push(<Fragment key={run.join(" ")}>{grid(run)}</Fragment>);
+    run = [];
+  };
+  for (const card of order) {
+    const block = TODAY_CARDS.includes(card)
+      ? "Today"
+      : NEAR_CARDS.includes(card)
+        ? "Near you"
+        : card === "heat-map"
+          ? "story"
+          : null;
+    if (block === null) {
+      run.push(card);
+      continue;
+    }
+    if (placed.has(block)) continue;
+    placed.add(block);
+    flush();
+    blocks.push(
+      block === "story" ? (
+        <Fragment key="story">{story}</Fragment>
+      ) : (
+        sign(block, block === "Today" ? TODAY_CARDS : NEAR_CARDS)
+      ),
+    );
+  }
+  flush();
+  return <div className="dt-layout">{blocks}</div>;
 }
 
 export function TodayClock({
@@ -91,7 +116,7 @@ const SWITCHES = [
   {
     cookie: "cl-dash",
     key: "layout",
-    label: "Dashboard layout",
+    label: "Layout",
     options: [
       ["current", "Current"],
       ["today", "New"],
@@ -100,7 +125,7 @@ const SWITCHES = [
   {
     cookie: "cl-day",
     key: "day",
-    label: "Day shown",
+    label: "Day",
     options: [
       ["live", "Live"],
       ["sample", "Full day"],
@@ -110,14 +135,22 @@ const SWITCHES = [
 
 export function DashboardPicker({ preview }: { preview: DashboardPreview }) {
   return (
-    <div className="take-picker dash-picker" role="group" aria-label="Preview">
+    <section
+      className="dash-picker lk-sign"
+      aria-labelledby="dash-picker-title"
+      data-plot
+    >
+      <h2 id="dash-picker-title">Preview</h2>
       {SWITCHES.map((group) => (
-        <span
+        <div
           key={group.key}
           className="dash-picker-group"
           role="group"
-          aria-label={group.label}
+          aria-labelledby={`dash-picker-${group.key}`}
         >
+          <span id={`dash-picker-${group.key}`} className="dash-picker-label">
+            {group.label}
+          </span>
           {group.options.map(([value, label]) => (
             <button
               key={value}
@@ -131,8 +164,8 @@ export function DashboardPicker({ preview }: { preview: DashboardPreview }) {
               {label}
             </button>
           ))}
-        </span>
+        </div>
       ))}
-    </div>
+    </section>
   );
 }
