@@ -929,6 +929,14 @@ describe("dashboard route", () => {
     expect((await load()).dayEndsMs).toBe(Date.UTC(2026, 9, 7, 5));
   });
 
+  it("offers Season Wrapped only with Wrapped and the new look both on", async () => {
+    vi.stubEnv("CLASHLENS_SEASON_WRAPPED_ENABLED", "true");
+    vi.stubEnv("CLASHLENS_NEW_LOOK", "");
+    expect((await load()).wrapped).toBeNull();
+    vi.stubEnv("CLASHLENS_NEW_LOOK", "true");
+    expect((await load()).wrapped).toMatchObject({ atMs: expect.any(Number) });
+  });
+
   it("shows the front page to a sign-in with no account yet", async () => {
     client.getAccount.mockRejectedValue(
       new PythonApiError(404, { error: "account_not_found" }),

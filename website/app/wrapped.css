@@ -39,10 +39,11 @@
 .wr-chrome {
   padding: max(0.25rem, env(safe-area-inset-top)) 0.75rem 0;
 }
+/* The gaps between the bars sit inside the buttons, and the row reaches
+   nearer the edges, so eight targets stay 44px wide down to 360px. */
 .wr-progress {
   display: flex;
-  gap: 4px;
-  margin: 0;
+  margin: 0 -0.5rem;
   padding: 0;
   list-style: none;
 }
@@ -55,7 +56,7 @@
   align-content: center;
   width: 100%;
   height: 2.75rem;
-  padding: 0;
+  padding: 0 2px;
   border: 0;
   background: none;
   cursor: pointer;
@@ -148,6 +149,9 @@
   padding: 1.25rem 1rem;
   cursor: pointer;
   overscroll-behavior: contain;
+  /* A sideways drag is the story's swipe: left to the browser, it cancels the
+     press before the finger lifts. */
+  touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
 }
 /* On a phone the board stands low, so the sun has the sky above it. */

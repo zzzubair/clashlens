@@ -141,11 +141,12 @@ function story(payload: Record<string, unknown>): WrappedStory {
   };
   const detail = nullable(payload.detail, (value) => {
     const item = record(value);
-    const hours = list(item.attack_hours_utc, 24).map(count);
-    if (hours.length !== 24) malformed();
+    const attackCount = count(item.attack_count);
+    const times = list(item.attack_times, 28 * 8 * 2).map(count);
+    if (times.length !== attackCount) malformed();
     return {
-      attackCount: count(item.attack_count),
-      attackHoursUtc: hours,
+      attackCount,
+      attackTimes: times,
       lateAttacks: count(item.late_attacks),
       lateHours: count(item.late_hours),
     };

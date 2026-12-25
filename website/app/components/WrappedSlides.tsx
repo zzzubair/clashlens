@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import { seasonDates } from "../lib/season-end";
 import {
@@ -6,6 +6,7 @@ import {
   beatsLine,
   busiestHour,
   hourLabel,
+  knownStars,
   localHours,
   percent,
   seasonMonth,
@@ -209,7 +210,9 @@ export function SlideContent({
           big={threes != null ? counted(threes) : percent(rate!)}
           bigLabel={threes != null ? "three-star attacks" : "three-star rate"}
           after={[
-            threes != null && rate != null ? `${percent(rate)} three-star rate` : null,
+            threes != null && rate != null
+              ? `${percent(rate)} of ${counted(knownStars(season.attackStars))} attacks with known stars`
+              : null,
             beatsLine(league.offense, "offense"),
             perfect
               ? `Including ${perfect} perfect +320 ${perfect === 1 ? "day" : "days"}!`
@@ -235,6 +238,9 @@ export function SlideContent({
           }
           after={[
             held != null && loss != null
+              ? `${counted(knownStars(season.defenseStars))} defenses with known stars`
+              : null,
+            held != null && loss != null
               ? `${perDefense(loss)} trophies lost a defense`
               : null,
             beatsLine(league.defense, "defense"),
@@ -257,15 +263,23 @@ export function SlideContent({
       return (
         <Beat
           setup="When it mattered, you reached for…"
-          big={top.variant?.name ?? top.name}
+          big={top.name}
+          bigLabel="your most used army type"
           after={[
             `${percent(top.share)} of ${counted(armies!.offenseAttacks)} attacks with a known army`,
             `${percent(top.threeStarRate)} three stars` +
               (top.leagueThreeStarRate === null
                 ? ""
-                : ` vs ${percent(top.leagueThreeStarRate)} Legend average`),
+                : ` vs ${percent(top.leagueThreeStarRate)} for ${top.name} in the Top 10,000`),
           ].join(" · ")}
         >
+          {top.variant ? (
+            <p className="wr-note">
+              Variant used most: {top.variant.name}, {counted(top.variant.attacks)} of{" "}
+              {counted(top.attacks)} {top.name} {top.attacks === 1 ? "attack" : "attacks"}
+              .
+            </p>
+          ) : null}
           {armies!.offense.length > 1 ? (
             <ol className="wr-armies">
               {armies!.offense.map((army) => (
@@ -321,27 +335,26 @@ export function SlideContent({
   }
 }
 
+const zoneNeverChanges = () => () => {};
+
 function ClockBeat({ detail }: { detail: NonNullable<WrappedStory["detail"]> }) {
-  const [offset, setOffset] = useState<number | null>(null);
-  useEffect(() => setOffset(-new Date().getTimezoneOffset()), []);
-  const hours = localHours(detail.attackHoursUtc, offset ?? 0);
+  const zone = useSyncExternalStore(
+    zoneNeverChanges,
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    () => "UTC",
+  );
+  const hours = localHours(detail.attackTimes, zone);
   const busiest = busiestHour(hours);
-  const zone =
-    offset === null || offset === 0
-      ? "UTC"
-      : `your time (UTC${offset > 0 ? "+" : "−"}${Math.floor(Math.abs(offset) / 60)}${
-          Math.abs(offset) % 60
-            ? `:${String(Math.abs(offset) % 60).padStart(2, "0")}`
-            : ""
-        })`;
   return (
     <Beat
       setup="Your danger hour…"
       big={busiest === null ? "—" : hourLabel(busiest)}
-      bigLabel={`busiest hour, ${zone}`}
-      after={`${percent(afterMidnightShare(hours))} after midnight · ${percent(
+      bigLabel={`busiest hour, ${zone === "UTC" ? "UTC" : "your time"}`}
+      after={`Of ${counted(detail.attackCount)} attacks with a saved time, ${percent(
+        afterMidnightShare(hours),
+      )} came after midnight and ${percent(
         detail.lateAttacks / detail.attackCount,
-      )} in the last ${detail.lateHours} hours before Reset`}
+      )} in the last ${detail.lateHours} hours before Reset.`}
     >
       <HourBars hours={hours} busiest={busiest} />
     </Beat>

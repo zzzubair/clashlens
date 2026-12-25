@@ -227,6 +227,16 @@ const LEAGUE = {
   }),
 };
 
+const DAY_ONE = 1_783_918_800;
+const USUAL_HOURS = [15, 15, 16, 16, 16, 17, 21, 22];
+const OTHER_HOURS: Record<number, number[]> = { 9: [], 12: [], 23: [1, 3], 28: [] };
+const attackTimes = () =>
+  DAYS.flatMap(([number]) =>
+    (OTHER_HOURS[number as number] ?? USUAL_HOURS).map(
+      (hour) => DAY_ONE + ((number as number) - 1) * 86_400 + hour * 3_600,
+    ),
+  );
+
 export const wrappedPayload = () =>
   structuredClone({
     kind: "season-wrapped",
@@ -245,9 +255,7 @@ export const wrappedPayload = () =>
     league: LEAGUE,
     detail: {
       attack_count: 194,
-      attack_hours_utc: [
-        0, 0, 24, 24, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 72, 24, 0,
-      ],
+      attack_times: attackTimes(),
       late_attacks: 48,
       late_hours: 3,
     },

@@ -688,6 +688,8 @@ def create_app(
             )
         except LookupError:
             raise ApiError(404, "season_not_found") from None
+        except api_wrapped.LeagueBusy:
+            raise ApiError(503, "busy") from None
         if result is None:
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))

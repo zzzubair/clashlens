@@ -91,7 +91,7 @@ export interface WrappedStory {
   };
   detail: {
     attackCount: number;
-    attackHoursUtc: number[];
+    attackTimes: number[];
     lateAttacks: number;
     lateHours: number;
   } | null;
@@ -140,12 +140,19 @@ export function signed(value: number): string {
   return `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toLocaleString("en-US")}`;
 }
 
-export function localHours(hoursUtc: number[], offsetMinutes: number): number[] {
-  const shift = Math.floor(offsetMinutes / 60);
-  return Array.from(
-    { length: 24 },
-    (_, hour) => hoursUtc[(((hour - shift) % 24) + 24) % 24] ?? 0,
-  );
+export function localHours(times: number[], timeZone: string): number[] {
+  const clock = new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  });
+  const hours = Array.from({ length: 24 }, () => 0);
+  for (const time of times) hours[Number(clock.format(time * 1000))]! += 1;
+  return hours;
+}
+
+export function knownStars(stars: (number | null)[]): number {
+  return stars.reduce<number>((sum, count) => sum + (count ?? 0), 0);
 }
 
 export function busiestHour(hours: number[]): number | null {

@@ -31,6 +31,7 @@ const SECONDS: Partial<Record<SlideKey, number>> = {
   army: 6.5,
   clock: 7,
 };
+const OWN_KEYS = "select, input";
 const HOLD_MS = 250;
 
 function subscribeMotion(change: () => void) {
@@ -86,9 +87,24 @@ export function WrappedDeck({
   }
 
   useEffect(() => {
+    function letGo() {
+      release();
+      swipe.current = null;
+      setHeld(false);
+    }
+    const ends = ["pointerup", "pointercancel", "blur"];
+    for (const end of ends) window.addEventListener(end, letGo);
+    return () => {
+      release();
+      for (const end of ends) window.removeEventListener(end, letGo);
+    };
+  }, []);
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = event.target as Element | null;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(OWN_KEYS)) return;
       if (event.key === "ArrowRight") go(index + 1);
       else if (event.key === "ArrowLeft") go(index - 1);
       else if (event.key === " " && !target?.closest(CONTROLS)) go(index + 1);
@@ -185,16 +201,11 @@ export function WrappedDeck({
           release();
           holding.current = setTimeout(() => setHeld(true), HOLD_MS);
         }}
-        onPointerCancel={() => {
-          release();
-          setHeld(false);
-        }}
         onPointerUp={(event) => {
           release();
           const start = swipe.current;
           swipe.current = null;
           if (held) {
-            setHeld(false);
             swiped.current = true;
             return;
           }
