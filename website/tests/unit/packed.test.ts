@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pack, packForPage, unpack } from "../../app/lib/packed";
+import { pack, unpack } from "../../app/lib/packed";
 import { sendPlayer } from "../../app/lib/sent-player";
 import { openPlayer } from "../fixtures/open-player";
 import { worstCasePlayer } from "../fixtures/player-worst-case";
@@ -47,13 +47,6 @@ describe("packed page data", () => {
     expect(unpack(pack({ rank: 1, clan: undefined }))).toStrictEqual({ rank: 1 });
     const plain = { rank: 1 };
     expect(unpack(plain)).toBe(plain);
-  });
-
-  it("packs a page the browser opens, not one a tab opened before asks for", () => {
-    const board = { entries: [{ rank: 1 }, { rank: 2 }] };
-    const site = "https://clashlens.example/leaderboards/tracked";
-    expect(packForPage(new Request(`${site}?page=2`), board)).toEqual(pack(board));
-    expect(packForPage(new Request(`${site}.data?page=2`), board)).toBe(board);
   });
 
   it("carries a whole player page, writing each field name far fewer times", () => {

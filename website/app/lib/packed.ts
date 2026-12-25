@@ -56,14 +56,6 @@ export function pack<T>(value: T): Packed<T> {
   return { packed: JSON.stringify([root, tables]) };
 }
 
-export function packForPage<T>(request: Request, value: T): T | Packed<T> {
-  return isPageRead(request) ? value : pack(value);
-}
-
-export function isPageRead(request: Request): boolean {
-  return new URL(request.url).pathname.endsWith(".data");
-}
-
 export function unpack<T>(sent: T | Packed<T>): T {
   if (!isPacked(sent)) return sent;
   const [root, tables] = JSON.parse(sent.packed) as [unknown, Table[]];

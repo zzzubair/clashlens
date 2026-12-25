@@ -39,7 +39,7 @@ import { useSeasonReread } from "../components/SeasonReread";
 import "../leaderboard-search.css";
 import { publicPageMeta } from "../lib/blog";
 import type { SnapshotSelector, WebsiteErrorResponse } from "../lib/contracts";
-import { packForPage, useUnpacked } from "../lib/packed";
+import { pack, useUnpacked } from "../lib/packed";
 import { canonicalPlayerPath, noMatchHint, normalizePlayerTag } from "../lib/player-tag";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import type { Route } from "./+types/tracked-leaderboard";
@@ -172,7 +172,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       throw redirect(playerRankUrl(search.exactTag, search.results[0].rank));
     const leaderboard = await boardRead;
     return {
-      leaderboard: packForPage(request, leaderboard),
+      leaderboard: pack(leaderboard),
       error: null,
       pageUnavailableUrl: null,
       latestDailyUrl:
@@ -197,7 +197,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         },
       };
       return {
-        leaderboard: packForPage(request, await getTrackedLeaderboard(PAGE_SIZE, "live")),
+        leaderboard: pack(await getTrackedLeaderboard(PAGE_SIZE, "live")),
         error: missing,
         pageUnavailableUrl: null,
         latestDailyUrl: null,

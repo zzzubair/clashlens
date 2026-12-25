@@ -89,7 +89,6 @@ import {
   type LookupWait,
 } from "../lib/player-refresh";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
-import { isPageRead } from "../lib/packed";
 import { sendPlayer, useSentPlayer, type SentPlayer } from "../lib/sent-player";
 import { gapLabel, inGap, logGaps, seasonDayDate } from "../lib/season-shape";
 import type { LiveClan } from "../services/live-clan.server";
@@ -279,7 +278,7 @@ export async function loader({
         : null;
   return {
     requestedTag: normalizedTag,
-    player: player && !isPageRead(request) ? sendPlayer(player) : player,
+    player: player && sendPlayer(player),
     error,
     refreshStatus,
     refreshError,
