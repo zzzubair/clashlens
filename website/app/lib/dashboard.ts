@@ -158,8 +158,18 @@ export function defaultSettings(): DashboardSettings {
   };
 }
 
-export function shownCards(layout: DashboardSettings["layout"]): CardId[] {
-  return [...(Array.isArray(layout) ? layout : DEFAULT_LAYOUT)];
+export const TODAY_LAYOUT: readonly CardId[] = [
+  "legend-day",
+  "legend-clock",
+  "rivals-watch",
+  "goal",
+  "bases",
+  "heat-map",
+  "armies-defense",
+];
+
+export function shownCards(layout: DashboardSettings["layout"], today = false): CardId[] {
+  return [...(Array.isArray(layout) ? layout : today ? TODAY_LAYOUT : DEFAULT_LAYOUT)];
 }
 
 export function cardPlaces(

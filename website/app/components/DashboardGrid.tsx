@@ -75,6 +75,7 @@ interface ViewContext {
   saving: boolean;
   pickGroup: (groupId: string) => void;
   retryCard: (card: keyof CardDataMap) => void;
+  story: ((data: CardDataMap["heat-map"]) => ReactNode) | null;
 }
 
 const CARD_VIEWS: {
@@ -131,7 +132,8 @@ const CARD_VIEWS: {
   "rivals-watch": (data, context) => (
     <RivalsCard data={data} title={context.today ? "Near you" : undefined} />
   ),
-  "heat-map": (data) => <HeatMapCard data={data} />,
+  "heat-map": (data, context) =>
+    context.story ? context.story(data) : <HeatMapCard data={data} />,
   cutoffs: (data) => <CutoffsCard data={data} />,
   "season-graph": (data) => <SeasonGraphCard data={data} />,
   "recent-form": (data) => <RecentFormCard data={data} />,
@@ -183,7 +185,15 @@ function cardBody(
   editing: boolean,
   context: ViewContext,
 ): ReactNode {
-  const title = CARDS[card].title;
+  const title = context.story ? "Season story" : CARDS[card].title;
+  const frame = (node: ReactNode) =>
+    context.story ? (
+      <section className="da-story" aria-label={title}>
+        {node}
+      </section>
+    ) : (
+      node
+    );
   if (context.dayOver || !hasView(card))
     return <CardHead icon={CARDS[card].icon} title={title} />;
   const note = (text: string) => (
@@ -194,7 +204,7 @@ function cardBody(
   );
   if (context.viewAs !== null && ACCOUNT_CARDS.includes(card))
     return note("Your Watchlists stay off while you view as another player.");
-  const failed = (
+  const failed = frame(
     <>
       <CardHead icon={CARDS[card].icon} title={title} />
       <CardNote>This card could not be loaded right now.</CardNote>
@@ -205,9 +215,9 @@ function cardBody(
       >
         Try again
       </button>
-    </>
+    </>,
   );
-  const loading = <div aria-busy="true">{note("Loading…")}</div>;
+  const loading = frame(<div aria-busy="true">{note("Loading…")}</div>);
   const read = reads?.[card];
   if (read === undefined)
     return editing && reads !== null
@@ -711,7 +721,7 @@ export function Dashboard({
   fetcher: FetcherWithComponents<DashboardActionData>;
   hide?: readonly CardId[];
   today?: boolean;
-  story?: ((read: CardReads["heat-map"]) => ReactNode) | null;
+  story?: ViewContext["story"];
 }) {
   const refresher = useFetcher<DashboardLoaderData>();
   const [ownLayout, setOwnLayout] = useState<DashboardSettings["layout"]>(null);
@@ -795,12 +805,8 @@ export function Dashboard({
     saveSettings(fetcher, viewAs, idempotencyKey, next);
 
   const layout = editing ? draft : settings.layout;
-  const layoutCards = shownCards(layout);
+  const layoutCards = shownCards(layout, today);
   const cards = layoutCards.filter((card) => editing || !hide.includes(card));
-  const storyShown =
-    story !== null && !editing && layoutCards.includes("heat-map")
-      ? story(reads?.["heat-map"])
-      : null;
   const change = (next: CardId[], message: string) =>
     dispatch({ type: "change", draft: next, status: message });
   const cancel = () => dispatch({ type: "cancel" });
@@ -831,7 +837,7 @@ export function Dashboard({
       const before = stacked
         ? event.clientY < box.top + box.height / 2
         : event.clientX < box.left + box.width / 2;
-      dispatch({ type: "dragOver", over, before });
+      dispatch({ type: "dragOver", over, before, today });
     };
     const stop = () => dispatch({ type: "dragEnd" });
     window.addEventListener("pointermove", move);
@@ -842,7 +848,7 @@ export function Dashboard({
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
     };
-  }, [dragging]);
+  }, [dragging, today]);
 
   const context: ViewContext = {
     today: today && !editing,
@@ -858,7 +864,12 @@ export function Dashboard({
     saving,
     pickGroup: (groupId) => save({ ...settings, group: groupId }),
     retryCard: (card) => dispatchCards({ type: "outdated", cards: [card] }),
+    story: null,
   };
+  const storyShown =
+    story !== null && !editing && layoutCards.includes("heat-map")
+      ? cardBody("heat-map", reads, false, { ...context, story })
+      : null;
   const grid = (shown: CardId[]) => {
     const wide = cardPlaces(shown, 3, !editing);
     const medium = cardPlaces(shown, 2, !editing);
@@ -1035,7 +1046,6 @@ export function Dashboard({
       {context.today ? (
         <TodayLayout
           cards={layoutCards}
-          custom={Array.isArray(layout)}
           body={(card) => cardBody(card, reads, false, context)}
           grid={grid}
           story={storyShown}

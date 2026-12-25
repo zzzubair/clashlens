@@ -292,6 +292,7 @@ function clockData(page: PlayerPage): ClockData {
 }
 
 const SLOTS = 8;
+const DAY_MS = 86_400_000;
 
 export interface SampleRead {
   sample: SampleDay;
@@ -305,7 +306,8 @@ export function sampleDay(
   player: LinkedPlayerCard,
 ): SampleRead | null {
   const season = page.dashboardSeason;
-  if (season === null) return null;
+  if (season?.startMs == null) return null;
+  const seasonStartMs = season.startMs;
   const finished = [...page.recentDays, ...page.seasonDays].sort(
     (a, b) => Date.parse(b.start) - Date.parse(a.start),
   );
@@ -318,6 +320,7 @@ export function sampleDay(
       summary.battlesComplete !== true ||
       saved?.kind !== "played" ||
       saved.endTrophies === null ||
+      dayStartMs !== seasonStartMs + (saved.day - 1) * DAY_MS ||
       !Number.isFinite(dayEndMs)
     )
       continue;

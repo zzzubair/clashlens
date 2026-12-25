@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RankedBattleEvent, RankedDaySummary } from "../../app/lib/contracts";
 import { SeasonDaysBoard } from "../../app/components/SeasonDaysBoard";
+import type { PlayerDay } from "../../app/lib/dashboard";
 import type { SeasonData, SeasonDay } from "../../app/lib/dashboard-cards";
 import type { DashboardLoaderData, DashboardPreview } from "../../app/lib/dashboard-data";
 import type { RootLoaderData } from "../../app/lib/root-data";
@@ -14,8 +15,12 @@ import {
   type CardId,
   type DashboardSettings,
 } from "../../app/lib/dashboard";
+import {
+  DASHBOARD_VIEWING,
+  dashboardEditStep,
+} from "../../app/components/DashboardState";
 import { sampleDay } from "../../app/services/dashboard.server";
-import { linked } from "../fixtures/dashboard-data";
+import { emptyDay, linked } from "../fixtures/dashboard-data";
 import { renderStaticRoute } from "../fixtures/static-route";
 
 const TAG = "#2PP8Q0LV";
@@ -184,6 +189,22 @@ describe("the Dashboard preview's full day, from the agreed redesign notes (show
     expect(sampleDay(page([DAY_24]), PLAYER)).toBeNull();
   });
 
+  it("never pairs last Season's day with this Season's same day number, from the review (one real day)", () => {
+    const SEASON_MS = 28 * 86_400_000;
+    const earlier = (at: string) => new Date(Date.parse(at) - SEASON_MS).toISOString();
+    const shift = (events: RankedBattleEvent[]) =>
+      events.map((e) => ({ ...e, battleTimestamp: earlier(e.battleTimestamp) }));
+    const lastSeason23: RankedDaySummary = {
+      ...DAY_23,
+      start: earlier(DAY_23.start),
+      end: earlier(DAY_23.end!),
+      offenseEvents: shift(DAY_23_ATTACKS),
+      defenseEvents: shift(DAY_23_DEFENSES),
+    };
+    const short = summary(23, [DAY_23_ATTACKS.slice(1), DAY_23_DEFENSES], true);
+    expect(sampleDay(page([DAY_24, short, lastSeason23]), PLAYER)).toBeNull();
+  });
+
   it("stops the replay just before Reset when the last battle is in the final minute, from the review", () => {
     const late = event("2030-12-23T04:59:40Z", 3, 100, 40, "Rival 34");
     const day23 = summary(
@@ -203,8 +224,21 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
   async function render(
     preview: DashboardPreview,
     layout: DashboardSettings["layout"] = ["legend-day", "legend-clock"],
+    {
+      dayEndsMs = Date.UTC(2099, 0, 1, 5),
+      heatMap = SEASON,
+      live,
+    }: { dayEndsMs?: number; heatMap?: SeasonData | null; live?: PlayerDay } = {},
   ) {
-    const read = sampleDay(page([DAY_24, DAY_23, DAY_22]), PLAYER)!;
+    const sampled = sampleDay(page([DAY_24, DAY_23, DAY_22]), PLAYER)!;
+    const read = live
+      ? {
+          player: PLAYER,
+          day: live,
+          sample: undefined,
+          clock: { ...live, observedAtMs: null },
+        }
+      : sampled;
     const data: DashboardLoaderData = {
       kind: "signed-in",
       players: [PLAYER],
@@ -222,9 +256,9 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
           projected: null,
         },
         "legend-clock": read.clock,
-        "heat-map": SEASON,
+        "heat-map": heatMap,
       },
-      dayEndsMs: Date.UTC(2099, 0, 1, 5),
+      dayEndsMs,
       leftPlayer: null,
       idempotencyKey: "3be934b5-68fa-4741-8c7b-e03592e4ad70",
       preview,
@@ -269,6 +303,35 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
     expect(html).not.toContain('aria-label="Today"');
   });
 
+  it("hides yesterday's net in the Current header once Reset passes, as the account tabs do", async () => {
+    const current = { layout: "current", day: "live" } as const;
+    const net = (html: string) => html.match(/>Net today<\/dt><dd[^>]*>([^<]*)</)?.[1];
+    expect(net(await render(current))).toBe("+46");
+    expect(
+      net(await render(current, undefined, { dayEndsMs: Date.UTC(2020, 0, 1, 5) })),
+    ).toBe("–");
+  });
+
+  it("tells a known empty early day (0/8) from one not read yet (–/8), from the agreed notes", async () => {
+    const live = { layout: "today", day: "live" } as const;
+    const today = async (day: PlayerDay) => {
+      const html = await render(live, undefined, { live: day });
+      return html
+        .split('aria-label="Today"')[1]!
+        .split("</section>")[0]!
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ");
+    };
+    const empty = await today(emptyDay({ attacks: 0, defenses: 0, net: 0 }));
+    expect(empty).toContain("Attacks 0/8");
+    expect(empty).toContain("Defenses 0/8");
+    expect(empty).not.toContain("–/8");
+    const unread = await today(emptyDay());
+    expect(unread).toContain("Attacks –/8");
+    expect(unread).toContain("Defenses –/8");
+    expect(unread).not.toContain("0/8");
+  });
+
   it("shows the Season story only while the layout holds it, even on its own, in either layout", async () => {
     for (const layout of ["today", "current"] as const) {
       const preview = { layout, day: "sample" } as const;
@@ -279,6 +342,18 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
       const alone = await render(preview, ["heat-map"]);
       expect(alone).toContain(">Season story<");
       expect(alone).not.toContain("Your dashboard is empty");
+    }
+  });
+
+  it("offers Try again when the Season story cannot be read, in either layout, from the review", async () => {
+    for (const layout of ["today", "current"] as const) {
+      const html = await render({ layout, day: "sample" }, ["heat-map"], {
+        heatMap: null,
+      });
+      const story = html.split('aria-label="Season story"')[1]?.split("</section>")[0];
+      expect(story).toContain("This card could not be loaded right now.");
+      expect(story).toContain(">Try again</button>");
+      expect(html).not.toContain("Your dashboard is empty");
     }
   });
 
@@ -297,6 +372,34 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
       "Near you",
       "bases",
       "Today",
+    ]);
+  });
+
+  it("moves one card in Customise without swapping the others out of the new order, from the review", async () => {
+    let edit = dashboardEditStep(DASHBOARD_VIEWING, { type: "customise", layout: null });
+    edit = dashboardEditStep(edit, { type: "dragStart", card: "armies-defense" });
+    edit = dashboardEditStep(edit, {
+      type: "dragOver",
+      over: "bases",
+      before: true,
+      today: true,
+    });
+    const draft = edit.mode === "editing" ? edit.draft : null;
+    expect(draft).toEqual([
+      "legend-day",
+      "legend-clock",
+      "rivals-watch",
+      "goal",
+      "armies-defense",
+      "bases",
+      "heat-map",
+    ]);
+    expect(blocks(await render(TODAY, draft as CardId[]))).toEqual([
+      "Today",
+      "Near you",
+      "armies-defense",
+      "bases",
+      "story",
     ]);
   });
 

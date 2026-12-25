@@ -1,5 +1,4 @@
-import { Suspense, useState, type CSSProperties } from "react";
-import { Await } from "react-router";
+import { useState, type CSSProperties } from "react";
 
 import type { SeasonData, SeasonDay } from "../lib/dashboard-cards";
 import { utcDate } from "../lib/date-format";
@@ -156,25 +155,5 @@ export function SeasonDaysBoard({
         {say(shown)}
       </p>
     </section>
-  );
-}
-
-export function SeasonDaysRead({
-  read,
-  now,
-}: {
-  read: SeasonData | null | undefined | Promise<SeasonData | null>;
-  now: { trophies: number | null; rank: number | null };
-}) {
-  if (!read) return null;
-  if (!(read instanceof Promise)) return <SeasonDaysBoard data={read} now={now} />;
-  return (
-    <Suspense fallback={null}>
-      <Await resolve={read} errorElement={null}>
-        {(data: SeasonData | null) =>
-          data ? <SeasonDaysBoard data={data} now={now} /> : null
-        }
-      </Await>
-    </Suspense>
   );
 }
