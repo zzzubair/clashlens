@@ -395,7 +395,6 @@ def create_app(
         # measured from when the request arrived.
         now = current_time()
         with production_database.pool.connection() as connection:
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             result = api_players.read_player_page(
                 connection,
                 normalized_tag,
