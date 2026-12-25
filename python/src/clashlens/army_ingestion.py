@@ -157,10 +157,11 @@ def _upsert_army_decodes(
     own_reset = None
     if reset_baseline is not None:
         work_id, _, boundary_at = reset_baseline
-        connection.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (f"reset-baseline:{work_id}",),
-        )
+        with lock_wait(connection, boundary.TAIL_LOCK_WAIT):
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"reset-baseline:{work_id}",),
+            )
         own_reset = boundary_at.astimezone(UTC)
         boundaries.add(own_reset)
     unswept: set[datetime] = set()

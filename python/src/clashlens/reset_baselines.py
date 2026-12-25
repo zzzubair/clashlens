@@ -22,6 +22,7 @@ from .domain import (
     ranked_day_for,
     season_is_current,
 )
+from .in_step import Ask, Save, Steps, in_step, stepped, steps_of
 from .job_contracts import (
     ANALYTICS_RULE_VERSION,
     DOMAIN_RULE_VERSION,
@@ -30,6 +31,7 @@ from .job_contracts import (
 )
 
 
+@stepped
 def _refresh_reset_baseline_evidence(
     database: Database,
     connection: Any,
@@ -37,11 +39,11 @@ def _refresh_reset_baseline_evidence(
     *,
     failure_category: str | None = None,
     failure_retryable: bool = False,
-) -> None:
+) -> Steps:
     if claim.observation_id is None:
         return
-    _evaluate_reset_baseline(
-        database,
+    yield from steps_of(
+        _evaluate_reset_baseline, database,
         connection,
         observation_id=claim.observation_id,
         observation_endpoint=claim.endpoint,
@@ -511,6 +513,33 @@ def settle_failed_reset_work(database: Database, *, max_works: int = 100) -> int
     return len(work_ids)
 
 
+@stepped
+def lock_reset_pair(
+    connection: Any, observation_id: int | None, work_id: int | None = None
+) -> Steps:
+    """``load_reset_baseline_context``, with the pair locked until the
+    transaction ends."""
+    context = yield from steps_of(load_reset_baseline_context, connection, observation_id, work_id)
+    # The profile and battle-log jobs of one Reset pair often run at the same
+    # time. Lock before reading so the later job sees the earlier job's
+    # committed result instead of each recording only its own endpoint.
+    yield [None if context is None else Ask(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", "text",
+        (f"reset-baseline:{context[0]}",),
+    )]
+    return context
+
+
+def lock_reset_pairs(connection: Any, claims: list[Claim]) -> None:
+    """Lock the Reset pairs of several players' responses, in tag order, before
+    any is saved: in step, one with new content reaches its lock later than
+    the others, and two groups could wait for each other in a circle."""
+    in_step(connection, [
+        steps_of(lock_reset_pair, connection, claim.observation_id)
+        for claim in sorted(claims, key=lambda claim: str(claim.normalized_tag))])
+
+
+@stepped
 def _evaluate_reset_baseline(
     database: Database,
     connection: Any,
@@ -526,26 +555,21 @@ def _evaluate_reset_baseline(
     recalculate_season: str | None = None,
     work_id: int | None = None,
     season_repair: bool = False,
-) -> tuple[list[int], list[str]]:
+) -> Steps:
     """Record Reset pair evidence and return queued job IDs and failure reasons.
 
     A repair's selected ended days share one job so their dependent results
     are rebuilt oldest first in one transaction, including later saved days
     in ``recalculate_season``.
     """
-    context = load_reset_baseline_context(connection, observation_id, work_id)
+    context = yield from steps_of(lock_reset_pair, connection, observation_id, work_id)
     if context is None:
         return [], []
     work_id, player_id, normalized_tag, sweep_id, boundary_at = context
-    # The profile and battle-log jobs of one Reset pair often run at the same
-    # time. Lock before reading so the later job sees the earlier job's
-    # committed result instead of each recording only its own endpoint.
-    connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-        (f"reset-baseline:{work_id}",),
-    )
-    endpoints = {
-        endpoint: _load_reset_endpoint_evidence(database,
+    endpoints = {}
+    for endpoint in ("profile", "battle_log"):
+        endpoints[endpoint] = yield from steps_of(
+            _load_reset_endpoint_evidence, database,
             connection,
             endpoint=endpoint,
             work_id=int(work_id),
@@ -559,8 +583,6 @@ def _evaluate_reset_baseline(
             failure_category=failure_category,
             failure_retryable=failure_retryable,
         )
-        for endpoint in ("profile", "battle_log")
-    }
     reasons = list(
         dict.fromkeys(
             reason
@@ -616,18 +638,18 @@ def _evaluate_reset_baseline(
     evidence_key = hashlib.sha256(
         json.dumps(fingerprint, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    existing = connection.execute(
+    [existing] = yield [Ask(
         """
         SELECT id, version
         FROM reset_baseline_evidence
         WHERE collector_work_id = %s AND evidence_key = %s
         """,
-        (work_id, evidence_key),
-    ).fetchone()
-    if existing is not None:
-        evidence_id, version = int(existing[0]), int(existing[1])
+        "bigint, text", (work_id, evidence_key),
+    )]
+    if existing:
+        evidence_id, version = int(existing[0][0]), int(existing[0][1])
     else:
-        prior = connection.execute(
+        [prior] = yield [Ask(
             """
             SELECT id, version
             FROM reset_baseline_evidence
@@ -636,10 +658,10 @@ def _evaluate_reset_baseline(
             LIMIT 1
             FOR UPDATE
             """,
-            (work_id,),
-        ).fetchone()
-        version = int(prior[1]) + 1 if prior is not None else 1
-        inserted = connection.execute(
+            "bigint", (work_id,),
+        )]
+        version = int(prior[0][1]) + 1 if prior else 1
+        [[(evidence_id,)]] = yield [Save(
             """
             INSERT INTO reset_baseline_evidence (
                 sweep_id, player_id, boundary_at, collector_work_id,
@@ -668,19 +690,19 @@ def _evaluate_reset_baseline(
                 parser_version,
                 processing_version,
                 version,
-                prior[0] if prior is not None else None,
+                prior[0][0] if prior else None,
                 state,
                 Jsonb(reasons),
                 Jsonb(evidence_json),
                 evidence_key,
             ),
-        ).fetchone()
-        assert inserted is not None
-        evidence_id = int(inserted[0])
+            returns=True,
+        )]
+        evidence_id = int(evidence_id)
 
     if state in {"complete", "failed"} and ends_day:
-        boundary.reset_reading_settled(
-            database,
+        yield from steps_of(
+            boundary.reset_reading_settled, database,
             connection,
             boundary_at=boundary_at,
             reset_sweep_id=int(sweep_id),
@@ -694,8 +716,8 @@ def _evaluate_reset_baseline(
         day_starts.append(boundary_at)
     if not day_starts:
         return [], reasons
-    job_id = _enqueue_reset_reconciliation(
-        connection,
+    job_id = yield from steps_of(
+        _enqueue_reset_reconciliation, connection,
         baseline_id=evidence_id,
         baseline_version=version,
         player_id=int(player_id),
@@ -717,17 +739,20 @@ class ResetEvidenceContext(NamedTuple):
     boundary_at: datetime
 
 
+@stepped
 def load_reset_baseline_context(
     connection: Any,
     observation_id: int | None,
     work_id: int | None = None,
-) -> ResetEvidenceContext | None:
+) -> Steps:
+    """The Reset pair this response or work belongs to, a
+    ``ResetEvidenceContext``, or None."""
     match = (
         "work.id = %s"
         if work_id is not None
         else "(work.profile_observation_id = %s OR work.battle_log_observation_id = %s)"
     )
-    row = connection.execute(
+    [rows] = yield [Ask(
         f"""
         SELECT work.id, work.player_id, work.normalized_tag,
                work.sweep_id, sweep.boundary_at
@@ -735,12 +760,14 @@ def load_reset_baseline_context(
         JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
         WHERE work.kind = 'reset_baseline' AND {match}
         """,
+        "bigint" if work_id is not None else "bigint, bigint",
         (work_id,) if work_id is not None else (observation_id, observation_id),
-    ).fetchone()
-    return None if row is None else ResetEvidenceContext(
-        int(row[0]), int(row[1]), text_value(row[2]), int(row[3]), row[4])
+    )]
+    return next((ResetEvidenceContext(
+        int(row[0]), int(row[1]), text_value(row[2]), int(row[3]), row[4]) for row in rows), None)
 
 
+@stepped
 def _load_reset_endpoint_evidence(
     database: Database,
     connection: Any,
@@ -756,7 +783,7 @@ def _load_reset_endpoint_evidence(
     source_endpoint: str | None,
     failure_category: str | None,
     failure_retryable: bool,
-) -> dict[str, Any]:
+) -> Steps:
     profile_join = (
         """
         LEFT JOIN player_profile_effects AS profile_effect
@@ -776,7 +803,7 @@ def _load_reset_endpoint_evidence(
         if endpoint == "profile"
         else "work.battle_log_status"
     )
-    row = connection.execute(
+    [rows] = yield [Ask(
         f"""
         SELECT {endpoint_status}, observed.id, observed.player_id,
                observed.normalized_tag, observed.response_completed_at,
@@ -808,15 +835,17 @@ def _load_reset_endpoint_evidence(
          AND battle_log.parser_version = processing.parser_version
         WHERE work.id = %s
         """,
+        "text, bigint, text, bigint",
         (
             processing_version,
             source_observation_id,
             parser_version,
             work_id,
         ),
-    ).fetchone()
-    if row is None:
+    )]
+    if not rows:
         raise RuntimeError("reset work disappeared while processing its evidence")
+    [row] = rows
 
     observation_id = int(row[1]) if row[1] is not None else None
     processing_id = int(row[6]) if row[6] is not None else None
@@ -876,9 +905,9 @@ def _load_reset_endpoint_evidence(
                 hard_failure = True
             else:
                 window_start, window_end = battle_window(boundary_at)
-                first_event = ranked_day_inputs.load_first_reports(
-                    connection, player_id, window_start, window_start, window_end
-                )[1]
+                _, first_event = yield from steps_of(
+                    ranked_day_inputs.load_first_reports, connection, player_id, window_start, window_start, window_end
+                )
                 if first_event is not None and row[4] >= first_event:
                     reasons.append("profile_after_first_event")
                     hard_failure = True
@@ -927,6 +956,7 @@ class ResetBaselineRow(NamedTuple):
     league_season_id: str | None
 
 
+@stepped
 def _load_reset_baseline(
     database: Database,
     connection: Any,
@@ -935,7 +965,7 @@ def _load_reset_baseline(
     processing_version: str,
     *,
     season_rule: bool = False,
-) -> dict[str, Any] | None:
+) -> Steps:
     """The newest Reset reading pair of the player at ``boundary_at``, as a
     day's start or end. ``season_rule``: the weekly league record says the
     game starts the player at 5,000 there (a Season's first Monday, or a
@@ -951,7 +981,7 @@ def _load_reset_baseline(
           ON profile.id = profile_effect.profile_version_id
         """
     )
-    row = connection.execute(
+    [rows] = yield [Ask(
         f"""
         SELECT evidence.id, evidence.version, evidence.state,
                evidence.sweep_id, evidence.collector_work_id,
@@ -990,11 +1020,11 @@ def _load_reset_baseline(
         ORDER BY evidence.version DESC, evidence.id DESC
         LIMIT 1
         """,
-        (player_id, boundary_at, processing_version),
-    ).fetchone()
-    if row is None:
+        "bigint, timestamptz, text", (player_id, boundary_at, processing_version),
+    )]
+    if not rows:
         return None
-    row = ResetBaselineRow(*row)
+    row = ResetBaselineRow(*rows[0])
 
     state = text_value(row.state)
     profile_valid = bool(row.profile_valid)
@@ -1199,6 +1229,7 @@ def played_before(
     ).fetchone()[0])
 
 
+@stepped
 def _enqueue_reset_reconciliation(
     connection: Any,
     *,
@@ -1210,7 +1241,7 @@ def _enqueue_reset_reconciliation(
     last_ranked_day_start: datetime,
     recalculate_season: str | None,
     season_repair: bool = False,
-) -> int | None:
+) -> Steps:
     boundary_text = boundary_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     ranked_day_start_text = ranked_day_start.astimezone(UTC).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
@@ -1218,7 +1249,7 @@ def _enqueue_reset_reconciliation(
     deduplication_key = f"reconcile:reset-baseline:{baseline_id}:v{baseline_version}"
     if ranked_day_start == boundary_at:
         deduplication_key += f":{ranked_day_start_text}"
-    row = connection.execute(
+    [queued] = yield [Save(
         """
         INSERT INTO python_processing_jobs_worker (
             observation_id, work_type, deduplication_key, input_json,
@@ -1262,5 +1293,6 @@ def _enqueue_reset_reconciliation(
             PYTHON_BACKFILL_PRIORITY if season_repair
             else ended_day_priority(ranked_day_start),
         ),
-    ).fetchone()
-    return int(row[0]) if row is not None else None
+        returns=True,
+    )]
+    return int(queued[0][0]) if queued else None

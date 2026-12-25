@@ -13,8 +13,10 @@ from typing import Any
 from . import boundary, boundary_members
 from .db import Database
 from .db_rows import text_value
+from .in_step import Ask, Steps, stepped, steps_of
 
 
+@stepped
 def reset_reading_settled(
     database: Database,
     connection: Any,
@@ -23,24 +25,29 @@ def reset_reading_settled(
     reset_sweep_id: int,
     player_id: int,
     state: str,
-) -> None:
-    """Record one terminal reset result and reevaluate both artifacts."""
+) -> Steps:
+    """Record one terminal reset result and reevaluate both artifacts.
+
+    Under the full lock a result can freeze the board, so each is recorded
+    whole before the next; under the shared one they only wait together."""
     boundary_at = boundary_at.astimezone(UTC)
-    shared = boundary.lock_boundary_members(connection, boundary_at)
-    sweep = connection.execute(
-        """
-        SELECT id, member_ids
-        FROM collector_reset_sweeps
-        WHERE id = %s AND boundary_at = %s
-        """,
-        (reset_sweep_id, boundary_at),
-    ).fetchone()
-    if sweep is None:
+    shared = yield from steps_of(boundary.lock_boundary_members, connection, boundary_at)
+    details = (database, connection, boundary_at, reset_sweep_id, player_id, state, shared)
+    if shared:
+        yield from steps_of(_record, *details)
+    else:
+        _record(*details)
+
+
+@stepped
+def _record(
+    database: Database, connection: Any, boundary_at: datetime, reset_sweep_id: int,
+    player_id: int, state: str, shared: bool,
+) -> Steps:
+    if (yield from steps_of(
+            boundary_members.swept_among, connection, boundary_at, [player_id])) != (reset_sweep_id, [player_id]):
         return
-    member_ids = [int(value) for value in (sweep[1] or [])]
-    if player_id not in member_ids:
-        return
-    generation = connection.execute(
+    [generations] = yield [Ask(
         """
         SELECT id, snapshot_state, army_state, correction_state,
                snapshot_manifest_id, army_manifest_id
@@ -48,8 +55,9 @@ def reset_reading_settled(
         WHERE boundary_at = %s AND generation = 1
         """
         + ("" if shared else " FOR UPDATE"),
-        (boundary_at,),
-    ).fetchone()
+        "timestamptz", (boundary_at,),
+    )]
+    generation = generations[0] if generations else None
     if shared:
         boundary.require_open_generation(generation and generation[1:], boundary_at)
     if generation is None:
@@ -71,40 +79,30 @@ def reset_reading_settled(
     if state == "failed":
         snapshot_status = army_status = "unavailable"
     else:
-        ranked_state = connection.execute(
+        [ranked_state] = yield [Ask(
             """
             SELECT ranked_day_version_id
             FROM boundary_publication_generation_members
             WHERE generation_id = %s AND player_id = %s
             FOR UPDATE
             """,
-            (generation[0], player_id),
-        ).fetchone()
+            "bigint, bigint", (int(generation[0]), player_id),
+        )]
         ranked_version_id = (
-            int(ranked_state[0]) if ranked_state and ranked_state[0] is not None else None
+            int(ranked_state[0][0]) if ranked_state and ranked_state[0][0] is not None else None
         )
-        snapshot_status = (
-            boundary_members.snapshot_status(
-                connection,
-                player_id=player_id,
-                ranked_day_version_id=ranked_version_id,
+        snapshot_status = army_status = "pending"
+        if ranked_version_id is not None:
+            snapshot_status = yield from steps_of(
+                boundary_members.snapshot_status, connection, player_id=player_id, ranked_day_version_id=ranked_version_id,
                 boundary_at=boundary_at,
             )
-            if ranked_version_id is not None
-            else "pending"
-        )
-        army_status = (
-            boundary_members.army_status(database,
-                connection,
-                player_id=player_id,
-                ranked_day_version_id=ranked_version_id,
-                snapshot_status=snapshot_status,
+            army_status = yield from steps_of(
+                boundary_members.army_status, database, connection, player_id=player_id,
+                ranked_day_version_id=ranked_version_id, snapshot_status=snapshot_status,
             )
-            if ranked_version_id is not None
-            else "pending"
-        )
-    boundary_members.write_member_result(
-        connection, int(generation[0]), player_id, snapshot_status, army_status,
+    yield from steps_of(
+        boundary_members.write_member_result, connection, int(generation[0]), player_id, snapshot_status, army_status,
         status="unavailable" if snapshot_status == "unavailable" else None,
     )
     if not shared:

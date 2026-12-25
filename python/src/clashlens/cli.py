@@ -209,8 +209,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None, help="lanes that only process responses (default: two thirds)",
     )
     worker.add_argument(
-        "--claim-batch-size", type=_bounded_int("claim batch size", 1, 32), default=8,
-        help="jobs one claim leases for the lanes of one kind of work (default 8)",
+        "--claim-batch-size", type=_bounded_int("claim batch size", 1, 32), default=16,
+        help="jobs one claim leases for the lanes of one kind of work (default 16)",
     )
     worker.add_argument("--process-index", type=int, default=0, help=argparse.SUPPRESS)
     worker.add_argument(

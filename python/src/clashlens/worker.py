@@ -53,6 +53,7 @@ from .battle import (
     parse_battle_log,
 )
 from .db import (
+    PYTHON_RESET_PRIORITY,
     Claim,
     Database,
     LeaseLost,
@@ -917,10 +918,19 @@ class ObservationProcessor:
         return self._process_claim(claim, lease_seconds=lease_seconds)
 
     def _can_go_in_step(self, claims: list[Claim]) -> bool:
-        """Whether each claim is one day of a different player. Only a worker
-        that reads responses from this machine's disk runs any together."""
-        return (getattr(self.archive, "spool", None) is not None
-                and reconciliation_db.are_single_days(claims))
+        """Whether each claim is the same work for a different player: one
+        day, or a Reset's profile or battle log. Only a worker that reads
+        responses from this machine's disk, not from the archive, runs any
+        together."""
+        return getattr(self.archive, "spool", None) is not None and (
+            reconciliation_db.are_single_days(claims)
+            or len({claim.normalized_tag for claim in claims}) == len(claims)
+            and len({claim.endpoint for claim in claims}) == 1
+            and all(claim.work_type == "process_observation" and claim.priority == PYTHON_RESET_PRIORITY
+                    and claim.endpoint in {"profile", "battle_log"} and claim.response_hash is not None
+                    and claim.normalized_tag is not None and claim.observed_at is not None
+                    and claim.http_status is not None and 200 <= claim.http_status < 300
+                    and claim_contract_error(claim) is None for claim in claims))
 
     def _process_in_step(self, claims: list[Claim], lease_seconds: int) -> list[ProcessResult]:
         """Run claims ``_can_go_in_step`` allows together. An error undoes
@@ -932,9 +942,7 @@ class ObservationProcessor:
             try:
                 with (self.stage_metrics.measure(WORKER_JOB_STAGES[claims[0].work_type], len(claims))
                       if self.stage_metrics is not None else nullcontext()):
-                    live = {claim.job_id for claim in reconciliation_db.complete_days(self.database, claims)}
-                results = {claim.job_id: ProcessResult(
-                    claim.job_id, "processed" if claim.job_id in live else "lease_lost") for claim in claims}
+                    results = self._complete_together(claims[0].endpoint, claims)
             except Exception as error:  # noqa: BLE001 - each job meets it again on its own
                 timed_out = isinstance(error, (QueryCanceled, *SESSION_ENDED, *POOL_BUSY))
                 print(json.dumps({"event": "jobs_in_step", "status": "handed_back" if timed_out else "run_one_by_one",
@@ -951,6 +959,41 @@ class ObservationProcessor:
             with suppress(LeaseLost, Error):
                 self.database.renew_claim(waiting, lease_seconds=lease_seconds)
         return self._process_claim(claims[0], lease_seconds=lease_seconds)
+
+    def _complete_together(
+        self, endpoint: str | None, claims: list[Claim]
+    ) -> dict[int, ProcessResult]:
+        """The result of each claim done together; the rest must run alone."""
+        if endpoint is None:
+            live = reconciliation_db.complete_days(self.database, claims)
+            outcomes = dict.fromkeys((claim.job_id for claim in claims), "processed")
+        else:
+            read = []
+            for claim in claims:
+                started_at = monotonic()
+                body = self.archive.spool.verify(claim.response_hash)
+                self._record_stage("python_archive_local_verify", started_at)
+                if body is not None:
+                    read.append((claim, self._parse_player_response(claim, body)))
+            complete = (ingestion.complete_profiles if endpoint == "profile"
+                        else battle_ingestion.complete_battle_logs)
+            live = complete(self.database, read)
+            outcomes = {claim.job_id: "processed_with_gaps" if getattr(
+                response, "has_row_gap", False) else "processed" for claim, response in read}
+        kept = {claim.job_id for claim in live}
+        return {job_id: ProcessResult(job_id, outcome if job_id in kept else "lease_lost")
+                for job_id, outcome in outcomes.items()}
+
+    def _parse_player_response(self, claim: Claim, body: bytes) -> Any:
+        """``claim``'s saved profile or battle log."""
+        started_at = monotonic()
+        scope: dict[str, Any] = {
+            "expected_tag": claim.normalized_tag, "observed_at": claim.observed_at,
+            "endpoint_version": claim.endpoint_version, "parser_version": claim.parser_version}
+        parsed: Any = (parse_profile(body, tier_names=self.tier_names, **scope)
+                       if claim.endpoint == "profile" else parse_battle_log(body, **scope))
+        self._record_stage(f"python_parse_{claim.endpoint}", started_at)
+        return parsed
 
     def _process_claim(self, claim: Claim, *, lease_seconds: int) -> ProcessResult:
         stage = WORKER_JOB_STAGES.get(claim.work_type)
@@ -1183,16 +1226,7 @@ class ObservationProcessor:
             if claim.endpoint == "profile":
                 if claim.normalized_tag is None or claim.endpoint_version is None:
                     return self._fail(claim, "missing_player_scope", retryable=False)
-                parse_started_at = monotonic()
-                profile = parse_profile(
-                    archived.body,
-                    tier_names=self.tier_names,
-                    expected_tag=claim.normalized_tag,
-                    observed_at=claim.observed_at,
-                    endpoint_version=claim.endpoint_version,
-                    parser_version=claim.parser_version,
-                )
-                self._record_stage("python_parse_profile", parse_started_at)
+                profile = self._parse_player_response(claim, archived.body)
                 domain_started_at = monotonic()
                 ingestion.complete_profile(self.database, claim, profile)
                 self._record_stage("python_domain_profile", domain_started_at)
@@ -1200,15 +1234,7 @@ class ObservationProcessor:
             elif claim.endpoint == "battle_log":
                 if claim.normalized_tag is None or claim.endpoint_version is None:
                     return self._fail(claim, "missing_player_scope", retryable=False)
-                parse_started_at = monotonic()
-                battle_log = parse_battle_log(
-                    archived.body,
-                    expected_tag=claim.normalized_tag,
-                    observed_at=claim.observed_at,
-                    endpoint_version=claim.endpoint_version,
-                    parser_version=claim.parser_version,
-                )
-                self._record_stage("python_parse_battle_log", parse_started_at)
+                battle_log = self._parse_player_response(claim, archived.body)
                 if battle_ingestion.supersede_battle_log(
                     self.database, claim, battle_log
                 ):

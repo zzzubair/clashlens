@@ -16,6 +16,7 @@ from . import (
 from .db import Claim, Database, enqueue_discovered_players
 from .db_rows import text_value
 from .domain import ranked_day_for
+from .in_step import Ask, Save, Steps, in_step, stepped, steps_of
 from .profile import ParsedProfile
 from .rankings import ParsedOfficialRankings
 from .response_fields import content_fingerprint
@@ -75,6 +76,35 @@ def supersede_profile(database: Database, claim: Claim) -> bool:
 
 
 def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -> None:
+    with database.connection() as connection, connection.transaction():
+        job = claimed_jobs.lock_live_claim(connection, claim)
+        _save_profile(database, connection, claim, profile)
+        claimed_jobs.finish_claim(
+            connection, claim, job, state="complete", outcome="processed"
+        )
+
+
+def complete_profiles(
+    database: Database, profiles: list[tuple[Claim, ParsedProfile]]
+) -> list[Claim]:
+    """``complete_profile`` for different players in step; returns those
+    done, less any whose lease was lost. An error undoes them all."""
+    with database.connection() as connection, connection.transaction():
+        live = claimed_jobs.lock_live_claims(connection, [claim for claim, _ in profiles])
+        reset_baselines.lock_reset_pairs(connection, live)
+        in_step(connection, [
+            steps_of(_save_profile, database, connection, claim, profile)
+            for claim, profile in sorted(profiles, key=lambda item: item[1].normalized_tag)
+            if claim in live])
+        claimed_jobs.finish_claims(connection, live, ["processed"] * len(live))
+    return live
+
+
+@stepped
+def _save_profile(
+    database: Database, connection: Any, claim: Claim, profile: ParsedProfile
+) -> Steps:
+    """Save one profile in the caller's transaction."""
     projection = _profile_semantic_projection(profile)
     # The clan tag links the clan in the game. It stays out of the projection,
     # so it alone never makes a new profile version.
@@ -94,198 +124,192 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
         tier_names=((profile.league_tier_id, profile.league_tier_name),)
         if profile.eligibility_state != "uncertain" else (),
     )
-    with database.connection() as connection:
-        with connection.transaction():
-            job = claimed_jobs.lock_live_claim(connection, claim)
-            parsed_payload_id = source_storage.record_parsed_payload(
-                connection,
-                endpoint=endpoint,
-                response_hash=response_hash,
-                parser_version=profile.parser_version,
-                schema_version=schema_version,
-                parse_outcome="valid",
-                parsed_json=profile.profile_json,
-                representation="player_profile_versions",
+    parsed_payload_id = yield from steps_of(
+        source_storage.record_parsed_payload, connection,
+        endpoint=endpoint,
+        response_hash=response_hash,
+        parser_version=profile.parser_version,
+        schema_version=schema_version,
+        parse_outcome="valid",
+        parsed_json=profile.profile_json,
+        representation="player_profile_versions",
+    )
+    found = Ask("SELECT id FROM players WHERE normalized_tag = %s", "text",
+                (profile.normalized_tag,))
+    [players] = yield [found]
+    if not players:
+        yield [Save(
+            """
+            INSERT INTO players (normalized_tag, active, eligibility_state)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (normalized_tag) DO NOTHING
+            """,
+            (
+                profile.normalized_tag,
+                profile.eligibility_state == "eligible",
+                profile.eligibility_state,
+            ),
+        )]
+        [players] = yield [found]
+    [(player_id,)] = players
+    yield [Ask(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", "text",
+        (
+            f"profile-semantic:{player_id}:{json.dumps(projection, sort_keys=True, separators=(",", ":"))}",
+        ),
+    )]
+    [versions] = yield [Ask(
+        """
+        SELECT version.id
+        FROM player_profile_versions AS version
+        JOIN players AS current_player ON current_player.id = version.player_id
+        WHERE version.player_id = %s AND version.semantic_projection = %s
+        ORDER BY (version.id = current_player.current_profile_version_id) DESC,
+                 version.id DESC
+        LIMIT 1
+        """,
+        "bigint, jsonb", (player_id, Jsonb(projection)),
+    )]
+    created_profile = not versions
+    if created_profile:
+        [versions] = yield [Save(
+            """
+            INSERT INTO player_profile_versions (
+                player_id, observation_id, normalized_tag, endpoint_version,
+                schema_version, parser_version, observed_at, source_http_status,
+                name, trophies, league_tier_id, league_tier_name,
+                eligibility_state, current_league_season_id,
+                previous_league_season_id, eligibility_reason,
+                source_contract_state, season_anchor_state, profile_json,
+                parsed_payload_id, semantic_projection
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s
             )
-            connection.execute(
-                """
-                INSERT INTO players (normalized_tag, active, eligibility_state)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (normalized_tag) DO NOTHING
-                """,
-                (
-                    profile.normalized_tag,
-                    profile.eligibility_state == "eligible",
-                    profile.eligibility_state,
-                ),
+            RETURNING id
+            """,
+            (
+                player_id, observation_id, profile.normalized_tag,
+                profile.endpoint_version, profile.schema_version,
+                profile.parser_version, profile.observed_at, http_status,
+                profile.name, profile.trophies, profile.league_tier_id,
+                profile.league_tier_name, profile.eligibility_state,
+                profile.current_league_season_id,
+                profile.previous_league_season_id,
+                profile.eligibility_reason, profile.source_contract_state,
+                profile.season_anchor_state,
+                Jsonb({"clan": {"name": projection["clan_name"], "tag": clan_tag}}),
+                parsed_payload_id, Jsonb(projection),
+            ),
+            returns=True,
+        )]
+    profile_version_id = int(versions[0][0])
+    if created_profile:
+        anchor_outcome = yield from steps_of(
+            season_anchors.record, connection, profile_version_id, profile
+        )
+    else:
+        [retained_anchor] = yield [Ask(
+            "SELECT outcome FROM season_anchor_evidence WHERE profile_version_id = %s",
+            "bigint", (profile_version_id,),
+        )]
+        anchor_outcome = (
+            AnchorOutcome(text_value(retained_anchor[0][0]))
+            if retained_anchor
+            else (
+                AnchorOutcome.CONFLICT
+                if profile.source_contract_state == "conflict"
+                else AnchorOutcome.NOT_APPLICABLE
             )
-            player = connection.execute(
-                "SELECT id FROM players WHERE normalized_tag = %s",
-                (profile.normalized_tag,),
-            ).fetchone()
-            assert player is not None
-            connection.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                (
-                    f"profile-semantic:{player[0]}:{json.dumps(projection, sort_keys=True, separators=(",", ":"))}",
-                ),
-            )
-            profile_version = connection.execute(
-                """
-                SELECT version.id
-                FROM player_profile_versions AS version
-                JOIN players AS current_player ON current_player.id = version.player_id
-                WHERE version.player_id = %s AND version.semantic_projection = %s
-                ORDER BY (version.id = current_player.current_profile_version_id) DESC,
-                         version.id DESC
-                LIMIT 1
-                """,
-                (player[0], Jsonb(projection)),
-            ).fetchone()
-            created_profile = profile_version is None
-            if created_profile:
-                profile_version = connection.execute(
-                    """
-                    INSERT INTO player_profile_versions (
-                        player_id, observation_id, normalized_tag, endpoint_version,
-                        schema_version, parser_version, observed_at, source_http_status,
-                        name, trophies, league_tier_id, league_tier_name,
-                        eligibility_state, current_league_season_id,
-                        previous_league_season_id, eligibility_reason,
-                        source_contract_state, season_anchor_state, profile_json,
-                        parsed_payload_id, semantic_projection
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s
-                    )
-                    RETURNING id
-                    """,
-                    (
-                        player[0], observation_id, profile.normalized_tag,
-                        profile.endpoint_version, profile.schema_version,
-                        profile.parser_version, profile.observed_at, http_status,
-                        profile.name, profile.trophies, profile.league_tier_id,
-                        profile.league_tier_name, profile.eligibility_state,
-                        profile.current_league_season_id,
-                        profile.previous_league_season_id,
-                        profile.eligibility_reason, profile.source_contract_state,
-                        profile.season_anchor_state,
-                        Jsonb({"clan": {"name": projection["clan_name"], "tag": clan_tag}}),
-                        parsed_payload_id, Jsonb(projection),
-                    ),
-                ).fetchone()
-                assert profile_version is not None
-            profile_version_id = int(profile_version[0])
-            if created_profile:
-                anchor_outcome = season_anchors.record(
-                    connection, profile_version_id, profile
-                )
-            else:
-                retained_anchor = connection.execute(
-                    "SELECT outcome FROM season_anchor_evidence WHERE profile_version_id = %s",
-                    (profile_version_id,),
-                ).fetchone()
-                anchor_outcome = (
-                    AnchorOutcome(text_value(retained_anchor[0]))
-                    if retained_anchor is not None
-                    else (
-                        AnchorOutcome.CONFLICT
-                        if profile.source_contract_state == "conflict"
-                        else AnchorOutcome.NOT_APPLICABLE
-                    )
-                )
-            processing_id = claimed_jobs.record_processing_outcome(
-                connection,
-                claim,
-                outcome="processed",
-                failure_category=(
-                    "season_anchor_conflict"
-                    if anchor_outcome is AnchorOutcome.CONFLICT
-                    else None
-                ),
-                parsed_payload_id=parsed_payload_id,
-            )
-            connection.execute(
-                """
-                INSERT INTO player_profile_effects (
-                    profile_version_id, observation_id, effect_kind,
-                    parsed_payload_id, attempt_id, processing_outcome_id,
-                    observed_at, source_http_status, endpoint_version,
-                    schema_version, parser_version
-                ) VALUES (%s, %s, 'current_profile', %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (observation_id, parser_version, effect_kind) DO NOTHING
-                """,
-                (
-                    profile_version_id, observation_id, parsed_payload_id,
-                    claim.attempt_id, processing_id, profile.observed_at,
-                    http_status, profile.endpoint_version, profile.schema_version,
-                    profile.parser_version,
-                ),
-            )
-            connection.execute(
-                "SELECT id FROM players WHERE id = %s FOR NO KEY UPDATE", (player[0],)
-            )
-            if profile.eligibility_state in {"eligible", "ineligible"}:
-                # The list keeps no negative count, so a lower-league profile
-                # showing one is listed without it.
-                connection.execute(
-                    "SELECT clashlens_note_promotion_candidate(%s, %s, %s, %s)",
-                    (profile.normalized_tag, profile.league_tier_id,
-                     profile.trophies if profile.trophies >= 0 else None, profile.observed_at),
-                )
-            queue_refresh.queue_for_reading(
-                connection, player[0], f"reading:{observation_id}", profile.observed_at
-            )
-            connection.execute(
-                """
-                WITH candidate AS (
-                    SELECT effect.profile_version_id, effect.observed_at,
-                           %s::text AS content_fingerprint,
-                           version.source_contract_state = 'accepted'
-                           AND (
-                               p.current_observed_at IS NULL
-                               OR GREATEST(p.current_observed_at, p.current_profile_confirmed_at) < effect.observed_at
-                               OR (GREATEST(p.current_observed_at, p.current_profile_confirmed_at) = effect.observed_at
-                                   AND effect.id > COALESCE((
-                                       SELECT max(current_effect.id)
-                                       FROM player_profile_effects AS current_effect
-                                       WHERE current_effect.profile_version_id = p.current_profile_version_id
-                                         AND current_effect.effect_kind = 'current_profile'
-                                         AND current_effect.observed_at = p.current_observed_at
-                                   ), 0))
-                           ) AS update_profile
-                    FROM player_profile_effects AS effect
-                    JOIN player_profile_versions AS version
-                      ON version.id = effect.profile_version_id
-                    JOIN players AS p ON p.id = version.player_id
-                    WHERE p.id = %s AND effect.observation_id = %s
-                )
-                UPDATE players AS p
-                SET current_profile_version_id = candidate.profile_version_id,
-                    current_observed_at = candidate.observed_at,
-                    current_profile_fingerprint = candidate.content_fingerprint,
-                    updated_at = CASE
-                        WHEN p.current_profile_version_id IS DISTINCT FROM candidate.profile_version_id
-                        THEN clock_timestamp()
-                        ELSE p.updated_at
-                    END
-                FROM candidate
-                WHERE p.id = %s AND candidate.update_profile
-                """,
-                (fingerprint, player[0], observation_id, player[0]),
-            )
-            # Tracking follows the weekly league record, decided from this
-            # answer within seconds (``league_days.track``).
-            reset_baselines._refresh_reset_baseline_evidence(database, connection, claim)
-            # After the pair evidence, so the Reset's own profile is skipped.
-            queue_refresh.queue_for_reset_proof(
-                connection, player[0], f"reconcile:reset-proof:reading:{observation_id}:{player[0]}",
-                profile.observed_at, observation_id,
-            )
-            claimed_jobs.finish_claim(
-                connection, claim, job, state="complete", outcome="processed"
-            )
+        )
+    processing_id = yield from steps_of(
+        claimed_jobs.record_processing_outcome, connection,
+        claim,
+        outcome="processed",
+        failure_category=(
+            "season_anchor_conflict"
+            if anchor_outcome is AnchorOutcome.CONFLICT
+            else None
+        ),
+        parsed_payload_id=parsed_payload_id,
+    )
+    yield [Save(
+        """
+        INSERT INTO player_profile_effects (
+            profile_version_id, observation_id, effect_kind,
+            parsed_payload_id, attempt_id, processing_outcome_id,
+            observed_at, source_http_status, endpoint_version,
+            schema_version, parser_version
+        ) VALUES (%s, %s, 'current_profile', %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (observation_id, parser_version, effect_kind) DO NOTHING
+        """,
+        (
+            profile_version_id, observation_id, parsed_payload_id,
+            claim.attempt_id, processing_id, profile.observed_at,
+            http_status, profile.endpoint_version, profile.schema_version,
+            profile.parser_version,
+        ),
+    )]
+    yield [Ask("SELECT id FROM players WHERE id = %s FOR NO KEY UPDATE", "bigint", (player_id,))]
+    if profile.eligibility_state in {"eligible", "ineligible"}:
+        # The list keeps no negative count, so a lower-league profile
+        # showing one is listed without it.
+        yield [Save(
+            "SELECT clashlens_note_promotion_candidate(%s, %s, %s, %s)",
+            (profile.normalized_tag, profile.league_tier_id,
+             profile.trophies if profile.trophies >= 0 else None, profile.observed_at),
+        )]
+    yield from steps_of(
+        queue_refresh.queue_for_reading, connection, player_id, f"reading:{observation_id}", profile.observed_at
+    )
+    yield [Save(
+        """
+        WITH candidate AS (
+            SELECT effect.profile_version_id, effect.observed_at,
+                   %s::text AS content_fingerprint,
+                   version.source_contract_state = 'accepted'
+                   AND (
+                       p.current_observed_at IS NULL
+                       OR GREATEST(p.current_observed_at, p.current_profile_confirmed_at) < effect.observed_at
+                       OR (GREATEST(p.current_observed_at, p.current_profile_confirmed_at) = effect.observed_at
+                           AND effect.id > COALESCE((
+                               SELECT max(current_effect.id)
+                               FROM player_profile_effects AS current_effect
+                               WHERE current_effect.profile_version_id = p.current_profile_version_id
+                                 AND current_effect.effect_kind = 'current_profile'
+                                 AND current_effect.observed_at = p.current_observed_at
+                           ), 0))
+                   ) AS update_profile
+            FROM player_profile_effects AS effect
+            JOIN player_profile_versions AS version
+              ON version.id = effect.profile_version_id
+            JOIN players AS p ON p.id = version.player_id
+            WHERE p.id = %s AND effect.observation_id = %s
+        )
+        UPDATE players AS p
+        SET current_profile_version_id = candidate.profile_version_id,
+            current_observed_at = candidate.observed_at,
+            current_profile_fingerprint = candidate.content_fingerprint,
+            updated_at = CASE
+                WHEN p.current_profile_version_id IS DISTINCT FROM candidate.profile_version_id
+                THEN clock_timestamp()
+                ELSE p.updated_at
+            END
+        FROM candidate
+        WHERE p.id = %s AND candidate.update_profile
+        """,
+        (fingerprint, player_id, observation_id, player_id),
+    )]
+    # Tracking follows the weekly league record, decided from this
+    # answer within seconds (``league_days.track``).
+    yield from steps_of(
+        reset_baselines._refresh_reset_baseline_evidence, database, connection, claim)
+    # After the pair evidence, so the Reset's own profile is skipped.
+    yield from steps_of(
+        queue_refresh.queue_for_reset_proof, connection, player_id, f"reconcile:reset-proof:reading:{observation_id}:{player_id}",
+        profile.observed_at, observation_id,
+    )
 
 
 def complete_rankings(

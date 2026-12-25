@@ -20,6 +20,7 @@ from .battle import ParsedBattleRow
 from .db import Database
 from .db_rows import text_value
 from .domain import SEASON_START_TROPHIES, RankedDay
+from .in_step import Ask, Steps, stepped
 from .job_contracts import PYTHON_BACKFILL_PRIORITY
 from .reconciliation import (
     BATTLE_LOG_MAX_ROWS,
@@ -137,12 +138,13 @@ def season_rule_start(
     }
 
 
+@stepped
 def queue_earlier_days(
     connection: Any,
     player_id: int,
     observed_at: datetime,
     rows: list[ParsedBattleRow],
-) -> None:
+) -> Steps:
     """When a player's earliest saved battle log, even one processed after
     newer ones, was saved on Day 1, or holds their battles from an earlier
     day of the Season it was saved in, recalculate from that day: it proves
@@ -156,11 +158,14 @@ def queue_earlier_days(
     ]
     if saved_day.start == saved_day.season_start:
         earlier = [saved_day.start]
-    if not earlier or connection.execute(
+    if not earlier:
+        return
+    [[(has_older,)]] = yield [Ask(
         "SELECT EXISTS (SELECT FROM battle_log_observations"
         " WHERE player_id = %s AND observed_at < %s)",
-        (player_id, observed_at),
-    ).fetchone()[0]:
+        "bigint, timestamptz", (player_id, observed_at),
+    )]
+    if has_older:
         return
     day_recalculation.request(connection, player_id, min(earlier), int(_first_log(connection, player_id)[1]))
 
