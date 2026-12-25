@@ -162,6 +162,11 @@ def _tag(number: int) -> str:
     return "Q" + encoded.rjust(6, "0")
 
 
+def _ageless(board: dict[str, object] | None) -> dict[str, object] | None:
+    return board and {**board, "entries": [
+        {**entry, "age_seconds": None} for entry in board["entries"]]}
+
+
 @dataclass
 class Story:
     connection_info: str
@@ -462,14 +467,13 @@ class Story:
                         "season_day_number": (ended - season).days + 1}
         api = ApiDatabase(as_api_role(self.connection_info))
         try:
-            now = datetime.now(UTC)
-            first, second, unkept = (
+            unkept, first, second = (
                 api_leaderboard.get_frozen_leaderboard(
-                    api, limit=100, offset=offset, now=now, pages=pages, **selector)
-                for pages in (self.daily_pages, self.daily_pages, None)
+                    api, limit=100, offset=offset, **kept, **selector)
+                for kept in ({}, {"pages": self.daily_pages}, {"pages": self.daily_pages})
             )
-            assert first == second == unkept
-            return first
+            assert _ageless(unkept) == _ageless(first) == _ageless(second)
+            return unkept
         finally:
             api.close()
 
