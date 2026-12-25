@@ -1,9 +1,17 @@
-import { Form, Link, redirect, useLoaderData, useNavigation } from "react-router";
+import {
+  Form,
+  Link,
+  redirect,
+  useLoaderData,
+  useNavigation,
+  useRouteLoaderData,
+} from "react-router";
 
 import type { BackHandle } from "../components/BackLink";
 import { SavedLine } from "../components/SavedLine";
 import type { AttackAlertPlayer, AttackAlerts, UndeliveredReason } from "../lib/discord";
 import type { WebsiteErrorResponse } from "../lib/contracts";
+import type { RootLoaderData } from "../lib/root-data";
 import type { Route } from "./+types/account.discord-alerts";
 
 import "../user-profile.css";
@@ -295,6 +303,7 @@ function AlertRows({
   alerts: AttackAlerts | null;
   idempotencyKey: string;
 }) {
+  const newLook = useRouteLoaderData<RootLoaderData>("root")?.newLook === true;
   if (alerts === null) {
     return (
       <p className="notice notice-unavailable" role="alert">
@@ -375,10 +384,10 @@ function AlertRows({
       </ul>
       <img
         className="attack-alert-example"
-        src={`/images/attack-alert-${alerts.darkPicture ? "dark" : "light"}.webp`}
+        src={`${newLook ? "/sundown" : "/images"}/attack-alert-${alerts.darkPicture ? "dark" : "light"}.webp`}
         alt="An attack alert's picture: the Legend day's trophies and rank since the Reset, then each attack and defense."
         width={1200}
-        height={860}
+        height={newLook ? 900 : 860}
         loading="lazy"
         decoding="async"
       />

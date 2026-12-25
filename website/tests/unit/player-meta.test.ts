@@ -91,6 +91,17 @@ describe("player link previews", () => {
     expect(JSON.stringify(tags)).not.toMatch(/6123|6,123|rss/);
   });
 
+  it("shows the Sundown picture while the new look is on, as every surface matches (owner, 25 December 2026)", async () => {
+    mocks.getPlayer.mockResolvedValue(playerNamed("Nova"));
+    const matches = [{ id: "root", loaderData: { newLook: true } }] as never;
+    const tags = meta({ loaderData: await loadFor(TAG), matches });
+    const picture = {
+      property: "og:image",
+      content: `${ORIGIN}/sundown/og-clashlens.png`,
+    };
+    expect(tags).toContainEqual(picture);
+  });
+
   it("shows only the tag when the player has no saved profile", async () => {
     mocks.getPlayer.mockRejectedValue(new PythonApiError(404, { error: "missing" }));
     mocks.getPlayerLookup.mockResolvedValue({ tag: TAG, state: "not_found" });

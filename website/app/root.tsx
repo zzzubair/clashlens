@@ -33,7 +33,7 @@ import { NeedsAccount, type NeedsAccountData } from "./components/NeedsAccount";
 import { Land } from "./components/Land";
 import { HeaderSearch } from "./components/PlayerSearch";
 import { SiteMenu } from "./components/SiteMenu";
-import { ThemeToggle, themeInitialization } from "./components/ThemeToggle";
+import { ThemeToggle, barColor, themeInitialization } from "./components/ThemeToggle";
 import { UpdatesNotice } from "./components/UpdatesNotice";
 import { isDashboardSave } from "./lib/dashboard";
 import { DISCORD_INVITE_URL } from "./lib/discord";
@@ -180,9 +180,10 @@ function newLookWithoutLoaderData(): boolean {
 export function Layout({ children }: { children: ReactNode }) {
   const root = useRouteLoaderData<typeof loader>("root");
   const newLook = root?.newLook ?? newLookWithoutLoaderData();
+  const appIcons = newLook ? "/sundown" : "";
   if (useBarePage()) {
     return (
-      <html lang="en" className="obs-page">
+      <html lang="en" className={newLook ? "obs-page obs-sundown" : "obs-page"}>
         <head>
           <meta charSet="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -201,12 +202,20 @@ export function Layout({ children }: { children: ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="theme-color" content="#eee5d8" suppressHydrationWarning />
+        <meta
+          name="theme-color"
+          content={barColor(newLook).light}
+          suppressHydrationWarning
+        />
         <meta name="color-scheme" content="light dark" />
-        <script dangerouslySetInnerHTML={{ __html: themeInitialization }} />
+        <script dangerouslySetInnerHTML={{ __html: themeInitialization(newLook) }} />
         <link rel="icon" href="/favicon.ico" sizes="32x32" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
-        <link rel="manifest" href="/site.webmanifest" />
+        <link
+          rel="apple-touch-icon"
+          href={`${appIcons}/apple-touch-icon.png`}
+          sizes="180x180"
+        />
+        <link rel="manifest" href={`${appIcons}/site.webmanifest`} />
         {/* The faces brand.css uses on every page, fetched with the page
             instead of after its styles are read. */}
         {(newLook ? NEW_LOOK_FONT_FILES : FONT_FILES).map((href) => (
