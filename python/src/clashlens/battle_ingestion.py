@@ -57,6 +57,10 @@ def supersede_battle_log(
     Rows may come from that log or, once the window has slid, from older
     processed ones. Each battle's selected perspective must also have been
     confirmed at or after this log. Any uncovered row means the log runs.
+
+    The saved lists are matched by battle alone and the player compared after,
+    through IN. With the player inside an EXISTS, PostgreSQL walked the whole
+    primary key for each battle once there were 14.9 million lists.
     """
     day_end = ranked_day_for(battle_log.observed_at).end
     report_hashes = sorted({_report_hash(battle_log, row) for row in battle_log.rows})
@@ -75,10 +79,10 @@ def supersede_battle_log(
                     FROM battle_source_rows AS source
                     WHERE source.report_hash = wanted.report_hash
                       AND (
-                          EXISTS (
-                              SELECT 1 FROM battle_payload_row_lists AS list
+                          player.id IN (
+                              SELECT list.reporting_player_id
+                              FROM battle_payload_row_lists AS list
                               WHERE list.source_row_ids @> ARRAY[source.id]
-                                AND list.reporting_player_id = player.id
                           ) OR EXISTS (
                               SELECT 1 FROM battle_payload_rows AS member
                               WHERE member.source_row_id = source.id
