@@ -866,6 +866,64 @@
   }
 }
 
+/* The Dashboard paints its own signs (look-dashboard.css, look-today.css); its
+   small controls are the ones every other page has. */
+:root[data-look="a"] body .dash-page {
+  :is(
+    .dash-switch,
+    .dash-switch button,
+    .dash-tool,
+    .dash-account-add,
+    .rank-mark,
+    .goal-pace-track,
+    .goal-pace-track > *,
+    .army-bar,
+    .army-bar > *
+  ) {
+    border-radius: 0;
+  }
+  .dash-switch {
+    padding: 0;
+    background: var(--lk-raised);
+    box-shadow: none;
+  }
+  .dash-switch button {
+    color: var(--lk-soft);
+    background: none;
+    box-shadow: none;
+    font-weight: 700;
+  }
+  .dash-switch button[aria-pressed="true"] {
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    box-shadow:
+      inset 0 calc(-1 * var(--lk-px)) 0 #ff8a1f,
+      inset 0 0 0 1px var(--lk-line);
+    font-weight: 800;
+  }
+  .dash-a .da-body > .dash-view-as-form,
+  .da-body > .dash-view-as-form.dash-view-as-form {
+    margin-bottom: 1rem;
+  }
+  .dash-view-as-form :is(input, .button) {
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    border: 0;
+    border-radius: 0;
+    box-shadow: var(--lk-edges);
+  }
+  .dash-card-head h2 > svg {
+    margin-right: 0.4rem;
+  }
+  /* A long fall in rank takes a line of its own instead of the name's room. */
+  @media (max-width: 47.99rem) {
+    .rival-table .rival-moved {
+      display: block;
+      margin: 0;
+    }
+  }
+}
+
 /* The narrowest phones: how old the numbers are, then the buttons, a line each. */
 @media (max-width: 22.5rem) {
   :root[data-look="a"] body .page-shell.player-page .player-hero:not(.look-a) {
