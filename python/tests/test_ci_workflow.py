@@ -851,8 +851,6 @@ def test_pull_requests_changing_only_website_files_or_documents_skip_python_and_
     assert skip == ("true" if skipped else "")
     for name in ("python-tests", "containers"):
         job = jobs[name]
-        # The job itself starts on every pull request, so Required checks
-        # sees it pass.
         assert _runs(job.get("if", "always()"), "pull_request")
         steps = job["steps"]
         check = next(i for i, step in enumerate(steps) if step.get("id") == "changes")
@@ -872,7 +870,6 @@ def test_a_file_moved_out_of_python_into_the_website_runs_every_check(tmp_path) 
 
 
 def test_an_unreadable_change_list_runs_every_check(tmp_path) -> None:
-    # A checkout without the parent commit cannot list the changed files.
     assert _changed_files_check(tmp_path, lambda repo, git: None) == ""
 
 
@@ -881,7 +878,6 @@ def test_main_and_manual_runs_never_skip_python_or_container_checks(event) -> No
     jobs = _workflow()["jobs"]
     for name in ("python-tests", "containers"):
         check = next(s for s in jobs[name]["steps"] if s.get("id") == "changes")
-        # The check does not run, so it sets no `skip` and every step runs.
         assert not _runs(check["if"], event)
         assert all(_step_runs(step) for step in jobs[name]["steps"])
     for name in ("website-tests", "packaged-python-tests", "container-runtime"):
