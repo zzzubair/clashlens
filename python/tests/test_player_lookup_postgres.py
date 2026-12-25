@@ -1033,7 +1033,7 @@ def test_players_in_every_state_are_looked_up_together(database_url):
         try:
             for number, tag in enumerate(confirmed):
                 seed_profile(database, tag, 5000 + number)
-            for tag in first_checks:
+            for tag in ("#CC2", *first_checks):
                 submit(database, tag)
             with psycopg.connect(info) as connection:
                 for tag, (player, profile) in confirmed.items():
@@ -1042,6 +1042,7 @@ def test_players_in_every_state_are_looked_up_together(database_url):
                             connection.execute(
                                 f"UPDATE {table} SET {column} = %s WHERE normalized_tag = %s",
                                 (value, tag))
+                connection.execute("UPDATE players SET active = true WHERE normalized_tag = '#CC2'")
                 connection.execute("DELETE FROM league_week_dirty")
                 connection.execute(
                     "INSERT INTO league_week_dirty (player_id, week_start, source)"
@@ -1063,7 +1064,7 @@ def test_players_in_every_state_are_looked_up_together(database_url):
                     self.reads += 1
                     return self.connection.execute(*args)
 
-            tags = ["#QQ2", *first_checks, *reversed(confirmed)]
+            tags = ["#QQ2", "#CC2", *first_checks, *reversed(confirmed)]
             with database.pool.connection() as connection:
                 together = api_player_lookup.read_lookups(connection, tags, NOW)
                 alone = [api_player_lookup.read_lookup(connection, tag, NOW) for tag in tags]
@@ -1090,6 +1091,7 @@ def test_players_in_every_state_are_looked_up_together(database_url):
         "#GQ2": {"state": "tracking"}, "#CQ2": {"state": "checking"},
         "#JQ2": {"state": "unknown"}, "#UQ2": {"state": "checking"},
         "#VQ2": {"state": "not_found"}, "#QC2": {"state": "failed"}, "#QQ2": {"state": "unknown"},
+        "#CC2": {"state": "tracking", "reason": "pending"},
     }.items()}
     assert (known.reads, everyone.reads, nobody.reads) == (2, 2 + 1 + len(first_checks), 0)
 

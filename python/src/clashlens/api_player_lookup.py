@@ -120,7 +120,7 @@ def read_lookups(
             f"SELECT player.normalized_tag, {_STANDING_SQL} = ANY(%s)", (tags,)
         ).fetchall()
     } if tags else {}
-    confirmed = [row[0] for row in rows.values() if row[1] or row[3]]
+    confirmed = [row[0] for row in rows.values() if row[3]]
     newest = {
         player_id: row for player_id, *row in connection.execute(
             _newest_profile_sql("player.id, "), _newest_profile_params(confirmed, now)

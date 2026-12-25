@@ -175,6 +175,7 @@ def test_joining_by_invite_link(site: Site) -> None:
     site.link("joiner", "#8PY")
     site.link("joiner", "#9QQ")
     site.link("joiner", "#PPP", "not_in_legend")
+    site.link("joiner", "#QC2", "unchecked")
     crew_id = site.make("owner", ["#2PP"], size=3)
     code = site.invite("owner", crew_id)
 
@@ -191,6 +192,7 @@ def test_joining_by_invite_link(site: Site) -> None:
         ("#8PY", "ok"),
         ("#9QQ", "ok"),
         ("#PPP", "not_in_legend"),
+        ("#QC2", "unchecked"),
     ]
     assert site.accept("joiner", code, ["#PPP"]).payload["error"] == "player_not_in_legend"
     joined = site.accept("joiner", code, ["#8PY"])
