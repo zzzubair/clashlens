@@ -188,7 +188,8 @@
 :root[data-look="a"][data-theme="dark"] .da-story {
   --da-up: #58d96c;
   --da-down: #ff7a5c;
-  --da-mix: 13%;
+  /* Above 12.5% the darkest green square holds light words under 4.5:1. */
+  --da-mix: 12.5%;
 }
 :root[data-look="a"] .da-story-head {
   display: flex;
@@ -295,6 +296,10 @@
   color: var(--lk-soft);
   font-size: 11px;
   font-weight: 700;
+}
+:root[data-look="a"] .da-days [data-kind="played"][data-tone] .da-day-n {
+  /* The soft brown falls under 4.5:1 on the strongest greens and reds. */
+  color: inherit;
 }
 :root[data-look="a"] [data-kind="today"] .da-day-n {
   color: var(--lk-trophy);
