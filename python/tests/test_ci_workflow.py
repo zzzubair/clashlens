@@ -411,14 +411,13 @@ BROWSER_INSTALL = ["playwright", "install", "--with-deps", "chromium", "webkit"]
     [
         [],
         ["npm", "audit"],
-        ["tsc", "--noEmit"],
-        ["vitest", "run"],
-        ["npx", *BROWSER_INSTALL],
-        ["dev", "build"],
         ["react-router", "build"],
         ["playwright", "test"],
+        pytest.param(["tsc", "--noEmit"], id="typecheck"),
+        pytest.param(["vitest", "run"], id="unit"),
+        pytest.param(["npx", *BROWSER_INSTALL], id="browser-install"),
+        pytest.param(["dev", "build"], id="image-build"),
     ],
-    ids=" ".join,
 )
 def test_website_job_uses_node_24_lockfile_and_browser_acceptance_gate(
     command_workspace, failure, shard

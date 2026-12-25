@@ -249,7 +249,7 @@ apply_migrations() {
   local migration name applied sql=("$PODMAN_BIN" exec -i "$POSTGRES" psql -v ON_ERROR_STOP=1 -U clashlens -d clashlens)
   "${sql[@]}" < "$ROOT/deploy/migrations/0001_collector.sql" >/dev/null
   applied=$("${sql[@]}" -Atq -c 'SELECT version FROM clash_lens_schema_migrations' </dev/null)
-  # One psql for every file, each in a session of its own as ./ops gives it.
+  # One psql for all files, but reconnect for each so session settings cannot leak.
   for migration in "$ROOT"/deploy/migrations/*.sql; do
     name=${migration##*/}
     [[ $'\n'"$applied"$'\n' == *$'\n'"$((10#${name%%_*}))"$'\n'* ]] && continue

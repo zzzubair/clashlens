@@ -40,7 +40,7 @@ const account = (page: Page, tag: string) =>
 test("an invite is accepted with 2 of 3 accounts, a signed-out visitor looks inside, one is kicked, and places stay above those in use", async ({
   browser,
 }) => {
-  // Five links, each tried again after 11 seconds when the game is busy.
+  // Five links share the game's one verification per second with other tests.
   test.setTimeout(200_000);
   const captain = await clasher(browser, "3101", "crewcaptain", "Crew Captain");
   const mate = await clasher(browser, "3102", "crewmate", "Crew Mate");

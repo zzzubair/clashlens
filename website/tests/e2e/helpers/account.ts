@@ -113,12 +113,17 @@ export async function ensureAccount(
 const LINK_TURN_PORT = 21_173;
 
 async function takeLinkTurn(): Promise<() => void> {
+  const deadline = performance.now() + 30_000;
   for (;;) {
     const turn = createServer().listen(LINK_TURN_PORT, "127.0.0.1");
     try {
       await once(turn, "listening");
       return () => turn.close();
-    } catch {
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) {
+        throw error;
+      }
+      if (performance.now() >= deadline) throw error;
       await sleep(100);
     }
   }
@@ -142,13 +147,17 @@ export async function linkPlayer(
 ): Promise<void> {
   const step = { timeout: 3_000 };
   let tried = false;
+  let turnFailure: unknown;
   await expect(async () => {
     if (tried && (await page.getByLabel("Player tag").count()) === 0) {
       await expect(page).toHaveURL(done, step);
       return;
     }
     tried = true;
-    const endTurn = await takeLinkTurn();
+    const endTurn = await takeLinkTurn().catch((error: unknown) => {
+      turnFailure = error;
+    });
+    if (!endTurn) return;
     try {
       await page.getByLabel("Player tag").fill(tag, step);
       await page
@@ -160,6 +169,7 @@ export async function linkPlayer(
       setTimeout(endTurn, 1_000);
     }
   }).toPass({ intervals: [1_000, 11_000], timeout: 90_000 });
+  if (turnFailure) throw turnFailure;
 }
 
 export async function expectNoSeriousAccessibilityViolations(page: Page): Promise<void> {
