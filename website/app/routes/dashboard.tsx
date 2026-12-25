@@ -35,7 +35,7 @@ import type { LinkedPlayerCard } from "../lib/account-contracts";
 import type { RootLoaderData } from "../lib/root-data";
 import { publicPageMeta } from "../lib/blog";
 import type { Calendar, PlayerPage, WebsiteErrorResponse } from "../lib/contracts";
-import type { CardId, DashboardSettings } from "../lib/dashboard";
+import type { DashboardSettings } from "../lib/dashboard";
 import {
   ACCOUNT_CARDS,
   CARD_IDS,
@@ -186,7 +186,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       readCards(
         (only
           ? CARD_IDS.filter((card) => only.includes(card))
-          : withSeasonStory(shownCards(settings.layout), isNewLookEnabled())
+          : shownCards(settings.layout)
         ).filter((card) => viewing === undefined || !ACCOUNT_CARDS.includes(card)),
         {
           client,
@@ -268,10 +268,6 @@ function dashboardPreview(request: Request, newLook: boolean): DashboardPreview 
     layout: cookie("cl-dash") === "current" ? "current" : "today",
     day: cookie("cl-day") === "sample" ? "sample" : "live",
   };
-}
-
-function withSeasonStory(cards: CardId[], newLook: boolean): CardId[] {
-  return newLook && !cards.includes("heat-map") ? [...cards, "heat-map"] : cards;
 }
 
 /** The front page, with the top players when the private API answers. */
@@ -593,7 +589,7 @@ function SignedInDashboard({
       </DashboardHero>
     ) : null;
   const story =
-    selected && newLook ? (
+    selected && newLook && shownCards(settings.layout).includes("heat-map") ? (
       <SeasonDaysRead
         read={loaderData.cards["heat-map"]}
         now={{ trophies: selected.trophies, rank: selected.rank }}
