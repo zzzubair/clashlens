@@ -200,7 +200,7 @@ def queue_for_reading(connection: Any, player_id: int, evidence: str, at: dateti
             SELECT ranked_day_start, ranked_day_end FROM ranked_day_versions
             WHERE player_id = %(player)s AND reconciliation_rule_version = %(rule)s
               AND official_season_id IN (%(season)s, %(previous)s, 'unknown')
-              AND ranked_day_start > %(at)s - %(window)s - interval '1 day'
+              AND ranked_day_start > %(at)s - %(window)s - interval '24 hours'
               AND ranked_day_start <= %(at)s
         )
         SELECT day.ranked_day_start FROM (
