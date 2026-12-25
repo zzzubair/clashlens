@@ -44,12 +44,7 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
 }) => {
   test.setTimeout(150_000);
   const errors = trackPageErrors(page);
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", "fixture-google-subject-3201");
-    await route.continue({ url: url.href });
-  });
-  await signIn(page);
+  await signIn(page, "3201");
   await ensureAccount(page, "lensboard", "Lens Board");
 
   await page.goto("/account/verify-player");
@@ -292,12 +287,7 @@ async function signInWithPlayers(
   username: string,
   tags: string[],
 ) {
-  await page.route("**/authorize?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.set("login_hint", subject);
-    await route.continue({ url: url.href });
-  });
-  await signIn(page);
+  await signIn(page, subject);
   await ensureAccount(page, username, "Lens Switch");
   for (const tag of tags) {
     await page.goto("/account/verify-player");
@@ -312,10 +302,7 @@ test("a switch shows the chosen player at once, never the last one's numbers, an
   const errors = trackPageErrors(page);
   // Two fake Clash API players in Legend League that no other browser test links.
   const [first, second] = ["#Q00VC", "#Q00VU"] as const;
-  await signInWithPlayers(page, "fixture-google-subject-3202", "lensswitch", [
-    first,
-    second,
-  ]);
+  await signInWithPlayers(page, "3202", "lensswitch", [first, second]);
   const welcome = page.getByRole("dialog", { name: "Your dashboard" });
   await expect(async () => {
     await page.goto(`/?player=${encodeURIComponent(first)}`);

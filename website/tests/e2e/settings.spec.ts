@@ -9,6 +9,8 @@ import {
   trackPageErrors,
 } from "./helpers/account";
 
+test.use({ extraHTTPHeaders: { "CF-Connecting-IP": "203.0.113.202" } });
+
 const KEPT = "#Q00V9";
 const UNLINKED = "#Q00VY";
 
@@ -21,8 +23,8 @@ test("Settings saves the name and default player, and unlinks a player after a c
   page,
 }) => {
   const errors = trackPageErrors(page);
-  await signIn(page);
-  await ensureAccount(page, "lensscout", "Lens Scout");
+  await signIn(page, "3607");
+  await ensureAccount(page, "lenssettings", "Lens Scout");
   for (const tag of [KEPT, UNLINKED]) await link(page, tag);
 
   await page.getByRole("link", { name: "Edit your profile in Settings" }).click();
@@ -69,8 +71,8 @@ test("Settings saves the name and default player, and unlinks a player after a c
 test("Save stays busy, and the rejected name's warning stays away, until the saved name loads", async ({
   page,
 }) => {
-  await signIn(page);
-  await ensureAccount(page, "lensscout", "Lens Scout");
+  await signIn(page, "3608");
+  await ensureAccount(page, "lenssaving", "Lens Scout");
   await page.goto("/account/settings");
   const name = page.getByLabel("Display name");
   const save = page.locator(".settings-name").getByRole("button");

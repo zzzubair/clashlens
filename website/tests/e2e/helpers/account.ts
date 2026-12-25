@@ -63,8 +63,17 @@ async function signInWith(page: Page, provider: "Google" | "Discord"): Promise<v
   }
 }
 
+export async function useIdentity(page: Page, identity: string): Promise<void> {
+  await page.route("**/authorize?*", async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("login_hint", `fixture-google-subject-${identity}`);
+    await route.continue({ url: url.href });
+  });
+}
+
 /** Complete the local Google sign-in flow against the loopback provider. */
-export async function signIn(page: Page): Promise<void> {
+export async function signIn(page: Page, identity?: string): Promise<void> {
+  if (identity) await useIdentity(page, identity);
   await signInWith(page, "Google");
 }
 
@@ -95,15 +104,15 @@ export async function ensureAccount(
   ).toBeVisible();
 }
 
-// When it was this test run's last attempt to link a player.
 let lastLinkAttempt = 0;
 
 /**
  * Link a fake player on the open Link page, which the fixture verifies by its
- * token, and wait to land on `done`. The game's verify call has a small budget
- * a second that the collector shares, so a busy second is tried again. Every
- * attempt counts toward six a minute per account and per address, so attempts
- * across all tests stay 11 seconds apart.
+ * token, and wait to land on `done`. The game answers one verify call a second,
+ * so attempts stay that far apart and a busy second is tried again. Every
+ * attempt counts toward six a minute per account and per address: tests that
+ * link more than one player browse from their own address, and a third try
+ * waits 11 seconds.
  */
 export async function linkPlayer(
   page: Page,
@@ -111,13 +120,13 @@ export async function linkPlayer(
   done: RegExp | string = /\?linked=/,
 ): Promise<void> {
   await expect(async () => {
-    await page.waitForTimeout(Math.max(0, lastLinkAttempt + 11_000 - Date.now()));
+    await page.waitForTimeout(Math.max(0, lastLinkAttempt + 1_200 - Date.now()));
     await page.getByLabel("Player tag").fill(tag);
     await page.getByLabel("API token", { exact: true }).fill(`VERIFY-${tag.slice(1)}`);
     lastLinkAttempt = Date.now();
     await page.getByRole("button", { name: "Link player" }).click();
     await expect(page).toHaveURL(done, { timeout: 3_000 });
-  }).toPass({ timeout: 90_000 });
+  }).toPass({ intervals: [1_000, 11_000], timeout: 90_000 });
 }
 
 export async function expectNoSeriousAccessibilityViolations(page: Page): Promise<void> {
