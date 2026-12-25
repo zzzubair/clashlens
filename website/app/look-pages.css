@@ -77,10 +77,8 @@
 
 :root[data-look="a"] body {
   > :is(.page-back, .updates-notice) {
-    z-index: 2;
-  }
-  > .page-back {
     position: relative;
+    z-index: 2;
   }
   > main:not(.look-a) {
     padding-bottom: 1.5rem;
@@ -821,6 +819,9 @@
   .sign-in-main .lede {
     color: var(--lk-soft);
     font-weight: 600;
+  }
+  > .analytics-choice .button {
+    min-height: 2.75rem;
   }
   .teaser-range {
     flex-wrap: wrap;
