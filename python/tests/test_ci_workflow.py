@@ -16,7 +16,10 @@ import yaml
 
 CI_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
 LOCKED_ENVIRONMENT = "/tmp/clashlens-ci-venv"
-TEST_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5432/clashlens"
+TEST_DATABASE_URL = (
+    "postgresql://postgres:postgres@/clashlens?host=/tmp/clashlens-postgres"
+)
+DATABASE_SOCKET = ["/tmp/clashlens-postgres:/var/run/postgresql"]
 RUNTIME_REQUIREMENTS = "/tmp/clashlens-runtime-requirements.txt"
 THROWAWAY_DATABASE = "-c fsync=off -c full_page_writes=off -c synchronous_commit=off"
 
@@ -211,7 +214,7 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
         "POSTGRES_USER": "postgres",
         "POSTGRES_INITDB_ARGS": THROWAWAY_DATABASE,
     }
-    assert postgres["ports"] == ["5432:5432"]
+    assert postgres["volumes"] == DATABASE_SOCKET
     for step in job["steps"]:
         if "run" in step:
             if "if" in step:
@@ -628,7 +631,7 @@ def _run_runtime_audit(command_workspace, clock: str) -> subprocess.CompletedPro
 
 
 PACKAGED_DATABASE_URL = (
-    "postgresql://clashlens:clashlens-dev@127.0.0.1:5432/clashlens_test?sslmode=disable"
+    "postgresql://clashlens:clashlens-dev@/clashlens_test?host=/run/clashlens-postgres"
 )
 
 
@@ -647,7 +650,7 @@ def test_packaged_python_groups_run_the_full_packaged_suite_once(
         "POSTGRES_USER": "clashlens",
         "POSTGRES_INITDB_ARGS": THROWAWAY_DATABASE,
     }
-    assert postgres["ports"] == ["5432:5432"]
+    assert postgres["volumes"] == DATABASE_SOCKET
     for step in job["steps"]:
         if "run" not in step:
             continue
@@ -692,6 +695,7 @@ def test_packaged_python_groups_run_the_full_packaged_suite_once(
     ]
     assert tests[:-1] == [
         "run", "--rm", "--network", "host", "--tmpfs", "/tmp:rw,mode=1777",
+        "--volume", "/tmp/clashlens-postgres:/run/clashlens-postgres",
         "--env", f"CLASHLENS_TEST_DATABASE_URL={PACKAGED_DATABASE_URL}",
         "--env", "JOB", image, "sh", "-c",
     ]
