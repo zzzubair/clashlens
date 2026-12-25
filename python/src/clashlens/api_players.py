@@ -717,6 +717,9 @@ NEWEST_PROFILE_JOIN = f"""
         FROM player_profile_versions AS version
         WHERE version.id = {api_player_lookup.newest_profile_id_sql(
             "version.normalized_tag = player.normalized_tag")}
+        -- One indexed lookup per player: without this, a list of 100 could
+        -- read every player's saved profiles instead.
+        OFFSET 0
     ) AS profile ON profile.player_id = player.id
 """
 
