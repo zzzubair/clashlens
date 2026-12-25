@@ -220,42 +220,35 @@ def recalculate_ranked_day(
     # player-day. Serialize their version/publication writes while
     # allowing unrelated player-days to reconcile concurrently.
     ranked_day_inputs.lock_ranked_day(connection, player_id, ranked_day)
-    now_row = connection.execute("SELECT clock_timestamp()").fetchone()
-    assert now_row is not None
-    now = now_row[0]
     from .season_lifecycle import (
         SEASON_DETAIL_RETIRED,
         acquire_season_lock_shared,
         is_detail_retired_for_day,
-        is_season_detail_retired,
     )
 
-    season_row = connection.execute(
+    now, player_exists, season_id = connection.execute(
         """
-        SELECT official_season_id FROM ranked_day_versions
-        WHERE player_id = %s AND ranked_day_start = %s
-        ORDER BY id DESC LIMIT 1
+        SELECT clock_timestamp(),
+               EXISTS (SELECT FROM players WHERE id = %(player)s),
+               (SELECT official_season_id FROM ranked_day_versions
+                WHERE player_id = %(player)s AND ranked_day_start = %(day)s
+                ORDER BY id DESC LIMIT 1)
         """,
-        (player_id, ranked_day.start),
+        {"player": player_id, "day": ranked_day.start},
     ).fetchone()
-    season_id = text_value(season_row[0]) if season_row else None
-    if season_id is None:
+    if season_id is not None:
+        season_id = text_value(season_id)
+    else:
         season_day = anchored_day(connection, ranked_day.start)[1]
         season_id = season_day.official_season_id if season_day else None
     if season_id is not None and season_id != "unknown":
         acquire_season_lock_shared(connection, season_id)
-    if is_detail_retired_for_day(connection, ranked_day.start) or (
-        season_id is not None and is_season_detail_retired(connection, season_id)
-    ):
+    if is_detail_retired_for_day(connection, ranked_day.start, season_id):
         raise DomainRuleError(
             SEASON_DETAIL_RETIRED,
             f"ranked day {ranked_day.start.isoformat()} is retired",
         )
-    player = connection.execute(
-        "SELECT id, normalized_tag FROM players WHERE id = %s",
-        (player_id,),
-    ).fetchone()
-    if player is None:
+    if not player_exists:
         raise ValueError(f"unknown reconciliation player id {player_id}")
     league = league_days.day_league(connection, player_id, ranked_day)
     if not league.legend_day:
@@ -782,6 +775,7 @@ def recalculate_ranked_day(
         ranked_day_version_id=version_id,
         result=result,
         contribution_evidence=contribution_evidence,
+        fenced_season=season_id,
     )
     if result.state == "Live" or now < ranked_day.end + DAY_END_RECALCULATION_DELAY:
         _enqueue_day_end_reconciliation(connection, player_id, ranked_day)
@@ -954,8 +948,11 @@ def _publish_player_daily_log(
     ranked_day_version_id: int,
     result: ReconciliationResult,
     contribution_evidence: list[dict[str, Any]],
+    fenced_season: str | None = None,
 ) -> None:
-    if official_season_id != "unknown":
+    """Save the day the API shows. ``fenced_season`` is one this transaction
+    already locked and found open, so it is not checked again."""
+    if official_season_id not in ("unknown", fenced_season):
         from .season_lifecycle import (
             SEASON_DETAIL_RETIRED,
             acquire_season_lock_shared,
