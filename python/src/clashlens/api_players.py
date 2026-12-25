@@ -34,7 +34,7 @@ from .api_player_presentation import (
     withhold_unsupported_entries,
 )
 from .api_player_season_facts import historical_facts, player_facts
-from .army_decoder import SIEGE_TROOP_IDS, DecodedArmy, decode_army_share_code
+from .army_decoder import SIEGE_TROOP_IDS, army_unit_ids
 from .catalog import unit_label
 from .db_rows import text_value
 from .domain import (
@@ -601,16 +601,8 @@ def army_units(codes: Iterable[str | None]) -> dict[str, dict[str, Any]]:
     and whether the army shows it as a siege machine, as the decoder sorts
     them."""
     ids: set[str] = set()
-    for code in codes:
-        army = decode_army_share_code(code)
-        if not isinstance(army, DecodedArmy):
-            continue
-        for fact in (*army.home_troops, *army.cc_troops, *army.spells, *army.siege):
-            ids.add(fact.typed_id)
-        for hero in army.heroes:
-            ids.update((hero.hero_typed_id, *hero.equipment_typed_ids))
-            if hero.pet_typed_id is not None:
-                ids.add(hero.pet_typed_id)
+    for code in {code for code in codes if isinstance(code, str)}:
+        ids.update(army_unit_ids(code))
     return {
         typed_id: {"name": unit_label(typed_id), "siege": typed_id in SIEGE_TROOP_IDS}
         for typed_id in sorted(ids)
