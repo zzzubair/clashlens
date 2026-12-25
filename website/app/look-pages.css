@@ -161,6 +161,7 @@
     .sign-in-main,
     .sign-in-page > .teaser-board,
     .player-page > [aria-label="Player lookup"],
+    main > .settings-list,
     .notice:not(.sample-data-notice)
   ) {
     position: relative;
@@ -170,6 +171,15 @@
     border-radius: 0;
     box-shadow: var(--lk-sign);
     text-shadow: none;
+  }
+  main > .settings-list + :is(.settings-list, .attack-alert-example) {
+    margin-top: 1.5rem;
+  }
+  .attack-alert-example {
+    display: block;
+    border: 0;
+    border-radius: 0;
+    box-shadow: var(--lk-sign);
   }
   /* A sign inside a sign is a part of it. */
   :is(.standings-board, .form-panel, .crew-board, .sign-in-main, .analytics-results)

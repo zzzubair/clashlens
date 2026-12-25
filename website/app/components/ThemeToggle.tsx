@@ -1,19 +1,26 @@
 import { useEffect, useState } from "react";
 
+import { skyTop } from "../lib/land";
+
 const STORAGE_KEY = "clashlens-theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 const BAR_COLOR = { light: "#eee5d8", dark: "#120d0a" };
+const SUNDOWN_BAR_COLOR = { light: skyTop(false), dark: skyTop(true) };
 let themeFrame = 0;
 
 // A saved choice wins; otherwise the device's light or dark setting. Runs before
 // paint so the page never flashes the other theme.
-export const themeInitialization = `(() => {
+export const themeInitialization = (newLook: boolean) => `(() => {
   let saved;
   try { saved = localStorage.getItem("${STORAGE_KEY}"); } catch {}
   const dark = saved === "dark" || saved === "light" ? saved === "dark" : matchMedia("${DARK_QUERY}").matches;
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "${BAR_COLOR.dark}" : "${BAR_COLOR.light}");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "${barColor(newLook).dark}" : "${barColor(newLook).light}");
 })();`;
+
+export function barColor(newLook: boolean) {
+  return newLook ? SUNDOWN_BAR_COLOR : BAR_COLOR;
+}
 
 export function ThemeToggle() {
   const [dark, setDark] = useState(false);
@@ -97,5 +104,8 @@ function applyTheme(dark: boolean) {
   document.documentElement.dataset.theme = theme;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", BAR_COLOR[theme]);
+    ?.setAttribute(
+      "content",
+      barColor(document.documentElement.dataset.look === "a")[theme],
+    );
 }

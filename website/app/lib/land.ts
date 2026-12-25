@@ -112,6 +112,10 @@ const NIGHT: LandInk = {
   gem: ["#ffc23c", "#ff8552", "#ffe9a0"],
 };
 
+export function skyTop(night: boolean): string {
+  return (night ? NIGHT : DAY).sky[0];
+}
+
 export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void {
   const pitch = landPitch(options.width);
   const W = Math.max(1, Math.round(options.width / pitch));
