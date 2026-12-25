@@ -653,6 +653,7 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
                     while not observer.execute(
                         "SELECT count(*) FROM pg_locks"
                         " WHERE locktype = 'advisory' AND NOT granted"
+                        " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
                     ).fetchone()[0]:
                         assert time.monotonic() < deadline, "history never waited"
                         time.sleep(0.05)

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 import psycopg
 import pytest
 from claim_jobs_postgres_support import (
     _insert_job,
     _insert_observation,
-    _production_database,
 )
 from domain_test_support import domain_database
 
@@ -32,6 +32,16 @@ def _database_text(value: str | bytes) -> str:
     if isinstance(value, bytes):
         return value.decode("ascii")
     return value
+
+
+@pytest.fixture(scope="module")
+def production_depth(database_url: str) -> Iterator[str]:
+    """The name of one deep queue's database, for each test to copy."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            _seed_production_depth(connection)
+            database = connection.info.dbname
+        yield database
 
 
 def _seed_production_depth(connection: psycopg.Connection) -> None:
@@ -233,7 +243,7 @@ def _response_job(connection: psycopg.Connection, key: str, **fields) -> int:
 
 
 def test_claims_take_only_work_due_by_the_database_clock(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             due = _response_job(connection, "clock-due")
             _response_job(connection, "clock-later", due_at="infinity")
@@ -260,7 +270,7 @@ def test_claims_take_only_work_due_by_the_database_clock(database_url: str) -> N
 def test_every_parallel_lane_finds_work_while_the_others_claim(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             jobs = [
                 _response_job(connection, f"lanes-{index}")
@@ -283,10 +293,11 @@ def test_every_parallel_lane_finds_work_while_the_others_claim(
         assert claim is not None and claim.job_id == jobs[-1]
 
 
-def test_claim_plan_at_production_depth_is_bounded(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+def test_claim_plan_at_production_depth_is_bounded(
+    database_url: str, production_depth: str
+) -> None:
+    with domain_database(database_url, template=production_depth) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            _seed_production_depth(connection)
             # Production queues carry planner statistics (autovacuum analyze);
             # the bounded-plan assertion is meaningful against those.
             connection.execute("ANALYZE python_processing_jobs")
@@ -370,13 +381,12 @@ def _insert_daily_jobs(connection: psycopg.Connection, count: int, due: str) -> 
 
 
 def test_limited_claims_find_their_work_behind_the_other_kind(
-    database_url: str,
+    database_url: str, production_depth: str
 ) -> None:
     # Derived slots must find a daily job behind 19,220 due responses, and
     # response slots a response behind 20,000 older daily jobs, both quickly.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url, template=production_depth) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            _seed_production_depth(connection)
             _insert_daily_jobs(connection, 8, "0 minutes")
             for work_types in (POPULATION_BUILD_WORK_TYPES, DERIVED_WITHOUT_BUILDS):
                 plan_text, millis = _explain_claim(connection, work_types)
@@ -411,7 +421,7 @@ def test_claim_skips_dead_queue_entries_left_before_vacuum(database_url: str) ->
     # Production keeps about a million finished jobs, and every finished job
     # leaves dead queue index entries until vacuum. The claim must look up its
     # few probed ids instead of walking those entries, however many there are.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
             connection.execute(
                 "ALTER TABLE python_processing_jobs SET (autovacuum_enabled = false)"
@@ -505,7 +515,7 @@ def test_claim_probe_skips_unsupported_head_and_keeps_age_fairness(
     # filter, so the oldest supported job is found behind the unsupported
     # head. That old supported priority-100 job must also outrank a fresh
     # unknown-priority job (unbounded age fairness).
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             for index in range(300):
                 observation_id = _insert_observation(
@@ -563,7 +573,7 @@ def test_claim_probe_skips_unsupported_head_and_keeps_age_fairness(
 
 
 def test_unknown_priority_jobs_are_claimable(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             aged_unknown_id = _insert_job(
                 connection,
@@ -610,7 +620,7 @@ def test_unknown_priority_jobs_are_claimable(database_url: str) -> None:
 def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             dependency_id = _insert_job(
                 connection,
@@ -686,7 +696,7 @@ def test_exhausted_dependencies_at_old_priorities_keep_age_fairness(
 
 
 def test_expired_lease_probe_claims_expired_lease_at_depth(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             expired_id = _insert_job(
                 connection,
@@ -764,7 +774,7 @@ def test_expired_lease_probe_claims_expired_lease_at_depth(database_url: str) ->
 def test_reset_live_and_backfill_priorities_are_claimed_in_order(
     database_url: str, reset_first: bool | None, order: tuple[int, int]
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             jobs = {
                 priority: _insert_job(
@@ -800,14 +810,13 @@ def test_reset_live_and_backfill_priorities_are_claimed_in_order(
 
 
 def test_claims_at_a_reset_backlog_skip_reset_work_they_cannot_take(
-    database_url: str,
+    database_url: str, production_depth: str
 ) -> None:
     # At 05:47 on 8 Oct 2026 a planned claim's check for waiting Reset work
     # read every finished Reset job first, 0.45 s, and every claim's catch-all
     # probe read every waiting Reset job, 6,404 of them at 05:50.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url, template=production_depth) as connection_info:
         with psycopg.connect(connection_info, autocommit=True) as connection:
-            _seed_production_depth(connection)
             connection.execute(
                 """
                 INSERT INTO python_processing_jobs (
@@ -861,7 +870,7 @@ def test_a_retried_live_job_is_not_hidden_behind_newer_live_work(
     # jobs, retrying or pending, used to fill the 32 live jobs a claim looks at
     # and hide it while they all waited behind the Reset backlog. A retried job
     # whose lease ran out is back to pending with the same recent due time.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             for index in range(40):
                 _response_job(connection, f"newer-live:{index}")

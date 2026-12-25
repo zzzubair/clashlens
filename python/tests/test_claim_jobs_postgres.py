@@ -13,7 +13,6 @@ from claim_jobs_postgres_support import (
     _insert_job,
     _insert_observation,
     _processor,
-    _production_database,
 )
 from domain_test_support import domain_database, store_observation
 
@@ -33,7 +32,7 @@ from clashlens.worker import (
 def test_expired_refund_cannot_change_a_job_another_worker_took(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             job_id = _insert_job(
                 connection,
@@ -68,7 +67,7 @@ def test_expired_refund_cannot_change_a_job_another_worker_took(
 def test_queue_health_reports_an_empty_active_queue(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         database = Database(connection_info)
         try:
             assert database.queue_health() == {
@@ -91,7 +90,7 @@ def test_queue_health_counts_overdue_and_scheduled_later_work_apart(
     database_url: str,
 ) -> None:
     # 7 Oct 2026: 21,887 recalculations due over the next day read as backlog.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             for key, due_at in (
                 ("late", "2026-08-01T00:00:00Z"),
@@ -180,7 +179,7 @@ def test_claim_job_applies_each_endpoint_parser_contract(
 def test_replay_observation_claim_carries_source_metadata_and_processes(
     database_url: str, archive_server
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             observation_id = _insert_observation(
                 connection, occurrence_key="replay-source-observation"
@@ -256,7 +255,7 @@ def test_replay_observation_claim_carries_source_metadata_and_processes(
 def test_unsupported_work_types_stay_pending_and_are_not_claimed(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             # Unknown future work types cannot be inserted under the v2 check
             # constraints; drop them in this isolated schema so the claim
@@ -317,7 +316,7 @@ def test_unsupported_work_types_stay_pending_and_are_not_claimed(
 def test_direct_job_id_claim_is_subject_to_the_supported_contract_filter(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             export_job_id = _insert_job(
                 connection,
@@ -372,7 +371,7 @@ def test_claim_skips_observation_jobs_with_unsupported_versions(
     column: str,
     replacement: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             observation_id = _insert_observation(
                 connection, occurrence_key=f"unsupported-{column}"
@@ -408,7 +407,7 @@ def test_claim_skips_observation_jobs_with_unsupported_versions(
 def test_claim_skips_analytics_build_with_unsupported_analytics_rule_version(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             job_id = _insert_job(
                 connection,
@@ -437,7 +436,7 @@ def test_claim_skips_analytics_build_with_unsupported_analytics_rule_version(
 def test_claim_skips_reconciliation_with_unsupported_analytics_rule_version(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             _insert_observation(
                 connection, occurrence_key="reconcile-unsupported-analytics"
@@ -478,7 +477,7 @@ def test_repair_outlasting_its_lease_completes_on_its_first_attempt(
 ) -> None:
     # On 2026-10-02 a repair ran for minutes with a 60 s lease. It was rolled
     # back at completion, retried from scratch and failed after three tries.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             _insert_observation(connection, occurrence_key="long-repair-source")
             player_id = connection.execute(
@@ -534,7 +533,7 @@ def test_stuck_repair_is_cancelled_and_retried_without_using_its_last_attempt(
     # The 2026-10-03 audit held a lock a repair needed: the repair waited
     # forever, kept its job row locked, and looked healthy the whole time.
     # Its short lock wait limit now gives up instead.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             _insert_observation(connection, occurrence_key="stuck-repair-source")
             player_id = connection.execute(
@@ -601,7 +600,7 @@ def test_stuck_repair_is_cancelled_and_retried_without_using_its_last_attempt(
 def test_reconcile_snapshot_and_analytics_jobs_with_current_versions_are_claimable(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             _insert_observation(connection, occurrence_key="claim-build-source")
             player_id = connection.execute(
@@ -662,7 +661,7 @@ def test_legacy_analytics_job_with_relabeled_version_but_legacy_input_stays_pend
     # rule version but leaves their legacy input_json shape untouched. Such
     # jobs must stay pending and unclaimed; only complete current-shape input
     # is claimable by this image.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             selection_legacy_job_id = _insert_job(
                 connection,
@@ -720,9 +719,7 @@ def test_legacy_analytics_job_with_relabeled_version_but_legacy_input_stays_pend
 def test_explicit_live_class_outranks_aged_army_backfill(
     database_url: str,
 ) -> None:
-    with _production_database(
-        database_url, include_army_migrations=True
-    ) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             backfill_job_id = _insert_job(
                 connection,
@@ -769,7 +766,7 @@ def test_explicit_live_class_outranks_aged_army_backfill(
 def test_low_priority_job_eventually_outranks_a_fresh_high_priority_job(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             old_observation_id = _insert_observation(
                 connection, occurrence_key="priority-old"
@@ -817,7 +814,7 @@ def test_low_priority_job_eventually_outranks_a_fresh_high_priority_job(
 
 
 def test_claim_order_tie_breaks_by_due_at_then_id(database_url: str) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             observation_ids = [
                 _insert_observation(connection, occurrence_key=f"tie-{label}")
@@ -864,7 +861,7 @@ def test_claim_order_tie_breaks_by_due_at_then_id(database_url: str) -> None:
 def test_claim_does_not_sweep_expired_unsupported_lease_but_maintenance_does(
     database_url: str,
 ) -> None:
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             export_job_id = _insert_job(
                 connection,
@@ -958,7 +955,7 @@ def test_limited_claims_never_take_or_skip_past_other_work(database_url: str) ->
     # Older responses in every claimable state sit ahead of one daily job.
     # A derived-only claim takes the daily job and leaves every response
     # untouched; a response-only claim then reaches each of them.
-    with _production_database(database_url) as connection_info:
+    with domain_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
             response_ids = []
             for state, priority in (
