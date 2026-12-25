@@ -1,0 +1,325 @@
+import { readFile } from "node:fs/promises";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import type { SummarizedSeasonRef } from "../../app/lib/contracts";
+import type { Wrapped } from "../../app/lib/wrapped";
+import { mapWrapped } from "../../app/services/wrapped.server";
+import { wrappedPayload } from "../fixtures/season-wrapped";
+import {
+  expectNoPageErrors,
+  expectNoSeriousAccessibilityViolations,
+  trackPageErrors,
+} from "./helpers/account";
+import { decodePageData, encodePageData } from "./helpers/player-page";
+
+const PLAYER = "/players/%232PP";
+const PATH = `${PLAYER}/wrapped`;
+const SEASON = "1783918800";
+const ENDED = Date.parse("2026-08-10T05:00:00Z");
+
+type Saved = Record<string, { data?: Record<string, unknown> }>;
+
+async function savedData(page: Page, path: string) {
+  const response = await page.request.get(`${path}.data`);
+  expect(response.ok()).toBe(true);
+  return decodePageData<Saved>(await response.text());
+}
+
+async function openWith(page: Page, path: string, saved: Saved) {
+  await page.route(`**${path}.data*`, (request) =>
+    request.fulfill({ contentType: "text/x-script", body: encodePageData(saved) }),
+  );
+  await page.goto("/blog");
+  await page.evaluate((path) => {
+    document.documentElement.dataset.look = "a";
+    history.pushState(null, "", path);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+}
+
+async function openWrapped(page: Page, wrapped: Wrapped) {
+  const { root } = await savedData(page, PLAYER);
+  await openWith(page, PATH, {
+    root,
+    "routes/player-wrapped": {
+      data: {
+        tag: "#2PP",
+        wrapped,
+        missing: null,
+        error: null,
+        origin: "https://clashlens.example",
+      },
+    },
+  });
+}
+
+const finished = () => mapWrapped(wrappedPayload(), "#2PP");
+
+function waiting(): Wrapped {
+  const wrapped = finished();
+  return { ...wrapped, waiting: wrapped.seasons, seasons: [], story: null };
+}
+
+test("Wrapped stays closed, with no way in, until it is switched on", async ({
+  page,
+}) => {
+  const answer = await page.goto(PATH);
+  expect(answer?.status()).toBe(404);
+  await expect(page.locator(".wr-deck, .wr-card, .wr-empty")).toHaveCount(0);
+  const player = (await savedData(page, PLAYER))["routes/player"]!.data!;
+  expect(player.wrappedAtMs).toBeNull();
+});
+
+const slide = (page: Page) => page.locator(".wr-slide");
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`every slide of the story reads clearly in the ${scheme} theme on a phone`, async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await openWrapped(page, finished());
+    await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+    await expect(page.locator(".site-header")).toBeHidden();
+    await expect(page.locator(".page-footer")).toBeHidden();
+    const titles = [
+      "Your Season",
+      "Your Season's arc",
+      "Where you landed",
+      "On the attack",
+      "Holding the line",
+      "Signature army",
+      "Your danger hour",
+      "Your Legend Persona",
+    ];
+    for (const [index, title] of titles.entries()) {
+      await expect(slide(page)).toHaveAttribute(
+        "aria-label",
+        `${index + 1} of 8: ${title}`,
+      );
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, title).toBeLessThanOrEqual(0);
+      await expectNoSeriousAccessibilityViolations(page);
+      await page.keyboard.press("ArrowRight");
+    }
+    await expect(slide(page)).toContainText("Brick Wall");
+    await expect(slide(page).locator(".wr-poster-frame img")).toHaveAttribute(
+      "alt",
+      /Brick Wall\. Official final rank #1,234 on 8,893 trophies\./,
+    );
+    expectNoPageErrors(errors);
+  });
+}
+
+test("the story moves by tap, key, swipe, progress bar and skip", async ({ page }) => {
+  const errors = trackPageErrors(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWrapped(page, finished());
+  const at = (number: number) =>
+    expect(slide(page)).toHaveAttribute("aria-label", new RegExp(`^${number} of 8:`));
+  await at(1);
+  await expect(page.locator(".wr-fill")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pause story" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await at(2);
+  await expect(slide(page)).toContainText("Your highest place on the Clash Lens board");
+
+  const stage = await page.locator(".wr-stage").boundingBox();
+  const tap = (share: number) =>
+    page.mouse.click(stage!.x + stage!.width * share, stage!.y + stage!.height * 0.15);
+  await tap(0.85);
+  await at(3);
+  await expect(slide(page)).toContainText("#1,234");
+  await tap(0.1);
+  await at(2);
+
+  await page.keyboard.press("Space");
+  await at(3);
+  await page.keyboard.press("ArrowLeft");
+  await at(2);
+
+  const swipe = async (from: number, to: number) => {
+    const y = stage!.y + stage!.height * 0.15;
+    await page.mouse.move(stage!.x + stage!.width * from, y);
+    await page.mouse.down();
+    await page.mouse.move(stage!.x + stage!.width * to, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await swipe(0.8, 0.2);
+  await at(3);
+  await swipe(0.2, 0.8);
+  await at(2);
+
+  await page.getByRole("button", { name: "Slide 6 of 8: Signature army" }).click();
+  await at(6);
+  await expect(slide(page)).toContainText("Revenge Thrower");
+
+  await page.getByRole("button", { name: "Skip to poster" }).click();
+  await at(8);
+  await expect(page.getByRole("button", { name: "Skip to poster" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Next slide" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Replay story" }).click();
+  await at(1);
+
+  await expect(page.getByRole("link", { name: "Close Season Wrapped" })).toHaveAttribute(
+    "href",
+    "/players/%232PP",
+  );
+  await page.getByRole("link", { name: "All numbers" }).click();
+  await expect(page).toHaveURL(new RegExp(`season=${SEASON}&view=all$`));
+  await expect(page.locator(".wr-deck")).toHaveCount(0);
+  await expect(page.locator(".site-header")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Signature army" })).toBeVisible();
+  await expect(page.getByText("Revenge Thrower").first()).toBeVisible();
+  await expectNoSeriousAccessibilityViolations(page);
+  await page.getByRole("link", { name: "Play the story" }).click();
+  await expect(page.locator(".wr-deck")).toBeVisible();
+  expectNoPageErrors(errors);
+});
+
+test("the story plays itself, and pauses on the button or a held press", async ({
+  page,
+}) => {
+  const errors = trackPageErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWrapped(page, finished());
+  const at = (number: number) =>
+    expect(slide(page)).toHaveAttribute("aria-label", new RegExp(`^${number} of 8:`));
+  const fill = page.locator(".wr-segment[aria-current=step] .wr-fill");
+  const clock = () =>
+    fill.evaluate((bar) => {
+      const [animation] = bar.getAnimations();
+      return {
+        state: animation?.playState,
+        seconds: getComputedStyle(bar).animationDuration,
+      };
+    });
+  await at(1);
+  expect(await clock()).toEqual({ state: "running", seconds: "5.5s" });
+  await fill.evaluate((bar) => bar.getAnimations()[0]!.finish());
+  await at(2);
+  expect(await clock()).toEqual({ state: "running", seconds: "7s" });
+
+  const stage = (await page.locator(".wr-stage").boundingBox())!;
+  await page.mouse.move(stage.x + stage.width * 0.8, stage.y + stage.height * 0.15);
+  await page.mouse.down();
+  await expect.poll(async () => (await clock()).state).toBe("paused");
+  await page.mouse.up();
+  await at(2);
+  await expect.poll(async () => (await clock()).state).toBe("running");
+
+  await page.getByRole("button", { name: "Pause story" }).click();
+  expect((await clock()).state).toBe("paused");
+  await page.keyboard.press("ArrowRight");
+  await at(3);
+  expect((await clock()).state).toBe("paused");
+  await page.getByRole("button", { name: "Play story" }).click();
+  expect(await clock()).toEqual({ state: "running", seconds: "7s" });
+
+  await page.getByRole("button", { name: "Skip to poster" }).click();
+  await at(8);
+  await expect(page.locator(".wr-fill")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /(Pause|Play) story/ })).toHaveCount(0);
+  expectNoPageErrors(errors);
+});
+
+test("a retired Season tells a shorter story", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const wrapped = finished();
+  await openWrapped(page, {
+    ...wrapped,
+    story: { ...wrapped.story!, detail: null, armies: null },
+  });
+  await expect(page.locator(".wr-segment")).toHaveCount(6);
+  await page.getByRole("button", { name: "Skip to poster" }).click();
+  await expect(slide(page)).toHaveAttribute("aria-label", "6 of 6: Your Legend Persona");
+  await expect(slide(page)).toContainText(
+    "Attack times, armies and opponents are no longer kept for this Season.",
+  );
+});
+
+test("the poster downloads as a PNG and its link copies", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openWrapped(page, finished());
+  await page.getByRole("button", { name: "Skip to poster" }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download image" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("clash-lens-wrapped-2PP-2026-08-10.png");
+  const bytes = await readFile((await download.path())!);
+  expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([1080, 1440]);
+  const shown = await page
+    .locator(".wr-poster-frame img")
+    .evaluate(async (image: HTMLImageElement) => [
+      ...new Uint8Array(await (await fetch(image.src)).arrayBuffer()),
+    ]);
+  expect(shown).toEqual([...bytes]);
+
+  await page.getByRole("button", { name: "Copy link" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Link copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+    new RegExp(`/players/%232PP/wrapped\\?season=${SEASON}$`),
+  );
+});
+
+test("Wrapped waits for the official final rank instead of drawing cards", async ({
+  page,
+}) => {
+  await openWrapped(page, waiting());
+  await expect(page.locator(".wr-empty h1")).toHaveText("Season Wrapped isn't ready yet");
+  await expect(page.locator(".wr-empty")).toContainText(
+    "Waiting for your official final rank from Clash of Clans.",
+  );
+  await expect(page.locator(".wr-deck")).toHaveCount(0);
+  await expect(page.getByText("Not published yet")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download image" })).toHaveCount(0);
+});
+
+for (const [name, finalPlacement] of [
+  ["shows", 1234],
+  ["hides", null],
+] as const) {
+  test(`the player page ${name} the Wrapped link by the official final rank`, async ({
+    page,
+  }) => {
+    const saved = await savedData(page, PLAYER);
+    const season: SummarizedSeasonRef = {
+      seasonId: SEASON,
+      seasonStart: "2026-07-13T05:00:00+00:00",
+      seasonEnd: "2026-08-10T05:00:00+00:00",
+      lastDayStart: "2026-08-09T05:00:00+00:00",
+      dayCount: 28,
+      coverageState: "complete",
+      daysObserved: 28,
+      daysMissing: 0,
+      source: "tracked_summary",
+      officialHistory: {
+        observedAt: "2026-08-10T12:00:00Z",
+        eodTrophies: 5500,
+        finalPlacement,
+      },
+    };
+    Object.assign(saved["routes/player"]!.data!, {
+      seasons: [season],
+      wrappedAtMs: ENDED + 86_400_000,
+    });
+    await openWith(page, PLAYER, saved);
+    await expect(
+      page.getByRole("heading", { name: "Synthetic Clasher 001" }).first(),
+    ).toBeVisible();
+    const link = page.getByRole("link", { name: /Season Wrapped/ });
+    if (finalPlacement === null) {
+      await expect(link).toHaveCount(0);
+    } else {
+      await expect(link).toHaveAttribute("href", `${PATH}?season=${SEASON}`);
+    }
+  });
+}

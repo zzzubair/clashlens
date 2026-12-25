@@ -8,7 +8,7 @@ const TITLES_THAT_END_THE_SKY = [
   "h1",
 ];
 const SIGNS =
-  ".standings-board, .season-summary, .legend-log, .past-seasons, .analytics-results, .compare-board, .gain-lines, .group-card, .form-panel, .empty-state, .settings-group, .crew-board, .crew-panel, .search-results, .notice, [aria-label='Player lookup']";
+  ".standings-board, .season-summary, .legend-log, .past-seasons, .analytics-results, .compare-board, .gain-lines, .group-card, .form-panel, .empty-state, .settings-group, .crew-board, .crew-panel, .search-results, .wr-card, .wrapped-link, .notice, [aria-label='Player lookup']";
 const PARTS = `:scope > *, ${SIGNS}`;
 const firstVisible = (page: HTMLElement, title: string) =>
   [...page.querySelectorAll(title)].find((words) => words.getClientRects().length > 0) ??
@@ -27,7 +27,9 @@ export function Land() {
     let frame = 0;
     const paint = () => {
       frame = 0;
-      const page = document.querySelector<HTMLElement>("body > main");
+      const page = document.querySelector<HTMLElement>(
+        "body > main:not([data-land='own'])",
+      );
       land.hidden = !page;
       if (!page) return;
       const width = root.clientWidth;

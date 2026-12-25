@@ -13,6 +13,8 @@ export interface LandOptions {
   horizon: number;
   soil: number;
   sun: number | null;
+  sunLift?: number;
+  clearSun?: boolean;
   plots: LandPlot[];
 }
 
@@ -175,11 +177,14 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
   }
   const sr = R(min(W * (phone ? 0.3 : 0.115), hz * 0.62));
   const sx = options.sun !== null ? R(options.sun / pitch) : R(W * (phone ? 0.84 : 0.79));
-  const sy = hz - R(sr * 0.3);
+  const bank = hz - R(sr * 0.3);
+  const sy = bank - R((options.sunLift ?? 0) / pitch);
   for (let i = 3; i >= 1; i--) disk(sx, sy, sr + R(i * sr * 0.5), ink.halo);
   disk(sx, sy, sr, ink.sun);
-  cloud(sx - R(sr * 1.7), sy - R(sr * 0.72), R(sr * 1.5), 3);
-  cloud(sx + R(sr * 0.5), sy - R(sr * 0.52), R(sr * 1.3), 3);
+  if (!options.clearSun) {
+    cloud(sx - R(sr * 1.7), bank - R(sr * 0.72), R(sr * 1.5), 3);
+    cloud(sx + R(sr * 0.5), bank - R(sr * 0.52), R(sr * 1.3), 3);
+  }
   if (!phone) {
     for (const [dx, dy] of [
       [-1.5, -0.9],
@@ -189,7 +194,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
       [1.45, -0.8],
     ]) {
       const x = sx + R((dx as number) * sr);
-      const y = sy + R((dy as number) * sr);
+      const y = bank + R((dy as number) * sr);
       rect(x - 2, y, 2, 1, ink.outline);
       rect(x + 1, y, 2, 1, ink.outline);
       dot(x, y + 1, ink.outline);
