@@ -11,7 +11,7 @@ from domain_test_support import as_api_role, domain_database
 from fastapi.testclient import TestClient
 from private_api_support import NOW, NOW_SECONDS, TS_CURRENT, json_body, signed_headers
 
-from clashlens import api_crews
+from clashlens import api_crew_boards, api_crews
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 
@@ -173,8 +173,13 @@ def test_a_crew_made_and_joined_through_the_api(served) -> None:
     assert [(crew["used"], crew["size"]) for crew in listed["crews"]] == [(1, 2)]
 
 
-def test_anyone_can_view_a_crew_but_not_who_runs_it(served) -> None:
+def test_anyone_can_view_a_crew_but_not_who_runs_it(served, monkeypatch) -> None:
     site, client = served
+    shared, read_boards = [], api_crew_boards.get_crew_boards
+    monkeypatch.setattr(
+        api_crew_boards, "get_crew_boards",
+        lambda *args, **options: shared.append(options["kept"]) or read_boards(*args, **options),
+    )
     for name, tags in (("akira", ["#2PP"]), ("bea", ["#8PY", "#9QQ"]), ("cleo", ["#PPP"])):
         site.account(name)
         for tag in tags:
@@ -208,6 +213,8 @@ def test_anyone_can_view_a_crew_but_not_who_runs_it(served) -> None:
         assert boards.json()["kind"] == "crew-boards"
         for secret in ("akira", "Akira", "subject-", code):
             assert secret not in boards.text, (viewer, secret)
+    assert isinstance(shared[0], api_crew_boards.KeptMembers)
+    assert all(kept is shared[0] for kept in shared) and len(shared) == 4
 
     assert call(client, None, "GET", f"/v1/crews/{uuid4()}").json() == {
         "error": "crew_not_found"

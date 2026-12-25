@@ -70,6 +70,7 @@ def register_crew_routes(
             raise ApiError(404, "crews_disabled")
 
     router = APIRouter(dependencies=[Depends(switch)])
+    kept_members = api_crew_boards.KeptMembers()
 
     def account_id(request: Request) -> int:
         context = authorize(request, "crews.read", database)
@@ -139,7 +140,8 @@ def register_crew_routes(
         if period not in api_crew_boards.PERIODS:
             raise ApiError(422, "invalid_request")
         result = api_crew_boards.get_crew_boards(
-            database, caller, safe_uuid(crew_id), period=period, now=current_time()
+            database, caller, safe_uuid(crew_id), period=period, now=current_time(),
+            kept=kept_members,
         )
         if result is None:
             raise ApiError(404, "crew_not_found")

@@ -19,6 +19,7 @@ dashboard's Legend day card does (``api_player_presentation.net_so_far``).
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from threading import Lock
 from typing import Any
 
 from . import api_crews
@@ -38,17 +39,42 @@ from .live_board import season_params
 PERIODS = ("today", "week", "season")
 _WEEK_DAYS = 7
 
-_DAYS_SQL = """
-SELECT DISTINCT ON (daily.player_id, daily.ranked_day_start)
-       player.normalized_tag, daily.ranked_day_start, daily.battles,
-       daily.attack_count, daily.attack_gain, daily.defense_count,
-       daily.defense_loss, daily.partial_reasons
+_MEMBERS_SQL = """
+-- Each member's day so far, and which saved copies their period comes from.
+SELECT player.normalized_tag, log.*
 FROM crew_players AS place
 JOIN players AS player ON player.id = place.player_id
-JOIN api_player_daily_logs AS daily ON daily.player_id = place.player_id
+CROSS JOIN LATERAL (
+    SELECT string_agg(day.written, ' ' ORDER BY day.ranked_day_start)
+               FILTER (WHERE day.ranked_day_start <= %(last)s),
+           max(day.attack_count) FILTER (WHERE day.ranked_day_start = %(today)s),
+           max(day.attack_gain) FILTER (WHERE day.ranked_day_start = %(today)s),
+           max(day.defense_count) FILTER (WHERE day.ranked_day_start = %(today)s),
+           max(day.defense_loss) FILTER (WHERE day.ranked_day_start = %(today)s),
+           jsonb_agg(day.partial_reasons) FILTER (WHERE day.ranked_day_start = %(today)s) -> 0
+    FROM (
+        SELECT DISTINCT ON (saved.ranked_day_start)
+               saved.ranked_day_start, saved.attack_count, saved.attack_gain,
+               saved.defense_count, saved.defense_loss, saved.partial_reasons,
+               saved.id || '.' || saved.xmin AS written
+        FROM api_player_daily_logs AS saved
+        WHERE saved.player_id = player.id
+          AND saved.ranked_day_start >= %(first)s
+          AND saved.ranked_day_start <= %(today)s
+        ORDER BY saved.ranked_day_start, saved.version DESC
+    ) AS day
+) AS log
 WHERE place.crew_id = %(crew)s
+"""
+
+_BATTLES_SQL = """
+SELECT DISTINCT ON (daily.player_id, daily.ranked_day_start)
+       player.normalized_tag, daily.ranked_day_start, daily.battles
+FROM players AS player
+JOIN api_player_daily_logs AS daily ON daily.player_id = player.id
+WHERE player.normalized_tag = ANY(%(tags)s)
   AND daily.ranked_day_start >= %(first)s
-  AND daily.ranked_day_start <= %(today)s
+  AND daily.ranked_day_start <= %(last)s
 ORDER BY daily.player_id, daily.ranked_day_start, daily.version DESC
 """
 
@@ -75,9 +101,35 @@ ORDER BY entry.position
 
 
 class _Day:
-    def __init__(self, row: Any) -> None:
-        self.offense, self.defense = screen_events(row[2])
-        self.net_so_far = net_so_far(*row[3:7], json_array(row[7]))
+    def __init__(self, battles: Any) -> None:
+        self.offense, self.defense = screen_events(battles)
+
+
+class KeptMembers:
+    """What the boards say of each member over a period: totals, no battles.
+    The last ``MEMBERS`` worked out are kept, about 9 MB. Every visit still
+    asks which saved days they come from, and one is used only on the Legend
+    day it was worked out and while those are the same rows, unwritten since
+    (their ``xmin``), so a day saved again shows on the next visit."""
+
+    MEMBERS = 5_000
+
+    def __init__(self) -> None:
+        self._members: dict[tuple[str, str], tuple[Any, datetime, dict[str, Any]]] = {}
+        self._lock = Lock()
+
+    def known(self, member: tuple[str, str], source: Any, now: datetime) -> dict[str, Any] | None:
+        kept = self._members.get(member)
+        return kept[2] if kept is not None and kept[0] == source and kept[1] <= now else None
+
+    def keep(
+        self, member: tuple[str, str], source: Any, newest: datetime, totals: dict[str, Any]
+    ) -> None:
+        with self._lock:
+            self._members.pop(member, None)
+            self._members[member] = (source, newest, totals)
+            if len(self._members) > self.MEMBERS:
+                del self._members[next(iter(self._members))]
 
 
 def _events(
@@ -126,6 +178,23 @@ def _streak(attacks: list[dict[str, Any]]) -> dict[str, Any]:
     return {"best": best, "going": best > 0 and run == best, "attacks": len(attacks)}
 
 
+def _totals(
+    days: dict[datetime, _Day], window: list[datetime], streak_window: list[datetime], now: datetime
+) -> dict[str, Any]:
+    """A member's row on each board their battles put them on."""
+    totals = {}
+    window_days = [days[start] for start in window if start in days]
+    for side in ("offense", "defense"):
+        values = _average_row(window_days, side, window[0], now) if window_days else {"battles": 0}
+        if values["battles"]:
+            totals[side] = values
+    streak_days = [days[start] for start in streak_window if start in days]
+    attacks = _events(streak_days, "offense", streak_window[0], now) if streak_days else []
+    if attacks:
+        totals["streak"] = _streak(attacks)
+    return totals
+
+
 def get_crew_boards(
     database: ApiDatabase,
     account_id: int | None,
@@ -133,10 +202,12 @@ def get_crew_boards(
     *,
     period: str,
     now: datetime,
+    kept: KeptMembers | None = None,
 ) -> dict[str, Any] | None:
     """The crew's six boards for ``period`` (today, week or season), or None
     for a missing crew. Anyone can read them; ``you`` marks the signed-in
     caller's own accounts."""
+    kept = kept or KeptMembers()
     now = now.astimezone(UTC)
     day = ranked_day_for(now)
     today = day.start
@@ -166,11 +237,28 @@ def get_crew_boards(
             """,
             {"tags": tags, **season_params(now)},
         ).fetchall()
-        saved: dict[str, dict[datetime, _Day]] = {}
-        for row in connection.execute(
-            _DAYS_SQL, {"crew": crew_row, "first": first, "today": today}
+        bounds = {"first": first, "last": streak_window[-1] if streak_window else None}
+        totals: dict[str, dict[str, Any]] = {}
+        changes: dict[str, int | None] = {}
+        unread: dict[str, Any] = {}
+        for tag, written, *day_so_far, reasons in connection.execute(
+            _MEMBERS_SQL, {"crew": crew_row, "today": today, **bounds}
         ):
-            saved.setdefault(text_value(row[0]), {})[row[1].astimezone(UTC)] = _Day(row)
+            tag = text_value(tag)
+            changes[tag] = None if reasons is None else net_so_far(*day_so_far, json_array(reasons))
+            if written is None:
+                continue
+            source = (today, text_value(written))
+            known = kept.known((tag, period), source, now)
+            if known is None:
+                unread[tag] = source
+            else:
+                totals[tag] = known
+        saved: dict[str, dict[datetime, _Day]] = {tag: {} for tag in unread}
+        for tag, start, battles in connection.execute(
+            _BATTLES_SQL, {"tags": list(unread), **bounds}
+        ) if unread else ():
+            saved[text_value(tag)][start.astimezone(UTC)] = _Day(battles)
         # A Season's first day has no Reset of its own yet.
         reset_board = (
             connection.execute(_RESET_BOARD_SQL, {"crew": crew_row, "reset": today}).fetchall()
@@ -178,6 +266,18 @@ def get_crew_boards(
             else []
         )
 
+    for tag, days in saved.items():
+        totals[tag] = _totals(days, window, streak_window, now)
+        newest = max(
+            (
+                datetime.fromisoformat(event["battle_timestamp"])
+                for day in days.values()
+                for event in (*day.offense, *day.defense)
+            ),
+            default=now,
+        )
+        if newest <= now:
+            kept.keep((tag, period), unread[tag], newest, totals[tag])
     players = {player["tag"]: player for _owner, player in places}
     mine = {player["tag"] for owner, player in places if owner == account_id}
 
@@ -202,46 +302,33 @@ def get_crew_boards(
     def name_key(row: dict[str, Any]) -> tuple[str, str]:
         return (row["name"] or "").casefold(), row["tag"]
 
-    def today_change(tag: str) -> int | None:
-        day = saved.get(tag, {}).get(today)
-        return None if day is None else day.net_so_far
-
     live_rows = [
         entry(
             text_value(tag),
             trophies=int(trophies),
             observed_at=observed_at.astimezone(UTC),
-            today_change=today_change(text_value(tag)),
+            today_change=changes.get(text_value(tag)),
         )
         for tag, trophies, observed_at in live
     ]
     top_rows = [entry(text_value(tag), trophies=int(trophies)) for tag, trophies in reset_board]
 
-    averages: dict[str, list[dict[str, Any]]] = {"offense": [], "defense": []}
-    streak_rows = []
-    for tag in players:
-        days = saved.get(tag, {})
-        window_days = [days[start] for start in window if start in days]
-        for side, listed in averages.items():
-            values = _average_row(window_days, side, window[0] if window else today, now)
-            if values["battles"]:
-                listed.append(entry(tag, **values))
-        streak_days = [days[start] for start in streak_window if start in days]
-        attacks = _events(streak_days, "offense", streak_window[0], now) if streak_days else []
-        if attacks:
-            streak_rows.append(entry(tag, **_streak(attacks)))
+    def rows_of(name: str) -> list[dict[str, Any]]:
+        return [entry(tag, **totals[tag][name]) for tag in players if name in totals.get(tag, {})]
+
+    attacked, defended, streak_rows = map(rows_of, ("offense", "defense", "streak"))
 
     def per_day(row: dict[str, Any]) -> float:
         return row["total"] / row["days"]
 
     attackers = sorted(
-        averages["offense"], key=lambda row: (-per_day(row), -row["days"], *name_key(row))
+        attacked, key=lambda row: (-per_day(row), -row["days"], *name_key(row))
     )
     best = sorted(
-        averages["defense"], key=lambda row: (per_day(row), -row["days"], *name_key(row))
+        defended, key=lambda row: (per_day(row), -row["days"], *name_key(row))
     )
     worst = sorted(
-        averages["defense"], key=lambda row: (-per_day(row), -row["days"], *name_key(row))
+        defended, key=lambda row: (-per_day(row), -row["days"], *name_key(row))
     )
     streak_rows.sort(key=lambda row: (-row["best"], not row["going"], *name_key(row)))
     return {
