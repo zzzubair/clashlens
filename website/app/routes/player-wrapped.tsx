@@ -17,7 +17,13 @@ import { pageMeta } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
 import { seasonDates } from "../lib/season-end";
-import { percent, storySlides, wrappedPath, type Wrapped } from "../lib/wrapped";
+import {
+  knownStars,
+  percent,
+  storySlides,
+  wrappedPath,
+  type Wrapped,
+} from "../lib/wrapped";
 import type { Route } from "./+types/player-wrapped";
 import "../wrapped.css";
 
@@ -100,7 +106,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
             : ` on ${story.season.finalTrophies.toLocaleString("en-US")} trophies.`),
         `${story.persona.name}: ${story.persona.reason}`,
         story.league.offense?.yours != null
-          ? `${percent(story.league.offense.yours)} three-star rate.`
+          ? `Three stars on ${percent(story.league.offense.yours)} of ${knownStars(story.season.attackStars).toLocaleString("en-US")} attacks with known stars.`
           : null,
       ]
         .filter(Boolean)

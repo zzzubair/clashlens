@@ -1,5 +1,17 @@
 import { hourLabel, signed, type LeagueFigure, type WrappedDay } from "../lib/wrapped";
 
+const LABEL_EDGE = 28;
+const LABEL_GAP = 58;
+
+export function labelPlaces(average: number, you: number, width: number) {
+  const inside = (x: number, edge: number) => Math.min(width - edge, Math.max(edge, x));
+  const places = { average: inside(average, LABEL_EDGE), you: inside(you, LABEL_EDGE) };
+  if (Math.abs(places.average - places.you) >= LABEL_GAP) return places;
+  const middle = inside((average + you) / 2, LABEL_EDGE + LABEL_GAP / 2);
+  const side = average <= you ? LABEL_GAP / 2 : -LABEL_GAP / 2;
+  return { average: middle - side, you: middle + side };
+}
+
 export function Histogram({
   figure,
   format,
@@ -21,6 +33,10 @@ export function Histogram({
   const last = buckets.at(-1)?.to ?? 1;
   const averageX = ((figure.average - first) / (last - first || 1)) * width;
   const you = figure.bucket;
+  const labels =
+    you === null
+      ? { average: Math.min(width - LABEL_EDGE, Math.max(LABEL_EDGE, averageX)), you: 0 }
+      : labelPlaces(averageX, you * step + step / 2, width);
   const youLine =
     figure.yours === null
       ? ""
@@ -51,18 +67,13 @@ export function Histogram({
         {averageX >= 0 && averageX <= width ? (
           <g className="wr-average">
             <line x1={averageX} x2={averageX} y1={top - 6} y2={height} />
-            <text x={averageX} y={top - 16} textAnchor="middle">
+            <text x={labels.average} y={top - 16} textAnchor="middle">
               Avg
             </text>
           </g>
         ) : null}
         {you !== null ? (
-          <text
-            className="wr-you"
-            x={Math.min(width - 16, Math.max(16, you * step + step / 2))}
-            y={20}
-            textAnchor="middle"
-          >
+          <text className="wr-you" x={labels.you} y={20} textAnchor="middle">
             You
           </text>
         ) : null}

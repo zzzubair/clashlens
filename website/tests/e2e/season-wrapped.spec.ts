@@ -31,6 +31,7 @@ async function openWith(page: Page, path: string, saved: Saved) {
     request.fulfill({ contentType: "text/x-script", body: encodePageData(saved) }),
   );
   await page.goto("/blog");
+  await page.waitForFunction(() => "__reactRouterDataRouter" in window);
   await page.evaluate((path) => {
     document.documentElement.dataset.look = "a";
     history.pushState(null, "", path);
@@ -38,20 +39,40 @@ async function openWith(page: Page, path: string, saved: Saved) {
   }, path);
 }
 
+const wrappedData = (wrapped: Wrapped) => ({
+  data: {
+    tag: "#2PP",
+    wrapped,
+    missing: null,
+    error: null,
+    origin: "https://clashlens.example",
+  },
+});
+
 async function openWrapped(page: Page, wrapped: Wrapped) {
   const { root } = await savedData(page, PLAYER);
-  await openWith(page, PATH, {
-    root,
-    "routes/player-wrapped": {
-      data: {
-        tag: "#2PP",
-        wrapped,
-        missing: null,
-        error: null,
-        origin: "https://clashlens.example",
-      },
-    },
-  });
+  await openWith(page, PATH, { root, "routes/player-wrapped": wrappedData(wrapped) });
+  return root;
+}
+
+const JUNE = {
+  seasonId: "1781499600",
+  seasonStart: "2026-06-15T05:00:00+00:00",
+  seasonEnd: "2026-07-13T05:00:00+00:00",
+};
+
+async function openTwoSeasons(page: Page) {
+  const july = finished();
+  july.seasons = [...july.seasons, JUNE];
+  const june = structuredClone(july);
+  Object.assign(june.story!.season, JUNE, { officialFinalRank: 88, finalTrophies: 6001 });
+  const root = await openWrapped(page, july);
+  await page.route(`**${PATH}.data?*season=${JUNE.seasonId}*`, (request) =>
+    request.fulfill({
+      contentType: "text/x-script",
+      body: encodePageData({ root, "routes/player-wrapped": wrappedData(june) }),
+    }),
+  );
 }
 
 const finished = () => mapWrapped(wrappedPayload(), "#2PP");
@@ -201,8 +222,9 @@ test("the story plays itself, and pauses on the button or a held press", async (
     });
   await at(1);
   expect(await clock()).toEqual({ state: "running", seconds: "5.5s" });
-  await fill.evaluate((bar) => bar.getAnimations()[0]!.finish());
-  await at(2);
+  await expect(slide(page)).toHaveAttribute("aria-label", /^2 of 8:/, {
+    timeout: 15_000,
+  });
   expect(await clock()).toEqual({ state: "running", seconds: "7s" });
 
   const stage = (await page.locator(".wr-stage").boundingBox())!;
@@ -212,6 +234,13 @@ test("the story plays itself, and pauses on the button or a held press", async (
   await page.mouse.up();
   await at(2);
   await expect.poll(async () => (await clock()).state).toBe("running");
+
+  await page.mouse.down();
+  await expect.poll(async () => (await clock()).state).toBe("paused");
+  await page.mouse.move(stage.x + stage.width * 0.5, 5);
+  await page.mouse.up();
+  await expect.poll(async () => (await clock()).state).toBe("running");
+  await at(2);
 
   await page.getByRole("button", { name: "Pause story" }).click();
   expect((await clock()).state).toBe("paused");
@@ -226,6 +255,128 @@ test("the story plays itself, and pauses on the button or a held press", async (
   await expect(page.locator(".wr-fill")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /(Pause|Play) story/ })).toHaveCount(0);
   expectNoPageErrors(errors);
+});
+
+test.describe("on a phone's touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("the story answers taps and swipes on targets at least 44px each way", async ({
+    page,
+    context,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openTwoSeasons(page);
+    const at = (number: number) =>
+      expect(slide(page)).toHaveAttribute("aria-label", new RegExp(`^${number} of 8:`));
+    await at(1);
+    await page.touchscreen.tap(350, 150);
+    await at(2);
+    const small = await page
+      .locator(".wr-deck :is(a, button, select)")
+      .evaluateAll((controls) =>
+        controls
+          .map((control) => ({
+            name: control.getAttribute("aria-label") ?? control.textContent,
+            box: control.getBoundingClientRect(),
+          }))
+          .filter(({ box }) => box.width < 44 || box.height < 44)
+          .map(({ name, box }) => `${name}: ${box.width} by ${box.height}`),
+      );
+    expect(small).toEqual([]);
+    const touch = await context.newCDPSession(page);
+    const swipe = async (from: number, to: number) => {
+      const point = (x: number) => ({ touchPoints: [{ x, y: 150 }] });
+      const send = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+        touch.send("Input.dispatchTouchEvent", {
+          type,
+          ...(x === undefined ? { touchPoints: [] } : point(x)),
+        });
+      await send("touchStart", from);
+      for (const share of [0.25, 0.5, 0.75, 1])
+        await send("touchMove", from + (to - from) * share);
+      await send("touchEnd");
+    };
+    await swipe(320, 80);
+    await at(3);
+    await swipe(80, 320);
+    await at(2);
+  });
+});
+
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+  test(`the sun ${reducedMotion === "reduce" ? "stands at its next place at once" : "sinks to its next place"} with motion set to ${reducedMotion}`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await page.emulateMedia({ reducedMotion });
+    await openWrapped(page, finished());
+    await expect(slide(page)).toHaveAttribute("aria-label", /^1 of 8:/);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const drawn = () =>
+      page
+        .locator(".wr-scene")
+        .evaluate((scene) => (scene as HTMLCanvasElement).toDataURL());
+    const opening = await drawn();
+    await page.keyboard.press("ArrowRight");
+    await expect(slide(page)).toHaveAttribute("aria-label", /^2 of 8:/);
+    const atOnce = await drawn();
+    await page.clock.runFor(1_000);
+    const settled = await drawn();
+    expect(settled).not.toBe(opening);
+    expect(atOnce).toBe(reducedMotion === "reduce" ? settled : opening);
+  });
+}
+
+test("changing Season redraws the poster and its link, and keeps the selector's keys", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openTwoSeasons(page);
+  const season = page.getByRole("combobox", { name: "Season" });
+  await season.selectOption(JUNE.seasonId);
+  await expect(page).toHaveURL(new RegExp(`season=${JUNE.seasonId}`));
+  await expect(season).toHaveValue(JUNE.seasonId);
+  await season.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(slide(page)).toHaveAttribute("aria-label", /^1 of 8:/);
+  await season.selectOption(SEASON);
+  await expect(page).toHaveURL(new RegExp(`season=${SEASON}`));
+
+  await page.getByRole("link", { name: "All numbers" }).click();
+  const poster = page.locator(".wr-poster-frame img");
+  await expect(poster).toHaveAttribute("alt", /final rank #1,234 on 8,893 trophies/);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Link copied" })).toBeVisible();
+  const before = await poster.getAttribute("src");
+
+  await page.evaluate(() => {
+    const draw = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (...args) {
+      Object.assign(window, { finishPoster: () => draw.apply(this, args) });
+    };
+  });
+  await season.selectOption(JUNE.seasonId);
+  await expect(page.getByText(/^#88\s*official final rank$/)).toBeVisible();
+  await expect(poster).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download image" })).toBeDisabled();
+  await expect(page.getByText("Link copied")).toHaveCount(0);
+  await page.waitForFunction(() => "finishPoster" in window);
+  await page.evaluate(() =>
+    (window as unknown as { finishPoster: () => void }).finishPoster(),
+  );
+  await expect(poster).toHaveAttribute("alt", /final rank #88 on 6,001 trophies/);
+  expect(await poster.getAttribute("src")).not.toBe(before);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download image" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("clash-lens-wrapped-2PP-2026-07-13.png");
+  await page.getByRole("button", { name: "Copy link" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+    new RegExp(`/players/%232PP/wrapped\\?season=${JUNE.seasonId}$`),
+  );
 });
 
 test("a retired Season tells a shorter story", async ({ page }) => {

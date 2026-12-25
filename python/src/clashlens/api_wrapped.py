@@ -22,7 +22,12 @@ from typing import Any
 
 from . import army_types, season_lists
 from .api_db import ApiDatabase
-from .api_player_presentation import screen_events, summary_bounds_payload
+from .api_player_presentation import (
+    json_array,
+    screen_events,
+    summary_bounds_payload,
+    withhold_unsupported_entries,
+)
 from .api_players import NEWEST_PROFILE_JOIN, get_player_season_summary
 from .db_rows import text_value
 from .domain import (
@@ -42,10 +47,17 @@ SETTLED_SECONDS = 6 * 3600
 CACHED_SEASONS = 4
 LEAGUE_ARMY_POPULATION = "top-10000"
 LATE_HOURS = 3
+LEAGUE_WAIT_SECONDS = 5
 
 
-def _ratio(part: int | None, whole: int | None) -> float | None:
-    return None if part is None or not whole else part / whole
+class LeagueBusy(Exception):
+    """Another Season's league comparison is being read."""
+
+
+def _percent(share: float) -> int:
+    """A share as a whole percent, rounded down as the website does, so 199
+    of 200 never reads as all of them."""
+    return math.floor(share * 100 + 1e-9)
 
 
 def _star_total(stars: dict[str, Any]) -> int | None:
@@ -151,65 +163,96 @@ class LeagueFigures:
 
     A Season still in its correction week is read again after 10 minutes,
     an older one after 6 hours, so corrected summaries show up without a
-    restart.
+    restart. One read runs at a time, so the reads hold one database
+    connection between them. Others wait without one, at most
+    ``LEAGUE_WAIT_SECONDS``, then raise ``LeagueBusy``; a Season already
+    read never waits.
     """
 
-    def __init__(self, clock=monotonic) -> None:
+    def __init__(self, clock=monotonic, wait_seconds: float = LEAGUE_WAIT_SECONDS) -> None:
         self._clock = clock
+        self._wait_seconds = wait_seconds
         self._lock = Lock()
+        self._reading = Lock()
         self._seasons: dict[str, tuple[float, dict[str, _Distribution]]] = {}
 
-    def read(
-        self, connection: Any, season_id: str, season_end: datetime, now: datetime
-    ) -> dict[str, _Distribution]:
+    def _kept(self, season_id: str) -> dict[str, _Distribution] | None:
         with self._lock:
             cached = self._seasons.get(season_id)
-            if cached is not None and cached[0] > self._clock():
-                return cached[1]
-            figures = _league_figures(connection, season_id, season_end)
+        return cached[1] if cached is not None and cached[0] > self._clock() else None
+
+    def read(
+        self, database: ApiDatabase, season_id: str, season_end: datetime, now: datetime
+    ) -> dict[str, _Distribution]:
+        """Call this without holding a database connection."""
+        if (figures := self._kept(season_id)) is not None:
+            return figures
+        read = self._reading.acquire(timeout=self._wait_seconds)
+        try:
+            if (figures := self._kept(season_id)) is not None:
+                return figures
+            if not read:
+                raise LeagueBusy(season_id)
+            with database.pool.connection() as connection:
+                figures = _league_figures(connection, season_id, season_end)
             settled = now >= season_end + CORRECTION_WINDOW
             expires = self._clock() + (SETTLED_SECONDS if settled else FRESH_SECONDS)
-            self._seasons.pop(season_id, None)
-            self._seasons[season_id] = (expires, figures)
-            while len(self._seasons) > CACHED_SEASONS:
-                del self._seasons[next(iter(self._seasons))]
+            with self._lock:
+                self._seasons.pop(season_id, None)
+                self._seasons[season_id] = (expires, figures)
+                while len(self._seasons) > CACHED_SEASONS:
+                    del self._seasons[next(iter(self._seasons))]
             return figures
+        finally:
+            if read:
+                self._reading.release()
 
 
 def _league_figures(
     connection: Any, season_id: str, season_end: datetime
 ) -> dict[str, _Distribution]:
+    """Final trophies follow the player page's checks for everyone: a history
+    row read before the Season ended is no finish, and a tracked Day 28 whose
+    battles are not all there is withheld. Day 28 is only unpacked for
+    players without the game's own total."""
     finals: list[float] = []
     offense: list[float] = []
     defense: list[float] = []
     held: list[float] = []
     for row in connection.execute(
         """
-        SELECT summary.end_trophies,
-               CASE WHEN history.league_trophies >= 0 THEN history.league_trophies
-                    WHEN history.placement >= 1
-                         AND history.placement <> finish.placement THEN NULL
-                    ELSE finish.trophies END,
+        SELECT summary.end_trophies, official.trophies,
                summary.attack_star_0, summary.attack_star_1,
                summary.attack_star_2, summary.attack_star_3,
                summary.defense_star_0, summary.defense_star_1,
                summary.defense_star_2, summary.defense_star_3,
-               summary.defense_loss, summary.defense_count
+               summary.defense_loss, summary.defense_count,
+               CASE WHEN official.trophies IS NULL THEN jsonb_path_query_array(
+                   summary.daily_entries, '$[*] ? (@.season_day_number == $day)',
+                   jsonb_build_object('day', %s::int)) END
         FROM player_season_summaries AS summary
         LEFT JOIN player_league_history_entries AS history
           ON history.player_id = summary.player_id
          AND history.league_season_id = %s
          AND history.league_tier_id = %s
+         AND history.observed_at >= %s
         LEFT JOIN players AS player ON player.id = summary.player_id
         LEFT JOIN season_list_finishes AS finish
           ON finish.normalized_tag = player.normalized_tag
          AND finish.season_end = %s AND %s
+        CROSS JOIN LATERAL (
+            SELECT CASE WHEN history.league_trophies >= 0 THEN history.league_trophies
+                        WHEN history.placement >= 1
+                             AND history.placement <> finish.placement THEN NULL
+                        ELSE finish.trophies END AS trophies
+        ) AS official
         WHERE summary.official_season_id = %s
         """,
-        (str(int(season_end.timestamp())), _LEGEND_I_TIER_ID,
-         season_end, season_lists.enabled(), season_id),
+        (SEASON_DAY_COUNT, str(int(season_end.timestamp())), _LEGEND_I_TIER_ID,
+         season_end, season_end, season_lists.enabled(), season_id),
     ).fetchall():
-        final = final_trophies(row[0], row[1])
+        unsupported = SEASON_DAY_COUNT in withhold_unsupported_entries(json_array(row[12]))
+        final = final_trophies(None if unsupported else row[0], row[1])
         if final is not None:
             finals.append(float(final))
         attack = {str(star): row[2 + star] for star in range(4)}
@@ -263,9 +306,33 @@ def finished_seasons(
     return ready, waiting
 
 
+def _day_state(entry: dict[str, Any] | None, kind: str | None) -> str:
+    """The Weekly league record decides first. A day is played only when a
+    battle is saved for it, and unplayed only when its full log shows none."""
+    if kind == "outside":
+        return "outside"
+    if entry is None:
+        return "missing"
+    attacks, defenses = entry.get("attack_count"), entry.get("defense_count")
+    if attacks or defenses:
+        return "played"
+    if (attacks, defenses) == (0, 0) and entry.get("net_change") is not None:
+        return "unplayed"
+    return "missing"
+
+
+DAY_FIELDS = {
+    "net_change": "net_change", "eod": "end_trophies", "eod_change": "eod_change",
+    "attack_count": "attack_count", "defense_count": "defense_count",
+    "attack_gain": "attack_gain", "defense_loss": "defense_loss",
+    "reset_rank": "reset_rank",
+}
+
+
 def _days(summary: dict[str, Any]) -> list[dict[str, Any]]:
     """All 28 days, each saying whether it was played, left unplayed (a
-    shield or a day off), outside Legend I, or has no saved result."""
+    shield or a day off), outside Legend I, or has no saved result. A day
+    outside Legend I carries no numbers, whatever was saved for it."""
     kinds = (summary.get("season_shape") or {}).get("kinds") or []
     saved = {
         entry["season_day_number"]: entry
@@ -275,40 +342,31 @@ def _days(summary: dict[str, Any]) -> list[dict[str, Any]]:
     days = []
     for number in range(1, SEASON_DAY_COUNT + 1):
         entry = saved.get(number)
-        kind = kinds[number - 1] if len(kinds) >= number else None
-        if entry is None:
-            state = "outside" if kind == "outside" else "missing"
-        elif (entry.get("attack_count"), entry.get("defense_count")) == (0, 0):
-            state = "unplayed"
-        else:
-            state = "played"
+        state = _day_state(entry, kinds[number - 1] if len(kinds) >= number else None)
+        shown = {} if entry is None or state == "outside" else entry
         days.append({
             "day": number,
             "state": state,
-            "net_change": None if entry is None else entry.get("net_change"),
-            "eod": None if entry is None else entry.get("end_trophies"),
-            "eod_change": None if entry is None else entry.get("eod_change"),
-            "attack_count": None if entry is None else entry.get("attack_count"),
-            "defense_count": None if entry is None else entry.get("defense_count"),
-            "attack_gain": None if entry is None else entry.get("attack_gain"),
-            "defense_loss": None if entry is None else entry.get("defense_loss"),
-            "reset_rank": None if entry is None else entry.get("reset_rank"),
-            "complete": entry is not None and entry.get("state") == "Complete"
-            and entry.get("coverage") == "complete",
+            **{name: shown.get(field) for name, field in DAY_FIELDS.items()},
+            "complete": shown.get("state") == "Complete"
+            and shown.get("coverage") == "complete",
         })
     return days
 
 
 def _rhythm(days: list[dict[str, Any]]) -> dict[str, Any]:
+    """The Season's highlights, only from played days whose trophies are
+    supported: a day with battles missing from its log earns none."""
     known = [day for day in days if day["state"] == "played" and day["net_change"] is not None]
     best = max(known, key=lambda day: (day["net_change"], -day["day"]), default=None)
     worst = min(known, key=lambda day: (day["net_change"], day["day"]), default=None)
+    gaining = {day["day"] for day in known if day["net_change"] > 0}
     streak = longest = 0
     for day in days:
-        streak = streak + 1 if day["net_change"] is not None and day["net_change"] > 0 else 0
+        streak = streak + 1 if day["day"] in gaining else 0
         longest = max(longest, streak)
     full_defense = [
-        day for day in days
+        day for day in known
         if day["defense_count"] == 8 and day["defense_loss"] is not None
     ]
     best_defense = min(
@@ -319,12 +377,12 @@ def _rhythm(days: list[dict[str, Any]]) -> dict[str, Any]:
         "worst_day": None if worst is None or worst is best
         else {"day": worst["day"], "net_change": worst["net_change"]},
         "longest_positive_streak": longest,
-        "perfect_days": [day["day"] for day in days if day["attack_gain"] == PERFECT_DAY_GAIN],
+        "perfect_days": [day["day"] for day in known if day["attack_gain"] == PERFECT_DAY_GAIN],
         "played_days": sum(day["state"] == "played" for day in days),
         "unplayed_days": sum(day["state"] == "unplayed" for day in days),
         "missing_days": sum(day["state"] == "missing" for day in days),
         "outside_days": sum(day["state"] == "outside" for day in days),
-        "full_attack_days": sum(day["attack_count"] == 8 for day in days),
+        "full_attack_days": sum(day["attack_count"] == 8 for day in known),
         "best_defense_day": None if best_defense is None else {
             "day": best_defense["day"], "defenses": 8,
             "trophies_lost": best_defense["defense_loss"],
@@ -335,8 +393,9 @@ def _rhythm(days: list[dict[str, Any]]) -> dict[str, Any]:
 def _battle_detail(
     connection: Any, player_id: int, season_id: str
 ) -> dict[str, Any] | None:
-    """Attack times from the Season's newest saved daily logs; None once
-    they are no longer kept."""
+    """Every attack's time, in Unix seconds for the viewer's own time zone,
+    from the Season's newest saved daily logs; None once they are no longer
+    kept."""
     logs = connection.execute(
         """
         SELECT DISTINCT ON (ranked_day_start) ranked_day_end, battles
@@ -348,7 +407,7 @@ def _battle_detail(
     ).fetchall()
     if not logs:
         return None
-    hours = [0] * 24
+    times: list[int] = []
     late = 0
     seen: set[str] = set()
     for day_end, battles in logs:
@@ -358,13 +417,12 @@ def _battle_detail(
                 continue
             seen.add(attack["battle_id"])
             at = datetime.fromisoformat(attack["battle_timestamp"])
-            hours[at.hour] += 1
+            times.append(int(at.timestamp()))
             if day_end is not None and day_end - timedelta(hours=LATE_HOURS) <= at < day_end:
                 late += 1
-    total = sum(hours)
     return {
-        "attack_count": total,
-        "attack_hours_utc": hours,
+        "attack_count": len(times),
+        "attack_times": sorted(times),
         "late_attacks": late,
         "late_hours": LATE_HOURS,
     }
@@ -466,7 +524,7 @@ def _persona(
 ) -> dict[str, Any]:
     """The first playstyle the Season's numbers earn, with the numbers that earned it."""
     rhythm = season["rhythm"]
-    attacks = season["totals"]["attack_count"] or 0
+    attacks = _star_total(season["attack_stars"]) or 0
     defenses = season["totals"]["defense_count"] or 0
     offense = league.get("offense") or {}
     defense = league.get("defense") or {}
@@ -476,15 +534,16 @@ def _persona(
         top = armies["offense"][0]
         if top["share"] >= 0.8:
             return {"key": "one_trick", "name": "One-Trick Master",
-                    "reason": f"{round(top['share'] * 100)}% of your {armies['offense_attacks']:,} "
-                              f"attacks used {top['name']}."}
+                    "reason": f"{_percent(top['share'])}% of your {armies['offense_attacks']:,} "
+                              f"attacks with a known army used {top['name']}."}
     if def_beats is not None and def_beats >= 85 and defenses >= PERSONA_BATTLES:
         return {"key": "brick_wall", "name": "Brick Wall",
                 "reason": f"You lost {defense['yours']:.1f} trophies a defense, "
                           f"fewer than {def_beats}% of players."}
     if off_beats is not None and off_beats >= 85 and attacks >= PERSONA_BATTLES:
         return {"key": "offense_machine", "name": "Offense Machine",
-                "reason": f"You tripled {round(offense['yours'] * 100)}% of your attacks, "
+                "reason": f"You tripled {_percent(offense['yours'])}% of {attacks:,} attacks "
+                          f"with known stars, "
                           f"more than {off_beats}% of players."}
     if (off_beats is not None and def_beats is not None and off_beats >= 60
             and def_beats <= 25 and attacks >= PERSONA_BATTLES):
@@ -503,7 +562,8 @@ def _persona(
         share = detail["late_attacks"] / detail["attack_count"]
         if share >= 0.4:
             return {"key": "reset_rusher", "name": "Reset Rusher",
-                    "reason": f"{round(share * 100)}% of your attacks came in the last "
+                    "reason": f"{_percent(share)}% of your {detail['attack_count']:,} attacks with "
+                              f"a saved time came in the last "
                               f"{LATE_HOURS} hours before Reset."}
     if rhythm["full_attack_days"] >= 24:
         return {"key": "iron_grinder", "name": "Iron Grinder",
@@ -594,9 +654,9 @@ def get_player_wrapped(
         "days": days,
         "rhythm": _rhythm(days),
     }
+    distributions = figures.read(database, season_id, season_end, now)
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        distributions = figures.read(connection, season_id, season_end, now)
         detail = _battle_detail(connection, player_id, season_id)
         armies = _armies(connection, player_id, season_id, season_start)
     league = {

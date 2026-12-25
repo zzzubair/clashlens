@@ -1,4 +1,5 @@
 import {
+  knownStars,
   percent,
   signed,
   type Wrapped,
@@ -43,12 +44,14 @@ export function posterFacts(wrapped: Wrapped, story: WrappedStory): PosterFacts 
     trophies: season.finalTrophies === null ? null : counted(season.finalTrophies),
     top: top !== null && top <= 50 ? `Top ${top}% of players` : null,
     ribbon: [
-      league.offense?.yours == null ? null : `${percent(league.offense.yours)} 3★`,
+      league.offense?.yours == null
+        ? null
+        : `${percent(league.offense.yours)} 3★ of ${counted(knownStars(season.attackStars))}`,
       league.defense?.yours == null
         ? null
         : `−${league.defense.yours.toFixed(1)} a defense`,
       best && best.netChange > 0 ? `${signed(best.netChange)} best day` : null,
-      army ? (army.variant?.name ?? army.name) : null,
+      army?.name ?? null,
     ].filter((item): item is string => item !== null),
     days: season.days.map((day) => ({
       state: day.state,

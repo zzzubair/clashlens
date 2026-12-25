@@ -20,11 +20,14 @@ export function WrappedPoster({
   story: WrappedStory;
   onReplay?: () => void;
 }) {
-  const [status, setStatus] = useState("");
-  const [image, setImage] = useState<string | null>(null);
   const facts = posterFacts(wrapped, story);
   const description = posterDescription(facts);
   const key = JSON.stringify(facts);
+  const [drawn, setDrawn] = useState({ key: "", url: "" });
+  const [said, setSaid] = useState({ key: "", words: "" });
+  const image = drawn.key === key ? drawn.url : null;
+  const status = said.key === key ? said.words : "";
+  const setStatus = (words: string) => setSaid({ key, words });
 
   useEffect(() => {
     let url: string | null = null;
@@ -34,9 +37,9 @@ export function WrappedPoster({
       .then((blob) => {
         if (!live) return;
         url = URL.createObjectURL(blob);
-        setImage(url);
+        setDrawn({ key, url });
       })
-      .catch(() => live && setStatus("The image could not be drawn here."));
+      .catch(() => live && setSaid({ key, words: "The image could not be drawn here." }));
     return () => {
       live = false;
       if (url) URL.revokeObjectURL(url);
