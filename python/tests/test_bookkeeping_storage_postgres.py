@@ -376,9 +376,10 @@ def test_an_archived_response_saves_its_hash_only_inside_its_address(database_ur
             ).fetchone()[0]
 
         def see(response_hash: str, minute: int) -> None:
-            database.record_response(_handoff(
+            database.record_response(dataclasses.replace(_handoff(
                 occurrence_key=f"once-{minute}", response_hash=response_hash,
-                player_id=player_id, completed_at=NOW + timedelta(minutes=minute)))
+                player_id=player_id, completed_at=NOW + timedelta(minutes=minute)),
+                collector_version="clashlens-python-collector-v1"))
 
         def hashes(column: str) -> list[list[str | None]]:
             with psycopg.connect(connection_info) as connection:
@@ -422,7 +423,7 @@ def test_an_archived_response_saves_its_hash_only_inside_its_address(database_ur
                 connection.execute(f"UPDATE {table} SET saved_response_hash = response_hash")
             connection.execute(
                 "UPDATE collector_observations SET archive_catalogue_hash = response_hash"
-                " WHERE archive_reference IS NOT NULL")
+                " WHERE archive_reference IS NOT NULL AND occurrence_key <> 'once-3'")
         assert hashes("saved_response_hash") == whole
         with psycopg.connect(connection_info) as connection:
             connection.execute("SELECT clashlens_shorten_saved_responses(0, 9)")

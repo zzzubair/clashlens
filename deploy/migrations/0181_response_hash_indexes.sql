@@ -20,6 +20,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS collector_observations_hash_lookup
 CREATE INDEX CONCURRENTLY IF NOT EXISTS archive_catalogue_hash_lookup
     ON archive_catalogue
     USING hash (COALESCE(response_hash, split_part(archive_reference, '/', 6)));
+-- Without this PostgreSQL would guess that each hash fits 1 row in 200. It reads
+-- a sample, not the whole table.
+ANALYZE collector_observations;
+ANALYZE archive_catalogue;
 
 INSERT INTO clash_lens_schema_migrations(version) VALUES (181)
 ON CONFLICT (version) DO NOTHING;

@@ -43,9 +43,10 @@ CREATE TRIGGER archive_catalogue_keep_hash
 GRANT SELECT (response_hash) ON collector_observations, archive_catalogue
     TO clashlens_archive_retention;
 
--- Replaced by the two indexes of migration 0181.
-DROP INDEX collector_observations_response_lookup;
-DROP INDEX archive_catalogue_response;
+-- Replaced by the two indexes of migration 0181. Neither exists yet when ./ops up
+-- tries this file before 0172 and 0176 ran, as it leaves index files out.
+DROP INDEX IF EXISTS collector_observations_response_lookup;
+DROP INDEX IF EXISTS archive_catalogue_response;
 
 -- The two views over collector_observations followed the renamed column. They
 -- keep their columns and read the worked out one instead.
@@ -103,8 +104,7 @@ CREATE TRIGGER collector_observations_archive_copy
            COALESCE(OLD.saved_response_hash, split_part(OLD.archive_reference, '/', 6)))
     EXECUTE FUNCTION clashlens_observed_archive_retention();
 
--- As in migration 0171, and it leaves out the hash. clashlens_shorten_saved_responses
--- goes through this rule, so older rows lose both copies in one pass.
+-- As in migration 0171, and it leaves out the hash.
 CREATE OR REPLACE FUNCTION clashlens_shorten_observation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     NEW.scope := CASE WHEN NEW.endpoint = 'global_player_rankings' THEN 'global'
@@ -134,11 +134,34 @@ BEGIN
     RETURN NEW;
 END $$;
 
+-- As in migration 0171, and it also picks rows whose only repeat is the hash:
+-- those saved, or already shortened, between 0171 and this.
+CREATE OR REPLACE FUNCTION clashlens_shorten_saved_responses(after_id bigint, max_rows integer)
+RETURNS bigint LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE
+    batch bigint[];
+BEGIN
+    SELECT array_agg(id) INTO batch FROM (
+        SELECT id FROM collector_observations WHERE id > after_id ORDER BY id LIMIT max_rows
+    ) AS next;
+    UPDATE collector_observations SET archive_catalogue_hash = archive_catalogue_hash
+    WHERE id = ANY(batch) AND (num_nonnulls(
+        collector_version, request_method, request_path, request_query,
+        paging_envelope_state, source_adapter_version, archive_catalogue_hash) > 0
+        OR saved_response_hash = split_part(archive_reference, '/', 6));
+    UPDATE observation_processing_outcomes SET endpoint = endpoint
+    WHERE observation_id = ANY(batch) AND num_nonnulls(
+        endpoint, response_hash, source_http_status, source_observed_at) > 0;
+    RETURN batch[cardinality(batch)];
+END $$;
+
 -- Archived copies saved before this keep their hash until an operator takes it
 -- out, a batch at a time and while everything runs:
 --   SELECT clashlens_shorten_archive_rows('', 5000);
 -- and again with the address it returns, until it returns NULL. VACUUM then
--- frees the space for new rows.
+-- frees the space for new rows. Rewriting a row adds an entry to each index, so
+-- the address index doubles until it is rebuilt, also while everything runs:
+--   reindexdb --concurrently --index=archive_catalogue_archive_reference_key
 CREATE FUNCTION clashlens_shorten_archive_rows(after_reference text, max_rows integer)
 RETURNS text LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 DECLARE
