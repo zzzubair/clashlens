@@ -3,8 +3,8 @@
    the site without it is exactly as before. A painted land fills the whole
    page behind solid signs, at sundown by day and by night; there is no
    blue. Tomorrow for titles, Saira for numbers and Reddit Sans for words.
-   A page's own body takes the look once it is rebuilt for it (its main is
-   marked .look-a). */
+   Home and the Dashboard have layouts of their own (their main is marked
+   .look-a); every other page is dressed by look-pages.css. */
 
 @font-face {
   font-family: "Reddit Sans";
@@ -119,12 +119,12 @@
   --cl-header-soft: rgb(255 255 255 / 0.1);
 }
 
-/* A rebuilt page carries the look all through: its words, panels, menus,
-   notices and the footer under it read these instead of the old ones. */
-:root[data-look="a"]:has(body > .look-a) {
+/* A page carries the look all through: its words, panels, menus, notices and
+   the footer under it read these instead of the old ones. */
+:root[data-look="a"] {
   background: var(--lk-bar);
 }
-:root[data-look="a"] body:has(> .look-a) {
+:root[data-look="a"] body {
   --cl-ink: var(--lk-ink);
   --cl-paper: transparent;
   --cl-surface: var(--lk-sheet);
@@ -155,7 +155,7 @@
   background: none;
   font-family: var(--lk-font);
 }
-:root[data-look="a"] body:has(> .look-a) > :is(main, footer) {
+:root[data-look="a"] body > :is(main, footer) {
   position: relative;
   z-index: 1;
 }
@@ -264,8 +264,6 @@
 }
 /* ---------- Top bar ---------- */
 
-/* Clear over the land at the top of a rebuilt page; a solid bar in the
-   land's top colour on every other page of the look. */
 :root[data-look="a"] .site-header {
   box-shadow: none;
   font-family: var(--lk-font);
@@ -275,10 +273,10 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-/* Over a rebuilt page the bar is clear at the top, so the land runs to the
-   screen's top edge, and fills in as the page scrolls under it. */
+/* The bar is clear at the top, so the land runs to the screen's top edge, and
+   fills in as the page scrolls under it. */
 @supports (animation-timeline: scroll()) {
-  :root[data-look="a"]:has(body > .look-a) .site-header::before {
+  :root[data-look="a"] .site-header::before {
     /* A page too short to scroll has no timeline, and keeps the clear bar. */
     opacity: 0;
     animation: lk-bar linear both;
@@ -449,9 +447,9 @@
   --cl-header-muted: var(--lk-soft);
 }
 
-/* ---------- Shared pieces of rebuilt pages ---------- */
+/* ---------- Shared pieces ---------- */
 
-:root[data-look="a"] .look-a :is(h1, h2, h3) {
+:root[data-look="a"] main :is(h1, h2, h3) {
   font-family: var(--lk-title);
   letter-spacing: -0.016em;
 }
@@ -485,7 +483,8 @@
   position: absolute;
   content: "";
 }
-:root[data-look="a"] .lk-posts::before {
+:root[data-look="a"] .lk-posts::before,
+:root[data-look="a"] .player-page .player-hero::after {
   top: calc(-6 * var(--lk-px));
   right: calc(-4 * var(--lk-px));
   left: calc(-4 * var(--lk-px));
@@ -531,19 +530,27 @@
   );
 }
 
-/* The page's footer, written on the soil. */
-:root[data-look="a"] body:has(> .look-a) .page-footer {
+/* The page's footer, written on the soil, at the foot of the window when the
+   page is shorter than it. */
+:root[data-look="a"] body {
+  min-height: 100dvh;
+}
+:root[data-look="a"] body > .page-footer {
+  position: sticky;
+  top: 100dvh;
+}
+:root[data-look="a"] body .page-footer {
   width: min(calc(100% - 1.5rem), 78rem);
   margin-top: 4.5rem;
   padding: 2.25rem 0 2.5rem;
   color: var(--lk-on-soil);
   border-top: 0;
 }
-:root[data-look="a"] body:has(> .look-a) .page-footer :is(a, button) {
+:root[data-look="a"] body .page-footer :is(a, button) {
   color: var(--lk-on-soil);
 }
 /* The delayed-updates notice: a small note pinned to the land. */
-:root[data-look="a"] body:has(> .look-a) .updates-notice {
+:root[data-look="a"] body .updates-notice {
   color: var(--lk-ink);
   background: var(--lk-sheet);
   border: 0;

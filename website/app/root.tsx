@@ -170,9 +170,15 @@ const NEW_LOOK_FONT_FILES = [
   "/fonts/saira-latin.woff2",
 ];
 
+function newLookWithoutLoaderData(): boolean {
+  return typeof document === "undefined"
+    ? process.env.CLASHLENS_NEW_LOOK === "true"
+    : document.documentElement.dataset.look === "a";
+}
+
 export function Layout({ children }: { children: ReactNode }) {
   const root = useRouteLoaderData<typeof loader>("root");
-  const newLook = root?.newLook === true;
+  const newLook = root?.newLook ?? newLookWithoutLoaderData();
   if (useBarePage()) {
     return (
       <html lang="en" className="obs-page">

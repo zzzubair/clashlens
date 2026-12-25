@@ -226,7 +226,7 @@ export function paintLand(canvas: HTMLCanvasElement, options: LandOptions): void
       break;
     }
   }
-  ridgeLine(hz - 8, 4, ink.hill, 1, hz + 2);
+  ridgeLine(hz - 8, 4, ink.hill, 1, hz + 8);
 
   const lift = phone ? 7 : 12;
   const small = phone || hz < 96;
