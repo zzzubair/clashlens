@@ -24,6 +24,26 @@ from clashlens.domain import is_season_boundary, ranked_day_for
 from clashlens.worker import ObservationProcessor
 
 
+def shared_json(path: Path) -> dict[str, Any]:
+    """A test data file that writes what repeats once, in ``shared``. Every
+    use gets a copy of its own, so a test may change what it reads."""
+    file = json.loads(path.read_text(encoding="utf-8"))
+    shared = file.pop("shared")
+
+    def whole(value: Any) -> Any:
+        if isinstance(value, list):
+            return [whole(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        own = {key: whole(item) for key, item in value.items() if key != "="}
+        if "=" not in value:
+            return own
+        base = whole(shared[value["="]])
+        return {**base, **own} if own else base
+
+    return whole(file)
+
+
 def text(value: Any) -> Any:
     return value.decode("utf-8") if isinstance(value, bytes) else value
 

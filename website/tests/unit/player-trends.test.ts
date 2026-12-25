@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import { PlayerTrends } from "../../app/components/PlayerTrends";
 import { mapTrophyTrends } from "../../app/services/player-facts.server";
 import { PLAYER } from "../fixtures/player-route-data";
