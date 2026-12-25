@@ -316,9 +316,10 @@ describe("the Wrapped page", () => {
       payload.season.rhythm.partial = partial;
       mocks.requestJson.mockResolvedValue(payload);
       const data = await load();
-      const { ribbon } = posterFacts(data.wrapped!, data.wrapped!.story!);
+      const facts = posterFacts(data.wrapped!, data.wrapped!.story!);
       const html = await renderRoute(data, "?view=all");
-      return `${html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")} ${ribbon.join(" · ")}`;
+      const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+      return `${text} ${facts.ribbon.join(" · ")} ${posterDescription(facts)}`;
     };
     payload.persona.reason = "Played 26 Legend days this Season.";
     for (const day of payload.season.days) day.reset_rank = 40 - (day.day as number);

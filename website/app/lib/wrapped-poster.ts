@@ -19,6 +19,7 @@ export interface PosterFacts {
   rank: string;
   trophies: string | null;
   top: string | null;
+  partial: boolean;
   ribbon: string[];
   days: { state: WrappedDayState; net: number | null; best: boolean; perfect: boolean }[];
 }
@@ -53,6 +54,7 @@ export function posterFacts(wrapped: Wrapped, story: WrappedStory): PosterFacts 
     rank: `#${counted(season.officialFinalRank)}`,
     trophies: season.finalTrophies === null ? null : counted(season.finalTrophies),
     top: top !== null && top <= 50 ? `Top ${top}% of players` : null,
+    partial: season.rhythm.partial,
     ribbon:
       season.rhythm.partial && ribbon[0]
         ? [`Recorded: ${ribbon[0]}`, ...ribbon.slice(1)]
@@ -73,7 +75,7 @@ export function posterDescription(facts: PosterFacts): string {
     facts.trophies ? ` on ${facts.trophies} trophies.` : ".",
     facts.top ? ` ${facts.top}.` : "",
     facts.ribbon.length ? ` ${facts.ribbon.join(", ")}.` : "",
-    " The setting sun's 28 rays show each Legend day's gain or loss, where it was recorded.",
+    ` The setting sun's 28 rays show each Legend day's gain or loss${facts.partial ? ", where it was recorded" : ""}.`,
   ].join("");
 }
 
