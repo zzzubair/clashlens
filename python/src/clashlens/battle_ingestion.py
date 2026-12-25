@@ -78,7 +78,7 @@ def supersede_battle_log(
                       AND (
                           EXISTS (
                               SELECT 1 FROM battle_payload_row_lists AS list
-                              WHERE list.source_row_ids @> ARRAY[source.id]
+                              WHERE list.saved_row_ids @> ARRAY[source.id]
                                 AND list.reporting_player_id = player.id
                           ) OR EXISTS (
                               SELECT 1 FROM battle_payload_rows AS member
@@ -798,11 +798,8 @@ def _record_battle_sources(
             SELECT * FROM jsonb_to_recordset(%s::jsonb) AS member (
                 source_row_index integer, report_hash text
             )
-        ), members AS (
-            INSERT INTO battle_payload_row_lists (
-                parsed_payload_id, reporting_player_id, source_row_ids
-            )
-            SELECT %s, %s, array_agg(source.id ORDER BY input.source_row_index)
+        ), listed AS (
+            SELECT array_agg(source.id ORDER BY input.source_row_index) AS ids
             FROM input LEFT JOIN battle_source_rows AS source
               ON left(source.report_hash, 32)::uuid = left(input.report_hash, 32)::uuid
              AND source.report_hash = input.report_hash
@@ -811,6 +808,13 @@ def _record_battle_sources(
                 WHERE member.parsed_payload_id = %s
                   AND member.reporting_player_id = %s
             )
+        ), members AS (
+            INSERT INTO battle_payload_row_lists (
+                parsed_payload_id, reporting_player_id,
+                saved_row_ids, base_payload_id, own_before, base_from, base_to
+            )
+            SELECT %s, %s, short.*
+            FROM listed, clashlens_shorten_row_list(listed.ids, %s, %s, %s) AS short
             ON CONFLICT (parsed_payload_id, reporting_player_id) DO NOTHING
         )
         UPDATE battle_log_observations SET parsed_payload_id = %s
@@ -822,6 +826,9 @@ def _record_battle_sources(
             reporter_id,
             payload_id,
             reporter_id,
+            reporter_id,
+            log_id,
+            payload_id,
             payload_id,
             log_id,
         ),

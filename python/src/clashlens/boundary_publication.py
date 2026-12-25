@@ -415,7 +415,7 @@ def complete_analytics(database: Database, claim: Claim) -> None:
         UNION ALL
         SELECT member.source_row_id, log.parser_version
         FROM selected_log AS log
-        JOIN battle_payload_row_lists AS list
+        JOIN battle_payload_row_lists_in_full AS list
           ON list.parsed_payload_id = log.parsed_payload_id
          AND list.reporting_player_id = log.player_id
         CROSS JOIN LATERAL unnest(list.source_row_ids) AS member (source_row_id)

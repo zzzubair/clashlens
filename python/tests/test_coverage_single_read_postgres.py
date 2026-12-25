@@ -110,7 +110,7 @@ def test_one_read_of_each_log_keeps_coverage_for_current_and_saved_row_formats(
                     )
                     SELECT moved.parsed_payload_id, moved.reporting_player_id,
                            (member.position - 1)::integer, member.source_row_id
-                    FROM moved CROSS JOIN LATERAL unnest(moved.source_row_ids)
+                    FROM moved CROSS JOIN LATERAL unnest(moved.saved_row_ids)
                         WITH ORDINALITY AS member (source_row_id, position)
                     """,
                     (members,),
@@ -127,12 +127,12 @@ def test_one_read_of_each_log_keeps_coverage_for_current_and_saved_row_formats(
                         USING log
                         WHERE list.parsed_payload_id = log.parsed_payload_id
                           AND list.reporting_player_id = log.player_id
-                        RETURNING list.source_row_ids
+                        RETURNING list.saved_row_ids
                     ), owned AS (
                         UPDATE battle_source_rows AS source
                         SET battle_log_observation_id = (SELECT id FROM log),
                             source_row_index = (member.position - 1)::integer
-                        FROM moved CROSS JOIN LATERAL unnest(moved.source_row_ids)
+                        FROM moved CROSS JOIN LATERAL unnest(moved.saved_row_ids)
                             WITH ORDINALITY AS member (source_row_id, position)
                         WHERE source.id = member.source_row_id
                         RETURNING source.id

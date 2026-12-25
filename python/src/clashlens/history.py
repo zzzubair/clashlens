@@ -387,6 +387,7 @@ def _prune_unused_content(connection: Any, hours: int, limit: int, apply: bool) 
             AND NOT EXISTS (SELECT 1 FROM player_profile_effects WHERE parsed_payload_id = target.id)
             AND NOT EXISTS (SELECT 1 FROM battle_log_observations WHERE parsed_payload_id = target.id)
             AND NOT EXISTS (SELECT 1 FROM battle_source_rows WHERE parsed_payload_id = target.id)
+            AND NOT EXISTS (SELECT 1 FROM battle_payload_row_lists WHERE base_payload_id = target.id)
             AND NOT EXISTS (SELECT 1 FROM official_top200_entries WHERE parsed_payload_id = target.id)
             AND NOT EXISTS (SELECT 1 FROM player_league_history_entries WHERE parsed_payload_id = target.id)
         """,

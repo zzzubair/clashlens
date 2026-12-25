@@ -84,7 +84,7 @@ def test_compact_bookkeeping_keeps_results_pages_and_leaderboard_unchanged(
             with database.pool.connection() as connection:
                 assert connection.execute(
                     """
-                    SELECT count(*), sum(cardinality(source_row_ids))
+                    SELECT count(*), sum(cardinality(saved_row_ids))
                     FROM battle_payload_row_lists
                     """
                 ).fetchone() == (2, 5)
@@ -124,7 +124,7 @@ def test_compact_bookkeeping_keeps_results_pages_and_leaderboard_unchanged(
                     SELECT list.parsed_payload_id, list.reporting_player_id,
                            member.position - 1, member.id
                     FROM battle_payload_row_lists AS list
-                    CROSS JOIN LATERAL unnest(list.source_row_ids)
+                    CROSS JOIN LATERAL unnest(list.saved_row_ids)
                         WITH ORDINALITY AS member (id, position)
                     """
                 )
@@ -198,7 +198,7 @@ def test_a_battle_report_reads_back_whole_with_its_repeated_parts_saved_once(
             SELECT clashlens_full_battle_report(source), source.source_json,
                    source.loot_id IS NOT NULL, source.army_id IS NOT NULL
             FROM battle_log_observations AS log
-            JOIN battle_payload_row_lists AS list USING (parsed_payload_id)
+            JOIN battle_payload_row_lists_in_full AS list USING (parsed_payload_id)
             CROSS JOIN LATERAL unnest(list.source_row_ids) WITH ORDINALITY AS member (id, position)
             JOIN battle_source_rows AS source ON source.id = member.id
             ORDER BY log.observed_at, member.position
