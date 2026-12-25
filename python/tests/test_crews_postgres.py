@@ -113,12 +113,13 @@ def test_pausing_collection_keeps_the_missing_player_page_and_crew_place(site: S
 def test_only_players_outside_legend_i_are_asked_when_they_left(site: Site, monkeypatch) -> None:
     account = site.account("akira")
     ids = {}
-    for tag in ("#2PP", "#8PY"):
+    for tag in ("#2PP", "#8PY", "#9QQ"):
         site.link(account, tag)
         [(ids[tag],)] = site.sql("SELECT id FROM players WHERE normalized_tag = %s", (tag,))
     crew = site.make(account, list(ids))
-    site.sql("UPDATE players SET active = false, eligibility_state = 'ineligible'"
-             " WHERE normalized_tag = '#8PY' RETURNING id")
+    for tag, league in (("#8PY", "ineligible"), ("#9QQ", "uncertain")):
+        site.sql("UPDATE players SET active = false, eligibility_state = %s"
+                 " WHERE normalized_tag = %s RETURNING id", (league, tag))
     asked = []
 
     def left(_connection, player_ids, _now):
@@ -132,8 +133,9 @@ def test_only_players_outside_legend_i_are_asked_when_they_left(site: Site, monk
         cards = api_players.player_cards(
             connection, [(ids[tag], tag, tag, None, None) for tag in ids], now=NOW
         )
-    assert asked == [[ids["#8PY"]], [ids["#8PY"]]]
-    expected = {"#2PP": None, "#8PY": {"left": ids["#8PY"]}}
+    outside = [ids["#8PY"], ids["#9QQ"]]
+    assert asked == [outside, outside]
+    expected = {"#2PP": None, **{tag: {"left": ids[tag]} for tag in ("#8PY", "#9QQ")}}
     assert {player["tag"]: player["left_legend_i"] for player in member["players"]} == expected
     assert {card["tag"]: card.get("left_legend_i") for card in cards} == expected
 

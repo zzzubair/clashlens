@@ -768,7 +768,7 @@ def player_cards(
             "league": league,
             "today": None,
         }
-        if player_id in outside:
+        if lookup["state"] in ("not_in_legend", "uncertain"):
             # Off the board, the newest saved profile's trophies, as on its page.
             card["trophies"] = lookup["profile"]["trophies"]
             card["left_legend_i"] = left.get(player_id)
