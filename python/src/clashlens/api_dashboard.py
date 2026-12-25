@@ -1118,8 +1118,10 @@ def get_player_armies(
     now: datetime,
 ) -> dict[str, Any] | None:
     """One player's attacks or defenses per army type over the last ``days``
-    finished Legend days, or with "season" this Season's finished days,
-    beside every tracked player's with each type; None for an unknown tag.
+    finished Legend days of this Season, or with "season" all of them, beside
+    every tracked player's with each type; None for an unknown tag. A number
+    of ``days`` comes back as asked, even when fewer have finished; "season"
+    comes back as how many have.
 
     Only days whose army records are complete, for attacks also counted by
     the worker, and whose newest saved daily log for this player is Complete
@@ -1134,8 +1136,11 @@ def get_player_armies(
     """
     ranked_day = ranked_day_for(now)
     today = ranked_day.start
-    span = ranked_day.day_number - 1 if days == "season" else days
-    window = [today - timedelta(days=offset) for offset in range(span, 0, -1)]
+    finished = ranked_day.day_number - 1
+    span = finished if days == "season" else days
+    window = [
+        today - timedelta(days=offset) for offset in range(min(span, finished), 0, -1)
+    ]
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         player = connection.execute(
