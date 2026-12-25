@@ -56,27 +56,57 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The parent commit too, to list the files a pull request changes.
+      - &checkout_with_parent
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      # Website code and top-level documents are not inputs to the Python or
+      # container checks, so a pull request that changes nothing else skips
+      # them. Any other file, website/package.json (the Python check image
+      # copies it) or a change list that cannot be read runs them, and pushes
+      # to main always run them.
+      - &website_only
+        name: Skip when only website files or documents change
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          # A pull request's merge commit has main as its first parent.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD) || {
+            echo "::warning::Could not list the changed files, so every check runs."
+            exit 0
+          }
+          if [ -n "$files" ] &&
+            ! grep -qvE '^(website/|brand/|assets/|[^/]+\.md$)' <<<"$files" &&
+            ! grep -qx website/package.json <<<"$files"; then
+            echo "::notice::Only website files or documents changed, so this job's checks were skipped."
+            echo skip=true >>"$GITHUB_OUTPUT"
+          fi
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        if: steps.changes.outputs.skip != 'true'
         with:
           version: "0.13.5"
           python-version: "3.12"
       - name: Sync locked dependencies
+        if: steps.changes.outputs.skip != 'true'
         working-directory: python
         run: uv sync --locked
       - name: Ruff
+        if: steps.changes.outputs.skip != 'true'
         working-directory: python
         run: uv run ruff check . ../development/*.py
       - name: Compile
+        if: steps.changes.outputs.skip != 'true'
         working-directory: python
         run: uv run python -m compileall -q src
       - name: Tests
+        if: steps.changes.outputs.skip != 'true'
         working-directory: python
         env:
           CLASHLENS_TEST_GROUP: ${{ matrix.group }}
         run: uv run pytest -q --durations=30
       - name: Development service tests
-        if: matrix.group == 1
+        if: matrix.group == 1 && steps.changes.outputs.skip != 'true'
         working-directory: python
         run: |
           PYTHONPATH=.. uv run pytest -q ../development/test_fixtures.py
@@ -148,16 +178,20 @@ jobs:
     name: Container packaging and runtime checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - *checkout_with_parent
+      - *website_only
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        if: steps.changes.outputs.skip != 'true'
         with:
           version: "0.13.5"
           python-version: "3.12"
       - name: Install rootless Podman
+        if: steps.changes.outputs.skip != 'true'
         run: |
           sudo apt-get update && sudo apt-get install -y podman
           sudo tee /etc/containers/registries.conf.d/docker-hub-mirror.conf <<<"$DOCKER_HUB_MIRROR" >/dev/null
       - name: Python runtime dependency audit (blocking)
+        if: steps.changes.outputs.skip != 'true'
         working-directory: python
         # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): ImageMath dividing a crafted
         # 32-bit image crashes the process. Every Pillow release up to 13.0.0
@@ -176,12 +210,15 @@ jobs:
           uv tool run --from pip-audit==2.10.1 pip-audit --strict --disable-pip --progress-spinner off "${ignore[@]}" --requirement /tmp/clashlens-runtime-requirements.txt
       # The other production images build in the main-only full container check.
       - name: Build production database and relay images
+        if: steps.changes.outputs.skip != 'true'
         run: |
           podman build --target production --file deploy/postgres/Containerfile --tag clashlens-postgres:ci deploy/postgres
           podman build --file deploy/egress-proxy/Containerfile --tag clashlens-egress-proxy:ci deploy/egress-proxy
       - name: Build Python check container
+        if: steps.changes.outputs.skip != 'true'
         run: podman build --file development/PythonCheck.Containerfile --tag clashlens-python-check:ci .
       - name: Verify packaged operations and support wrappers
+        if: steps.changes.outputs.skip != 'true'
         run: |
           podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci \
             uv run --locked pytest -q tests/test_ops_backup.py tests/test_ops_keep_running.py tests/test_support_wrapper.py
