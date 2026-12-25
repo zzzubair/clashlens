@@ -154,7 +154,7 @@ def test_a_deep_daily_board_page_looks_up_only_its_own_rows(
     database_url: str, monkeypatch
 ) -> None:
     """The rows above the page are passed over, not compared with their
-    neighbors or given a name."""
+    neighbors or given a name, yet a tie with one of them still shows."""
     with domain_database(database_url) as connection_info:
         _seed_published_boards(connection_info)
         with psycopg.connect(connection_info, autocommit=True) as connection:
@@ -167,7 +167,7 @@ def test_a_deep_daily_board_page_looks_up_only_its_own_rows(
                     profile_observed_at, profile_freshness, profile_confidence
                 )
                 SELECT board.id, row_number() OVER (ORDER BY player.id), player.id,
-                       6000 - player.id, player.id, board.boundary_at, 0, 'fresh',
+                       6000 - player.id / 2, player.id, board.boundary_at, 0, 'fresh',
                        'confirmed', repeat('e', 64), board.boundary_at, 'fresh', 'confirmed'
                 FROM leaderboard_snapshots AS board, players AS player
                 WHERE board.boundary_at = %s
@@ -206,4 +206,6 @@ def test_a_deep_daily_board_page_looks_up_only_its_own_rows(
 
     assert board is not None
     assert [entry["position"] for entry in board["entries"]] == list(range(381, 391))
+    first = board["entries"][0]
+    assert first["tied"] and first["trophies"] != board["entries"][1]["trophies"]
     assert _rows_read(plan[0]["Plan"], "leaderboard_snapshot_entries") <= PLAYERS + 2 * 10, plan
