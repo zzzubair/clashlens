@@ -328,7 +328,7 @@ describe("the Wrapped page", () => {
       "26 Legend days. 388 battles.",
       "Best day +298 (Day 20) · worst −224 (Day 15)",
       "Across 194 attacks, you landed…",
-      "−16.2 a defense · +298 best day",
+      " 73% 3★ of 194 · −16.2 a defense · +298 best day",
     ])
       expect(whole).toContain(text);
     expect(await words(true)).toContain("26 recorded Legend days. 388 recorded battles.");
@@ -539,12 +539,7 @@ describe("Wrapped numbers", () => {
       rank: "#1,234",
       trophies: "8,893",
       top: "Top 10% of players",
-      ribbon: [
-        "73% 3★ of 194",
-        "−16.2 a recorded defense",
-        "+298 best recorded day",
-        "Thrower",
-      ],
+      ribbon: ["Recorded: 73% 3★ of 194", "−16.2 a defense", "+298 best day", "Thrower"],
     });
     expect(facts.days).toHaveLength(story.season.days.length);
     expect(facts.days.filter((day) => day.best)).toHaveLength(1);

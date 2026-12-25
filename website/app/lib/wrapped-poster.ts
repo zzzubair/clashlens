@@ -1,7 +1,6 @@
 import {
   knownStars,
   percent,
-  recorded,
   signed,
   type Wrapped,
   type WrappedDayState,
@@ -35,6 +34,16 @@ export function posterFacts(wrapped: Wrapped, story: WrappedStory): PosterFacts 
   const army = armies?.offense[0];
   const best = season.rhythm.bestDay;
   const perfect = new Set(season.rhythm.perfectDays);
+  const ribbon = [
+    league.offense?.yours == null
+      ? null
+      : `${percent(league.offense.yours)} 3★ of ${counted(knownStars(season.attackStars))}`,
+    league.defense?.yours == null
+      ? null
+      : `−${league.defense.yours.toFixed(1)} a defense`,
+    best && best.netChange > 0 ? `${signed(best.netChange)} best day` : null,
+    army?.name ?? null,
+  ].filter((item): item is string => item !== null);
   return {
     name: wrapped.name ?? wrapped.tag,
     clan: wrapped.clan,
@@ -44,18 +53,10 @@ export function posterFacts(wrapped: Wrapped, story: WrappedStory): PosterFacts 
     rank: `#${counted(season.officialFinalRank)}`,
     trophies: season.finalTrophies === null ? null : counted(season.finalTrophies),
     top: top !== null && top <= 50 ? `Top ${top}% of players` : null,
-    ribbon: [
-      league.offense?.yours == null
-        ? null
-        : `${percent(league.offense.yours)} 3★ of ${counted(knownStars(season.attackStars))}`,
-      league.defense?.yours == null
-        ? null
-        : `−${league.defense.yours.toFixed(1)} a ${recorded(season)}defense`,
-      best && best.netChange > 0
-        ? `${signed(best.netChange)} best ${recorded(season)}day`
-        : null,
-      army?.name ?? null,
-    ].filter((item): item is string => item !== null),
+    ribbon:
+      season.rhythm.partial && ribbon[0]
+        ? [`Recorded: ${ribbon[0]}`, ...ribbon.slice(1)]
+        : ribbon,
     days: season.days.map((day) => ({
       state: day.state,
       net: day.netChange,
