@@ -18,7 +18,7 @@ import {
 } from "../lib/obs-overlay";
 import { arrangementFor, type OverlaySize } from "../lib/obs-overlay-view";
 import type { Route } from "./+types/account.obs-overlay";
-import "../obs-overlay.css";
+import "../obs-overlay-editor.css";
 
 const PAGE = "/account/obs-overlay";
 const SAVE = "/account/obs-overlay/save";

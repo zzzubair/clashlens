@@ -11,6 +11,7 @@ from typing import Any, Literal, Protocol
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from psycopg.errors import QueryCanceled, TransactionTimeout
 from psycopg_pool import PoolTimeout
@@ -308,6 +309,10 @@ def create_app(
             background=response.background,
         )
         return observed(bounded, response_size)
+
+    # Mount outside proof_middleware so max_response_bytes caps uncompressed
+    # JSON before compression runs.
+    app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=1)
 
     @app.get("/livez")
     def live() -> dict[str, bool]:
@@ -1296,7 +1301,12 @@ def create_app(
     )
     from .api_overlays import register_overlay_routes
 
-    register_overlay_routes(app, database=production_database)
+    register_overlay_routes(
+        app,
+        database=production_database,
+        current_time=current_time,
+        live_board=live_board,
+    )
     from .api_view_as import register_view_as_routes
 
     register_view_as_routes(app, database=production_database, current_time=current_time)
