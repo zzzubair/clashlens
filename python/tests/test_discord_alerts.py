@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import aiohttp
@@ -24,7 +26,7 @@ from discord_alerts_support import (
     stand_in_discord,
     theme,
 )
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageColor
 
 from bot import alerts, picture
 from bot.alerts import AlertLoop, AlertStore, Refused, Unreachable
@@ -173,6 +175,26 @@ def test_the_picture_is_light_unless_the_clasher_chose_dark() -> None:
     for dark, paper in ((False, LIGHT), (True, DARK)):
         for defenses in (1, 9):
             assert theme(picture.draw(a_day(defenses), dark)) == paper
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_the_picture_wears_the_websites_own_colours_and_fonts(dark) -> None:
+    """The owner asked for one look across every surface (25 December 2026),
+    so the sky, signs, names, figures, gains, losses, "New" and the words on
+    the land and soil are drawn in the colours the website's look.css gives
+    them, light and dark, with the website's own font files."""
+    site = Path(__file__).parents[2] / "website"
+    look = (site / "app/look.css").read_text()
+    themes = re.findall(r'(?ms)^:root\[data-look="a"\](?:\[data-theme="dark"\])? \{(.*?)^\}', look)
+    website = dict(re.findall(r"--lk-([\w-]+): (#\w{6});", themes[dark]))
+    with Image.open(io.BytesIO(picture.draw(a_day(), dark))) as drawn:
+        colours = {colour for _count, colour in drawn.getcolors(drawn.width * drawn.height)}
+    names = ("bar", "sheet", "inset", "raised", "edge", "lip", "ink", "soft", "up", "down",
+             "link", "trophy", "on-land-soft", "rim-ink", "on-soil")
+    assert {name for name in names if ImageColor.getrgb(website[name]) not in colours} == set()
+    for font in ("tomorrow-700", "tomorrow-800", "saira", "reddit-sans"):
+        copy = Path(picture.__file__).with_name("fonts") / f"{font}-latin.woff2"
+        assert copy.read_bytes() == (site / "public/fonts" / copy.name).read_bytes()
 
 
 def test_a_day_that_may_be_missing_battles_does_not_total_its_trophies() -> None:
