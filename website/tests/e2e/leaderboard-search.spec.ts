@@ -45,7 +45,7 @@ test("ages on the board move on while the page stays open", async ({ page }) => 
   const ages = page.locator(".rankings-age, .leaderboard-row:first-child .update-words");
   await expect(ages).toHaveCount(3);
   await page.clock.fastForward(20 * 60_000);
-  for (const age of await ages.all()) await expect(age).toHaveText(/^[2-9]\d min ago$/);
+  await expect(ages).toHaveText(Array(3).fill(/^[2-9]\d min ago$/));
 });
 
 test("only hash tags jump directly; back restores search", async ({ page }) => {

@@ -99,15 +99,18 @@ export function useSeasonReread(
 
   useEffect(() => {
     if (!enabled || (!sourceTime && !recoveryWaiting)) return;
+    const hideEnded = () => {
+      const now = advanceClock(clock.current);
+      if (now >= reset && sourceTime) setExpiredFor(sourceTime);
+      return now;
+    };
     const check = () => {
-      const elapsed = advanceClock(clock.current);
-      const expired = elapsed >= reset;
-      if (expired && sourceTime) setExpiredFor(sourceTime);
+      const elapsed = hideEnded();
       const { trust } = clock.current;
       const reads = seasonCheckReads({
         hidden: document.hidden,
         busy: busy.current || inFlight.current,
-        due: expired || recoveryWaiting,
+        due: elapsed >= reset || recoveryWaiting,
         trust,
         sinceRead: elapsed - lastRead.current,
       });
@@ -137,6 +140,7 @@ export function useSeasonReread(
     };
     scheduleBoundary();
     const timer = setInterval(check, 60_000);
+    const hideTimer = setInterval(hideEnded, 30_000);
     const visible = () => {
       if (!document.hidden) check();
     };
@@ -149,6 +153,7 @@ export function useSeasonReread(
     return () => {
       clearTimeout(boundary);
       clearInterval(timer);
+      clearInterval(hideTimer);
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("pageshow", restored);
     };
