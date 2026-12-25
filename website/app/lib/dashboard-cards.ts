@@ -50,11 +50,17 @@ export interface SeasonData {
   days: SeasonDay[];
 }
 
+export interface SampleDay {
+  day: number;
+  asOfMs: number;
+}
+
 export interface ClockData {
   dayStartMs: number;
   dayEndMs: number;
   battles: ClockBattle[];
   observedAtMs: number | null;
+  sample?: SampleDay;
 }
 
 export interface SeasonGraphData extends SeasonData {
@@ -81,6 +87,7 @@ export interface GoalData {
    * before the automatic defense loss like the line's: the gap and the chart.
    */
   history: (number | null)[];
+  live?: { line: number | null; you: number | null };
 }
 
 export interface CutoffLine {
@@ -281,6 +288,7 @@ export interface LegendDayData {
   boardPending?: true;
   /** The projected place at the next Reset, inside `range`; null until it can be worked out. */
   projected: number | null;
+  sample?: SampleDay;
 }
 
 export interface BasesData {

@@ -5,6 +5,11 @@ import type { PlayerPage, WebsiteErrorResponse } from "./contracts";
 import type { DashboardSettings } from "./dashboard";
 import type { CardReads } from "./dashboard-cards";
 
+export interface DashboardPreview {
+  layout: "today" | "current";
+  day: "live" | "sample";
+}
+
 export type DashboardLoaderData =
   | ({ kind: "signed-out" } & FrontPageData)
   | { kind: "error"; error: WebsiteErrorResponse }
@@ -21,6 +26,7 @@ export type DashboardLoaderData =
       /** The selected account's player page, when it left Legend I this Season. */
       leftPlayer: PlayerPage | null;
       idempotencyKey: string;
+      preview?: DashboardPreview | null;
       /** The signed-in account is the site owner, who may View as any player. */
       canViewAs?: boolean;
       /**
