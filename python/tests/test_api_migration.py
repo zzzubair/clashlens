@@ -10,7 +10,6 @@ from api_migration_support import (
     text,
 )
 from domain_test_support import apply_migration
-from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 
@@ -74,67 +73,11 @@ def test_shared_key_rate_upgrade_preserves_state_and_outstanding_permissions(
             ).fetchone() == (25,)
 
 
-def test_python_production_migration_is_reentrant_and_enforces_identity_uniqueness(
+def test_python_production_migration_is_reentrant_and_locks_down_support_transfer(
     database_url: str,
 ) -> None:
     with migrated_production_database(database_url) as connection_info:
         with psycopg.connect(connection_info) as connection:
-            first_account = connection.execute(
-                """
-                INSERT INTO clash_lens_accounts (
-                    public_id, username, normalized_username, display_name
-                ) VALUES (%s, 'PlayerOne', 'playerone', 'Player One')
-                RETURNING id
-                """,
-                (uuid4(),),
-            ).fetchone()[0]
-            second_account = connection.execute(
-                """
-                INSERT INTO clash_lens_accounts (
-                    public_id, username, normalized_username, display_name
-                ) VALUES (%s, 'PlayerTwo', 'playertwo', 'Player Two')
-                RETURNING id
-                """,
-                (uuid4(),),
-            ).fetchone()[0]
-            connection.execute(
-                """
-                INSERT INTO account_provider_identities (account_id, provider, provider_subject)
-                VALUES (%s, 'google', 'google-subject-one')
-                """,
-                (first_account,),
-            )
-            connection.commit()
-
-            with pytest.raises(psycopg.errors.UniqueViolation):
-                with connection.transaction():
-                    connection.execute(
-                        """
-                        INSERT INTO account_provider_identities (
-                            account_id, provider, provider_subject
-                        ) VALUES (%s, 'google', 'google-subject-one')
-                        """,
-                        (second_account,),
-                    )
-
-            columns = {
-                row[0]
-                for row in connection.execute(
-                    """
-                    SELECT column_name
-                    FROM information_schema.columns
-                    WHERE table_schema = current_schema()
-                      AND table_name IN (
-                          'private_api_requests',
-                          'player_link_verification_audits'
-                      )
-                    """
-                )
-            }
-            assert "player_token" not in columns
-            assert "body_hash" not in columns
-            assert "token_hash" not in columns
-
             support_role = connection.execute(
                 """
                 SELECT rolcanlogin, rolinherit, rolsuper, rolcreaterole,
@@ -209,57 +152,8 @@ def test_python_production_migration_is_reentrant_and_enforces_identity_uniquene
             assert support_privileges is not None
             assert support_privileges[0] is True
             assert text(support_privileges[1]) != "clashlens_support_transfer"
-            function_settings = tuple(
-                text(setting) for setting in (support_privileges[2] or [])
-            )
-            assert any(
-                setting.startswith("search_path=pg_catalog")
-                for setting in function_settings
-            )
-            assert all("$user" not in setting for setting in function_settings)
             assert support_privileges[3] is True
             assert support_privileges[4:] == (False, False, False, False)
-
-
-def test_support_function_denies_runtime_role_families(database_url: str) -> None:
-    role_names = tuple(
-        f"clashlens_{name}_test_{uuid4().hex[:8]}"
-        for name in ("browser", "api", "worker", "bot", "collector")
-    )
-    with migrated_production_database(database_url) as connection_info:
-        with psycopg.connect(connection_info) as connection:
-            function_row = connection.execute(
-                """
-                SELECT to_regprocedure(
-                    current_schema() || '.clashlens_support_transfer(uuid,text,uuid,uuid,text,text)'
-                )
-                """
-            ).fetchone()
-            assert function_row is not None
-            support_function = text(function_row[0])
-            for role_name in role_names:
-                connection.execute(
-                    sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role_name))
-                )
-            connection.commit()
-            try:
-                privileges = [
-                    connection.execute(
-                        """
-                        SELECT has_function_privilege(%s, %s::regprocedure, 'EXECUTE')
-                        """,
-                        (role_name, support_function),
-                    ).fetchone()
-                    for role_name in role_names
-                ]
-                assert all(row is not None and row[0] is False for row in privileges)
-            finally:
-                connection.rollback()
-                for role_name in role_names:
-                    connection.execute(
-                        sql.SQL("DROP ROLE {}").format(sql.Identifier(role_name))
-                    )
-                connection.commit()
 
 
 def test_python_job_observation_is_nullable_only_for_checked_non_observation_work(

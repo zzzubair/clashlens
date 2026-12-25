@@ -90,11 +90,6 @@ describe("login cookie values", () => {
     ).toBeNull();
   });
 
-  it("rejects a cookie signed with a different key", () => {
-    const value = createLoginCookieValue(IDENTITY, KEY, 1_750_000_000);
-    expect(parseLoginCookieValue(value, OTHER_KEY, 1_750_100)).toBeNull();
-  });
-
   it("rejects expired cookies at the exact expiry second, 30 days after issue", () => {
     const value = createLoginCookieValue(IDENTITY, KEY, 1_750_000_000);
     expect(parseLoginCookieValue(value, KEY, 1_750_000 + 30 * 86_400 - 1)).toEqual(

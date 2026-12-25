@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import datetime, timedelta
 
 import psycopg
@@ -165,8 +166,8 @@ def _escalated(connection_info: str) -> set[str]:
 def _record_as_repair_starts(connection_info: str, patch, tag: str) -> dict:
     """Make the step that found ``tag``'s problem, having decided whether it
     may queue recalculations, start a Season repair, its receipt and then
-    its first days, and wait 5 seconds before saving what it found; the
-    repair's thread."""
+    its first days, and wait until that repair waits on the Season guard or
+    ends before saving what it found; the repair's thread."""
     record, repair, season = reconcile_pass.record, {}, str(int(SEASON.timestamp()))
     revision = domain_repair.DAY_RULES_REVISION
     with psycopg.connect(connection_info) as connection:
@@ -190,7 +191,14 @@ def _record_as_repair_starts(connection_info: str, patch, tag: str) -> dict:
         if "thread" not in repair and any(f.player_id == player for f in judgment[0]):
             repair["thread"] = threading.Thread(target=run)
             repair["thread"].start()
-            repair["thread"].join(timeout=5)
+            with psycopg.connect(connection_info, autocommit=True) as watcher:
+                for _ in range(100):
+                    if not repair["thread"].is_alive() or watcher.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks"
+                        " WHERE locktype = 'advisory' AND NOT granted)"
+                    ).fetchone()[0]:
+                        break
+                    time.sleep(0.05)
         return record(connection, day, judgment, **kwargs)
 
     patch.setattr(reconcile_pass, "record", record_late)
@@ -314,6 +322,7 @@ def test_planted_errors_are_found_and_the_fixable_ones_reach_the_board(
                 "UPDATE ranked_day_versions SET attack_count = attack_count + 1 WHERE id = %s",
                 (_version(connection, CLEAN, day(1)),))
         with monkeypatch.context() as patch:
+            patch.setattr(reconcile_pass, "BATCH_DAYS", 500)
             repair = _record_as_repair_starts(connection_info, patch, CLEAN)
             _run_pass(story, monkeypatch, nights[3] + timedelta(days=1))
         repair["thread"].join(timeout=60)

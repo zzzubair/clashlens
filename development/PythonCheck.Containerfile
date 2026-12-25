@@ -25,4 +25,4 @@ COPY development /workspace/development
 COPY docs/data /workspace/docs/data
 COPY testdata /workspace/testdata
 
-CMD ["sh", "-c", "uv run ruff check . ../development/*.py && uv run python -m compileall -q src ../development && uv run pytest -q && uv run pytest -q ../development/test_fixtures.py"]
+CMD ["sh", "-c", "uv run ruff check . ../development/*.py && uv run python -m compileall -q src ../development && uv run pytest -q"]

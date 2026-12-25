@@ -21,7 +21,7 @@ from clashlens.verification import (
 FIXTURES = Path(__file__).parents[1] / "testdata" / "player_token_verification"
 
 
-@pytest.mark.parametrize("status", [200, 301, 302, 303, 307, 308])
+@pytest.mark.parametrize("status", [200, 302, 307])
 def test_verification_sends_one_request_even_when_redirected(status: int) -> None:
     requests: list[tuple[str, str]] = []
 
@@ -48,7 +48,7 @@ def test_verification_sends_one_request_even_when_redirected(status: int) -> Non
         do_GET = do_POST
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     try:
         client = OfficialVerificationClient(

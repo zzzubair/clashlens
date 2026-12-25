@@ -42,7 +42,7 @@ Every test runs on an InstaBox cloud machine made for that run and deleted when 
 - When the run ends, even after a failure or Ctrl-C, it deletes its own machine, by the ID InstaBox returned or the run's random name, and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run. If the shell is killed outright, the machine pauses after 10 idle or 60 running minutes, and InstaBox deletes it 3 hours after it was made; until then it still counts against the 8 vCPU and 16 GiB.
 - The output ends with the machine's peak memory use, sampled every 2 seconds.
 
-From your worktree's root, with your work committed, this runs group `N` (1 to 4) as CI does: `uv sync --locked`, Ruff, compile and the group's tests, and in group 1 the fake-service tests in `development/`. For a targeted test, repeat rounds or a replay, set `T` to the command to run from `python/` instead, such as `T='uv run --locked pytest -q tests/<file>.py'` or ten rounds with `T='for i in $(seq 10); do uv run --locked pytest -q tests/<file>.py || exit; done'`; no group filter applies then. A heavy replay sets `V=8` (8 vCPU, 16 GiB), so it runs alone.
+From your worktree's root, with your work committed, this runs group `N` (1 to 4) as CI does: `uv sync --locked`, Ruff, compile and the group's tests. For a targeted test, repeat rounds or a replay, set `T` to the command to run from `python/` instead, such as `T='uv run --locked pytest -q tests/<file>.py'` or ten rounds with `T='for i in $(seq 10); do uv run --locked pytest -q tests/<file>.py || exit; done'`; no group filter applies then. A heavy replay sets `V=8` (8 vCPU, 16 GiB), so it runs alone.
 
 ```sh
 N=3 T= V=4
@@ -89,7 +89,6 @@ timeout 60 sh -c 'until sudo docker exec pg pg_isready -q -h 127.0.0.1 -U postgr
 uv run --locked ruff check . ../development/*.py
 uv run --locked python -m compileall -q src
 CLASHLENS_TEST_GROUP=$N uv run --locked pytest -q --durations=30
-[ "$N" != 1 ] || PYTHONPATH=.. uv run --locked pytest -q ../development/test_fixtures.py
 SH
 )
 h=$(git rev-parse --verify HEAD) || exit

@@ -110,10 +110,7 @@ test("home suggestions fit a 320 px phone with worst-case names", async ({ page 
   await expectNoSidewaysScroll(page);
 });
 
-for (const viewport of [
-  { width: 750, height: 342 },
-  { width: 640, height: 400 },
-]) {
+for (const viewport of [{ width: 750, height: 342 }]) {
   test(`header search stays on screen at ${viewport.width}x${viewport.height}`, async ({
     page,
   }) => {

@@ -82,10 +82,10 @@ def test_rank_range_fills_in_from_a_slow_background_read_and_never_crosses_a_res
             started = time.monotonic()
             first = api_dashboard.get_player_today(api, board, CLIMBER, now=now)
             waited = time.monotonic() - started
-            # The read takes 7 seconds, as cold ones did: the page's first
-            # follow-up gives up after 4, and the next gets the range.
+            # The read is slow, as cold ones were: a follow-up waiting one
+            # second gives up, and the next gets the range.
             gave_up = api_dashboard.get_player_today(
-                api, board, DONE, now=now, board_wait=follow_up
+                api, board, DONE, now=now, board_wait=1
             )
             gave_up_at = time.monotonic() - started
             with ThreadPoolExecutor(1) as pool:
@@ -93,7 +93,7 @@ def test_rank_range_fills_in_from_a_slow_background_read_and_never_crosses_a_res
                     api_dashboard.get_player_today, api, board, DONE, now=now,
                     board_wait=follow_up,
                 )
-                time.sleep(max(0.0, started + 7 - time.monotonic()))
+                time.sleep(max(0.0, started + 3 - time.monotonic()))
                 go.set()
                 again = pending.result(timeout=10)
             served = {
@@ -136,7 +136,7 @@ def test_rank_range_fills_in_from_a_slow_background_read_and_never_crosses_a_res
     assert (first["rank_range"], first["board_computed_at"]) == (None, None)
     assert first["open_defenses"] == 8
     assert gave_up["rank_range"] is None
-    assert follow_up <= gave_up_at < 7
+    assert 1 <= gave_up_at < 3
     assert again["rank_range"] == {"best": 1, "worst": 3}
     # Best ends: 5,380 + 6 x 40 = 5,620; 5,280; 5,100 + 8 x 40 = 5,420.
     # Worst ends: 5,380 - 8 x 40 = 5,060; 5,280; 5,100 - 8 x 40 = 4,780.

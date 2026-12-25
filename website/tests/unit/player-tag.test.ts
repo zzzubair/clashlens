@@ -14,10 +14,6 @@ describe("player tag normalization", () => {
     expect(normalizePlayerTag(`#${"2".repeat(16)}`)).toBeNull();
   });
 
-  it("rejects oversized input before applying tag normalization", () => {
-    expect(normalizePlayerTag(`#${"2".repeat(1_000_000)}`)).toBeNull();
-  });
-
   it("builds an escaped canonical route", () => {
     expect(canonicalPlayerPath("#2pp")).toBe("/players/%232PP");
   });

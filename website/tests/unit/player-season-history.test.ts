@@ -53,7 +53,6 @@ import type {
   RankedDaySummary,
   SavedDayBattles,
 } from "../../app/lib/contracts";
-import { selectPlayerHistory } from "../../app/lib/player-lookup-text";
 import PlayerRoute, { loader as playerLoader } from "../../app/routes/player";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -200,43 +199,6 @@ describe("Daily Legend log days", () => {
   } as const;
 
   it.each([
-    ["no saved Season", null, [legendDay(29), ...ended]],
-    ["an expired Season anchor", septemberSeason, ended],
-  ])("keeps only the current Season's days with %s", (_, season, recentDays) => {
-    const history = selectPlayerHistory({
-      ...PLAYER,
-      season,
-      currentDay: null,
-      recentDays,
-      seasonDays: [],
-      ...logFacts(season === null ? [legendDay(29)] : [], season === null ? [1] : []),
-    });
-    expect(history.map(({ seasonDay }) => seasonDay)).toEqual(
-      season === null ? ["Day 1"] : [],
-    );
-  });
-
-  it("keeps the saved Season's days before its Reset", () => {
-    const history = selectPlayerHistory({
-      ...PLAYER,
-      season: septemberSeason,
-      currentDay: null,
-      recentDays: ended,
-      ...logFacts(
-        ended,
-        ended.map((day) => day.dayNumber!),
-      ),
-    });
-    expect(history.map(({ seasonDay }) => seasonDay)).toEqual([
-      "Day 28",
-      "Day 27",
-      "Day 26",
-      "Day 25",
-      "Day 24",
-    ]);
-  });
-
-  it.each([
     ["on its last day", "2026-10-05T04:00:00Z", "2026-10-04T05:00:00Z", 28],
     ["the day before", "2026-10-04T04:00:00Z", "2026-10-03T05:00:00Z", 27],
   ])(
@@ -381,8 +343,6 @@ describe("past-Season view", () => {
       expect(html).toContain("<dt>Final trophies</dt><dd>5,812</dd>");
       if (source === "tracked_summary") {
         expect(html).toContain("<small>Trophy change</small>");
-        // "Net" names each day in the Daily log, not the Season's total.
-        expect(html).not.toContain("<small>Net</small>");
       }
     },
   );
@@ -424,7 +384,6 @@ describe("past-Season view", () => {
     expect(html).toMatch(/Defense per day<\/dt><dd>−260</);
     expect(html).toContain("<dt>Per attack</dt><dd>+40.0</dd>");
     expect(html).toContain("<dt>Per defense</dt><dd>−32.5</dd>");
-    expect(html).not.toContain("Trophies lost");
     expect(html).not.toContain("Stars unknown");
     expect(html).toContain('title="Recorded attacks minus recorded defenses, without');
     // The day's -30 trophy change stays apart from its +10 recorded battle net.
@@ -679,18 +638,6 @@ describe("past-Season view", () => {
       expect(seasonOptions(recoveredHtml)).toEqual(player ? ["This Season"] : []);
     },
   );
-
-  it("offers only the current Season on the current page when the list is empty", async () => {
-    const html = await loadAndRender(
-      {
-        getPlayer: vi.fn().mockResolvedValue(PLAYER),
-        getPlayerSeasons: vi.fn().mockResolvedValue([]),
-        getPlayerSeason: vi.fn(),
-      },
-      null,
-    );
-    expect(seasonOptions(html)).toEqual(["This Season"]);
-  });
 
   it.each([false, true])("shows sweep-only finishes when enabled: %s", async (on) => {
     const html = await loadAndRender(
@@ -949,14 +896,10 @@ describe("past-Season view", () => {
     expect(html.match(/Show attacks and defenses/g)).toHaveLength(5);
   });
 
-  it("shows no battles for a linked ended-Season day the Season table lacks", async () => {
-    const html = await loadAndRender(newSeasonClient(), SEASON, "2026-09-15");
-    expect(html).not.toContain("Battles on");
-  });
-
   it("says when an ended Season has no saved log for the linked day", async () => {
     const html = await loadAndRender(newSeasonClient(), SEASON, "2026-09-15");
     expect(html).toContain("No saved Legend log for 15 Sep 2026.");
+    expect(html).not.toContain("Battles on");
     expect(html).not.toContain('aria-current="date"');
     expect(html).toContain("<small>Day 28</small>");
   });

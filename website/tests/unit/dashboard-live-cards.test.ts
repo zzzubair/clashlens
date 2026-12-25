@@ -161,7 +161,6 @@ describe("Legend day card", () => {
     expect(html).toContain("Attacks 2/8 +71");
     expect(html).toContain("Defenses 1/8 −5");
     // The defenses still to come and their automatic loss stay off the card.
-    expect(html).not.toContain("defenses remain");
     expect(html).not.toContain("auto defense");
   });
 

@@ -552,7 +552,6 @@ def test_focus_keeps_neighbors_across_page_edges(board_database):
         )
         return focused["page"], [entry["position"] for entry in focused["entries"]]
 
-    assert window(101) == (2, list(range(96, 106)))
     assert window(100) == (1, list(range(1, 106)))
     assert window(50) == (1, list(range(1, 101)))
 

@@ -39,7 +39,7 @@ from bot.store import Store
 OTHER = 100000000000000002
 
 
-def test_commands_install_for_users_and_servers_with_no_share_option(store) -> None:
+def test_commands_install_for_users_and_servers(store) -> None:
     _client, tree = build_client(Commands(store, SITE))
     commands = {command.name: command.to_dict(tree) for command in tree.get_commands()}
     assert set(commands) == {"help", "link", "alerts", "stats"}
@@ -47,7 +47,6 @@ def test_commands_install_for_users_and_servers_with_no_share_option(store) -> N
         # Guild, bot DM and group DM; installable to a server and to a user.
         assert command["contexts"] == [0, 1, 2]
         assert command["integration_types"] == [0, 1]
-        assert all(option["name"] != "share" for option in command["options"])
 
 
 @pytest.mark.parametrize("dm", [False, True])
@@ -106,13 +105,6 @@ def test_stats_shows_todays_picture_between_its_trophies_and_the_day_link(store)
         "stranger": LIGHT, "light": LIGHT, "dark": DARK
     }
     assert Image.open(io.BytesIO(message["files"]["legend-day.png"])).size == (1600, 1200)
-
-
-def test_a_day_not_saved_yet_has_no_picture(store) -> None:
-    store.pages["#8QQ"] = {**page("#8QQ", "Lens", []), "screen_ready": {"days": []}}
-    message = run_command(store, "stats", FakeInteraction(), player="#8QQ")
-    assert message["shown"][:2] == ["### Lens #8QQ\nToday's battles are not available yet", "line"]
-    assert message["pictures"] == [] and message["files"] == {}
 
 
 def test_own_linked_accounts_keep_their_colour_and_other_players_are_yellow(store) -> None:

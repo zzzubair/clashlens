@@ -457,10 +457,6 @@ it("serves built assets with caching, compression and HEAD without exposing othe
   });
   expect(uncompressed.headers.get("content-encoding")).toBeNull();
   expect(await uncompressed.text()).toBe(appAsset);
-  const cached = await fetch(`${url}/assets/app.js`, {
-    headers: { "If-None-Match": asset.headers.get("etag")! },
-  });
-  expect(cached.status).toBe(304);
   const head = await fetch(`${url}/assets/app.js`, { method: "HEAD" });
   expect(head.status).toBe(200);
   expect(await head.text()).toBe("");

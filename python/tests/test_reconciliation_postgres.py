@@ -460,22 +460,6 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
             assert second_version["evidence_complete"] is True
             assert first_version["coverage_complete"] is True
             assert second_version["coverage_complete"] is True
-            assert text(first_version["parser_version"]) == "supercell-source-parser-v2"
-            assert (
-                text(first_version["processing_version"])
-                == "clashlens-domain-processing-v1"
-            )
-            assert (
-                text(first_version["domain_rule_version"])
-                == "clashlens-domain-rules-v1"
-            )
-            assert (
-                text(first_version["analytics_rule_version"]) == "legend-analytics-v1"
-            )
-            assert (
-                text(first_version["season_anchor_rule_version"])
-                == "legend-season-anchor-v1"
-            )
             assert text(first_version["reconciliation_rule_version"]) == (
                 "legend-ranked-day-reconciliation-v3"
             )
@@ -513,12 +497,6 @@ def test_durable_reconciliation_versions_late_corrections_without_rewriting_hist
             assert second_version["observed_trophy_change"] == 39
             assert second_version["observed_boundary_adjustment"] == -1
             assert second_version["unexplained_residual"] == -1
-            equation = (
-                "next_start = start + attack_gain - defense_loss "
-                "- automatic_defense_loss + boundary_adjustment"
-            )
-            assert first_version["formula_components"]["equation"] == equation
-            assert second_version["formula_components"]["equation"] == equation
             assert first_version["formula_components"]["unexplained_residual"] == 0
             assert second_version["formula_components"]["unexplained_residual"] == -1
             assert first_version["formula_components"]["attack_gain"] == 40

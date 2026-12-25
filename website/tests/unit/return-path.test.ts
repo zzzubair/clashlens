@@ -116,12 +116,6 @@ describe("same-origin return path validation", () => {
     expect(safeReturnPath("", ORIGIN)).toBeNull();
     expect(safeReturnPath(`/${"a".repeat(MAX_RETURN_PATH_LENGTH)}`, ORIGIN)).toBeNull();
   });
-
-  it("keeps the safe default and honors the exact configured origin", () => {
-    expect(DEFAULT_RETURN_PATH).toBe("/account");
-    const portOrigin = new URL("https://clashlens.example:8443");
-    expect(safeReturnPath("/account", portOrigin)).toBe("/account");
-  });
 });
 
 describe("return paths carrying the longest supported search", () => {

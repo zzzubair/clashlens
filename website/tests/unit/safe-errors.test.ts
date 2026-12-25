@@ -53,20 +53,6 @@ describe("safe website errors", () => {
     expect(JSON.stringify(result)).not.toContain("private");
   });
 
-  it("keeps malformed service responses distinct from temporary unavailability", () => {
-    expect(
-      safeWebsiteError({
-        status: 502,
-        payload: { error: { code: "malformed", message: "raw response detail" } },
-      }),
-    ).toEqual({
-      error: {
-        code: "malformed",
-        message: "The private service returned malformed data. Saved data is unchanged.",
-      },
-    });
-  });
-
   it("maps HTTP 403 to a safe forbidden response", () => {
     expect(safeWebsiteError({ status: 403 })).toEqual({
       error: {

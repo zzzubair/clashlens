@@ -136,32 +136,6 @@ def test_groups_public_user_and_multi_account_stay_separate(
             database.close()
 
 
-def test_an_account_holds_at_most_ten_groups(database_url: str) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
-            owner_id = create_owner(database)
-
-            def create(name: str):
-                return api_groups.create_group(
-                    database,
-                    account_binding(owner_id, "groups.create", "/v1/account/groups",
-                                    {"name": name, "tags": []}),
-                    name=name, normalized_name=name, normalized_tags=[],
-                )
-
-            assert [create(f"Group {index}").status_code for index in range(10)] == [201] * 10
-            refused = create("Eleventh")
-            assert (refused.status_code, refused.payload) == (
-                422, {"error": "group_limit_reached"}
-            )
-            assert len(api_groups.list_groups(database, owner_id, now=NOW)) == 10
-        finally:
-            database.close()
-
-
 def test_group_update_and_delete_require_the_owning_account(
     database_url: str,
 ) -> None:

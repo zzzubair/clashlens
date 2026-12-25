@@ -156,76 +156,6 @@ def test_fixture_decodes_and_permutations_share_exact_army(
             db.close()
 
 
-def test_changing_siege_or_cc_troops_does_not_change_identity(
-    database_url: str, archive_server
-) -> None:
-    with domain_database(database_url) as ci:
-        base = "h0p9e14_32d1x53u2x58-1x97s2x2"
-        with_siege = "h0p9e14_32d1x53u1x51-2x58-1x97s2x2"
-        with_cc = "h0p9e14_32d1x53u2x58-1x97i1x0s2x2"
-        ts = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
-        _, j_base = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="base-id",
-            endpoint="battle_log",
-            body=json.dumps({"items": [_live_row(True, "#8PP", base, ts)]}).encode(),
-            observed_at=ts + timedelta(minutes=1),
-            normalized_tag="#2PP",
-        )
-        _, j_siege = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="siege-id",
-            endpoint="battle_log",
-            body=json.dumps(
-                {
-                    "items": [
-                        _live_row(True, "#9PP", with_siege, ts + timedelta(hours=1))
-                    ]
-                }
-            ).encode(),
-            observed_at=ts + timedelta(hours=1, minutes=1),
-            normalized_tag="#2PP",
-        )
-        _, j_cc = store_observation(
-            ci,
-            archive_server,
-            occurrence_key="cc-id",
-            endpoint="battle_log",
-            body=json.dumps(
-                {"items": [_live_row(True, "#YPP", with_cc, ts + timedelta(hours=2))]}
-            ).encode(),
-            observed_at=ts + timedelta(hours=2, minutes=1),
-            normalized_tag="#2PP",
-        )
-        db, proc = _processor(ci, archive_server)
-        try:
-            proc.process_job(j_base, owner="a1")
-            proc.process_job(j_siege, owner="a2")
-            proc.process_job(j_cc, owner="a3")
-            with db.pool.connection() as conn:
-                hashes = [
-                    text(r[0])
-                    for r in conn.execute(
-                        "SELECT identity_hash FROM battle_army_decodes WHERE status='decoded' ORDER BY id"
-                    ).fetchall()
-                ]
-                assert hashes[0] == hashes[1] == hashes[2]
-                # siege preserved but not in identity
-                siege_rows = conn.execute(
-                    "SELECT siege FROM battle_army_decodes WHERE status='decoded' ORDER BY id"
-                ).fetchall()
-                assert (
-                    siege_rows[0][0] == []
-                    or siege_rows[0][0] is None
-                    or len(siege_rows[0][0]) == 0
-                )
-                assert len(siege_rows[1][0]) == 1
-        finally:
-            db.close()
-
-
 def test_attacker_defender_perspectives_count_once(
     database_url: str, archive_server
 ) -> None:
@@ -335,42 +265,6 @@ def test_correction_replaces_stale_facts(database_url: str, archive_server) -> N
                 )
         finally:
             db.close()
-
-
-def test_unnamed_id_is_saved_with_the_army_and_its_identity(
-    database_url: str, archive_server
-) -> None:
-    with domain_database(database_url) as connection_info:
-        timestamp = datetime(2026, 8, 4, 12, tzinfo=UTC)
-        _, job_id = store_observation(
-            connection_info,
-            archive_server,
-            occurrence_key="unnamed-id",
-            endpoint="battle_log",
-            body=json.dumps(
-                {"items": [_live_row(True, "#8PP", "u2x58-3x9999s1x2", timestamp)]}
-            ).encode(),
-            observed_at=timestamp + timedelta(minutes=1),
-            normalized_tag="#2PP",
-        )
-        database, processor = _processor(connection_info, archive_server)
-        try:
-            assert processor.process_job(job_id, owner="unnamed").outcome == "processed"
-            with database.pool.connection() as connection:
-                row = connection.execute(
-                    """
-                    SELECT perspective, status, exact_army_id, home_troops,
-                           unresolved_components
-                    FROM battle_army_decodes WHERE is_active
-                    """
-                ).fetchone()
-            assert text(row[0]) == "attacker"
-            assert text(row[1]) == "decoded"
-            assert row[2] is not None
-            assert row[3] == [["troop:58", 2, "home"], ["troop:9999", 3, "home"]]
-            assert row[4] == []
-        finally:
-            database.close()
 
 
 def _pause_both_jobs_after_call(

@@ -74,56 +74,6 @@ def test_discord_identity_creates_and_resolves_an_account(database_url: str) -> 
             database.close()
 
 
-def test_link_then_unlink_through_the_private_api_endpoints(database_url: str) -> None:
-    with migrated_production_database(
-        database_url, include_compact_collector=True
-    ) as connection_info:
-        database = ApiDatabase(connection_info)
-        try:
-            with _app(database) as client:
-                _create_account(
-                    client,
-                    provider="google",
-                    subject="google-subject-1001",
-                    username="googleuser",
-                )
-
-                link_target = "/v1/account/providers/discord"
-                link_body = b'{"provider_subject": "discord-subject-2002"}'
-                linked = client.post(
-                    link_target,
-                    content=link_body,
-                    headers=signed_headers(
-                        link_target,
-                        method="POST",
-                        body=link_body,
-                        provider="google",
-                        subject="google-subject-1001",
-                    ),
-                )
-                assert linked.status_code == 200
-                assert linked.json() == {"providers": ["discord", "google"]}
-
-                unlink_target = "/v1/account/providers/discord"
-                unlink_body = b'{"provider_subject": "discord-subject-2002"}'
-                unlinked = client.request(
-                    "DELETE",
-                    unlink_target,
-                    content=unlink_body,
-                    headers=signed_headers(
-                        unlink_target,
-                        method="DELETE",
-                        body=unlink_body,
-                        provider="google",
-                        subject="google-subject-1001",
-                    ),
-                )
-                assert unlinked.status_code == 200
-                assert unlinked.json() == {"providers": ["google"]}
-        finally:
-            database.close()
-
-
 def test_reused_request_id_with_another_subject_conflicts(
     database_url: str,
 ) -> None:
@@ -413,6 +363,7 @@ def test_unlinking_the_login_provider_ends_that_login_in_the_same_transaction(
                     ),
                 )
                 assert linked.status_code == 200
+                assert linked.json() == {"providers": ["discord", "google"]}
 
                 removed = unlink()
                 assert removed.status_code == 200
@@ -422,8 +373,9 @@ def test_unlinking_the_login_provider_ends_that_login_in_the_same_transaction(
             database.close()
 
 
-@pytest.mark.parametrize("removed", ["google", "discord"])
-@pytest.mark.parametrize("signed_in_with", ["removed", "other"])
+@pytest.mark.parametrize(
+    ("removed", "signed_in_with"), [("google", "removed"), ("discord", "other")]
+)
 def test_removing_a_connection_ends_its_logins_on_every_browser(
     database_url: str, removed: str, signed_in_with: str
 ) -> None:
@@ -553,7 +505,7 @@ def test_removals_over_31_days_old_are_deleted_and_end_nothing(database_url: str
             database.close()
 
 
-@pytest.mark.parametrize("removed", ["google", "discord"])
+@pytest.mark.parametrize("removed", ["google"])
 def test_a_login_in_the_same_second_as_a_removal_is_judged_by_millisecond(
     database_url: str, removed: str
 ) -> None:

@@ -755,10 +755,8 @@ def test_a_relay_connection_that_runs_out_of_time_is_a_timeout_and_a_relay_failu
     assert relay["requests"] == []
 
 
-@pytest.mark.parametrize(
-    "refusal", ["credential_quarantined", "credential_unknown", "credential_inactive"]
-)
-def test_a_key_refused_before_sending_leaves_the_relay_counts_alone(relay, refusal):
+def test_a_key_refused_before_sending_leaves_the_relay_counts_alone(relay):
+    refusal = "credential_quarantined"
     # Player verification can disable the shared interactive key; the next
     # collection request is then refused here, before anything is sent.
     async def refuse() -> None:

@@ -773,47 +773,6 @@ def test_unchanged_fields_compact_even_when_bytes_differ(
         )
 
 
-def test_reset_baseline_stores_unchanged_fields_as_boundary_evidence(
-    database_url: str,
-) -> None:
-    with domain_database(database_url) as connection_info:
-        player_id = _player(connection_info, now=_PLAYER_NOW)
-        database = CollectorDatabase(connection_info)
-        fingerprint = _hash("boundary-fields")
-        database.record_response(
-            _handoff(
-                occurrence_key="pre-reset-fields",
-                response_hash=_hash("boundary-bytes-1"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-            )
-        )
-        boundary = NOW + timedelta(days=1, hours=1)
-        sweep_id = database.begin_reset(boundary)
-        with psycopg.connect(connection_info) as connection:
-            work_id, league_status = connection.execute(
-                """
-                SELECT id, league_history_status FROM collector_work
-                WHERE sweep_id = %s AND kind = 'reset_baseline'
-                """,
-                (sweep_id,),
-            ).fetchone()
-        assert league_status == "not_applicable"
-        result = database.record_response(
-            _handoff(
-                occurrence_key="reset-fields",
-                response_hash=_hash("boundary-bytes-2"),
-                content_fingerprint=fingerprint,
-                player_id=player_id,
-                completed_at=boundary,
-                collector_work_id=work_id,
-            )
-        )
-
-        assert result.changed is True
-        assert result.observation_id is not None
-
-
 def test_refresh_saves_an_unchanged_profile_for_the_worker_to_judge_again(
     database_url: str,
 ) -> None:

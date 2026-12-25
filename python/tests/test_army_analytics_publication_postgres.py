@@ -831,6 +831,7 @@ def test_correction_with_unchanged_aggregates_changes_deterministic_identity(
             busy_api = ApiDatabase(ci, max_size=2)
             busy_api_reader = api_analytics.ArmyAnalyticsReader(busy_api.pool, cache_capacity=0)
             assert busy_api_reader.fact_slots.acquire(blocking=False)
+            monkeypatch.setattr(api_analytics, "ARMY_ANALYTICS_ADMISSION_TIMEOUT_SECONDS", 0.01)
             try:
                 # One shared limit holds every category that reads battle
                 # facts directly, not just troops.

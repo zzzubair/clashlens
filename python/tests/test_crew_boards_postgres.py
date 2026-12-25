@@ -13,8 +13,8 @@ from psycopg.types.json import Jsonb
 from clashlens import api_crew_boards, live_board
 from clashlens.domain import ranked_day_for
 
-# The same saved days and hand-worked totals the website's Season summary
-# test reads (website/tests/unit/crew-boards-parity.test.ts).
+# Saved days and hand-worked totals, shared with
+# test_player_season_facts.py, which reads the same file.
 PARITY = json.loads(
     (Path(__file__).parents[2] / "testdata" / "crew-boards-parity.json").read_text()
 )

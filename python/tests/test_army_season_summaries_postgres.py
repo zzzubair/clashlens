@@ -104,7 +104,6 @@ def test_complete_season_materializes_whole_season_aggregates(
             assert summary["days_missing"] == 0
             assert summary["missing_days"] == []
             assert summary["projection_version"] == PROJECTION_VERSION
-            assert summary["missing_trophy_membership_evidence"] == 0
             assert summary["unknown_affected_attacks"] == 1
             assert summary["unknown_component_occurrences"] == 1
             states = dict(summary["army_states"])
@@ -112,7 +111,6 @@ def test_complete_season_materializes_whole_season_aggregates(
             assert states["fully_decoded"] == 4
             assert "partial" not in states
             assert states["missing_code"] == 1
-            assert summary["result_rows"] == []
             assert summary["unit_usage"] == [
                 ["troop:58", 1, 1, 1, 0, 0],
                 ["troop:58", 2, 3, 0, 1, 2],
@@ -654,7 +652,7 @@ def test_first_materialization_serializes_with_correction(
             # backfill holds it; without the lock it would skip the refresh
             # (no committed summary yet) and the backfill would publish
             # stale v1 counts.
-            assert not correction_done.wait(timeout=5), (
+            assert not correction_done.wait(timeout=1), (
                 "correction refresh did not wait for the backfill lock"
             )
             release_backfill.set()

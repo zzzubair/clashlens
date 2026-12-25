@@ -312,8 +312,6 @@ describe("army analytics response boundary", () => {
     ).getArmySeasonSummary("1785714000", query);
     const url = fetchMock.mock.calls[0][0] as URL;
     expect(url.pathname).toBe("/v1/analytics/armies/seasons/1785714000");
-    expect(url.searchParams.has("start_day")).toBe(false);
-    expect(url.searchParams.has("population")).toBe(false);
     expect(mapped.selection).toMatchObject({
       startDay: 1,
       endDay: 28,

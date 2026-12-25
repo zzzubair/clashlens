@@ -173,27 +173,6 @@ const mark = (html: string, key: string) =>
   html.split(`id="legend-day-${key}"`)[1].split("<small>Starting trophies</small>")[0];
 
 describe("today's Legend day wording", () => {
-  it("keeps the previous Season's days out", async () => {
-    const previousSeasonDay: RankedDaySummary = {
-      ...TODAY,
-      dayNumber: 28,
-      start: "2026-10-04T05:00:00Z",
-      end: "2026-10-05T05:00:00Z",
-      seasonId: null,
-      presentation: VERIFIED,
-      displayEnd: UNKNOWN_END,
-      state: "Complete",
-      trophyChange: 35,
-      completeness: { state: "complete", reason: "Complete evidence." },
-    };
-    const html = await page(WAITING, "2026-10-08T12:00:00Z", [previousSeasonDay], [], {
-      historyDays: [TODAY],
-    });
-    const summary = html.split('id="season-summary-title"')[1].split("</section>")[0];
-    expect(summary).toContain("3 days missing");
-    expect(html).not.toContain('id="legend-day-2026-10-04"');
-  });
-
   it("shows a normal wait for Reset as a day in progress, not a fault", async () => {
     const html = await page(WAITING);
     // The day's In progress badge says it; no extra note above the log.

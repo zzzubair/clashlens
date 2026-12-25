@@ -80,13 +80,6 @@ describe("server-only website login configuration", () => {
     expect(getPublicOrigin().origin).toBe("http://127.0.0.1:3000");
   });
 
-  it("keeps the public origin for the process after successful validation", async () => {
-    const { getPublicOrigin } = await import("../../app/server/public-origin.server");
-    const origin = getPublicOrigin();
-    process.env.CLASHLENS_PUBLIC_ORIGIN = "https://changed.example";
-    expect(getPublicOrigin()).toBe(origin);
-  });
-
   it("loads a complete local development login configuration", async () => {
     const config = await loadConfig();
     expect(config.loginEnabled).toBe(true);

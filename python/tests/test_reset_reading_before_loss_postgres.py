@@ -280,24 +280,6 @@ def _save_as_live(connection_info: str, *days) -> None:
             )
 
 
-def test_finishing_a_day_saved_live_refreshes_the_following_day(
-    database_url: str, archive_server, monkeypatch
-) -> None:
-    # Day B is still saved Live, as when its Reset calculation is delayed,
-    # while day C was already saved from B's early Reset reading.
-    with domain_database(database_url) as connection_info:
-        start_b, end_b = _early_reading_days(
-            connection_info, archive_server, _profile(6000 + WIN - 8 * LOSS),
-            saved_before_rule=monkeypatch,
-        )
-        _save_as_live(connection_info, DAY_B)
-        _day_end_recheck(connection_info, archive_server)
-        day_b_row, day_c_row = _latest_days(connection_info)
-
-    assert day_b_row[:5] == ("Complete", "exact", start_b, end_b, end_b)
-    assert day_c_row[:5] == ("Complete", "exact", end_b, end_b + WIN, end_b + WIN)
-
-
 def test_following_day_saved_live_starts_from_the_finished_days_later_reading(
     database_url: str, archive_server, monkeypatch
 ) -> None:

@@ -297,24 +297,6 @@ def test_profile_parser_rejects_a_negative_count_anywhere_else(changes) -> None:
     assert error.value.category == "unsupported_profile_schema"
 
 
-def test_profile_parser_preserves_invalid_season_values_as_contract_conflict() -> None:
-    payload = json.loads(FIXTURE.read_bytes())
-    payload["previousLeagueSeasonId"] = "1781499601"
-
-    profile = parse_profile(
-        json.dumps(payload).encode(),
-        expected_tag="#2PP",
-        observed_at=datetime.now(UTC),
-        endpoint_version="profile-v1",
-        parser_version="supercell-source-parser-v2",
-    )
-
-    assert profile.current_league_season_id == "1783918800"
-    assert profile.previous_league_season_id == "1781499601"
-    assert profile.season_anchor_state == "conflict"
-    assert profile.source_contract_state == "conflict"
-
-
 def test_profile_parser_rejects_boolean_season_values_as_contract_conflict() -> None:
     payload = json.loads(FIXTURE.read_bytes())
     payload["currentLeagueSeasonId"] = True

@@ -929,11 +929,6 @@
       "count": 2
     }
   },
-  "tests/unit/crew-boards-parity.test.ts": {
-    "clashlens/no-comments": {
-      "count": 3
-    }
-  },
   "tests/unit/crew-manage.test.ts": {
     "clashlens/no-comments": {
       "count": 8
@@ -981,7 +976,7 @@
   },
   "tests/unit/day-scale.test.ts": {
     "clashlens/no-comments": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/unit/detail-reads.test.ts": {
@@ -1066,7 +1061,7 @@
   },
   "tests/unit/player-game-links.test.ts": {
     "clashlens/no-comments": {
-      "count": 14
+      "count": 11
     }
   },
   "tests/unit/player-live-day.test.ts": {
@@ -1106,7 +1101,7 @@
   },
   "tests/unit/player-season-history.test.ts": {
     "clashlens/no-comments": {
-      "count": 32
+      "count": 31
     }
   },
   "tests/unit/player-trends.test.ts": {

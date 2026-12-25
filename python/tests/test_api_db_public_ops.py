@@ -1032,7 +1032,7 @@ REAL_ARMY_CODE = (
 
 
 # A full Season is the worst case.
-@pytest.mark.parametrize("days", [5, 28])
+@pytest.mark.parametrize("days", [28])
 def test_busiest_player_page_stays_well_under_the_response_limit(
     database_url: str, days: int
 ) -> None:

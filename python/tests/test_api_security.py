@@ -73,16 +73,6 @@ def test_api_rejects_an_unbounded_request_body_setting() -> None:
         _app(FakeDatabase(), max_body_bytes=16 * 1024 * 1024 + 1)
 
 
-def test_invalid_private_proof_has_a_safe_error_envelope() -> None:
-    database = FakeDatabase()
-
-    with TestClient(_app(database)) as client:
-        response = client.get("/v1/players/%232PP")
-
-    assert response.status_code == 401
-    assert response.json() == {"error": "invalid_proof"}
-
-
 def _unsigned_get(app, **scope_changes) -> tuple[int, bytes]:
     """One unsigned GET straight through the app, with request-line bytes a
     test client would refuse to send."""

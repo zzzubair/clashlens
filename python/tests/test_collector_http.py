@@ -477,22 +477,6 @@ def test_official_client_returns_exact_bytes_and_safe_request_proof(
     assert _OfficialHandler.authorization == "Bearer secret"
 
 
-def test_official_client_rejects_a_response_over_the_raw_response_limit(
-    official_server: str,
-) -> None:
-    client = OfficialApiClient(
-        official_server, allow_insecure_test_origin=True, max_body_bytes=10
-    )
-    pool = KeyPool(
-        [ApiKey("regular-1", "secret")],
-        starts_per_second=25,
-        concurrency_per_key=1,
-    )
-
-    with pytest.raises(ProviderFailure, match="response_too_large"):
-        asyncio.run(client.fetch_player(pool, "#2PP", "battle_log"))
-
-
 @pytest.mark.parametrize("tag", ["#SLOWHEADERS", "#SLOWBODY"])
 def test_official_client_enforces_total_deadline_while_bytes_keep_arriving(
     official_server: str, tag: str

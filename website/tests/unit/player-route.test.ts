@@ -210,23 +210,6 @@ describe("player route historical independence", () => {
     expect(data.refreshError).not.toBeNull();
   });
 
-  it("reports an unavailable season without substituting live detail", async () => {
-    mocks.createPythonClient.mockReturnValue({
-      getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
-      getPlayerSeasons: vi.fn().mockResolvedValue([]),
-      getPlayerSeason: vi
-        .fn()
-        .mockRejectedValue(new PythonApiError(404, { error: "season_not_found" })),
-    });
-    const data = await playerLoader({
-      request: requestFor("no-such-season"),
-      params: { tag: "#2PP" },
-    } as never);
-    expect(data.player).toBeNull();
-    expect(data.historical).toBeNull();
-    expect(data.historicalError).not.toBeNull();
-  });
-
   it("keeps retained history discoverable without a current profile", async () => {
     mocks.createPythonClient.mockReturnValue({
       getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),

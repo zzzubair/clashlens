@@ -73,9 +73,7 @@ test:
       tests/test_worker_concurrency.py tests/test_collector_upload_slots.py
     ```
     Replace/add test files or use pytest's -k expression for the affected path.
-    For changes to development fake services, the existing focused command is
-    PYTHONPATH=.. uv run --locked --python 3.12 pytest -q ../development/test_fixtures.py
-    from python/. Keep failures and skips visible; a skipped database test is
+    Keep failures and skips visible; a skipped database test is
     not evidence that the changed database behavior works.
 
     Disposable PostgreSQL 18 (only when selected tests need it). This unpacks

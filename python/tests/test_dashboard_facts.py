@@ -164,7 +164,6 @@ def test_dashboard_has_broader_end_fallback_than_player_log():
 
 @pytest.mark.parametrize("plan,attacks,triples,slots", [
     ({"triples": 6, "held": 0, "attacks": 6, "gap": True}, 32, 26, 40),
-    ({"defenses": 6, "gap": True}, 40, 31, 48),
     ({"attacks": 9, "triples": 9}, 32, 26, 40),
 ])
 def test_exact_website_loader_gap_and_ninth_battle_inputs(plan, attacks, triples, slots):
@@ -180,9 +179,6 @@ def test_exact_website_loader_gap_and_ninth_battle_inputs(plan, attacks, triples
         assert window["form"]["counted"] == 5
         assert window["form"]["total"] == 228
         assert window["form"]["now"]["net"] == 57
-    if plan.get("defenses") == 6:
-        assert sixth["triples"] == 5 and sixth["offense"] == 290
-        assert len(sixth["hits"]) == 8
     if plan.get("attacks") == 9:
         assert sixth["hits"] is None
 

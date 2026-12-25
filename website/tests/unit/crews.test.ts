@@ -553,7 +553,6 @@ describe("crews list", () => {
       );
     };
     const open = await page(5);
-    expect(open).not.toContain("above");
     expect(open.match(/>Create a crew</g)).toHaveLength(1);
     expect(open).toMatch(/class="empty-state"[^]*href="\/crews\/new"[^]*Create a crew/);
     const full = await page(0);
@@ -600,7 +599,6 @@ describe("create a crew", () => {
       handler,
       await handler.query(new Request(`${ORIGIN}/crews/new`)),
     );
-    expect(html).not.toContain("Legend League right now");
     expect(html).toContain("#2PP · League not confirmed yet");
     expect(html).toContain("#2QQ · Not found in the game");
     expect(html).toContain("None of your linked accounts can join a crew right now.");

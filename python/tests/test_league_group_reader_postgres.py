@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest import mock
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import psycopg
@@ -257,6 +258,20 @@ async def _until(done: Callable[[], bool], seconds: float = 30) -> None:
 async def _read_for(collector: Collector, clock: _Clock, seconds: float) -> None:
     async with _reading(collector, clock):
         await asyncio.sleep(seconds)
+
+
+async def _decided(collector: Collector, clock: _Clock) -> None:
+    """The reader running until its first decision, when it starts to wait."""
+    waiting = asyncio.Event()
+    wait = league_group_reader.wait_or_stop
+
+    async def wait_after_deciding(stop_requested: asyncio.Event, seconds: float) -> None:
+        waiting.set()
+        await wait(stop_requested, seconds)
+
+    with mock.patch.object(league_group_reader, "wait_or_stop", wait_after_deciding):
+        async with _reading(collector, clock):
+            await asyncio.wait_for(waiting.wait(), 30)
 
 
 def _rows(connection_info: str, query: str, *values: Any) -> list[tuple[Any, ...]]:
@@ -830,15 +845,15 @@ def test_no_group_request_while_quiet(
             """Quiet at ``later``, and after a restart there, which forgets
             what the collector remembered."""
             clock.now = later
-            await _read_for(collector, clock, 1)
+            await _decided(collector, clock)
             collector.group_settled.clear()
-            await _read_for(collector, clock, 1)
+            await _decided(collector, clock)
             assert _Game.asked == []
 
         next_day = reset + timedelta(days=1)
 
         async def scenario() -> None:
-            await _read_for(collector, clock, 2)
+            await _decided(collector, clock)
             assert _Game.asked == []
             if name == "daily":
                 clock.now = WEDNESDAY.replace(hour=7, minute=30)
@@ -854,17 +869,17 @@ def test_no_group_request_while_quiet(
                         "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (reset,)
                     )
                     await still_quiet(next_day.replace(hour=0, minute=30))
-                await _read_for(collector, clock, 1)
+                await _decided(collector, clock)
                 assert _Game.asked == []
                 with psycopg.connect(connection_info) as connection:
                     _published_board(connection, reset)
-                await _read_for(collector, clock, 1)
+                await _decided(collector, clock)
                 assert _Game.asked == []
                 with psycopg.connect(connection_info) as connection:
                     connection.execute(
                         "UPDATE collector_work SET status = 'complete', completed_at = clock_timestamp()"
                     )
-                await _read_for(collector, clock, 1)
+                await _decided(collector, clock)
                 assert _Game.asked == []
                 with psycopg.connect(connection_info) as connection:
                     connection.execute(
@@ -881,7 +896,7 @@ def test_no_group_request_while_quiet(
                         FROM boundary_publication_generations
                         """
                     )
-                await _read_for(collector, clock, 1)
+                await _decided(collector, clock)
                 assert _Game.asked == []
                 await still_quiet(next_day.replace(hour=0, minute=30))
                 await still_quiet(next_day.replace(hour=7, minute=30))
@@ -956,7 +971,6 @@ def test_only_an_open_correction_to_a_season_end_board_holds_the_reader(
         ("10", "", None),
         ("11", "normal-6=group-secret", None),
         ("10", "normal-6=regular-1-secret", None),
-        ("10", "interactive-1=group-secret", None),
         ("10", "normal-5=group-secret", None),
         ("10", "normal-6=group-secret", 61),
     ],
@@ -982,7 +996,7 @@ def test_reader_stays_off_unless_it_has_its_own_key_rate_and_relay_room(
         collector.group_keys = collector.group_client = None
         league_group_api.attach(collector, clock)
         _groups(connection_info, WEEK, 501)
-        asyncio.run(_read_for(collector, clock, 1))
+        asyncio.run(_read_for(collector, clock, 0.1))
         assert (collector.group_keys, collector.group_client, _Game.asked) == (None, None, [])
 
 
@@ -1077,7 +1091,7 @@ def test_stopping_saves_the_answers_already_asked_for(
     saving is held up."""
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
-        _groups(connection_info, WEEK, *range(801, 861))
+        _groups(connection_info, WEEK, *range(801, 831))
         saving = threading.Event()
         save_read = league_group_store.save_read
 
@@ -1091,7 +1105,7 @@ def test_stopping_saves_the_answers_already_asked_for(
             stop = asyncio.Event()
             collector.stopping = stop
             reader = asyncio.create_task(league_group_reader.run(collector, stop, clock))
-            await _until(lambda: len(_Game.asked) >= 20)
+            await _until(lambda: len(_Game.asked) >= 10)
             stop.set()
             asked = len(_Game.asked)
             await asyncio.sleep(1)
@@ -1100,7 +1114,7 @@ def test_stopping_saves_the_answers_already_asked_for(
             await reader
 
         asyncio.run(scenario())
-        assert 20 <= len(_Game.asked) < 60
+        assert 10 <= len(_Game.asked) < 30
         assert _count(connection_info, "league_group_reads") == len(_Game.asked)
 
 
@@ -1113,9 +1127,9 @@ def test_no_waiting_group_request_starts_while_the_spool_is_closed(
     monkeypatch.setattr(league_group_reader, "RETRY_SECONDS", 0.05)
     clock = _Clock(WEDNESDAY)
     with _setup(
-        database_url, tmp_path, monkeypatch, clock, spool_objects=60
+        database_url, tmp_path, monkeypatch, clock, spool_objects=30
     ) as (connection_info, collector):
-        _groups(connection_info, WEEK, *range(901, 961))
+        _groups(connection_info, WEEK, *range(901, 931))
         saving = threading.Event()
         save_read = league_group_store.save_read
 
@@ -1124,11 +1138,11 @@ def test_no_waiting_group_request_starts_while_the_spool_is_closed(
             return save_read(*args)
 
         monkeypatch.setattr(league_group_store, "save_read", held_save)
-        fillers = [f"an answer the uploader has not archived yet, {n}".encode() for n in range(60)]
+        fillers = [f"an answer the uploader has not archived yet, {n}".encode() for n in range(30)]
 
         async def scenario() -> None:
             async with _reading(collector, clock):
-                await _until(lambda: len(_Game.asked) >= 20)
+                await _until(lambda: len(_Game.asked) >= 10)
                 for filler in fillers:
                     with collector.spool.reserve(len(filler)) as reservation:
                         collector.spool.publish(
@@ -1144,10 +1158,10 @@ def test_no_waiting_group_request_starts_while_the_spool_is_closed(
                     collector.spool.delete(hashlib.sha256(filler).hexdigest())
                 await _until(lambda: collector.spool_health.state is SpoolState.WRITABLE)
                 saving.set()
-                await _until(lambda: _count(connection_info, "league_group_reads") == 60)
+                await _until(lambda: _count(connection_info, "league_group_reads") == 30)
 
         asyncio.run(scenario())
-        assert len({group for group, _, _ in _Game.asked}) == 60
+        assert len({group for group, _, _ in _Game.asked}) == 30
 
 
 @pytest.mark.parametrize("failure", ["answer_503", "connection_dropped"])

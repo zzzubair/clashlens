@@ -325,6 +325,7 @@ def test_renamed_tier_proves_the_reset_and_keeps_the_overlay_label(
 ):
     """On 16 November the installed reader knew only Legend I, not Legend League I."""
     monkeypatch.setattr(profile, "RENAMED_LEGEND_TIERS", {})
+    monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
     totals = {"#8PP": 5110, TAG: 5100, "#2QQ": 5080, "#2PP": 5070}
     readings = {tag: (value, SEASON) for tag, value in totals.items()}
     answers = {

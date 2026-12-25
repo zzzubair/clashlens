@@ -22,7 +22,7 @@ from collector_uploads_postgres_support import (
 from collector_uploads_postgres_support import NOW as _PLAYER_NOW
 from domain_test_support import domain_database
 
-from clashlens import league_week, response_novelty
+from clashlens import collector_commits, collector_db, league_week, response_novelty
 from clashlens.collector_db import CollectorDatabase, CollectorWork, ResponseHandoff
 from clashlens.collector_http import FetchedResponse, KeyPool
 from clashlens.collector_uploads import claim_upload, complete_upload
@@ -253,6 +253,8 @@ def test_full_regular_check_moves_on_while_the_worker_holds_its_player(
 ) -> None:
     # A Clasher who finished the Legend day is checked less often; that
     # scheduling update must not wait for the worker either.
+    monkeypatch.setattr(collector_db, "_WORKER_LOCK_WAIT", "SET LOCAL lock_timeout = '200ms'")
+    monkeypatch.setattr(collector_commits, "_RETRY_SECONDS", 0.05)
     with domain_database(database_url) as connection_info:
         player_id = _player(connection_info, now=_PLAYER_NOW)
         database = CollectorDatabase(connection_info)

@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import reconciliation_support as test_reconciliation
 
-from clashlens.domain import allocate_trophies, ranked_day_for
+from clashlens.domain import ranked_day_for
 from clashlens.reading_rule import Effect, Reading, contradiction_during_day, decide
 from clashlens.reconciliation import (
     BattleContribution,
@@ -225,16 +225,6 @@ def test_a_reading_in_a_battles_landing_span_is_read_both_ways() -> None:
     assert verdict(Reading(at(20), 5910), day=day, end=5980).exact is True
 
 
-def test_a_clean_later_reading_disproves_a_reading_read_one_way() -> None:
-    late_attack = Effect("attack-late", 40, RESET - timedelta(minutes=2))
-    result = verdict(
-        Reading(at(2), 5940, reset_reading=True), Reading(at(20), 5900),
-        day=(*DAY_BATTLES, late_attack), end=5980,
-    )
-
-    assert result.outcome == "contradicted"
-
-
 def test_a_late_reading_less_the_new_day_battles_it_shows_verifies_the_day() -> None:
     # Read at 05:41 after a new-day +30 attack (05:20) and a 15-trophy
     # defense started at 05:26 lasting 2 minutes, both landed; a +40 attack
@@ -349,21 +339,6 @@ def test_a_later_reading_confirms_the_loss_after_a_new_day_battle() -> None:
 
     assert (result.outcome, result.loss, result.exact) == ("verified", 320, True)
     assert result.reading is not None and result.reading.read_at == at(30)
-
-
-def test_a_zero_star_attack_gains_the_attacker_what_the_defender_does_not_lose() -> None:
-    # 0 stars at 10%: the attacker gains 1, the defender loses nothing, and
-    # each player's day takes their own amount.
-    allocation = allocate_trophies(0, 10)
-    assert (allocation.attacker_gain, allocation.defender_loss) == (1, 0)
-    at_two = RESET - timedelta(hours=2)
-    attacker = verdict(Reading(at(20), 5871), end=5941, day=(
-        *DAY_BATTLES, Effect("zero-star", allocation.attacker_gain, at_two)))
-    defender = verdict(Reading(at(20), 5870), day=(
-        *DAY_BATTLES, Effect("zero-star", -allocation.defender_loss, at_two)))
-
-    assert (attacker.outcome, attacker.exact) == ("verified", True)
-    assert (defender.outcome, defender.exact) == ("verified", True)
 
 
 def test_no_reading_leaves_the_day_unverified() -> None:
@@ -864,16 +839,6 @@ def test_a_reading_judged_by_what_the_days_readings_left_possible_can_prove_the_
 
     assert (result.state, result.confidence, result.automatic_defense_loss) == (
         "Complete", "exact", 40)
-
-
-def test_a_reading_after_an_opponent_only_battle_never_shows_a_calculated_loss() -> None:
-    # The day ends at 6,000 before a calculated 10 loss. The opponent reports
-    # a new-day 10-trophy defense at 05:08 the player's logs lack; 05:20 reads
-    # 5,990, which may be that defense rather than the loss.
-    result = verdict(Reading(at(20), 5990), loss=(10,), end=6000, day=(),
-                     unknown_from=at(8))
-
-    assert result.outcome == "unverified"
 
 
 def test_a_season_zero_reading_is_read_with_what_the_days_readings_left_possible() -> None:

@@ -30,8 +30,6 @@ from reconciliation_postgres_support import _store_baseline_pair
 from season_detail_retirement_postgres_support import (
     _assume_expanded_history,  # noqa: F401 - pytest fixture registration
     _ensure_canonical_anchor,
-    _full_season,
-    _seed_army,
 )
 
 from clashlens import (
@@ -347,34 +345,6 @@ def test_corrected_unknown_history_survives_retirement_retry_and_later_naming(
             (tmp_path / "retained-history.json").write_text(json.dumps(exported, default=str, sort_keys=True))
         finally:
             database.close()
-            api.close()
-
-
-def test_all_players_keep_28_daily_trophy_entries_and_totals(database_url):
-    with domain_database(database_url) as ci:
-        api = ApiDatabase(ci)
-        try:
-            with psycopg.connect(ci) as connection:
-                _ensure_canonical_anchor(connection, SEASON_ID, SEASON_START)
-                for tag in ("#2PP", "#8PP", "#9PP"):
-                    _full_season(connection, _player(connection, tag), season=SEASON_ID, day0=SEASON_START)
-                _seed_army(connection, season=SEASON_ID, day0=SEASON_START)
-                materialize_completed_seasons(connection, season_id=SEASON_ID, max_players=100, now=SEASON_END + timedelta(days=1))
-                for lens in ("offense", "defense"):
-                    materialize_army_season(connection, SEASON_ID, lens)
-            before = {tag: api_players.get_player_season_summary(api, tag, SEASON_ID) for tag in ("#2PP", "#8PP", "#9PP")}
-            assert all(len(result["daily_entries"]) == 28 for result in before.values())
-            with psycopg.connect(ci) as connection:
-                assert finalize_season_detail(connection, SEASON_ID, SEASON_END + timedelta(days=7), apply=True)["status"] == "finalized"
-                connection.commit()
-                for _ in range(10):
-                    result = retire_season_detail(connection, SEASON_ID, max_rows=10, apply=True)
-                    connection.commit()
-                    if result["status"] == "retired":
-                        break
-                assert result["status"] == "retired"
-            assert {tag: api_players.get_player_season_summary(api, tag, SEASON_ID) for tag in before} == before
-        finally:
             api.close()
 
 

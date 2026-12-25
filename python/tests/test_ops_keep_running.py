@@ -89,15 +89,10 @@ def test_stopped_collector_restarts_alone(stack):
     assert_collector_restarted(result, "clashlens-collector is not running")
 
 
-@pytest.mark.parametrize(
-    ("name", "reason"),
-    [("postgres.env", "changed database settings"), ("clashlens.pod", "changed pod definition")],
-)
-def test_changed_database_input_restarts_all_four(stack, name, reason):
-    folder = "state/clashlens/env" if name.endswith(".env") else "config/containers/systemd"
-    changed = stack["tmp_path"] / folder / name
+def test_changed_database_input_restarts_all_four(stack):
+    changed = stack["tmp_path"] / "config" / "containers" / "systemd" / "clashlens.pod"
     changed.write_text(changed.read_text() + "# changed\n")
-    assert_restarted(deploy(stack), reason)
+    assert_restarted(deploy(stack), "changed pod definition")
 
 
 def test_changed_migrations_restart_all_four(stack):

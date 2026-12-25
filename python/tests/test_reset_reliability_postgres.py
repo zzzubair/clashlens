@@ -906,8 +906,9 @@ def test_a_day_that_fails_for_good_leaves_the_board_to_publish_without_it(
 
 
 def test_a_day_meeting_a_busy_reset_hands_its_lease_back_and_backs_off(
-    database_url: str, archive_server
+    database_url: str, archive_server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(boundary, "TAIL_LOCK_WAIT", "250ms")
     # Before, it kept its lease and its try, and came back when the lease
     # ran out at the head of the queue, as the oldest waiting work.
     with domain_database(database_url) as connection_info:

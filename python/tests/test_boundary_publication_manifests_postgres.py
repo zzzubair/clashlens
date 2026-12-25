@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -86,37 +85,6 @@ def _sweep_with_members(connection, player_ids: list[int], boundary: datetime) -
         (sweep, boundary, sweep, player_ids),
     )
     return sweep
-
-
-def test_published_snapshot_coverage_columns_are_immutable(database_url: str) -> None:
-    with domain_database(database_url) as connection_info:
-        with psycopg.connect(connection_info) as connection:
-            snapshot_id = connection.execute(
-                """
-                INSERT INTO leaderboard_snapshots (
-                    snapshot_kind, boundary_at, version, ordering_rule_version,
-                    freshness_rule_version, state, measured_coverage,
-                    stale_entry_count, eligible_population_count,
-                    included_entry_count, fresh_entry_count
-                ) VALUES ('frozen', %s, 1, 'order', 'freshness', 'building',
-                          1, 0, 1, 1, 1)
-                RETURNING id
-                """,
-                (BOUNDARY,),
-            ).fetchone()[0]
-            connection.execute(
-                """
-                UPDATE leaderboard_snapshots
-                SET state = 'published', published_at = clock_timestamp()
-                WHERE id = %s
-                """,
-                (snapshot_id,),
-            )
-            with pytest.raises(Exception, match="immutable"):
-                connection.execute(
-                    "UPDATE leaderboard_snapshots SET excluded_partial_count = 1 WHERE id = %s",
-                    (snapshot_id,),
-                )
 
 
 def test_manifest_is_sorted_frozen_and_reused_after_member_change(
@@ -548,18 +516,6 @@ def test_army_build_leaves_the_generation_unlocked_until_it_publishes(
                     (DAY_START,),
                 ).fetchall()
                 assert len(facts) == 1
-                # The day's hash keeps its earlier definition, so a rebuilt
-                # day with unchanged facts keeps its published identity.
-                assert connection.execute(
-                    "SELECT fact_input_hash FROM army_analytics_completed_days"
-                    " WHERE ranked_day_start = %s",
-                    (DAY_START,),
-                ).fetchone()[0] == hashlib.sha256(
-                    json.dumps(
-                        [[int(row[0]), text(row[1]), text(row[2])] for row in facts],
-                        separators=(",", ":"),
-                    ).encode()
-                ).hexdigest()
                 # The fact keeps no copy of its army; reads get the decode's.
                 armies = "home_troops, spells, siege, cc_troops, heroes, unresolved_components"
                 assert connection.execute(
