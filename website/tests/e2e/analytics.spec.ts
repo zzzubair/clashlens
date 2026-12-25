@@ -155,9 +155,7 @@ test("asks first, counts only after Accept without player tags, and remembers th
   const browserId = player.properties.distinct_id;
   expect(browserId).toEqual(expect.any(String));
   expect(browserId).not.toBe("$posthog_cookieless");
-  expect(await storedKeys(page)).toEqual(
-    [choiceKey, storedId, `__ph_opt_in_out_${analyticsFixtureToken}`].sort(),
-  );
+  expect(await storedKeys(page)).toEqual([choiceKey, storedId].sort());
   expect(await context.cookies()).toEqual([]);
 
   // Only the Home and Rankings searches are counted, never the header's.

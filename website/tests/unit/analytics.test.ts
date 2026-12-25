@@ -1,21 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const posthog = vi.hoisted(() => ({
-  init: vi.fn(),
-  capture: vi.fn(),
-  opt_in_capturing: vi.fn(),
-  opt_out_capturing: vi.fn(),
-  reset: vi.fn(),
-}));
+const posthog = vi.hoisted(() => ({ capture: vi.fn(), forget: vi.fn() }));
+const startPostHog = vi.hoisted(() => vi.fn(() => posthog));
 
-vi.mock("posthog-js/dist/module.slim.no-external", () => ({ default: posthog }));
+vi.mock("../../app/lib/posthog", () => ({ startPostHog }));
 
 import {
   loadedPageEvents,
   lookupOutcome,
   pagePerformance,
   routeOf,
-  sanitizeEvent,
   searchInput,
   selectionEvents,
   selectionOf,
@@ -70,7 +64,7 @@ describe("what leaves the browser", () => {
     });
     try {
       startAnalytics({ token: TOKEN });
-      await vi.waitFor(() => expect(posthog.init).toHaveBeenCalled());
+      await vi.waitFor(() => expect(startPostHog).toHaveBeenCalledWith(TOKEN));
       track("$pageview", { signed_in: false });
       setDashboardShown(true);
       track("$pageview", { signed_in: true });
@@ -96,79 +90,40 @@ describe("what leaves the browser", () => {
     }
   });
 
-  it("sends only listed events with their labels, never browser or device details", () => {
-    const sent = sanitizeEvent({
-      uuid: "u1",
-      event: "$pageview",
-      properties: {
-        token: TOKEN,
-        distinct_id: "browser-1",
-        $session_id: "session-1",
-        $host: "clashlens.app",
-        $current_url: "https://clashlens.app/players/%232PP?season=1&q=Bob#top",
-        $pathname: "/players/%232PP",
-        $session_entry_url: "https://clashlens.app/users/someone?x=1",
-        $prev_pageview_pathname: "/users/someone",
-        $referrer: "https://www.google.com/search?q=bob",
-        $initial_referrer: "https://www.google.com/search?q=bob",
-        $referring_domain: "www.google.com",
-        title: "Bob · Clash Lens",
-        utm_source: "newsletter",
-        $raw_user_agent: "Mozilla/5.0",
-        $browser: "Chrome",
-        $os: "Linux",
-        $device_type: "Desktop",
-        $screen_height: 1080,
-        $viewport_width: 1280,
-        $browser_language: "en-GB",
-        $timezone: "Europe/London",
-        route: "player",
-        signed_in: false,
+  it("sends only listed events with their listed, plain labels", () => {
+    vi.stubGlobal("window", {
+      localStorage: { getItem: () => "accepted" },
+      location: {
+        origin: "https://clashlens.app",
+        pathname: "/players/%232PP",
+        href: "https://clashlens.app/players/%232PP?season=1&q=Bob#top",
+      },
+    });
+    posthog.capture.mockClear();
+    try {
+      for (const event of ["$opt_in", "$autocapture", "$pageleave", "sign_in_step"]) {
+        track(event);
+      }
+      track("search_submitted", {
         source: "home",
-      },
-      $set: { $initial_current_url: "https://clashlens.app/players/%232PP" },
-      $set_once: { $initial_pathname: "/players/%232PP" },
-    });
-    expect(sent).toEqual({
-      uuid: "u1",
-      event: "$pageview",
-      properties: {
-        token: TOKEN,
-        distinct_id: "browser-1",
-        $session_id: "session-1",
-        $host: "clashlens.app",
-        $current_url: "https://clashlens.app/players/:tag",
-        $pathname: "/players/:tag",
-        $referrer: "https://www.google.com",
-        $referring_domain: "www.google.com",
-        route: "player",
-        signed_in: false,
-        $geoip_disable: true,
-      },
-      timestamp: undefined,
-    });
-    for (const event of [
-      "$opt_in",
-      "$autocapture",
-      "$pageleave",
-      "$web_vitals",
-      "$identify",
-      "sign_in_step",
-    ]) {
-      expect(sanitizeEvent({ uuid: "u", event, properties: {} })).toBeNull();
+        input: "Bob the Clasher",
+        title: "bob",
+        $browser: "chrome",
+      });
+      expect(posthog.capture.mock.calls).toEqual([
+        [
+          "search_submitted",
+          {
+            route: "player",
+            $current_url: "https://clashlens.app/players/:tag",
+            $pathname: "/players/:tag",
+            source: "home",
+          },
+        ],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
     }
-  });
-
-  it("keeps a same-site referrer as a page label, never its IDs", () => {
-    const sent = sanitizeEvent({
-      uuid: "u2",
-      event: "search_submitted",
-      properties: {
-        $host: "clashlens.app",
-        $referrer: "https://clashlens.app/users/someone",
-      },
-    });
-    expect(sent?.properties.$referrer).toBe("https://clashlens.app/users/:username");
   });
 
   it("describes what was searched for, never the words", () => {
