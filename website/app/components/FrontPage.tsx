@@ -15,6 +15,7 @@ import {
   RecentDaysHead,
 } from "./ResetChange";
 import { shortAge } from "../lib/age-format";
+import { formatNumber } from "../lib/number-format";
 import { SavedLine } from "./SavedLine";
 import { formatTimestamp, OLD_UPDATE_SECONDS, useServerTime } from "./Provenance";
 import { useBackState } from "./BackLink";
@@ -119,7 +120,7 @@ function LiveProof({ leaderboard }: { leaderboard: TrackedLeaderboard | null }) 
       {age <= OLD_UPDATE_SECONDS ? (
         <span className="live-pip" aria-hidden="true" />
       ) : null}
-      {leaderboard.totalEntries.toLocaleString("en-GB")}{" "}
+      {formatNumber(leaderboard.totalEntries)}{" "}
       <span className="front-proof-wide">Legend </span>players ranked ·{" "}
       <span className="front-proof-age">
         updated{" "}
@@ -180,7 +181,7 @@ function TopPlayers({
         <div className="empty-state">
           <h3>Waiting for the new Season</h3>
           <p className="rankings-context" role="status">
-            {leaderboard.seasonResetPending.toLocaleString()} tracked{" "}
+            {formatNumber(leaderboard.seasonResetPending)} tracked{" "}
             {leaderboard.seasonResetPending === 1 ? "player is" : "players are"} waiting
             for their Season reset and will be ranked once their profile shows the new
             Season.

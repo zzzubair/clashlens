@@ -13,6 +13,7 @@ import { useBackState } from "../components/BackLink";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { PageSearch } from "../components/PageSearch";
 import type { SearchResponse, WebsiteErrorResponse } from "../lib/contracts";
+import { formatNumber } from "../lib/number-format";
 import {
   canonicalPlayerPath,
   noMatchHint,
@@ -227,7 +228,7 @@ function SearchResult({ result }: { result: SearchResponse["results"][number] })
         <span>
           {result.trophies === null
             ? "Waiting for this player's Season reset"
-            : `${result.trophies.toLocaleString()} trophies`}
+            : `${formatNumber(result.trophies)} trophies`}
         </span>
       </div>
     </div>
