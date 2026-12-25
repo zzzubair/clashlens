@@ -54,6 +54,8 @@ def _coverage_sql() -> str:
     2026, against 800 reading each distinct row once. Each log still takes a
     row's newest report no later than itself, or, for the oldest logs, which
     own their rows, every report (``every_report``), as the view does.
+    ``evidence`` is added up once for all the logs: unsaid, PostgreSQL added
+    it up again for each log.
     """
     no_opponent = battle.no_opponent_row_sql("sr", "wanted.parser_version")
     return f"""
@@ -121,7 +123,7 @@ def _coverage_sql() -> str:
                 WINDOW newer AS (
                     ORDER BY be.source_observed_at, be.observation_id, be.id)
             ) AS saved
-        ), evidence AS (
+        ), evidence AS MATERIALIZED (
             SELECT listed.log_id,
                    array_agg(report.battle_id::text ORDER BY report.id)
                        FILTER (WHERE report.battle_id IS NOT NULL) AS battle_identities,
