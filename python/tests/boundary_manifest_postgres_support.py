@@ -402,7 +402,7 @@ def per_player_inputs(
         (generation_id,),
     ).fetchall()
     manifest_rows: list[dict[str, Any]] = []
-    for ordinal, row in enumerate(members, start=1):
+    for row in members:
         player_id = int(row[0])
         version_id = int(row[1]) if row[1] is not None else None
         input_hash = text_value(row[2]) if row[2] is not None else None
