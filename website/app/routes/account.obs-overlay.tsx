@@ -95,7 +95,7 @@ const PART_LABELS: Record<Part, string> = {
   updated: '"Updated" time',
 };
 const FONT_SAMPLE: Record<keyof typeof OVERLAY_FONTS, CSSProperties> = {
-  clashlens: { fontFamily: "'Lilita One'" },
+  clashlens: { fontFamily: "var(--obs-own-font, 'Lilita One')" },
   clean: { fontFamily: "Inter", fontWeight: 800 },
   esports: { fontFamily: "'Barlow Condensed'", fontWeight: 700 },
   tech: { fontFamily: "Rajdhani", fontWeight: 700 },
