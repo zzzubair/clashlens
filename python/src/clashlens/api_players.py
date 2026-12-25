@@ -635,21 +635,28 @@ def left_legend_i(
         }
         for player_id, left_at, day_number, trophies in connection.execute(
             """
-            SELECT DISTINCT ON (day.player_id)
-                   day.player_id, day.ranked_day_end, day.season_day_number,
-                   version.final_trophies_before_reset
-            FROM api_player_daily_logs AS day
-            JOIN player_league_weeks AS week
-                ON week.player_id = day.player_id
-               AND week.week_start = day.ranked_day_end
-               AND week.league = 'below_legend_i'
-            LEFT JOIN ranked_day_versions AS version
-                ON version.id = day.ranked_day_version_id
-            WHERE day.player_id = ANY(%s)
-              AND day.ranked_day_start >= %s AND day.ranked_day_end <= %s
-            ORDER BY day.player_id, day.ranked_day_start DESC, day.version DESC
+            SELECT left_day.*
+            FROM unnest(%(players)s::bigint[]) AS wanted (player_id)
+            CROSS JOIN LATERAL (
+                -- From each player's few weeks: joined the other way,
+                -- PostgreSQL read every player's weekly record.
+                SELECT day.player_id, day.ranked_day_end, day.season_day_number,
+                       version.final_trophies_before_reset
+                FROM player_league_weeks AS week
+                JOIN api_player_daily_logs AS day
+                    ON day.player_id = week.player_id
+                   AND day.ranked_day_end = week.week_start
+                LEFT JOIN ranked_day_versions AS version
+                    ON version.id = day.ranked_day_version_id
+                WHERE week.player_id = wanted.player_id
+                  AND week.league = 'below_legend_i'
+                  AND week.week_start > %(season_start)s AND week.week_start <= %(now)s
+                  AND day.ranked_day_start >= %(season_start)s
+                ORDER BY day.ranked_day_start DESC, day.version DESC
+                LIMIT 1
+            ) AS left_day
             """,
-            (player_ids, season.season_start, now),
+            {"players": player_ids, "season_start": season.season_start, "now": now},
         ).fetchall()
     }
 
@@ -664,7 +671,7 @@ PLAYER_ROW_COLUMNS = (
 # outside Legend still has a name; an uncertain newest profile names no league.
 # Legend I is named so whatever the game calls it: since 16 November 2026 the
 # game says "Legend League I", and the website checks for "Legend I".
-NEWEST_PROFILE_JOIN = """
+NEWEST_PROFILE_JOIN = f"""
     LEFT JOIN LATERAL (
         SELECT version.name, version.profile_json -> 'clan' ->> 'name' AS clan,
                CASE version.eligibility_state
@@ -672,14 +679,11 @@ NEWEST_PROFILE_JOIN = """
                     WHEN 'ineligible' THEN version.league_tier_name END AS league,
                version.player_id
         FROM player_profile_versions AS version
-        CROSS JOIN LATERAL (
-            SELECT max(observed_at) AS observed_at FROM player_profile_effects
-            WHERE profile_version_id = version.id
-        ) AS effect
-        WHERE version.normalized_tag = player.normalized_tag
-        ORDER BY COALESCE(effect.observed_at, version.observed_at) DESC,
-                 version.id DESC
-        LIMIT 1
+        WHERE version.id = {api_player_lookup.newest_profile_id_sql(
+            "version.normalized_tag = player.normalized_tag")}
+        -- One indexed lookup per player: without this, a list of 100 could
+        -- read every player's saved profiles instead.
+        OFFSET 0
     ) AS profile ON profile.player_id = player.id
 """
 

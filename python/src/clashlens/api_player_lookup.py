@@ -156,17 +156,54 @@ def read_lookup(
     return {"tag": tag, "state": state}
 
 
+def newest_profile_id_sql(versions: str) -> str:
+    """The id of ``player``'s newest processed profile, by its last sighting
+    and then its id.
+
+    ``collector_response_state`` names the response the player's newest
+    profile check returned or found unchanged. The profile that response saved
+    is the newest, and nothing else is read, when no check has succeeded since,
+    or when it is the player's current profile: the worker keeps that one over
+    an older response saved late. Otherwise, or when the response saved no
+    profile (a "not found" answer) or is not processed yet, every saved profile
+    matching ``versions`` is compared, which a player with a long history pays
+    for in thousands of reads."""
+    return f"""COALESCE((
+        SELECT effect.profile_version_id
+        FROM collector_response_state AS checked
+        JOIN player_profile_effects AS effect
+            ON effect.observation_id = checked.last_observation_id
+           AND (effect.observed_at = checked.last_success_at
+                OR effect.profile_version_id = player.current_profile_version_id)
+        WHERE checked.scope = 'player'
+          AND checked.identity_key = player.normalized_tag
+          AND checked.endpoint = 'profile'
+        ORDER BY effect.observed_at DESC, effect.profile_version_id DESC
+        LIMIT 1
+    ), (
+        SELECT version.id
+        FROM player_profile_versions AS version
+        CROSS JOIN LATERAL (
+            SELECT max(observed_at) AS observed_at FROM player_profile_effects
+            WHERE profile_version_id = version.id
+        ) AS effect
+        WHERE {versions}
+        ORDER BY COALESCE(effect.observed_at, version.observed_at) DESC,
+                 version.id DESC
+        LIMIT 1
+    ))"""
+
+
 def _newest_profile(
     connection: Any, player_id: int, now: datetime | None = None
 ) -> Any:
     """The player's newest processed profile, read without accepting it."""
-    # The battle check runs on the one newest profile. Inside the profile
-    # search the planner can read every player's Season days for it instead.
     return connection.execute(
-        """
+        f"""
         SELECT profile.current_league_season_id, profile.eligibility_reason,
                profile.eligibility_state, profile.source_contract_state,
-               profile.name, profile.clan_name, profile.trophies,
+               profile.name, profile.profile_json->'clan'->>'name',
+               profile.trophies,
                EXISTS (SELECT 1 FROM api_player_daily_logs AS day
                        WHERE day.player_id = profile.player_id
                          AND day.ranked_day_start >= %s
@@ -176,24 +213,12 @@ def _newest_profile(
                              WHERE newer.player_id = day.player_id
                                AND newer.ranked_day_start = day.ranked_day_start
                                AND newer.version > day.version)),
-               profile.league_tier_name, profile.clan_tag
-        FROM (
-            SELECT profile.player_id, profile.current_league_season_id,
-                   profile.eligibility_reason, profile.eligibility_state,
-                   profile.source_contract_state, profile.name,
-                   profile.profile_json->'clan'->>'name' AS clan_name,
-                   profile.profile_json->'clan'->>'tag' AS clan_tag,
-                   profile.trophies, profile.league_tier_name
-            FROM player_profile_versions AS profile
-            CROSS JOIN LATERAL (
-                SELECT max(observed_at) AS observed_at FROM player_profile_effects
-                WHERE profile_version_id = profile.id
-            ) AS effect
-            WHERE profile.player_id = %s
-            ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
-                     profile.id DESC
-            LIMIT 1
-        ) AS profile
+               profile.league_tier_name, profile.profile_json->'clan'->>'tag'
+        FROM player_profile_versions AS profile
+        WHERE profile.id = (
+            SELECT {newest_profile_id_sql("version.player_id = player.id")}
+            FROM players AS player WHERE player.id = %s
+        )
         """,
         (ranked_day_for(now or datetime.now(UTC)).season_start, player_id),
     ).fetchone()
