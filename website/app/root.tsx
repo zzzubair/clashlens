@@ -1,6 +1,5 @@
 import type { RootLoaderData } from "./lib/root-data";
 import { useContext, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { preload, preloadModule } from "react-dom";
 import {
   Link,
   Links,
@@ -357,20 +356,46 @@ export function preloadTabCode(
     connection?.effectiveType === "3g"
   )
     return;
-  for (const id of crews ? [...TAB_ROUTES, "routes/crews"] : TAB_ROUTES) {
-    const route = manifest.routes[id];
-    if (route === undefined) continue;
-    for (const href of [route.module, ...(route.imports ?? [])]) preloadModule(href);
-    for (const href of route.css ?? []) preload(href, { as: "style" });
+  const routes = (crews ? [...TAB_ROUTES, "routes/crews"] : TAB_ROUTES).flatMap(
+    (id) => manifest.routes[id] ?? [],
+  );
+  downloadAhead(
+    routes.flatMap((route) => [
+      ...[route.module, ...(route.imports ?? [])].map((href) => ({
+        rel: "modulepreload",
+        href,
+      })),
+      ...stylesAhead(route.css ?? []),
+    ]),
+  );
+  for (const route of routes)
     void import(/* @vite-ignore */ route.module).then(
-      (module: { links?: () => { rel?: string; href?: string }[] }) => {
-        for (const link of module.links?.() ?? []) {
-          if (link.rel === "stylesheet" && link.href) preload(link.href, { as: "style" });
-        }
-      },
+      (module: { links?: () => { rel?: string; href?: string }[] }) =>
+        downloadAhead(
+          stylesAhead(
+            (module.links?.() ?? []).flatMap(({ rel, href }) =>
+              rel === "stylesheet" && href ? [href] : [],
+            ),
+          ),
+        ),
       () => {},
     );
-  }
+}
+
+const stylesAhead = (hrefs: string[]) =>
+  hrefs.map((href) => ({ rel: "preload", as: "style", href }));
+
+function downloadAhead(links: { rel: string; as?: string; href: string }[]) {
+  const known = new Set(
+    Array.from(document.head.querySelectorAll("link"), (link) =>
+      link.getAttribute("href"),
+    ),
+  );
+  document.head.append(
+    ...links
+      .filter(({ href }) => !known.has(href) && known.add(href))
+      .map((link) => Object.assign(document.createElement("link"), link)),
+  );
 }
 
 function usePreloadTabCode(crews: boolean) {
