@@ -52,8 +52,9 @@ def test_the_image_is_the_players_legend_day_now(
     PLAYER attacks for 40 and loses 20, and the profile, last read before
     both, still says 4,960: like the card, the image shows those 4,960, up
     20, one battle a side with its total, and 2nd now as at the Reset, light
-    or dark as asked, in the lake look the website keeps until it moves to
-    Sundown, while Discord already has it (owner, 25 December 2026). IDLE, last read on Day 2, has no Day 3 to show, and an
+    or dark as asked, in the lake look until the switch that moves the
+    website to Sundown is on, while Discord already has it (owner, 25
+    December 2026). IDLE, last read on Day 2, has no Day 3 to show, and an
     unknown player none at all; neither is drawn. The worker and the database
     share the story's clock, as a day under way is saved only while it
     lasts."""
@@ -89,6 +90,8 @@ def test_the_image_is_the_players_legend_day_now(
         with TestClient(app) as client:
             light, dark = image(client), image(client, theme=DARK)
             missing = [image(client, tag) for tag in (IDLE, "#QQQ")]
+            monkeypatch.setenv("CLASHLENS_NEW_LOOK", "true")
+            moved = image(client, theme=DARK)
 
     battles = {
         trophies: {"name": "Opponent", "stars": RESULTS[abs(trophies)][0],
@@ -101,10 +104,9 @@ def test_the_image_is_the_players_legend_day_now(
         "attacks": [battles[40]], "attack_head": (1, 40),
         "defenses": [battles[-20]], "defense_head": (1, -20),
     }
-    assert [(answer.status_code, answer.headers["content-type"]) for answer in (light, dark)] == [
-        (200, "image/png")
-    ] * 2, light.text[:200]
-    assert drawn == [(shown, False, "lake"), (shown, True, "lake")]
+    assert [(answer.status_code, answer.headers["content-type"])
+            for answer in (light, dark, moved)] == [(200, "image/png")] * 3, light.text[:200]
+    assert drawn == [(shown, False, "lake"), (shown, True, "lake"), (shown, True, "sundown")]
     assert [theme(light.content), theme(dark.content)] == [LIGHT, DARK]
     assert [(answer.status_code, answer.json()["error"]) for answer in missing] == [
         (404, "day_not_found"), (404, "player_not_found"),

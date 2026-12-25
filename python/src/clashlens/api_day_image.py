@@ -1,6 +1,8 @@
 """The dashboard's Legend day card as a picture a Clasher can paste anywhere:
 today's Legend day with the numbers that card shows, drawn by the Discord
-bot's image maker (`bot.picture`) for each request and never saved.
+bot's image maker (`bot.picture`) for each request and never saved. It keeps
+the lake look until CLASHLENS_NEW_LOOK is "true", the switch that moves the
+website to Sundown.
 
 One drawing takes about half a second of a processor and 70 MB while it runs,
 far more than a page read. The image maker draws one at a time, with at most
@@ -15,6 +17,7 @@ as it adds about 20 MB that an API nobody asks for one does not need.
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
@@ -106,8 +109,9 @@ def register_day_image_route(
                 board = live_board.current(database, now, within=_left(until))
                 day |= _card_numbers(page, start)
                 day["rank"] = board.positions([normalized_tag]).get(normalized_tag)
+                look = "sundown" if os.environ.get("CLASHLENS_NEW_LOOK") == "true" else "lake"
                 drawing = picture.drawing(
-                    day, theme == "dark", look="lake", held=held.pop_all().close, until=until
+                    day, theme == "dark", look=look, held=held.pop_all().close, until=until
                 )
             try:
                 png = drawing.result(max(0.0, until - time.monotonic()))
