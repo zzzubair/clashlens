@@ -174,17 +174,25 @@ jobs:
             ignore=(--ignore-vuln GHSA-rr9w-vmjp-9cg9)
           fi
           uv tool run --from pip-audit==2.10.1 pip-audit --strict --disable-pip --progress-spinner off "${ignore[@]}" --requirement /tmp/clashlens-runtime-requirements.txt
-      # The other production images build in the main-only full container check.
-      - name: Build production database and relay images
+      # The production images take longest, so they build beside the tests. The
+      # other production images build in the main-only full container check.
+      - name: Build production images and verify packaged operations
         run: |
-          podman build --target production --file deploy/postgres/Containerfile --tag clashlens-postgres:ci deploy/postgres
-          podman build --file deploy/egress-proxy/Containerfile --tag clashlens-egress-proxy:ci deploy/egress-proxy
-      - name: Build Python check container
-        run: podman build --file development/PythonCheck.Containerfile --tag clashlens-python-check:ci .
-      - name: Verify packaged operations and support wrappers
-        run: |
-          podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci \
-            uv run --locked pytest -q tests/test_ops_backup.py tests/test_ops_keep_running.py tests/test_support_wrapper.py
+          {
+            podman build --target production --file deploy/postgres/Containerfile --tag clashlens-postgres:ci deploy/postgres
+            podman build --file deploy/egress-proxy/Containerfile --tag clashlens-egress-proxy:ci deploy/egress-proxy
+          } >images.log 2>&1 &
+          if podman build --file development/PythonCheck.Containerfile --tag clashlens-python-check:ci .; then
+            printf '%s\n' test_ops_backup test_ops_keep_running test_support_wrapper | xargs -P 3 -I{} sh -c \
+              'podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci \
+                uv run --locked pytest -q tests/{}.py >{}.log 2>&1' || failed=1
+            cat test_*.log || failed=1
+          else
+            failed=1
+          fi
+          wait $! || failed=1
+          cat images.log
+          exit "${failed:-0}"
 
   packaged-python-tests:
     name: Packaged Python tests, group ${{ matrix.group }}

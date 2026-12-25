@@ -72,6 +72,7 @@ def command_workspace(tmp_path):
         "from pathlib import Path\n"
         "command = Path(sys.argv[0]).name\n"
         "args = sys.argv[1:]\n"
+        "print(command, *args, file=sys.stderr, flush=True)\n"
         "with open(os.environ['COMMAND_LOG'], 'a') as log:\n"
         "    log.write(json.dumps({'command': command, 'args': args, "
         "'cwd': os.getcwd(), 'environment': {key: os.environ.get(key) for key in "
@@ -84,7 +85,7 @@ def command_workspace(tmp_path):
         "    script = json.loads(Path('package.json').read_text())['scripts'][name]\n"
         "    extra = args[args.index('--') + 1 :] if '--' in args else []\n"
         "    script = ' '.join([script, *map(shlex.quote, extra)])\n"
-        "    sys.exit(subprocess.call(['bash', '-e', '-o', 'pipefail', '-c', script]))\n"
+        "    sys.exit(subprocess.call(['sh', '-c', script]))\n"
         "if command == 'podman' and args[:1] == ['run']:\n"
         "    os.chdir(Path(os.environ['GITHUB_WORKSPACE']) / 'python')\n"
         "    image = args.index('clashlens-python-check:ci')\n"
@@ -130,7 +131,7 @@ def _run_step(step, command_workspace, job_environment=None, shard="1"):
         for key, value in step.get("env", {}).items()
     }
     return subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+        ["bash", "-e", "-c", step["run"]],
         cwd=workspace / step.get("working-directory", "."),
         env={**environment, **(job_environment or {}), **step_environment},
         capture_output=True,
@@ -436,34 +437,9 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
         for command, args in operations
         if command == "podman" and args[0] == "build"
     ]
-    assert builds == [
-        [
-            "build",
-            "--target",
-            "production",
-            "--file",
-            "deploy/postgres/Containerfile",
-            "--tag",
-            "clashlens-postgres:ci",
-            "deploy/postgres",
-        ],
-        [
-            "build",
-            "--file",
-            "deploy/egress-proxy/Containerfile",
-            "--tag",
-            "clashlens-egress-proxy:ci",
-            "deploy/egress-proxy",
-        ],
-        [
-            "build",
-            "--file",
-            "development/PythonCheck.Containerfile",
-            "--tag",
-            "clashlens-python-check:ci",
-            ".",
-        ],
-    ]
+    production = [PRODUCTION_DATABASE_BUILD, RELAY_BUILD]
+    assert [build for build in builds if build in production] == production
+    assert [build for build in builds if build not in production] == [CHECK_BUILD]
     # The packages the services run with are checked against known advisories
     # before anything is built.
     audit = [call for call in _calls(command_workspace) if call["command"] == "uv"][:2]
@@ -474,62 +450,70 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
     assert audit[1]["args"][:5] == ["tool", "run", "--from", "pip-audit==2.10.1", "pip-audit"]
     assert {call["cwd"] for call in audit} == {str(command_workspace[0] / "python")}
     assert operations.index(("uv", audit[1]["args"])) < operations.index(("podman", builds[0]))
-    assert operations[-2:] == [
-        (
-            "podman",
-            [
-                "run",
-                "--rm",
-                "--tmpfs",
-                "/tmp:rw,mode=1777",
-                "clashlens-python-check:ci",
-                "uv",
-                "run",
-                "--locked",
-                "pytest",
-                "-q",
-                "tests/test_ops_backup.py",
-                "tests/test_ops_keep_running.py",
-                "tests/test_support_wrapper.py",
-            ],
-        ),
-        (
-            "uv",
-            [
-                "run",
-                "--locked",
-                "pytest",
-                "-q",
-                "tests/test_ops_backup.py",
-                "tests/test_ops_keep_running.py",
-                "tests/test_support_wrapper.py",
-            ],
-        ),
+    runs = [args for command, args in operations if command == "podman" and args[0] == "run"]
+    image = "clashlens-python-check:ci"
+    assert sorted(runs) == [
+        ["run", "--rm", "--tmpfs", "/tmp:rw,mode=1777", image, "uv", *test]
+        for test in PACKAGED_OPERATIONS
     ]
-    assert _calls(command_workspace)[-1]["cwd"] == str(command_workspace[0] / "python")
+    assert operations.index(("podman", CHECK_BUILD)) < operations.index(("podman", runs[0]))
+    tests = [call for call in _calls(command_workspace) if call["command"] == "uv"][2:]
+    assert sorted(call["args"] for call in tests) == PACKAGED_OPERATIONS
+    assert {call["cwd"] for call in tests} == {str(command_workspace[0] / "python")}
 
 
-def test_packaging_test_failure_fails_the_container_step(command_workspace) -> None:
+PRODUCTION_DATABASE_BUILD = [
+    "build", "--target", "production", "--file", "deploy/postgres/Containerfile",
+    "--tag", "clashlens-postgres:ci", "deploy/postgres",
+]
+RELAY_BUILD = [
+    "build", "--file", "deploy/egress-proxy/Containerfile",
+    "--tag", "clashlens-egress-proxy:ci", "deploy/egress-proxy",
+]
+CHECK_BUILD = [
+    "build", "--file", "development/PythonCheck.Containerfile",
+    "--tag", "clashlens-python-check:ci", ".",
+]
+PACKAGED_OPERATIONS = [
+    ["run", "--locked", "pytest", "-q", f"tests/{name}.py"]
+    for name in ("test_ops_backup", "test_ops_keep_running", "test_support_wrapper")
+]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ["podman", *PRODUCTION_DATABASE_BUILD],
+        ["podman", *RELAY_BUILD],
+        ["podman", *CHECK_BUILD],
+        *(["uv", *test] for test in PACKAGED_OPERATIONS),
+    ],
+    ids=lambda failure: failure[-1],
+)
+def test_any_failed_image_or_packaged_test_fails_the_container_step(
+    command_workspace, failure
+) -> None:
+    """And hides nothing: everything else still runs and every log is printed.
+
+    Steps run here in the shell GitHub gives a step that names none, where a
+    pipe reports only its last command.
+    """
     step = next(
         step
         for step in _workflow()["jobs"]["containers"]["steps"]
-        if "Verify packaged" in step.get("name", "")
+        if "Build production images" in step.get("name", "")
     )
-    command_workspace[1]["FAIL_COMMAND"] = json.dumps(
-        [
-            "uv",
-            "run",
-            "--locked",
-            "pytest",
-            "-q",
-            "tests/test_ops_backup.py",
-            "tests/test_ops_keep_running.py",
-            "tests/test_support_wrapper.py",
-        ]
-    )
+    assert "continue-on-error" not in step
+    command_workspace[1]["FAIL_COMMAND"] = json.dumps(failure)
     result = _run_step(step, command_workspace)
-    assert result.returncode == 23
-    assert [call["command"] for call in _calls(command_workspace)] == ["podman", "uv"]
+    assert result.returncode != 0
+    tests = [call["args"] for call in _calls(command_workspace) if call["command"] == "uv"]
+    assert sorted(tests) == ([] if CHECK_BUILD == failure[1:] else PACKAGED_OPERATIONS)
+    logged = [PRODUCTION_DATABASE_BUILD, *tests]
+    if PRODUCTION_DATABASE_BUILD != failure[1:]:
+        logged.append(RELAY_BUILD)
+    for args in logged:
+        assert " ".join(args) in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -749,7 +733,7 @@ def test_browser_cleanup_only_removes_its_own_stack(tmp_path, exists) -> None:
         if "Clean up" in step.get("name", "")
     )
     subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+        ["bash", "-e", "-c", step["run"]],
         check=True,
         env=dict(
             os.environ,
