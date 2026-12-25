@@ -230,9 +230,11 @@ def domain_database(
     database = f"python_domain_{uuid4().hex}"
     with psycopg.connect(database_url, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{database}" TEMPLATE "{template}"')
-        if through is None:
-            # A copy takes default database rights, not the template's; match
-            # production, where migration 0145 takes temporary tables from PUBLIC.
+        # A copy takes default database rights, not the template's, where
+        # migration 0145 takes temporary tables from PUBLIC.
+        if not admin.execute(
+            "SELECT has_database_privilege('public', %s, 'TEMPORARY')", (template,)
+        ).fetchone()[0]:
             admin.execute(f'REVOKE TEMPORARY ON DATABASE "{database}" FROM PUBLIC')
     connection_info = make_conninfo(
         database_url, dbname=database, options=f"-c search_path={DOMAIN_SCHEMA}"

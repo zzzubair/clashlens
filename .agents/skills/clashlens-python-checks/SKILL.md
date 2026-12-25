@@ -89,9 +89,12 @@ timeout 60 sh -c 'until sudo docker exec pg pg_isready -q -h 127.0.0.1 -U postgr
 [ -z "$T" ] || { bash -c "$T"; exit; }
 uv run --locked ruff check . ../development/*.py
 uv run --locked python -m compileall -q src
-seq $((N * 4 - 3)) $((N * 4)) | xargs -P 4 -I{} sh -c \
-  'CLASHLENS_TEST_GROUP={}/16 uv run --locked pytest -q --durations=30 >tests-{}.log 2>&1' || f=1
-cat tests-*.log
+for n in 3 2 1 0; do
+  CLASHLENS_TEST_GROUP=$((N * 4 - n))/16 uv run --locked pytest -q --durations=30 >tests-$n.log 2>&1 &
+  g="${g:-} $!"
+done
+for i in $g; do wait "$i" || f=1; done
+cat tests-3.log tests-2.log tests-1.log tests-0.log
 [ -z "$f" ]
 [ "$N" != 1 ] || PYTHONPATH=.. uv run --locked pytest -q ../development/test_fixtures.py
 SH

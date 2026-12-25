@@ -82,7 +82,7 @@ def test_python_production_migration_is_reentrant_and_enforces_identity_uniquene
             migrations_lock(database_url),
             psycopg.connect(connection_info, autocommit=True) as connection,
         ):
-            for version in (2, *range(2, 7)):
+            for version in (2, *range(2, 9)):
                 (migration,) = MIGRATIONS.glob(f"{version:04}_*.sql")
                 connection.execute(migration.read_text(encoding="utf-8"))
         with psycopg.connect(connection_info) as connection:
