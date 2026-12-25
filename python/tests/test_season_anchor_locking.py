@@ -39,6 +39,7 @@ def test_same_season_anchor_common_path_does_not_lock_confirmed_row() -> None:
     connection = _Connection()
     profile: Any = SimpleNamespace(
         eligibility_state="eligible",
+        source_contract_state="accepted",
         parser_version="supercell-source-parser-v2",
         current_league_season_id="1783918800",
         previous_league_season_id="1781499600",
@@ -55,6 +56,6 @@ def test_same_season_anchor_common_path_does_not_lock_confirmed_row() -> None:
     assert outcome == "accepted"
     assert len(anchor_reads) == 1
     assert "FOR UPDATE" not in anchor_reads[0]
-    assert any(
+    assert not any(
         "INSERT INTO season_anchor_evidence" in sql for sql in connection.statements
     )
