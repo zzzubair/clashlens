@@ -269,14 +269,14 @@ def test_armies_windows_stop_at_day_1(
     def covered(answers: dict) -> dict:
         return {window: answer["covered_days"] for window, answer in answers.items()}
 
-    assert covered(on_day_28) == dict.fromkeys(on_day_28, [day_27.isoformat()])
+    assert covered(on_day_28) == {key: [day_27.isoformat()] for key in on_day_28}
 
     assert last_season["covered_days"] == [day_27.isoformat(), day_28.isoformat()]
-    assert covered(on_day_1) == dict.fromkeys(on_day_1, [])
+    assert covered(on_day_1) == {key: [] for key in on_day_1}
     for answer in on_day_1.values():
         assert (answer["rows"], answer["total"]) == ([], _counts(0, 0, 0))
 
-    assert covered(on_day_2) == dict.fromkeys(on_day_2, [day_1.isoformat()])
+    assert covered(on_day_2) == {key: [day_1.isoformat()] for key in on_day_2}
     assert on_day_2["defense", 7]["total"] == _counts(8, 0, 240)
     assert on_day_2["offense", 7]["total"] == _counts(1, 1, 40)
 
