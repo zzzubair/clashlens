@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -25,11 +26,19 @@ from reconciliation_postgres_support import (
     _processor,
     _store_baseline_pair,
 )
-from reset_scenarios_postgres_support import SEASON, _story, attacks, day, defenses
+from reset_scenarios_postgres_support import (
+    SEASON,
+    _story,
+    attacks,
+    day,
+    defenses,
+    multiplayer,
+)
 
 from clashlens import (
     army_ingestion,
     boundary,
+    boundary_members,
     boundary_publication,
     reconciliation_db,
     snapshots,
@@ -507,6 +516,72 @@ def test_a_board_being_begun_puts_off_no_players_battle_log(
     assert board is not None and board["boundary_at"] == day(4).isoformat()
     assert [(entry["tag"], entry["trophies"]) for entry in board["entries"]] == [
         ("#2PP", 5330), ("#8PP", 5330)]
+
+
+def test_players_queued_while_their_board_is_begun_are_saved_side_by_side(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Three players' Reset battle logs are saved by three workers. The first
+    begins the Daily board while the other two wait, which then hold the Reset
+    together, and the board publishes with all three. Before, one of the two
+    kept the other waiting to the end of its job. Each player's multiplayer
+    battles before give them their own opponents, so they meet only there."""
+    monkeypatch.setattr(boundary, "OPEN_GENERATION_TAIL", 0)
+    tags = ("#2PP", "#8PP", "#9PP")
+    queued = """SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"""
+    with domain_database(database_url) as ci:
+        story = _story(ci, archive_server, monkeypatch, *tags)
+        for number, tag in enumerate(tags):
+            story.players[tag].battles = (
+                multiplayer(day(3), 2 * number) + attacks(day(3), 40) + defenses(day(3), 30))
+        story.reset(day(2), dict.fromkeys(tags, (5320, SEASON)))
+        story.reset(day(3), dict.fromkeys(tags, (5320, SEASON)))
+        story.reset(day(4), dict.fromkeys(tags, (5330, SEASON)), run=False)
+        with psycopg.connect(ci) as connection:
+            profiles, logs = (
+                [row[0] for row in connection.execute(
+                    "SELECT id FROM python_processing_jobs WHERE status = 'pending'"
+                    " AND endpoint = %s ORDER BY id", (endpoint,)).fetchall()]
+                for endpoint in ("profile", "battle_log"))
+        story.run_jobs(*profiles)
+        together, side_by_side, beginner = threading.Barrier(2), {}, []
+        begin, lock = boundary_members.create_generation, boundary.lock_boundary_members
+
+        def begin_with_two_waiting(*args, **options):
+            beginner.append(threading.get_ident())
+            with psycopg.connect(ci, autocommit=True) as watcher:
+                until = time.monotonic() + 30
+                while watcher.execute(queued).fetchone()[0] < 2:
+                    assert time.monotonic() < until, "two workers never queued on the Reset"
+                    time.sleep(0.02)
+            return begin(*args, **options)
+
+        def lock_then_meet(*args):
+            shared, worker = lock(*args), threading.get_ident()
+            if beginner and worker not in (*beginner, *side_by_side):
+                side_by_side[worker] = shared
+                try:
+                    together.wait(3)
+                except threading.BrokenBarrierError:
+                    side_by_side[worker] = "alone"
+            return shared
+
+        monkeypatch.setattr(boundary_members, "create_generation", begin_with_two_waiting)
+        monkeypatch.setattr(boundary, "lock_boundary_members", lock_then_meet)
+        workers = [threading.Thread(target=story.run_jobs, args=(log,)) for log in logs]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(60)
+        monkeypatch.setattr(boundary, "lock_boundary_members", lock)
+        story.run_round()
+        board = story.served_board()
+
+    assert list(side_by_side.values()) == [True, True]
+    assert board is not None and board["boundary_at"] == day(4).isoformat()
+    assert [(entry["tag"], entry["trophies"]) for entry in board["entries"]] == [
+        (tag, 5330) for tag in tags]
 
 
 def test_redecode_after_its_evidence_check_keeps_a_later_correction(

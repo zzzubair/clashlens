@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from itertools import product
 from typing import Any
 
 import psycopg
+import pytest
 from domain_test_support import domain_database
 from frozen_board_locator_postgres_support import _rows_read
 from reset_scenarios_postgres_support import (
@@ -16,6 +18,10 @@ from reset_scenarios_postgres_support import (
     day,
     defenses,
 )
+
+from clashlens.domain import ranked_day_for
+from clashlens.queue_refresh import queue_for_reading
+from clashlens.reconciliation import RECONCILIATION_RULE_VERSION
 
 OTHERS, OTHER_PLAYERS = 10**12, 1500
 TAGS = ("#2PP", "#8PP", "#9PP")
@@ -54,6 +60,50 @@ def test_a_reset_reads_only_its_players_own_saved_days(
         ("Complete", 1, 1)] * len(TAGS)
     assert len(lookups) == 2 * len(TAGS)
     assert max(lookups) <= 10, lookups
+
+
+@pytest.mark.parametrize(("read_at", "judged"), [
+    (day(12), [11]),
+    (day(12) - timedelta(microseconds=1), [10, 11]),
+    (day(11) + timedelta(hours=3), [10, 11]),
+    (day(13) + timedelta(hours=3), [11]),
+    (day(19) - timedelta(microseconds=1), [11]),
+    (day(19), []),
+    (day(2) + timedelta(hours=3), [1, 2]),
+    (day(1) + timedelta(hours=3), [0, 1]),
+    (day(1) - timedelta(days=20), []),
+])
+def test_a_reading_queues_the_day_it_was_taken_in_and_the_newest_one_ended(
+    database_url: str, read_at: datetime, judged: list[int]
+) -> None:
+    """The player's Season days 1 to 11 are saved twice each, Day 2 under an
+    unknown Season, and so are the last 2 days of the Season before. A reading
+    judges the day it was taken in, and the newest that ended in the 7 days
+    before it."""
+    days = [day(number) for number in range(-1, 12)]
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            connection.execute("SET session_replication_role = replica")
+            player = connection.execute(
+                "INSERT INTO players (normalized_tag) VALUES ('#2PP') RETURNING id").fetchone()[0]
+            for start, version, reader in product(days, (1, 2), (player, OTHERS)):
+                season = "unknown" if start == day(2) else ranked_day_for(start).official_season_id
+                connection.execute(
+                    """
+                    INSERT INTO ranked_day_versions (
+                        player_id, ranked_day_start, ranked_day_end, official_season_id,
+                        season_day_number, season_anchor_rule_version, reconciliation_rule_version,
+                        result_hash, version, state, confidence)
+                    VALUES (%s, %s, %s, %s, 1, 'test', %s, %s, %s, 'Partial', 'partial')
+                    """,
+                    (reader, start, start + timedelta(days=1), season,
+                     RECONCILIATION_RULE_VERSION, f"{version}" * 64, version))
+            queue_for_reading(connection, player, "test", read_at)
+            queued = [row[0] for row in connection.execute(
+                "SELECT input_json ->> 'ranked_day_start' FROM python_processing_jobs"
+                " ORDER BY 1").fetchall()]
+
+    assert queued == [f"{day(number):%Y-%m-%dT%H:%M:%SZ}" for number in judged]
 
 
 def _save_other_players(connection_info: str, *days: Any) -> None:
