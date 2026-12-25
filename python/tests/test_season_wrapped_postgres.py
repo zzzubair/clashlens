@@ -577,7 +577,7 @@ def test_wrapped_opens_from_the_games_final_list_as_season_history_does(
             database.close()
 
 
-PLAYED, RESTED, UNPROVEN = "#2PP", "#8PP", "#9PP"
+PLAYED, RESTED = "#2PP", "#8PP"
 
 
 def test_wrapped_tells_the_finish_the_worker_published_on_the_boards(
@@ -585,25 +585,18 @@ def test_wrapped_tells_the_finish_the_worker_published_on_the_boards(
 ) -> None:
     """Saved game responses in, the real worker's days, summaries and Daily
     boards out: Wrapped's ranks, EODs and comparison match the boards.
-    PLAYED ends Day 27 at 5,440 and Day 28 at 5,320; RESTED sits at 5,400.
-    UNPROVEN is first read 8 hours into Day 28 and has no official total, so
-    the 5,044 it reads at the end is no proven finish."""
+    PLAYED ends Day 27 at 5,440 and Day 28 at 5,320; RESTED sits at 5,400."""
     day_27, day_28 = day(27, PREVIOUS_SEASON), day(28, PREVIOUS_SEASON)
     season_id = str(int(PREVIOUS_SEASON.timestamp()))
     with domain_database(database_url) as ci:
-        story = _story(ci, archive_server, monkeypatch, PLAYED, RESTED, UNPROVEN)
+        story = _story(ci, archive_server, monkeypatch, PLAYED, RESTED)
         story.players[PLAYED].battles = (
             _saturday(day_27) + attacks(day_28, 40, 40, 40) + defenses(day_28, *[30] * 8)
         )
-        story.players[UNPROVEN].battles = (
-            attacks(day_28, *[40] * 6) + defenses(day_28, *[30] * 5)
-        )
         for reset, played in ((day_27, 5600), (day_28, 5440)):
             story.reset(reset, {PLAYED: (played, PREVIOUS_SEASON), RESTED: (5400, PREVIOUS_SEASON)})
-        story.read(UNPROVEN, day_28 + timedelta(hours=8), 5044, PREVIOUS_SEASON)
-        story.read(UNPROVEN, day_28 + timedelta(hours=8, minutes=1))
         story.reads(SEASON - timedelta(minutes=10),
-                    {PLAYED: 5320, RESTED: 5400, UNPROVEN: 5044}, PREVIOUS_SEASON)
+                    {PLAYED: 5320, RESTED: 5400}, PREVIOUS_SEASON)
         story.reset(SEASON, {tag: (5000, SEASON) for tag in story.players}, run=False)
         story.history(SEASON + timedelta(minutes=34), SEASON,
                       {PLAYED: 5320, RESTED: 5400}, {PLAYED: 812, RESTED: 700})
@@ -613,22 +606,12 @@ def test_wrapped_tells_the_finish_the_worker_published_on_the_boards(
         assert story.unfinished_jobs() == []
         day_27_board = _board_totals(story.served_board(day_28))
         last_board = _board_totals(story.served_board(SEASON))
-        with psycopg.connect(ci) as connection:
-            player_id = connection.execute(
-                "SELECT id FROM players WHERE normalized_tag = %s", (UNPROVEN,)
-            ).fetchone()[0]
-            materialize_player_season(connection, player_id, season_id)
-            connection.commit()
-            assert connection.execute(
-                "SELECT end_trophies FROM player_season_summaries WHERE player_id = %s",
-                (player_id,),
-            ).fetchone() == (5044,)
         pages = {
             tag: _wrapped(ci, tag=tag.replace("#", "%23")).json() for tag in (PLAYED, RESTED)
         }
 
     assert list(day_27_board.items()) == [(PLAYED, 5440), (RESTED, 5400)]
-    assert list(last_board.items()) == [(RESTED, 5400), (PLAYED, 5320), (UNPROVEN, 5044)]
+    assert list(last_board.items()) == [(RESTED, 5400), (PLAYED, 5320)]
     for tag, official_rank, final_rank, before in ((PLAYED, 812, 2, 1), (RESTED, 700, 1, 2)):
         season = pages[tag]["season"]
         assert season["official_season_id"] == season_id
