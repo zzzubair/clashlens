@@ -190,7 +190,39 @@ describe("whose count it is", () => {
     expect(two.id).toBe(first.id);
   });
 
-  it("is a new browser after forgetting, and still counts when nothing can be stored", () => {
+  it("never brings back an ID deleted while this tab was asleep", () => {
+    const tab = openTab();
+    const first = tab.count();
+    browser.kept.clear();
+    vi.advanceTimersByTime(70 * MINUTE);
+    expect([...browser.kept.keys()]).toEqual([]);
+    const second = tab.count();
+    expect(second.id).not.toBe(first.id);
+    expect(second.visit).not.toBe(first.visit);
+    expect(second.tab).not.toBe(first.tab);
+    browser.kept.clear();
+    const accepted = openTab().count();
+    expect(tab.count()).toMatchObject({ id: accepted.id, visit: accepted.visit });
+    expect(tab.count().tab).not.toBe(second.tab);
+    browser.kept.clear();
+    const again = openTab().count();
+    vi.advanceTimersByTime(40 * MINUTE);
+    expect(tab.count().id).toBe(again.id);
+    expect(JSON.parse(browser.getItem(VISITOR) ?? "").distinct_id).toBe(again.id);
+  });
+
+  it.each(["text", "0", "{}", '{"distinct_id":"kept-id","$sesid":{}}'])(
+    "still counts when what is saved here is broken: %s",
+    (broken) => {
+      browser.setItem(VISITOR, broken);
+      const tab = openTab();
+      const first = tab.count();
+      expect(first).toMatchObject({ id: expect.any(String), visit: expect.any(String) });
+      expect(tab.count()).toEqual(first);
+    },
+  );
+
+  it("is a new browser after forgetting", () => {
     const tab = openTab();
     const first = tab.count();
     browser.kept.clear();
@@ -199,11 +231,17 @@ describe("whose count it is", () => {
     const second = tab.count();
     expect(second.id).not.toBe(first.id);
     expect(second.visit).not.toBe(first.visit);
+    expect(tab.count()).toEqual(second);
+  });
+
+  it("counts one visitor on a page that cannot store anything", () => {
     browser.setItem = () => {
       throw new Error("blocked");
     };
-    browser.kept.clear();
-    const third = tab.count();
-    expect(third).toEqual(second);
+    const tab = openTab();
+    expect(tab.count()).toEqual(tab.count());
+    vi.advanceTimersByTime(70 * MINUTE);
+    expect(browser.kept.size).toBe(0);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

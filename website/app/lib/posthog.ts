@@ -28,11 +28,14 @@ function read<T>(store: Store, key: string): T | null {
   }
 }
 
-function keep(store: Store, key: string, value: unknown): void {
+function keep(store: Store, key: string, value: unknown): boolean {
   try {
     if (value === null) window[store].removeItem(key);
     else window[store].setItem(key, JSON.stringify(value));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function uuidv7(now: number): string {
@@ -66,7 +69,8 @@ export function startPostHog(token: string): PostHog {
   const visitorKey = `ph_${token}_posthog`;
   const tabKey = `ph_${token}_window_id`;
   const openKey = `ph_${token}_primary_window_exists`;
-  let visitor = read<Visitor>("localStorage", visitorKey);
+  let visitor = readVisitor();
+  let isSaved = visitor !== null;
   let tab = read("sessionStorage", openKey)
     ? null
     : read<string>("sessionStorage", tabKey);
@@ -75,15 +79,39 @@ export function startPostHog(token: string): PostHog {
   let allowedAt = Date.now();
   let idleCheck: ReturnType<typeof setTimeout> | undefined;
 
+  function readVisitor(): Visitor | null {
+    const saved = read<Visitor>("localStorage", visitorKey);
+    if (typeof saved?.distinct_id !== "string") return null;
+    return Array.isArray(saved.$sesid) ? saved : { ...saved, $sesid: undefined };
+  }
+
   function isIdle(now: number): boolean {
     const last = Math.max(lastCount, visitor?.$sesid?.[0] ?? 0);
     return last > 0 && Math.abs(now - last) > VISIT_IDLE_MS;
   }
 
+  function forget(): void {
+    visitor = null;
+    isSaved = false;
+    tab = null;
+    lastCount = 0;
+  }
+
+  function readSaved(): Visitor | null {
+    const saved = readVisitor();
+    const isReplaced = saved ? saved.distinct_id !== visitor?.distinct_id : isSaved;
+    if (isReplaced) {
+      forget();
+      visitor = saved;
+      isSaved = saved !== null;
+    }
+    return saved;
+  }
+
   function checkForIdleLater(): void {
     clearTimeout(idleCheck);
     idleCheck = setTimeout(() => {
-      const saved = read<Visitor>("localStorage", visitorKey);
+      const saved = readSaved();
       visitor = saved ?? visitor;
       if (!isIdle(Date.now())) return checkForIdleLater();
       lastCount = 0;
@@ -106,7 +134,7 @@ export function startPostHog(token: string): PostHog {
       if (allowed < 1) return;
       allowed--;
 
-      visitor ??= read<Visitor>("localStorage", visitorKey);
+      readSaved();
       const [, openVisit, openedAt] = visitor?.$sesid ?? [];
       const goesOn =
         openVisit &&
@@ -119,7 +147,7 @@ export function startPostHog(token: string): PostHog {
       const device = visitor?.$device_id ?? id;
       visitor = { distinct_id: id, $device_id: device, $sesid: [now, visit, start] };
       lastCount = now;
-      keep("localStorage", visitorKey, visitor);
+      isSaved = keep("localStorage", visitorKey, visitor);
       keep("sessionStorage", tabKey, tab);
       checkForIdleLater();
 
@@ -154,9 +182,7 @@ export function startPostHog(token: string): PostHog {
       }).catch(() => {});
     },
     forget() {
-      visitor = null;
-      tab = null;
-      lastCount = 0;
+      forget();
       clearTimeout(idleCheck);
     },
   };

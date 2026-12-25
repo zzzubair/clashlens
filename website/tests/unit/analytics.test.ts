@@ -420,6 +420,62 @@ describe("loading PostHog after Accept", () => {
     }
   });
 
+  it.each([null, "declined"])(
+    "deletes what PostHog saved here when the choice is %s",
+    async (choice) => {
+      vi.resetModules();
+      const saved = (entries: Record<string, string>) =>
+        Object.defineProperties(entries, {
+          getItem: { value: () => choice },
+          removeItem: { value: (key: string) => delete entries[key] },
+        });
+      const localStorage = saved({
+        [`ph_${TOKEN}_posthog`]: "{}",
+        [`__ph_opt_in_out_${TOKEN}`]: "1",
+        other: "kept",
+      });
+      const sessionStorage = saved({ [`ph_${TOKEN}_window_id`]: "{}" });
+      vi.stubGlobal("window", {
+        localStorage,
+        sessionStorage,
+        addEventListener: vi.fn(),
+      });
+      try {
+        const analytics = await import("../../app/lib/analytics");
+        analytics.onAnalyticsChoiceChange(() => {});
+        expect(Object.keys(localStorage)).toEqual(["other"]);
+        expect(Object.keys(sessionStorage)).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("hears of a Decline made while this page was in the back-forward cache", async () => {
+    vi.resetModules();
+    let choice = "accepted";
+    const back: Array<(event: { persisted: boolean }) => void> = [];
+    vi.stubGlobal("window", {
+      localStorage: { getItem: () => choice },
+      addEventListener: (type: string, listener: (typeof back)[number]) => {
+        if (type === "pageshow") back.push(listener);
+      },
+    });
+    try {
+      const analytics = await import("../../app/lib/analytics");
+      const heard = vi.fn();
+      analytics.onAnalyticsChoiceChange(heard);
+      back.forEach((listener) => listener({ persisted: true }));
+      expect(heard).not.toHaveBeenCalled();
+      choice = "declined";
+      back.forEach((listener) => listener({ persisted: true }));
+      expect(heard).toHaveBeenCalledOnce();
+      expect(analytics.analyticsWithdrawals()).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["this tab", "another tab"])(
     "never sends events tracked before a Decline in %s, even after Accept again",
     async (where) => {

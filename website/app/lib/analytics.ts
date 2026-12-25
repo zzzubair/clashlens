@@ -428,6 +428,10 @@ export function reopenAnalyticsChoice(): void {
 export function onAnalyticsChoiceChange(listener: () => void): () => void {
   if (!watchingTabs) {
     watchingTabs = true;
+    if (analyticsChoice() !== "accepted") forgetPostHog();
+    window.addEventListener("pageshow", ({ persisted }) => {
+      if (persisted && analyticsChoice() !== "accepted") notifyChoice(true);
+    });
     window.addEventListener("storage", (event) => {
       if (event.key === ANALYTICS_CHOICE_KEY || event.key === null) {
         unsavedChoice = undefined;
