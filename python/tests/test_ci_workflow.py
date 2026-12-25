@@ -516,7 +516,9 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
     for step in job["steps"]:
         if "run" not in step:
             continue
-        assert "if" not in step
+        if "if" in step:
+            assert not _runs(step["if"], "pull_request")
+            continue
         completed = _run_step(step, command_workspace)
         assert completed.returncode == 0, completed.stderr
     operations = [(call["command"], call["args"]) for call in _calls(command_workspace)]
@@ -597,6 +599,30 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
         ),
     ]
     assert _calls(command_workspace)[-1]["cwd"] == str(command_workspace[0] / "python")
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_main_and_manual_runs_require_the_backup_language_test_on_ubuntu(
+    command_workspace, event
+) -> None:
+    job = _workflow()["jobs"]["containers"]
+    (step,) = [s for s in job["steps"] if "if" in s and _runs(s["if"], event)]
+    assert not step.get("continue-on-error")
+    workspace, env = command_workspace
+    locale = workspace / "bin" / "locale"
+    locale.write_text("#!/bin/sh\nprintf '%s\\n' C C.utf8 POSIX\n")
+    locale.chmod(0o700)
+    assert _run_step(step, command_workspace).returncode != 0
+    assert not _calls(command_workspace)
+
+    locale.write_text("#!/bin/sh\nprintf '%s\\n' C C.utf8 en_US.utf8 POSIX\n")
+    case = "tests/test_ops_backup.py::test_backup_accepts_unchanged_release_across_locales"
+    command = ["uv", "run", "--locked", "pytest", "-v", case]
+    env["FAIL_COMMAND"] = json.dumps(command)
+    assert _run_step(step, command_workspace).returncode == 23
+    (call,) = _calls(command_workspace)
+    assert [call["command"], *call["args"]] == command
+    assert call["cwd"] == str(workspace / "python")
 
 
 def test_packaging_test_failure_fails_the_container_step(command_workspace) -> None:

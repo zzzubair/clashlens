@@ -209,6 +209,12 @@ jobs:
         run: |
           podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci \
             uv run --locked pytest -q tests/test_ops_backup.py tests/test_ops_keep_running.py tests/test_support_wrapper.py
+      - name: Check backups across languages on Ubuntu
+        if: github.event_name != 'pull_request'
+        working-directory: python
+        run: |
+          locale -a | grep -Fx en_US.utf8
+          uv run --locked pytest -v tests/test_ops_backup.py::test_backup_accepts_unchanged_release_across_locales
 
   packaged-python-tests:
     name: Packaged Python tests, group ${{ matrix.group }}
