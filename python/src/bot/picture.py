@@ -1,15 +1,16 @@
 """The picture of a player's Legend day so far, at the bottom of an attack
 alert, in /stats and for the website's copy of the Legend day card
-(`clashlens.api_day_image`): its trophies, rank and net in raised figures over
-a pixel-art lake with a castle, then its attacks and defences, newest first,
-on two metal trays. The lake is in daylight unless the Clasher chose dark, for
-Discord on the website's Discord alerts page, which shows it at night.
+(`clashlens.api_day_image`): its trophies, rank and net, then its attacks and
+defences, newest first, in two panels. It is light unless the Clasher chose
+dark, for Discord on the website's Discord alerts page.
 
-The Sundown look, drawn only when `draw` is asked for it, keeps that layout
-and takes everything else from the website's Sundown look: its land, painted
-with the website's land painter into the `sundown-` scenes, its signs, roofs,
-posts, colours and flat stars, and its fonts, Tomorrow for titles, Saira for
-figures and Reddit Sans for words, copied from the website into `fonts`.
+Discord gets the Sundown look: the website's land, painted with the website's
+land painter into the `sundown-` scenes, its signs, roofs, posts, colours and
+flat stars, and its fonts, Tomorrow for titles, Saira for figures and Reddit
+Sans for words, copied from the website into `fonts`. The website's copy keeps
+the lake look, raised figures over a pixel-art lake with a castle and two
+metal trays, until the website itself moves to Sundown; both looks share one
+layout.
 
 Pillow draws with one font at a time, so text is split into the characters a
 reader sees, each drawn with the first font that has it: the style's own font
@@ -796,9 +797,9 @@ def place(*, alert: bool = False) -> Callable[[], None]:
     return give_back
 
 
-def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False,
+def drawing(day: Mapping[str, Any], dark: bool, *, look: str = "sundown", alert: bool = False,
             held: Callable[[], None] | None = None, until: float = math.inf) -> Future[bytes]:
-    """`draw(day, dark)` on the drawing thread, in the place `held` gives
+    """`draw(day, dark, look)` on the drawing thread, in the place `held` gives
     back, or else in one taken here as `place` does, given back once the
     drawing ends. A picture cancelled before it starts, or whose turn comes
     after `until` on the monotonic clock, is not drawn; the latter is Busy."""
@@ -807,7 +808,7 @@ def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False,
     def drawn() -> bytes:
         if time.monotonic() >= until:
             raise Busy
-        return draw(day, dark)
+        return draw(day, dark, look)
 
     try:
         future = _DRAWER.submit(drawn)
@@ -818,14 +819,13 @@ def drawing(day: Mapping[str, Any], dark: bool, *, alert: bool = False,
     return future
 
 
-def draw(day: Mapping[str, Any], dark: bool, look: str = "lake") -> bytes:
+def draw(day: Mapping[str, Any], dark: bool, look: str = "sundown") -> bytes:
     """The PNG picture of `day` (`legend_day`): its Season day, the player,
     trophies, rank and net now, then each attack and defence, newest first
     with the new defence marked, and where the day started. The net and each
     side's count and total come from its battles unless `day` gives `net`,
     `attack_head` or `defense_head`, a (count, total) either of which may be
-    None. The bot and the private API draw only through `drawing`, in the
-    lake look; `look` "sundown" draws the website's Sundown look instead."""
+    None. The bot and the private API draw only through `drawing`."""
     out = io.BytesIO()
     _drawn(day, dark, look).convert("RGB").save(out, "PNG", optimize=True)
     return out.getvalue()
