@@ -939,7 +939,11 @@ def get_frozen_leaderboard(
                          AND other.trophies = entry.trophies
                    ),
                    entry.profile_version_id
-            FROM leaderboard_snapshot_entries AS entry
+            FROM (
+                SELECT * FROM leaderboard_snapshot_entries
+                WHERE snapshot_id = %s
+                ORDER BY position LIMIT %s OFFSET %s
+            ) AS entry
             JOIN players AS player ON player.id = entry.player_id
             LEFT JOIN LATERAL (
                 SELECT version.name, version.profile_json -> 'clan' ->> 'name' AS clan
@@ -947,8 +951,7 @@ def get_frozen_leaderboard(
                 WHERE {profile_identity_clause}
                 ORDER BY version.id DESC LIMIT 1
             ) AS profile ON true
-            WHERE entry.snapshot_id = %s
-            ORDER BY entry.position LIMIT %s OFFSET %s
+            ORDER BY entry.position
             """,
             (snapshot[0], limit, offset),
         ).fetchall()
