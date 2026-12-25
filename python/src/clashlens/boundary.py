@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
+from psycopg import Rollback
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
@@ -128,7 +129,7 @@ def lock_boundary_members(
     upgrading it would deadlock; an open generation cannot change meanwhile.
     """
     key = f"boundary-publication:{boundary_at.astimezone(UTC).isoformat()}"
-    held_full, held, open_generation, busy = connection.execute(
+    held_full, held, begun, open_generation, busy = connection.execute(
         """
         WITH generation AS (
             SELECT id, snapshot_state, army_state, correction_state,
@@ -157,6 +158,7 @@ def lock_boundary_members(
         SELECT
             COALESCE((SELECT bool_or(mode = 'ExclusiveLock') FROM own), false),
             EXISTS (SELECT 1 FROM own),
+            EXISTS (SELECT 1 FROM generation),
             EXISTS (SELECT 1 FROM open_generation),
             EXISTS (
                 SELECT 1 FROM open_generation
@@ -178,6 +180,8 @@ def lock_boundary_members(
     # takes the full lock, as it always has.
     if held and open_generation:
         return True
+    if not begun:
+        return _lock_to_begin(connection, boundary_at, wait)
     if not (open_generation and busy):
         if open_generation and wait is not None:
             wait = TAIL_LOCK_WAIT
@@ -188,6 +192,31 @@ def lock_boundary_members(
             "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))", (key,)
         )
     return True
+
+
+def _lock_to_begin(connection: Any, boundary_at: datetime, wait: str | None) -> bool:
+    """Take the full lock to begin a Reset's first generation, or, when another
+    job began it during the wait, the lock ``lock_boundary_members`` decides on
+    then; returns whether it is shared.
+
+    Every job that saw no generation queues here. Each kept the full lock to
+    the end of its transaction, so the Reset's results were saved in single
+    file until the queue was through, and jobs waiting to share it gave up.
+    """
+    with connection.transaction() as attempt:
+        lock_boundary_publication(connection, boundary_at, wait)
+        if connection.execute(
+            """
+            SELECT EXISTS (
+                SELECT FROM boundary_publication_generations
+                WHERE boundary_at = %s AND snapshot_state <> 'superseded'
+                  AND army_state <> 'superseded')
+            """,
+            (boundary_at,),
+        ).fetchone()[0]:
+            raise Rollback(attempt)
+        return False
+    return lock_boundary_members(connection, boundary_at, wait)
 
 
 def require_open_generation(row: Any, boundary_at: datetime) -> None:
