@@ -186,6 +186,8 @@ def classify(home_troops: Iterable[Any]) -> int:
         and lead * 100 >= LEADER_SHARE * main_total
         and (lead - runner_up) * 100 >= LEADER_MARGIN * main_total
     ):
+        if leader == "troop:95" and not quantities["troop:9"]:
+            return OTHER
         return LEADER_TYPES.get(leader, OTHER)
     pair = LEADING_PAIRS.get(frozenset({leader, second}), OTHER)
     if (

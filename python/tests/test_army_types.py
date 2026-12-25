@@ -185,12 +185,15 @@ def test_a_squad_counts_as_its_members(troops, expected) -> None:
                      id="behind-super-yetis"),
         pytest.param(army(t80=5, t203=1, t204=1, t58=2, t28=3, t97=1, t12=1, t53=1),
                      SUPER_BOWLER, id="behind-super-bowlers"),
+        pytest.param(army(t95=5, t7=5, t109=2, t97=1, t28=2, t58=1, t5=2, t1=5, t3=1), OTHER,
+                     id="electro-titans-without-a-pekka"),
     ],
 )
-def test_pekka_titan_squads_name_an_army_only_when_they_lead_it(troops, expected) -> None:
+def test_pekka_titans_name_an_army_only_when_they_lead_it(troops, expected) -> None:
     """Until 25 December 2026 armies led by P.E.K.K.A Titan Squads were Other,
     35% of the Top 1,000's attacks that Season. Naming them must leave every
-    army that already had a name as it was. These are armies saved that Season."""
+    army that already had a name as it was, and Electro Titans with no
+    P.E.K.K.A stay Other. These are armies saved that Season."""
     assert classify(troops) == expected
 
 
