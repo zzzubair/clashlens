@@ -148,3 +148,62 @@ def test_daily_board_lookup_reads_one_input_row_per_board(
     # one ranked day.
     for relation in ("boundary_publication_manifest_rows", "ranked_day_versions"):
         assert _rows_read(plan[0]["Plan"], relation) <= BOARDS, (relation, plan)
+
+
+def test_a_deep_daily_board_page_looks_up_only_its_own_rows(
+    database_url: str, monkeypatch
+) -> None:
+    """The rows above the page are passed over, not compared with their
+    neighbors or given a name."""
+    with domain_database(database_url) as connection_info:
+        _seed_published_boards(connection_info)
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            connection.execute("SET session_replication_role = replica")
+            connection.execute(
+                """
+                INSERT INTO leaderboard_snapshot_entries (
+                    snapshot_id, position, player_id, trophies, trophy_observation_id,
+                    trophy_observed_at, observation_age_seconds, freshness, confidence, tie_hash,
+                    profile_observed_at, profile_freshness, profile_confidence
+                )
+                SELECT board.id, row_number() OVER (ORDER BY player.id), player.id,
+                       6000 - player.id, player.id, board.boundary_at, 0, 'fresh',
+                       'confirmed', repeat('e', 64), board.boundary_at, 'fresh', 'confirmed'
+                FROM leaderboard_snapshots AS board, players AS player
+                WHERE board.boundary_at = %s
+                """,
+                (FIRST_END,),
+            )
+            connection.execute(
+                "UPDATE leaderboard_snapshots SET included_entry_count = %s,"
+                " eligible_population_count = %s WHERE boundary_at = %s",
+                (PLAYERS, PLAYERS, FIRST_END),
+            )
+            connection.execute("ANALYZE")
+        reads: list[tuple[str, tuple]] = []
+        execute = psycopg.Connection.execute
+
+        def record(connection, query, params=None, **kwargs):
+            if "ORDER BY entry.position" in str(query):
+                reads.append((str(query), params))
+            return execute(connection, query, params, **kwargs)
+
+        monkeypatch.setattr(psycopg.Connection, "execute", record)
+        api = ApiDatabase(connection_info)
+        try:
+            board = api_leaderboard.get_frozen_leaderboard(
+                api, limit=10, offset=380, official_season_id="2026-09", season_day_number=1
+            )
+        finally:
+            api.close()
+        monkeypatch.undo()
+        ((query, params),) = reads
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("SET enable_seqscan = off")
+            plan = connection.execute(
+                "EXPLAIN (ANALYZE, FORMAT JSON) " + query, params
+            ).fetchone()[0]
+
+    assert board is not None
+    assert [entry["position"] for entry in board["entries"]] == list(range(381, 391))
+    assert _rows_read(plan[0]["Plan"], "leaderboard_snapshot_entries") <= PLAYERS + 2 * 10, plan
