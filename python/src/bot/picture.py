@@ -5,9 +5,9 @@ a pixel-art lake with a castle, then its attacks and defences, newest first,
 on two metal trays. The lake is in daylight unless the Clasher chose dark, for
 Discord on the website's Discord alerts page, which shows it at night.
 
-The Sundown look, drawn only when `draw` is asked for it, is the website's
-evening meadow instead: its sky, sun, mountains and castles painted by the
-website's own land painter (website/app/lib/land.ts) into the `sundown-` scenes,
+The Sundown look, drawn only when `draw` is asked for it, is the evening
+meadow of the website's Sundown look instead: its sky, sun, mountains and
+castles painted, with the website's land painter, into the `sundown-` scenes,
 the trays as wooden signs under red tiled roofs, words and figures in browns
 and creams, and the line under the signs in cream on the soil in both themes.
 
