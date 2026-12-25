@@ -80,10 +80,10 @@ def read_rival_facts(connection: Any, tags: list[str], now: datetime) -> list[di
                daily.attack_gain, daily.defense_count,
                daily.defense_three_star_count, daily.defense_loss,
                daily.net_trophy_change, daily.adjustments,
-               -- Only an ended day of 8 attacks and 8 defenses can have its
-               -- net change worked out from its battles instead.
+               -- Only an ended day of 8 attacks and 8 defenses, saved without
+               -- its net change, has it worked out from its battles instead.
                CASE WHEN daily.attack_count = 8 AND daily.defense_count = 8
-                     AND (daily.net_trophy_change IS NULL OR daily.coverage <> 'complete')
+                     AND daily.net_trophy_change IS NULL
                     THEN daily.battles END,
                daily.partial_reasons, NULL, NULL, daily.published_at,
                CASE WHEN daily.ranked_day_start = %(yesterday)s THEN (
