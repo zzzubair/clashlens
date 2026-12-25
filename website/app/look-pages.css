@@ -695,6 +695,15 @@
     border: 0;
     box-shadow: var(--lk-edges);
   }
+  /* The sheet's wider sides must not push its fourth number off a phone. */
+  @media (max-width: 47.99rem) {
+    .analytics-sheet-stats > div:not(:first-child) {
+      padding-inline: 0.4rem 0;
+    }
+    .analytics-sheet-stats dd {
+      font-size: clamp(1.1rem, 5.6vw, 1.6rem);
+    }
+  }
   @media (min-width: 40rem) {
     .analytics-controls .analytics-unit-types {
       padding-left: var(--lk-px);
@@ -967,6 +976,11 @@
   .dash-a .da-body > .dash-view-as-form,
   .da-body > .dash-view-as-form.dash-view-as-form {
     margin-bottom: 1rem;
+  }
+  .dash-view-as-form.dash-view-as-form input {
+    flex: 1 1 6rem;
+    min-width: 0;
+    max-width: 12rem;
   }
   .dash-view-as-form :is(input, .button) {
     color: var(--lk-ink);

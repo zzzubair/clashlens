@@ -72,7 +72,8 @@
 }
 :root[data-look="a"] .dt-today .dash-card-head {
   grid-area: head;
-  z-index: 1;
+  /* The trophies' tall letters reach over the row above and would cover its ⓘ. */
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
