@@ -217,7 +217,7 @@ export function GainLines({
         </svg>
         {[0, ...ticks].map((tick) => (
           <span key={tick} className="gain-lines-tick" style={{ top: `${y(tick)}%` }}>
-            {signedNumber(tick, { locale: "en" })}
+            {signedNumber(tick)}
           </span>
         ))}
         {dayStarts.map((start, index) => (

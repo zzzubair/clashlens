@@ -6,6 +6,7 @@ import { Link, useLocation } from "react-router";
 import type { ArmyUnitNames } from "../lib/army";
 import type { PlayerPage, RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
 import { copyArmyLink } from "../lib/game-links";
+import { formatNumber } from "../lib/number-format";
 import { dayEnd, dayPresentation, legendDayKey } from "../lib/player-lookup-text";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import { ArmyPortraits } from "./ArmyPortraits";
@@ -260,7 +261,7 @@ function LegendDay({
   const facts = [
     day.startTrophies != null ? (
       <span key="start" className="log-fact-start">
-        Started at <b>{day.startTrophies.toLocaleString("en-GB")}</b>
+        Started at <b>{formatNumber(day.startTrophies)}</b>
       </span>
     ) : null,
     day.automaticDefenseLoss ? (
@@ -280,7 +281,7 @@ function LegendDay({
       {day.startTrophiesSource === "Season rule"
         ? "Every Legend I player starts a Season on 5,000."
         : day.startTrophiesCalculation
-          ? `${day.startTrophiesCalculation.trophies.toLocaleString("en-GB")} − (${formatSigned(day.startTrophiesCalculation.netChange)}) = ${day.startTrophies?.toLocaleString("en-GB")}.`
+          ? `${formatNumber(day.startTrophiesCalculation.trophies)} − (${formatSigned(day.startTrophiesCalculation.netChange)}) = ${formatCount(day.startTrophies ?? null)}.`
           : "The previous day's calculated end. No reading from the game has confirmed it yet."}
     </p>
   ) : null;
@@ -305,13 +306,13 @@ function LegendDay({
               className={day.startTrophies == null ? "stat-unavailable" : undefined}
               title={
                 day.startTrophiesCalculation
-                  ? `${day.startTrophiesCalculation.trophies.toLocaleString("en-GB")} − (${formatSigned(day.startTrophiesCalculation.netChange)}) = ${day.startTrophies?.toLocaleString("en-GB")}`
+                  ? `${formatNumber(day.startTrophiesCalculation.trophies)} − (${formatSigned(day.startTrophiesCalculation.netChange)}) = ${formatCount(day.startTrophies ?? null)}`
                   : undefined
               }
             >
               {day.startTrophies == null
                 ? "Unavailable"
-                : day.startTrophies.toLocaleString("en-GB")}
+                : formatNumber(day.startTrophies)}
             </strong>
           </span>
           <span className="log-stat log-end">
@@ -325,7 +326,7 @@ function LegendDay({
                 ? "After Reset"
                 : end.trophies === null
                   ? "Unavailable"
-                  : end.trophies.toLocaleString("en-GB")}
+                  : formatNumber(end.trophies)}
             </strong>
           </span>
         </span>
@@ -820,14 +821,19 @@ function BattleRow({
   );
 }
 
-let clock: Intl.DateTimeFormat | null = null;
+let zoneNames: Intl.DateTimeFormat | null = null;
+
+const twoDigits = (part: number) => String(part).padStart(2, "0");
 
 function BattleTime({ value }: { value: string }) {
   const [local, setLocal] = useState<string | null>(null);
   useEffect(() => {
     const date = new Date(value);
-    clock ??= new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-    setLocal(Number.isNaN(date.getTime()) ? "Unknown" : clock.format(date));
+    setLocal(
+      Number.isNaN(date.getTime())
+        ? "Unknown"
+        : `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`,
+    );
   }, [value]);
   const utc = Number.isNaN(Date.parse(value))
     ? "Unknown"
@@ -857,9 +863,10 @@ function TimeZone({ at }: { at: string }) {
   const [zone, setZone] = useState("UTC time");
   useEffect(() => {
     const date = Number.isNaN(Date.parse(at)) ? new Date() : new Date(at);
-    const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+    zoneNames ??= new Intl.DateTimeFormat("en-GB", { timeZoneName: "short" });
+    const { timeZone } = zoneNames.resolvedOptions();
     const place = timeZone.split("/").at(-1)?.replaceAll("_", " ");
-    const short = new Intl.DateTimeFormat("en-GB", { timeZoneName: "short" })
+    const short = zoneNames
       .formatToParts(date)
       .find((part) => part.type === "timeZoneName")?.value;
     if (place && timeZone !== "UTC")

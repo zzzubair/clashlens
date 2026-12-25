@@ -1,4 +1,5 @@
 import { utcDate } from "./date-format";
+import { formatNumber } from "./number-format";
 export interface LeftLegendI {
   leftAt: string;
   lastDayNumber: number | null;
@@ -34,5 +35,5 @@ export function leftLine(left: LeftLegendI) {
   const line = `Left Legend I at the ${leftDate(left)} Reset`;
   return left.trophies === null
     ? line
-    : `${line} · last ${left.trophies.toLocaleString("en-US")} trophies`;
+    : `${line} · last ${formatNumber(left.trophies)} trophies`;
 }

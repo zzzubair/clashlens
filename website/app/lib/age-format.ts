@@ -1,3 +1,5 @@
+import { formatNumber } from "./number-format";
+
 export function elapsedUnits(seconds: number, rounding: "floor" | "round" = "floor") {
   const minutes = Math[rounding](seconds / 60);
   const hours = Math[rounding](minutes / 60);
@@ -9,7 +11,7 @@ export function formatAge(seconds: number): string {
   const { minutes, hours, days } = elapsedUnits(seconds);
   if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
   if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"}`;
-  return `${days.toLocaleString("en-GB")} day${days === 1 ? "" : "s"}`;
+  return `${formatNumber(days)} day${days === 1 ? "" : "s"}`;
 }
 
 /** An update's age as Home and Rankings word it: "4 min", not "4 minutes",

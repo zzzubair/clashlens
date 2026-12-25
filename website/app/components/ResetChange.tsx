@@ -4,7 +4,7 @@ import { dayBar, rowScale } from "../lib/day-bars";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import type { RecentDay, TrackedPlayerEntry } from "../lib/contracts";
-import { signedNumber as signed } from "../lib/number-format";
+import { formatNumber, signedNumber as signed } from "../lib/number-format";
 
 const RECENT_DAYS = 7;
 
@@ -27,7 +27,7 @@ export function RankMove({ entry }: { entry: TrackedPlayerEntry }) {
         <span className="sr-only">No change since Reset</span>
       </span>
     );
-  const places = Math.abs(moved).toLocaleString("en-US");
+  const places = formatNumber(Math.abs(moved));
   return (
     <span className="rank-move" data-up={moved > 0 || undefined}>
       <span aria-hidden="true">
