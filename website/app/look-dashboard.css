@@ -188,7 +188,7 @@
 :root[data-look="a"][data-theme="dark"] .da-story {
   --da-up: #58d96c;
   --da-down: #ff7a5c;
-  /* Above 12.5% the darkest green square holds light words under 4.5:1. */
+  /* Keep light text above 4.5:1 on the strongest green. */
   --da-mix: 12.5%;
 }
 :root[data-look="a"] .da-story-head {
