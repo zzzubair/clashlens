@@ -9,6 +9,7 @@ def _advisory_waiters(connection) -> int:
     return int(
         connection.execute(
             "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+            " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
         ).fetchone()[0]
     )
 

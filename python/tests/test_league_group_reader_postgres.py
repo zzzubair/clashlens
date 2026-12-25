@@ -1038,10 +1038,10 @@ def test_group_errors_pause_only_group_requests(
 def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Group requests start at most 10 a second (measured where the game
-    receives them, give or take a few milliseconds of delivery) and at most 4
-    are open at the game; while saving is held up, the reader stops asking
-    once it holds 50 answers, and goes on when saving does."""
+    """Group requests start at most 10 a second (measured as each starts, since
+    a busy machine delivers some late), none reaches the game before it starts,
+    and at most 4 are open there; while saving is held up, the reader stops
+    asking once it holds 50 answers, and goes on when saving does."""
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         _groups(connection_info, WEEK, *range(701, 761))
@@ -1053,6 +1053,11 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
             return save_read(*args)
 
         monkeypatch.setattr(league_group_store, "save_read", held_save)
+        starts: list[float] = []
+        (key,) = collector.group_keys._states
+        started = key.limiter.started
+        monkeypatch.setattr(
+            key.limiter, "started", lambda: (starts.append(time.monotonic()), started()))
 
         async def scenario() -> None:
             async with _reading(collector, clock):
@@ -1063,9 +1068,10 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
                 await _until(lambda: _count(connection_info, "league_group_reads") == 60)
 
         asyncio.run(scenario())
-        arrivals = sorted(started for _, _, started in _Game.asked)
-        assert len(arrivals) == 60
-        assert min(later - earlier for earlier, later in zip(arrivals, arrivals[10:])) >= 0.95
+        arrivals = sorted(arrived for _, _, arrived in _Game.asked)
+        assert len(starts) == len(arrivals) == 60
+        assert min(later - earlier for earlier, later in zip(starts, starts[10:])) >= 0.99
+        assert all(start <= arrival for start, arrival in zip(starts, arrivals))
         assert _Game.open_requests[1] <= GROUP_CONNECTIONS
 
 

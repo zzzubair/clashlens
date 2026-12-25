@@ -48,13 +48,15 @@ jobs:
           POSTGRES_DB: clashlens
           POSTGRES_PASSWORD: postgres
           POSTGRES_USER: postgres
+          # Every database here is thrown away, so none need survive a crash.
+          POSTGRES_INITDB_ARGS: -c fsync=off -c full_page_writes=off -c synchronous_commit=off
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d clashlens"
-          --health-interval 10s
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d clashlens"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
@@ -73,8 +75,16 @@ jobs:
       - name: Tests
         working-directory: python
         env:
-          CLASHLENS_TEST_GROUP: ${{ matrix.group }}
-        run: uv run pytest -q --durations=30
+          JOB: ${{ matrix.group }}
+        # Four of the sixteen groups at once, one for each of the machine's cores.
+        run: |
+          for n in 3 2 1 0; do
+            CLASHLENS_TEST_GROUP=$((JOB * 4 - n))/16 uv run pytest -q --durations=30 >tests-$n.log 2>&1 &
+            groups="${groups:-} $!"
+          done
+          for group in $groups; do wait "$group" || failed=1; done
+          cat tests-3.log tests-2.log tests-1.log tests-0.log || failed=1
+          exit "${failed:-0}"
       - name: Development service tests
         if: matrix.group == 1
         working-directory: python
@@ -203,13 +213,14 @@ jobs:
           POSTGRES_DB: clashlens_test
           POSTGRES_PASSWORD: clashlens-dev
           POSTGRES_USER: clashlens
+          POSTGRES_INITDB_ARGS: -c fsync=off -c full_page_writes=off -c synchronous_commit=off
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U clashlens -d clashlens_test"
-          --health-interval 10s
+          --health-cmd "pg_isready -h 127.0.0.1 -U clashlens -d clashlens_test"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install rootless Podman
@@ -224,11 +235,19 @@ jobs:
           podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci sh -c \
             'uv run ruff check . ../development/*.py && uv run python -m compileall -q src ../development && uv run pytest -q ../development/test_fixtures.py'
       - name: Packaged tests
+        env:
+          JOB: ${{ matrix.group }}
         run: |
           podman run --rm --network host --tmpfs /tmp:rw,mode=1777 \
             --env CLASHLENS_TEST_DATABASE_URL='postgresql://clashlens:clashlens-dev@127.0.0.1:5432/clashlens_test?sslmode=disable' \
-            --env CLASHLENS_TEST_GROUP='${{ matrix.group }}' \
-            clashlens-python-check:ci uv run pytest -q --durations=30
+            --env JOB clashlens-python-check:ci sh -c '
+              for n in 3 2 1 0; do
+                CLASHLENS_TEST_GROUP=$((JOB * 4 - n))/16 uv run pytest -q --durations=30 >tests-$n.log 2>&1 &
+                groups="${groups:-} $!"
+              done
+              for group in $groups; do wait "$group" || failed=1; done
+              cat tests-3.log tests-2.log tests-1.log tests-0.log || failed=1
+              exit "${failed:-0}"'
 
   container-runtime:
     name: Full development container checks
