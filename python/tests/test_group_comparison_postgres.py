@@ -375,6 +375,20 @@ def test_group_comparison_counts_samples_and_keeps_missing_days_empty(
                 "#YQ"
             ]
 
+            create_group(database, account_id, ["#8PY", "#YQ"], name="Two")
+            create_group(database, account_id, [], name="Empty")
+            whole = api_groups.get_group_comparisons(
+                database, account_id, days=7, now=NOW, freshness_seconds=900
+            )
+            assert [each["name"] for each in whole["groups"]] == ["Rivals", "Two"]
+            facts = {player["tag"]: player for player in whole["players"]}
+            for each in whole["groups"]:
+                alone = compare(database, account_id, each["group_id"])
+                assert alone["players"] == [
+                    {**facts[tag], "in_group": in_group, "vs_group": vs_group}
+                    for tag, in_group, vs_group in each["players"]
+                ]
+
             three = compare(database, account_id, group.payload["group_id"], 3)
             assert three is not None and len(three["day_starts"]) == 3
 
@@ -403,6 +417,54 @@ def test_group_comparison_counts_samples_and_keeps_missing_days_empty(
             large = create_group(database, account_id, tags, name="Clan")
             with pytest.raises(api_groups.GroupTooLarge):
                 compare(database, account_id, large.payload["group_id"])
+            whole = api_groups.get_group_comparisons(
+                database, account_id, days=7, now=NOW, freshness_seconds=900
+            )
+            assert [each["name"] for each in whole["groups"]] == ["Rivals", "Two"]
+        finally:
+            database.close()
+
+
+def test_a_corrected_ended_day_shows_on_the_next_comparison(
+    database_url: str, monkeypatch
+) -> None:
+    """One API process works out an ended day once while its saved copy is
+    unchanged, and again as soon as it is corrected in any way."""
+    worked_out = []
+    results = api_groups.battle_results
+    monkeypatch.setattr(
+        api_groups, "battle_results", lambda saved: worked_out.append(1) or results(saved)
+    )
+    kept_days = api_groups.KeptDays()
+    with migrated_production_database(
+        database_url, include_compact_collector=True
+    ) as connection_info:
+        database = ApiDatabase(connection_info)
+        try:
+            seed_profile(database, "#2PP", 5300)
+            account_id = create_owner(database)
+            group_id = create_group(database, account_id, ["#2PP"]).payload["group_id"]
+
+            def attack_trophies() -> int:
+                compared = api_groups.get_group_comparison(
+                    database, account_id, group_id, days=7, now=NOW,
+                    freshness_seconds=900, kept_days=kept_days,
+                )
+                assert compared is not None
+                return compared["players"][0]["attack"]["trophies"]
+
+            first, late = battle("offense", 2, 80, 30), battle("offense", 3, 100, 40)
+            seed_day(database, "#2PP", 2, net=30, battles=[first], attacks=1)
+            assert attack_trophies() == attack_trophies() == 30
+            assert len(worked_out) == 1
+            seed_day(database, "#2PP", 2, net=70, battles=[first, late], attacks=2)
+            assert attack_trophies() == 70
+            with database.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE api_player_daily_logs SET battles = '[]' WHERE version = 2"
+                )
+            assert attack_trophies() == 0
+            assert len(worked_out) == 3
         finally:
             database.close()
 
