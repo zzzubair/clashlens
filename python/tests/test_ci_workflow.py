@@ -851,8 +851,9 @@ def test_pull_requests_changing_only_website_files_or_documents_skip_python_and_
     assert skip == ("true" if skipped else "")
     for name in ("python-tests", "containers"):
         job = jobs[name]
-        # The job itself always starts, so Required checks sees it pass.
-        assert "if" not in job
+        # The job itself starts on every pull request, so Required checks
+        # sees it pass.
+        assert _runs(job.get("if", "always()"), "pull_request")
         steps = job["steps"]
         check = next(i for i, step in enumerate(steps) if step.get("id") == "changes")
         assert _runs(steps[check]["if"], "pull_request")
