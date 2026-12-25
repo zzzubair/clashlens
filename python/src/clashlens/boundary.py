@@ -108,9 +108,9 @@ def lock_boundary_publication_once_swept(connection: Any, boundary_at: datetime)
 
 # The last members an open generation waits for take the full lock, so the
 # result that leaves none waiting sees every other one committed and starts
-# the build. Above the transactions that can write member results at once:
-# 12 worker lanes, their maintenance and the late-battle sweep.
-OPEN_GENERATION_TAIL = 100
+# the build. Above the results uncommitted at once: 10 day lanes, in 2 processes
+# of 16 lanes, with 16 jobs in step each, and one for every other lane.
+OPEN_GENERATION_TAIL = 200
 TAIL_LOCK_WAIT = "5s"
 
 

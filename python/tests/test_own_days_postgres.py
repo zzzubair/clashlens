@@ -22,6 +22,7 @@ from reset_scenarios_postgres_support import (
 
 from clashlens.domain import ranked_day_for
 from clashlens.queue_refresh import queue_for_reading
+from clashlens.ranked_day_inputs import _load_reset_log_alone
 from clashlens.reconciliation import RECONCILIATION_RULE_VERSION
 
 OTHERS, OTHER_PLAYERS = 10**12, 1500
@@ -54,6 +55,9 @@ def test_a_reset_reads_its_players_own_days_and_no_log_only_to_see_what_follows(
         monkeypatch.undo()
         unfinished, board = story.unfinished_jobs(), story.served_board(day(4))
         saved = [story.saved_day(tag, day(3)) for tag in TAGS]
+        unread = {change: _rows_left_unread(connection_info, change) for change in (
+            "", "UPDATE battle_log_observations SET has_row_gap = true",
+            "UPDATE observation_processing_outcomes SET outcome = 'processed_with_gaps'")}
 
     assert unfinished == []
     assert _ranked(board) == dict.fromkeys(TAGS, 5330)
@@ -64,6 +68,22 @@ def test_a_reset_reads_its_players_own_days_and_no_log_only_to_see_what_follows(
     assert log_reads
     logs_after_a_reset_log = [read for read in log_reads if read[1] and read[3] is None]
     assert logs_after_a_reset_log == []
+    assert list(unread.values()) == [True, False, False]
+
+
+def _rows_left_unread(connection_info: str, change: str) -> bool:
+    """Whether the newest battle log, after ``change``, needs none of its rows
+    read as a day's end Reset log. The change is undone."""
+    with psycopg.connect(connection_info) as connection:
+        connection.execute("SET session_replication_role = replica")
+        if change:
+            connection.execute(change)
+        [(player, log)] = connection.execute(
+            "SELECT player_id, observation_id FROM battle_log_observations"
+            " ORDER BY observed_at DESC, id DESC LIMIT 1").fetchall()
+        alone = _load_reset_log_alone(connection, player, log, day(5))
+        connection.rollback()
+        return alone is not None
 
 
 @pytest.mark.parametrize(("read_at", "judged"), [

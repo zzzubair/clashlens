@@ -7,7 +7,7 @@ import sys
 import threading
 from collections import deque
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import Event, Lock, Semaphore
@@ -924,7 +924,9 @@ class ObservationProcessor:
 
     def _process_in_step(self, claims: list[Claim], lease_seconds: int) -> list[ProcessResult]:
         """Run claims ``_can_go_in_step`` allows together. An error undoes
-        them all: each then runs on its own, which handles its own fault."""
+        them all: each then runs on its own, which handles its own fault. A
+        time limit may have outlasted their leases, so it hands them back
+        instead, using none of their tries."""
         results: dict[int, ProcessResult] = {}
         if len(claims) > 1:
             try:
@@ -934,10 +936,21 @@ class ObservationProcessor:
                 results = {claim.job_id: ProcessResult(
                     claim.job_id, "processed" if claim.job_id in live else "lease_lost") for claim in claims}
             except Exception as error:  # noqa: BLE001 - each job meets it again on its own
-                print(json.dumps({"event": "jobs_in_step", "status": "run_one_by_one",
+                timed_out = isinstance(error, (QueryCanceled, *SESSION_ENDED, *POOL_BUSY))
+                print(json.dumps({"event": "jobs_in_step", "status": "handed_back" if timed_out else "run_one_by_one",
                                   "jobs": len(claims), "error": type(error).__name__}), flush=True)
-        return [results.get(claim.job_id) or self._process_claim(claim, lease_seconds=lease_seconds)
-                for claim in claims]
+                if timed_out:
+                    return [self._hand_back(claim, "database_timeout") for claim in claims]
+        return [results.get(claim.job_id) or self._process_waiting(claims[place:], lease_seconds)
+                for place, claim in enumerate(claims)]
+
+    def _process_waiting(self, claims: list[Claim], lease_seconds: int) -> ProcessResult:
+        """Run the first of ``claims`` on its own, having renewed the leases
+        of those that wait for it: it can wait 10 seconds for a busy Reset."""
+        for waiting in claims[1:]:
+            with suppress(LeaseLost, Error):
+                self.database.renew_claim(waiting, lease_seconds=lease_seconds)
+        return self._process_claim(claims[0], lease_seconds=lease_seconds)
 
     def _process_claim(self, claim: Claim, *, lease_seconds: int) -> ProcessResult:
         stage = WORKER_JOB_STAGES.get(claim.work_type)
@@ -1003,6 +1016,9 @@ class ObservationProcessor:
                     ctypes.CDLL("libc.so.6").malloc_trim(ctypes.c_size_t(0))
                 except (OSError, AttributeError):
                     pass  # glibc or malloc_trim is unavailable on this platform.
+        return self._hand_back(claim, reason)
+
+    def _hand_back(self, claim: Claim, reason: str) -> ProcessResult:
         # The failed or cancelled transaction recorded no outcome: hand the
         # job back without using an attempt. It is lost only if another
         # worker or maintenance took it.

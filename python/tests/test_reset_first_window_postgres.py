@@ -44,8 +44,13 @@ from clashlens import (
 )
 from clashlens.archive import SpoolFirstReader
 from clashlens.db import Database
+from clashlens.in_step import stepped
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
-from clashlens.worker import DERIVED_WITHOUT_BUILDS, process_until_stopped
+from clashlens.worker import (
+    DERIVED_WITHOUT_BUILDS,
+    ObservationProcessor,
+    process_until_stopped,
+)
 from clashlens.worker_claims import ClaimStage
 
 TAGS = ("#2PP", "#8PP", "#9PP", "#PPP")
@@ -616,18 +621,19 @@ def _without_ids(value):
     they were saved."""
     if isinstance(value, dict):
         return {key: _without_ids(part) for key, part in value.items()
-                if not key.endswith(("id", "ids", "hash", "created_at", "version"))}
+                if not key.endswith((
+                    "id", "ids", "hash", "created_at", "version", "identity", "identities", "evidence_key"))}
     return [_without_ids(part) for part in value] if isinstance(value, list | tuple) else value
 
 
 def _saved_results(story: Story) -> dict[str, list[tuple]]:
     """What the Reset left behind, with no database IDs or times: its board,
-    each player's newest day results, less which log first showed a battle,
-    their battles and their Reset readings."""
+    each player's newest day results with the evidence saved for them, their
+    battles, their Reset readings and every job with how it ended."""
     newest_days = """
         SELECT DISTINCT ON (player.normalized_tag, day.ranked_day_start)
                player.normalized_tag, day.ranked_day_start::text,
-               to_jsonb(day) - 'input_evidence'
+               to_jsonb(day)
         FROM ranked_day_versions AS day JOIN players AS player ON player.id = day.player_id
         ORDER BY player.normalized_tag, day.ranked_day_start, day.version DESC"""
     battles = """
@@ -647,8 +653,18 @@ def _saved_results(story: Story) -> dict[str, list[tuple]]:
         WHERE pair.version = (SELECT max(version) FROM reset_baseline_evidence AS later
                               WHERE later.collector_work_id = pair.collector_work_id)
         ORDER BY 1, 2"""
+    jobs = """
+        SELECT job.work_type::text, job.input_json ->> 'trigger', job.input_json ->> 'ranked_day_start',
+               source.endpoint::text, player.normalized_tag, job.status::text, job.outcome::text,
+               job.failure_category, count(*)
+        FROM python_processing_jobs AS job
+        LEFT JOIN collector_observations AS source ON source.id = job.observation_id
+        LEFT JOIN players AS player
+          ON player.id = COALESCE((job.input_json ->> 'player_id')::bigint, source.player_id)
+        GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8"""
     return {"board": _board(story), "days": _without_ids(_query(story, newest_days)),
-            "battles": _query(story, battles), "readings": _query(story, readings)}
+            "battles": _query(story, battles), "readings": _query(story, readings),
+            "jobs": _query(story, jobs)}
 
 
 def _reset_saved_by(database_url: str, archive_server, monkeypatch, spool_root, batch: int,
@@ -687,24 +703,80 @@ def test_a_reset_saved_together_is_the_reset_saved_one_by_one(
 def test_one_players_error_undoes_no_other_players_reset(
     database_url: str, archive_server, monkeypatch, tmp_path, capsys,
 ) -> None:
-    """Working out one player's ended day fails the first time, with the
-    others' in the same transaction: each is then saved on its own, and
-    nothing is lost or saved twice."""
-    calculate, failed = reconciliation_db.recalculate_ranked_day, []
+    """Working out one player's ended day fails the first time, once other
+    players' results are written in the same transaction: those are undone,
+    each player is then saved on its own, and nothing is lost or saved twice.
+    A player keeps its claim however long it waits for those before it."""
+    calculate, worked_out, undone = reconciliation_db.recalculate_ranked_day, [], []
+    run_alone, waiting_leases = ObservationProcessor._process_claim, []
 
-    def fail_once(database, connection, **day_of):
-        if not failed and day_of["day_start"] == day(3):
-            failed.append(day_of["player_id"])
+    @stepped
+    def fail_the_third(database, connection, **day_of):
+        result = yield from calculate.steps(database, connection, **day_of)
+        worked_out.append(day_of["day_start"])
+        if worked_out.count(day(3)) == 3 and not undone:
+            undone.extend(connection.execute(
+                "SELECT player_id FROM ranked_day_versions WHERE ranked_day_start = %s"
+                " AND player_id <> %s AND xmin = pg_current_xact_id()::xid",
+                (day(3), day_of["player_id"])).fetchall())
             raise RuntimeError("one player's error")
-        return calculate(database, connection, **day_of)
+        return result
+
+    def slowly(story, processor, claim, **lease):
+        with psycopg.connect(story.connection_info, autocommit=True) as connection:
+            waiting_leases.extend(row[0] for row in connection.execute(
+                "UPDATE python_domain.python_processing_jobs_worker AS job"
+                " SET lease_expires_at = clock_timestamp() + interval '10 seconds'"
+                " FROM python_domain.python_processing_jobs_worker AS before"
+                " WHERE job.state = 'leased' AND job.id <> %s AND before.id = job.id"
+                " AND job.input_json ->> 'ranked_day_start' = %s"
+                " RETURNING extract(epoch FROM before.lease_expires_at - clock_timestamp())",
+                (claim.job_id, claim.input_json.get("ranked_day_start"))))
+        return run_alone(processor, claim, **lease)
+
+    def alter(story: Story) -> None:
+        monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", fail_the_third)
+        monkeypatch.setattr(ObservationProcessor, "_process_claim",
+                            lambda *claim, **lease: slowly(story, *claim, **lease))
 
     after_error, together = _reset_saved_by(
-        database_url, archive_server, monkeypatch, tmp_path, batch=8,
-        alter=lambda _story: monkeypatch.setattr(
-            reconciliation_db, "recalculate_ranked_day", fail_once))
+        database_url, archive_server, monkeypatch, tmp_path, batch=8, alter=alter)
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()
              if line.startswith("{")]
 
-    assert failed and after_error["board"] == BOARD
+    assert len(undone) >= 2 and after_error["board"] == BOARD
     assert together == [1, 1, 1]
+    assert min(waiting_leases) > 14
     assert [line["error"] for line in lines if line.get("event") == "jobs_in_step"] == ["RuntimeError"]
+
+
+def test_jobs_out_of_time_together_lose_no_try(
+    database_url: str, archive_server, monkeypatch, tmp_path,
+) -> None:
+    """The database's time limit stops the 4 ended days' shared transaction,
+    perhaps after their claims ran out: they are handed back to run later,
+    with no try used, and the board is then published."""
+    calculate, stopped = reconciliation_db.recalculate_ranked_day, []
+
+    @stepped
+    def out_of_time_once(database, connection, **day_of):
+        if not stopped:
+            stopped.append(day_of["player_id"])
+            raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+        return (yield from calculate.steps(database, connection, **day_of))
+
+    handed_back = """python_processing_jobs_worker
+        WHERE state = 'waiting_dependency' AND failure_category = 'database_timeout'"""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", out_of_time_once)
+        _run_one_lane(story, archive_server, tmp_path, batch=8)
+        tries = _query(story, f"SELECT attempt_count - dependency_deferral_count FROM {handed_back}")
+        with psycopg.connect(story.connection_info) as connection:
+            connection.execute("SET search_path = python_domain")
+            connection.execute(handed_back.replace(
+                "python_processing_jobs_worker", "UPDATE python_processing_jobs_worker SET due_at = now()", 1))
+        _run_one_lane(story, archive_server, tmp_path, batch=8)
+        assert tries == [(0,)] * 4
+        assert _published(story.connection_info)
+        _assert_nothing_lost(story)
