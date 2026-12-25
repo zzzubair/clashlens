@@ -11,6 +11,10 @@
 -- Locks: only the tables' descriptions change, so each is locked for
 -- milliseconds at any size, in ./ops up's trial on the running database too.
 BEGIN;
+-- All three at once and the catalogue first, as a save takes them, so the trial
+-- run and a save do not end up waiting for each other.
+LOCK TABLE archive_catalogue, collector_observations, league_group_reads
+    IN ACCESS EXCLUSIVE MODE;
 
 CREATE FUNCTION clashlens_keep_archived_copy() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -28,7 +32,7 @@ CREATE TRIGGER archive_catalogue_all_listed
     FOR EACH STATEMENT EXECUTE FUNCTION clashlens_keep_archived_copy();
 
 -- As in migration 0182, and it now holds the copy until the transaction ends, as
--- the foreign key did, so it cannot be retired in between.
+-- the foreign key did, so its retirement waits.
 CREATE OR REPLACE FUNCTION clashlens_observed_archive_retention()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE known_hash text := NEW.saved_response_hash;
@@ -42,14 +46,17 @@ BEGIN
         RETURN NEW;
     END IF;
     known_hash := COALESCE(known_hash, split_part(NEW.archive_reference, '/', 6));
-    PERFORM 1 FROM archive_catalogue
-    WHERE response_hash = known_hash
-      AND archive_reference = NEW.archive_reference
-      AND availability = 'verified'
-    FOR KEY SHARE;
-    IF NOT FOUND THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM archive_catalogue
+        WHERE response_hash = known_hash
+          AND archive_reference = NEW.archive_reference
+          AND availability = 'verified'
+    ) THEN
         RAISE EXCEPTION 'observation requires a currently verified archive location';
     END IF;
+    PERFORM 1 FROM archive_catalogue
+    WHERE response_hash = known_hash AND archive_reference = NEW.archive_reference
+    FOR KEY SHARE;
     UPDATE archive_catalogue
     SET retire_after = clashlens_season_retire_after(NEW.response_completed_at)
     WHERE response_hash = known_hash
@@ -81,6 +88,28 @@ DO $$ BEGIN
     EXECUTE format(
         'ALTER FUNCTION clashlens_lock_archive_reference_work(text)'
         ' SET search_path TO pg_catalog, %I, pg_temp', current_schema());
+END $$;
+
+-- As in migration 0182, called the same way, now in the order of the
+-- fingerprints. The index to rebuild afterwards is the small one:
+--   reindexdb --concurrently --index=archive_catalogue_address_once
+CREATE OR REPLACE FUNCTION clashlens_shorten_archive_rows(after_reference text, max_rows integer)
+RETURNS text LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE
+    after_key uuid := CASE WHEN after_reference = ''
+        THEN '00000000-0000-0000-0000-000000000000' ELSE md5(after_reference) END::uuid;
+    batch text[];
+BEGIN
+    SELECT array_agg(archive_reference ORDER BY md5(archive_reference)::uuid) INTO batch FROM (
+        SELECT archive_reference FROM archive_catalogue
+        WHERE md5(archive_reference)::uuid > after_key
+        ORDER BY md5(archive_reference)::uuid LIMIT max_rows
+    ) AS next;
+    UPDATE archive_catalogue SET saved_response_hash = NULL
+    WHERE md5(archive_reference)::uuid = ANY(
+            ARRAY(SELECT md5(address)::uuid FROM unnest(batch) AS address))
+      AND saved_response_hash = split_part(archive_reference, '/', 6);
+    RETURN batch[cardinality(batch)];
 END $$;
 
 ALTER TABLE collector_observations

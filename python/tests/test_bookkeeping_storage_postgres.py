@@ -427,12 +427,12 @@ def test_an_archived_response_saves_its_hash_only_inside_its_address(database_ur
         assert hashes("saved_response_hash") == whole
         with psycopg.connect(connection_info) as connection:
             connection.execute("SELECT clashlens_shorten_saved_responses(0, 9)")
-            assert connection.execute(
-                "SELECT clashlens_shorten_archive_rows('', 1)").fetchone() == ("s3://evidence/odd",)
-            assert connection.execute(
-                "SELECT clashlens_shorten_archive_rows('s3://evidence/odd', 9)").fetchone() == (address,)
-            assert connection.execute(
-                "SELECT clashlens_shorten_archive_rows(%s, 9)", (address,)).fetchone() == (None,)
+            last, batches = "", []
+            while last is not None:
+                last = connection.execute(
+                    "SELECT clashlens_shorten_archive_rows(%s, 1)", (last,)).fetchone()[0]
+                batches.append(last)
+            assert {*batches} == {"s3://evidence/odd", address, None} and len(batches) == 3
         assert (hashes("saved_response_hash"), hashes("response_hash")) == (short, whole)
 
         for table, change, refusal in (
