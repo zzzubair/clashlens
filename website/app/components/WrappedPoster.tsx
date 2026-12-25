@@ -11,6 +11,9 @@ import {
   posterFacts,
 } from "../lib/wrapped-poster";
 
+const NOT_DRAWN = { key: "", url: "" };
+const NOTHING_SAID = { key: "", words: "" };
+
 export function WrappedPoster({
   wrapped,
   story,
@@ -23,8 +26,8 @@ export function WrappedPoster({
   const facts = posterFacts(wrapped, story);
   const description = posterDescription(facts);
   const key = JSON.stringify(facts);
-  const [drawn, setDrawn] = useState({ key: "", url: "" });
-  const [said, setSaid] = useState({ key: "", words: "" });
+  const [drawn, setDrawn] = useState(NOT_DRAWN);
+  const [said, setSaid] = useState(NOTHING_SAID);
   const image = drawn.key === key ? drawn.url : null;
   const status = said.key === key ? said.words : "";
   const setStatus = (words: string) => setSaid({ key, words });
@@ -43,6 +46,8 @@ export function WrappedPoster({
     return () => {
       live = false;
       if (url) URL.revokeObjectURL(url);
+      setDrawn(NOT_DRAWN);
+      setSaid(NOTHING_SAID);
     };
   }, [key]);
 

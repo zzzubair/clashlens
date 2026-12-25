@@ -206,6 +206,7 @@ export interface CardContext {
   waitForBoard?: boolean;
   sample?: boolean;
   goalLine?: boolean;
+  seasons?: Promise<SummarizedSeasonRef[] | null>;
 }
 
 const RIVALS_ABOVE = 3;
@@ -856,7 +857,8 @@ export function readCards(
     cutoffs: () => cutoffsData(ctx, pages),
     "season-graph": async () => {
       // Read the Season list alongside the page instead of after it.
-      const seasonsRead = getPlayerSeasons(ctx.selected.tag).catch(() => null);
+      const seasonsRead =
+        ctx.seasons ?? getPlayerSeasons(ctx.selected.tag).catch(() => null);
       const page = await pages(ctx.selected.tag);
       if (page === null) return null;
       const lastSeason = await lastSeasonFinish(page, seasonsRead);

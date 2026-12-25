@@ -158,6 +158,15 @@ def test_a_personas_percent_is_rounded_down_and_names_its_known_sample() -> None
     )
 
 
+def test_a_personas_defense_loss_rounds_a_tie_up_as_the_slides_and_poster_do() -> None:
+    """910 trophies over 56 defenses is 16.25, which the website shows as 16.3."""
+    for lost, shown in ((910, "16.3"), (907, "16.2")):
+        league = {"defense": {"yours": lost / 56, "beats_percent": 90}}
+        assert _persona(_season((100, 100)), league, None, None)["reason"] == (
+            f"You lost {shown} trophies a defense, fewer than 90% of players."
+        )
+
+
 def test_percentiles_never_claim_more_than_they_are() -> None:
     figures = LeagueFigures().read(_Summaries([5000, 5100, 5200]), "s", SEASON_END, SEASON_END)
     finals = figures["final_trophies"]

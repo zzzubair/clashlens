@@ -357,15 +357,25 @@ test("changing Season redraws the poster and its link, and keeps the selector's 
       Object.assign(window, { finishPoster: () => draw.apply(this, args) });
     };
   });
-  await season.selectOption(JUNE.seasonId);
-  await expect(page.getByText(/^#88\s*official final rank$/)).toBeVisible();
-  await expect(poster).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Download image" })).toBeDisabled();
-  await expect(page.getByText("Link copied")).toHaveCount(0);
-  await page.waitForFunction(() => "finishPoster" in window);
-  await page.evaluate(() =>
-    (window as unknown as { finishPoster: () => void }).finishPoster(),
-  );
+  const waitsFor = async (seasonId: string, rank: RegExp) => {
+    await page.evaluate(() => Reflect.deleteProperty(window, "finishPoster"));
+    await season.selectOption(seasonId);
+    await expect(page.getByText(rank)).toBeVisible();
+    await expect(poster).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Download image" })).toBeDisabled();
+    await expect(page.getByText("Link copied")).toHaveCount(0);
+    await page.waitForFunction(() => "finishPoster" in window);
+  };
+  const finish = () =>
+    page.evaluate(() =>
+      (window as unknown as { finishPoster: () => void }).finishPoster(),
+    );
+  await waitsFor(JUNE.seasonId, /^#88\s*official final rank$/);
+  await waitsFor(SEASON, /^#1,234\s*official final rank$/);
+  await finish();
+  await expect(poster).toHaveJSProperty("naturalWidth", 1080);
+  await waitsFor(JUNE.seasonId, /^#88\s*official final rank$/);
+  await finish();
   await expect(poster).toHaveAttribute("alt", /final rank #88 on 6,001 trophies/);
   expect(await poster.getAttribute("src")).not.toBe(before);
   const [download] = await Promise.all([
