@@ -123,7 +123,7 @@ _SUNDOWN_DAY = {
              "none": "#6a4a2a", "shadow": None},
     "figures": {"label": "#6a4a2a", "trophy": "#865000", "rank": "#2a1708",
                 "gain": "#17702f", "loss": "#b3261e"},
-    "stars": ("#d98200", "#6b3500", (42, 23, 8, 20), (42, 23, 8, 128)),
+    "stars": ("#d98200", "#7a4200", (90, 60, 30, 31), (90, 60, 30, 140)),
     "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#3a1710"), "defence": "Defense",
     "faces": {"score": "saira", "words": "reddit", "bold": "tomorrow-heavy", "title": "tomorrow",
               "label": "reddit-heavy", "pct": "saira-mid"},
@@ -362,7 +362,6 @@ class _Canvas:
         return round(value * _SCALE)
 
     def face(self, style: str) -> str:
-        """The font the look draws `style` in."""
         return self.colours["faces"].get(style, style)
 
     def width(self, text: str, size: float, style: str = "score") -> float:
@@ -400,11 +399,11 @@ class _Canvas:
     def centred(self, x: float, middle: float, text: str, size: float, colour: str,
                 style: str = "score", anchor: str = "middle", depth: float = 0,
                 rim: bool = False) -> float:
-        """`text` in Lilita One with its figures' middle at `middle`, so text
-        of every size shares one centre line. A leading minus sign ending at
-        `x` sits higher, level with that middle; `depth` puts a dark copy
-        that far below as a shadow where the look has one. Returns the width
-        after any such sign."""
+        """`text` in `style`'s font with its figures' middle at `middle`, so
+        text of every size in that font shares one centre line. A leading
+        minus sign ending at `x` sits higher, level with that middle; `depth`
+        puts a dark copy that far below as a shadow where the look has one.
+        Returns the width after any such sign."""
         baseline = middle + round(size * 0.35)
         depth = depth if self.colours["tray"]["shadow"] else 0
         if text.startswith("−") and anchor == "right":
@@ -674,7 +673,7 @@ def _row(canvas: _Canvas, x: float, middle: float, battle: Mapping[str, Any],
          attack: bool) -> None:
     colours = canvas.colours
     new = battle["new"]
-    room = 356 - (canvas.width("New", 36) + 14 if new else 0)
+    room = 356 - (canvas.width("New", 36, "label") + 14 if new else 0)
     named = canvas.name(x + 32, middle, battle["name"], room)
     if new:
         canvas.centred(x + 32 + named + 14, middle, "New", 36, colours["new"], "label",
