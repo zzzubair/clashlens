@@ -127,18 +127,18 @@ jobs:
       - name: Install Chromium and WebKit beside the website checks and image builds
         working-directory: website
         # Website checks run once, on the first shard. WebKit runs the iPhone
-        # search tests.
+        # search tests. The logs stay out of this folder, which an image copies.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          npx playwright install --with-deps chromium webkit >browsers.log 2>&1 &
+          npx playwright install --with-deps chromium webkit >"$RUNNER_TEMP/browsers.log" 2>&1 &
           browsers=$!
-          ../dev build >images.log 2>&1 &
+          ../dev build >"$RUNNER_TEMP/images.log" 2>&1 &
           images=$!
           [ "$SHARD" != 1 ] || npm test || failed=1
           wait "$browsers" || failed=1
           wait "$images" || failed=1
-          cat browsers.log images.log
+          cat "$RUNNER_TEMP/browsers.log" "$RUNNER_TEMP/images.log"
           exit "${failed:-0}"
       - name: Production build and development stack browser tests
         working-directory: website

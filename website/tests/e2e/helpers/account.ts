@@ -131,20 +131,31 @@ async function takeLinkTurn(): Promise<() => void> {
  * browser workers link in turn and keep the turn a second past the answer. The
  * turn is a loopback port, which the system takes back from a killed worker.
  * Each attempt counts toward six a minute per account and per address, and each
- * identity has an address of its own, so a third try waits 11 seconds.
+ * identity has an address of its own, so a third try waits 11 seconds. A retry
+ * first looks whether the last try linked late, and no step waits long, so one
+ * slow link cannot hold the turn while the other workers wait for it.
  */
 export async function linkPlayer(
   page: Page,
   tag: string,
   done: RegExp | string = /\?linked=/,
 ): Promise<void> {
+  const step = { timeout: 3_000 };
+  let tried = false;
   await expect(async () => {
+    if (tried && (await page.getByLabel("Player tag").count()) === 0) {
+      await expect(page).toHaveURL(done, step);
+      return;
+    }
+    tried = true;
     const endTurn = await takeLinkTurn();
     try {
-      await page.getByLabel("Player tag").fill(tag);
-      await page.getByLabel("API token", { exact: true }).fill(`VERIFY-${tag.slice(1)}`);
-      await page.getByRole("button", { name: "Link player" }).click();
-      await expect(page).toHaveURL(done, { timeout: 3_000 });
+      await page.getByLabel("Player tag").fill(tag, step);
+      await page
+        .getByLabel("API token", { exact: true })
+        .fill(`VERIFY-${tag.slice(1)}`, step);
+      await page.getByRole("button", { name: "Link player" }).click(step);
+      await expect(page).toHaveURL(done, step);
     } finally {
       setTimeout(endTurn, 1_000);
     }
