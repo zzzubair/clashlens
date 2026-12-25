@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import signal
 import sys
 import threading
 import time
@@ -29,6 +31,7 @@ from clashlens.worker import (
     process_concurrently,
     process_until_stopped,
     run_processes,
+    start_processes,
     worker_process_commands,
 )
 from clashlens.worker_claims import ClaimLedger, ClaimStage
@@ -667,6 +670,70 @@ def test_a_requested_stop_reaches_every_worker_process() -> None:
     started = time.monotonic()
     assert run_processes([[sys.executable, "-c", graceful]] * 2, stop) == 0
     assert time.monotonic() - started < 10
+
+
+@pytest.fixture
+def worker_arguments():
+    def with_run(run):
+        arguments = cli.build_parser().parse_args(WORKER_ARGV)
+        arguments.argv, arguments.run = WORKER_ARGV, run
+        return arguments
+
+    yield with_run
+    gc.unfreeze()
+
+
+def test_worker_processes_share_the_program_their_parent_loaded(
+    tmp_path, worker_arguments
+) -> None:
+    """Only a copy of this process can run a function defined here."""
+    owners = tmp_path / "owners"
+    owners.mkdir()
+
+    def run(argv: list[str]) -> int:
+        stopped = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        started = cli.build_parser().parse_args(argv)
+        (owners / started.owner).write_text(str(started.process_index))
+        return 0 if stopped.wait(60) else 1
+
+    def stop_when_both_run(stop: Event) -> None:
+        stop.is_set = lambda: len(list(owners.iterdir())) == 2
+
+    started = time.monotonic()
+    assert start_processes(worker_arguments(run), 16, stop_when_both_run) == 0
+    assert time.monotonic() - started < 10
+    assert {each.name: each.read_text() for each in owners.iterdir()} == {
+        "production-python-1.process-1": "1", "production-python-1.process-2": "2",
+    }
+
+
+def test_a_copied_worker_that_fails_ends_the_other(tmp_path, worker_arguments) -> None:
+    def run(argv: list[str]) -> int:
+        stopped = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        if cli.build_parser().parse_args(argv).process_index == 1:
+            while not (tmp_path / "ready").exists():
+                time.sleep(0.05)
+            return 7
+        (tmp_path / "ready").touch()
+        (tmp_path / "stopped").write_text(str(stopped.wait(60)))
+        return 0
+
+    assert start_processes(worker_arguments(run), 16, lambda _stop: None) == 1
+    assert (tmp_path / "stopped").read_text() == "True"
+
+
+def test_a_stop_before_a_worker_process_is_ready_still_ends_it(worker_arguments) -> None:
+    """The copy starts with its parent's stop handler, which is not its own."""
+    before = signal.signal(signal.SIGTERM, lambda *_: None)
+    try:
+        started = time.monotonic()
+        arguments = worker_arguments(lambda _argv: time.sleep(60) or 0)
+        assert start_processes(arguments, 16, Event.set) == 1
+        assert time.monotonic() - started < 10
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 class _BatchQueue:
