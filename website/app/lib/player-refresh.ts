@@ -49,7 +49,9 @@ type ShownStatus = RefreshStatus | RefreshWork;
  *
  * Events: `submit`, `answered` (the form's answer), `loaderStatus` (a no-JS
  * address read again), `polled`, `pollFailed` and `timedOut`. Only
- * `playerRefreshStep` moves it. The player page owns it, one per visit: the
+ * `playerRefreshStep` moves it; a status read that says what the last one said
+ * leaves it as it was, so the page is not drawn again. The player page owns it,
+ * one per visit: the
  * route mounts afresh on each navigation, so a reload or a new visit starts
  * `idle`. Retry is Refresh again, which starts over at `submitted` with a new
  * minute; nothing survives a restart.
@@ -122,7 +124,9 @@ export function playerRefreshStep(
       return state;
     }
     case "polled":
-      return state.phase === "polling" ? withStatus(state.deadline, event.status) : state;
+      return state.phase === "polling" && state.status.state !== event.status.state
+        ? withStatus(state.deadline, event.status)
+        : state;
     case "pollFailed":
       return state.phase === "polling" ? stop(state, event.failure) : state;
     case "timedOut":
@@ -242,6 +246,18 @@ export function lookupWaitTick(
  * page owns it; a reload starts `undecided`.
  */
 export type AutomaticRefresh = "undecided" | "decided";
+
+let spentKey: string | null = null;
+
+export function spendRefreshKey(loadedKey: string) {
+  spentKey = loadedKey;
+}
+
+export function unspentRefreshKey(loadedKey: string): string {
+  return loadedKey === spentKey
+    ? loadedKey.slice(0, -12) + Math.random().toString(16).slice(2, 14).padEnd(12, "0")
+    : loadedKey;
+}
 
 export function automaticRefreshFor(
   ageSeconds: number,
