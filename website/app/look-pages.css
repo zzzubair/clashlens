@@ -910,11 +910,15 @@
       padding-bottom: 1.25rem;
       font-size: 0.9375rem;
     }
+    /* A four-digit rank with a long move takes a second line, not the trophies' room. */
     .player-page .player-score {
-      flex-wrap: nowrap;
+      column-gap: 0.5rem;
       justify-content: space-between;
       justify-self: stretch;
       padding-inline: var(--lk-pad);
+    }
+    .player-page .player-score .player-live-rank {
+      font-size: 0.8125rem;
     }
     .player-page .player-score .player-live-rank .rank-mark {
       height: 2.1rem;
