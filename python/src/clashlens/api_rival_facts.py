@@ -1,60 +1,96 @@
-"""What the Dashboard's Rivals card shows of each player, for all at once."""
+"""What the Dashboard's Rivals and Watchlist cards show of each player, for all at once."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
 
-from . import api_leaderboard, live_board
+from . import api_leaderboard, live_board, missing_profiles
 from .api_dashboard_facts import rival_season
+from .api_player_presentation import daily_log, screen_daily_log_with_events
 from .api_players import SEASON_WEEKS_JOIN, current_season, weekly_records
 from .db_rows import text_value
-from .domain import RANKED_DAY_DURATION, SEASON_DAY_COUNT, ranked_day_for
+from .domain import (
+    RANKED_DAY_DURATION,
+    SEASON_DAY_COUNT,
+    awaits_season_reset,
+    ranked_day_for,
+    season_opening_reset,
+)
 from .season_history import official_history_by_tag
+from .season_reset_sql import frozen_trophies_sql, opening_day_battles_sql
 from .season_summaries import reset_board_position_sql
 
 RIVAL_LIMIT = 20
-_DAY_FIELDS = (
+_TODAY_FIELDS = (
     "attack_count", "attack_three_star_count", "attack_gain", "defense_count", "defense_loss",
 )
 
 
 def read_rival_facts(connection: Any, tags: list[str], now: datetime) -> list[dict[str, Any]]:
-    """Each player's day so far and Season rates, as their own page works them
-    out, in three reads whatever the number of players and without reading a
-    battle. A player whose page answers 404 is left out. ``connection`` holds
-    one snapshot."""
+    """Each player's name, trophies, day so far and Season rates, as their own
+    page works them out, in four reads whatever the number of players. A player
+    whose page answers 404 is left out. ``connection`` holds one snapshot."""
     today = ranked_day_for(now)
     season = live_board.season_params(now)
-    weeks = {}
-    for tag, accepted, *columns in connection.execute(
+    opening = season_opening_reset(now)
+    unplayed = {
+        text_value(tag): (name, trophies)
+        for tag, name, trophies in connection.execute(
+            api_leaderboard.UNPLAYED_PROFILES_SQL, {**season, "tags": tags}
+        ).fetchall()
+    }
+    players = {}
+    for tag, tracked, eligibility, name, trophies, season_id, frozen, battles, *weeks in connection.execute(
         f"""
-        SELECT player.normalized_tag, profile.source_contract_state = 'accepted',
+        SELECT player.normalized_tag, {missing_profiles.TRACKED}, player.eligibility_state,
+               profile.name, profile.trophies, profile.current_league_season_id,
+               {frozen_trophies_sql("player.id", "%s")},
+               {opening_day_battles_sql("player.id", "%s")},
                weeks.starts, weeks.leagues, weeks.entries, weeks.decided
         FROM players AS player
         LEFT JOIN player_profile_versions AS profile
             ON profile.id = player.current_profile_version_id
+           AND profile.source_contract_state = 'accepted'
         {SEASON_WEEKS_JOIN}
         WHERE player.normalized_tag = ANY(%s)
         """,
-        (season["season_start"], season["season_end"], tags),
+        (opening, opening, season["season_start"], season["season_end"], tags),
     ).fetchall():
         tag = text_value(tag)
-        if accepted or connection.execute(
-            api_leaderboard.UNPLAYED_PROFILE_SQL, {**season, "tag": tag}
-        ).fetchone():
-            weeks[tag] = weekly_records(*columns)
-    saved: dict[str, list[Any]] = {tag: [] for tag in weeks}
+        if tag in unplayed:
+            name, trophies = unplayed[tag]
+        elif name is None:
+            continue
+        elif awaits_season_reset(text_value(season_id), int(trophies), frozen, battles, now):
+            trophies = None
+        players[tag] = {
+            "tag": tag,
+            "name": text_value(name),
+            "trophies": None if trophies is None else int(trophies),
+            "outside_legend_i": not tracked and text_value(eligibility) == "ineligible",
+        }, weekly_records(*weeks)
+    saved: dict[str, list[Any]] = {tag: [] for tag in players}
     for tag, *day in connection.execute(
         f"""
-        SELECT player.normalized_tag, daily.ranked_day_start, daily.official_season_id,
-               daily.season_day_number, daily.published_at, daily.ranked_day_end,
+        SELECT player.normalized_tag, daily.ranked_day_start, daily.ranked_day_end,
+               daily.official_season_id, daily.season_day_number,
+               daily.version, daily.state, daily.coverage, daily.confidence,
+               daily.attack_count, daily.attack_three_star_count,
+               daily.attack_gain, daily.defense_count,
+               daily.defense_three_star_count, daily.defense_loss,
+               daily.net_trophy_change, daily.adjustments,
+               -- Only an ended day of 8 attacks and 8 defenses can have its
+               -- net change worked out from its battles instead.
+               CASE WHEN daily.attack_count = 8 AND daily.defense_count = 8
+                     AND (daily.net_trophy_change IS NULL OR daily.coverage <> 'complete')
+                    THEN daily.battles END,
+               daily.partial_reasons, NULL, NULL, daily.published_at,
                CASE WHEN daily.ranked_day_start = %(yesterday)s THEN (
                    SELECT board.position FROM (
                        {reset_board_position_sql("player.id", "daily.ranked_day_end")}
                    ) AS board
-               ) END,
-               {", ".join(f"daily.{field}" for field in _DAY_FIELDS)}
+               ) END
         FROM players AS player
         CROSS JOIN generate_series(
             %(first)s::timestamptz, %(today)s::timestamptz, interval '24 hours'
@@ -69,48 +105,44 @@ def read_rival_facts(connection: Any, tags: list[str], now: datetime) -> list[di
         ORDER BY daily.ranked_day_start DESC
         """,
         {
-            "tags": list(weeks),
+            "tags": list(players),
             "first": today.start - (SEASON_DAY_COUNT - 1) * RANKED_DAY_DURATION,
             "yesterday": today.start - RANKED_DAY_DURATION,
             "today": today.start,
         },
     ).fetchall():
         saved[text_value(tag)].append(day)
-    official = official_history_by_tag(connection, list(weeks))
+    official = official_history_by_tag(connection, list(players))
     return [
-        _facts(tag, saved[tag], official.get(tag, []), weeks[tag], now)
+        {**players[tag][0], **_facts(saved[tag], official.get(tag, []), players[tag][1], now)}
         for tag in tags
-        if tag in weeks
+        if tag in players
     ]
 
 
 def _facts(
-    tag: str, saved: list[Any], official: list[Any], weeks: list[Any], now: datetime
+    saved: list[Any], official: list[Any], weeks: list[Any], now: datetime
 ) -> dict[str, Any]:
     days = [
-        {
-            "ranked_day_start": row[0].astimezone(UTC).isoformat(),
-            "reset_rank": row[5],
-            **dict(zip(_DAY_FIELDS, row[6:], strict=True)),
-        }
+        {**screen_daily_log_with_events(daily_log(row), "high", now), "reset_rank": row[21]}
         for row in saved
     ]
     current = next(
-        (index for index, row in enumerate(saved) if row[4] is not None and row[0] <= now < row[4]),
+        (index for index, row in enumerate(saved) if row[1] is not None and row[0] <= now < row[1]),
         None,
     )
     context, conflict = current_season(
-        official, weeks, now.astimezone(UTC), None if current is None else saved[current]
+        official, weeks, now.astimezone(UTC),
+        None if current is None else (*saved[current][:1], *saved[current][2:4], saved[current][20]),
     )
     return {
-        "tag": tag,
         "today": None if current is None else {
-            **{field: days[current][field] for field in _DAY_FIELDS},
-            "published_at": saved[current][3].astimezone(UTC).isoformat(),
+            **{field: days[current][field] for field in _TODAY_FIELDS},
+            "published_at": saved[current][20].astimezone(UTC).isoformat(),
         },
         "season": rival_season(
             None if context is None or conflict
             else {**context, "start": context["start"].isoformat()},
-            days, [], None, nets=False,
+            days, [], None,
         ),
     }
