@@ -1,8 +1,5 @@
 const STAR =
   "M12 1.7 15.06 8.69 22.65 9.44 16.95 14.51 18.58 21.96 12 18.1 5.42 21.96 7.05 14.51 1.35 9.44 8.94 8.69Z";
-// The lit half of each arm, so a star reads as cut metal, not a text glyph.
-const STAR_LIGHT =
-  "M12 12.9 8.94 8.69 12 1.7ZM12 12.9 15.06 8.69 22.65 9.44ZM12 12.9 16.95 14.51 18.58 21.96ZM12 12.9 12 18.1 5.42 21.96ZM12 12.9 7.05 14.51 1.35 9.44Z";
 
 export function Star({ won }: { won: boolean }) {
   return (
@@ -13,7 +10,6 @@ export function Star({ won }: { won: boolean }) {
       focusable="false"
     >
       <path className="game-star-body" d={STAR} />
-      {won ? <path className="game-star-light" d={STAR_LIGHT} /> : null}
     </svg>
   );
 }
