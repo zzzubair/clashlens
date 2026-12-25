@@ -301,9 +301,8 @@ export function SlideContent({
             <p className="wr-note">
               Toughest on your defense: {armies!.toughestDefense.name},{" "}
               {counted(armies!.toughestDefense.trophiesLost)} trophies in{" "}
-              {counted(armies!.toughestDefense.defenses)}{" "}
-              {armies!.toughestDefense.defenses === 1 ? "defense" : "defenses"} with a
-              known army.
+              {counted(armies!.toughestDefense.defenses)} known{" "}
+              {armies!.toughestDefense.defenses === 1 ? "defense" : "defenses"}.
             </p>
           ) : null}
         </Beat>
