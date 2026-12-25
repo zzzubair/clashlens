@@ -117,7 +117,7 @@ const CARD_VIEWS: {
           <FollowSample days={context.basesDay} day={data.sample.day} />
         </>
       ) : null}
-      {context.today ? (
+      {context.today && context.dayCard ? (
         <TodayClock data={data} nowMs={context.nowMs} timeZone={context.timeZone} />
       ) : (
         <ClockCard
