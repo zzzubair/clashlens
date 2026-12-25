@@ -161,7 +161,7 @@
   border-block: 2px solid var(--lk-line);
 }
 
-:root[data-look="a"] .dt-today .legend-clock-key,
+:root[data-look="a"] .dt-today[data-parts="2"] .legend-clock-key,
 :root[data-look="a"] .dt-today:has(.legend-day-sample) .legend-day-next {
   display: none;
 }
@@ -220,6 +220,10 @@
 }
 :root[data-look="a"] .dt-near .dash-card-head {
   margin-bottom: 8px;
+}
+/* Each rival's link covers its row, so the row is the 44 px tap target. */
+:root[data-look="a"] .dt-near .rival-table tbody tr {
+  height: 44px;
 }
 :root[data-look="a"] .dt-near [data-card="goal"] .dash-card-head h2 {
   font-size: 17px;

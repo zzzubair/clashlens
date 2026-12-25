@@ -8,27 +8,18 @@ import type { BasesDay } from "./OpponentsCard";
 
 const TODAY_CARDS: readonly CardId[] = ["legend-day", "legend-clock"];
 const NEAR_CARDS: readonly CardId[] = ["rivals-watch", "goal"];
-const FIRST: readonly CardId[] = [...TODAY_CARDS, ...NEAR_CARDS, "bases", "heat-map"];
 
 export function TodayLayout({
   cards,
-  custom,
   body,
   grid,
   story,
 }: {
   cards: CardId[];
-  custom: boolean;
   body: (card: CardId) => ReactNode;
   grid: (cards: CardId[]) => ReactNode;
   story: ReactNode;
 }) {
-  const order = custom
-    ? cards
-    : [
-        ...FIRST.filter((card) => cards.includes(card)),
-        ...cards.filter((card) => !FIRST.includes(card)),
-      ];
   const part = (card: CardId) => (
     <div key={card} className="dt-part" data-card={card}>
       {body(card)}
@@ -55,7 +46,7 @@ export function TodayLayout({
     if (run.length) blocks.push(<Fragment key={run.join(" ")}>{grid(run)}</Fragment>);
     run = [];
   };
-  for (const card of order) {
+  for (const card of cards) {
     const block = TODAY_CARDS.includes(card)
       ? "Today"
       : NEAR_CARDS.includes(card)

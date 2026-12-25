@@ -6,10 +6,12 @@ const count = (value: number) => value.toLocaleString("en-US");
 
 export function DashboardHero({
   player,
+  dayOver,
   deck = true,
   children,
 }: {
   player: LinkedPlayerCard;
+  dayOver: boolean;
   deck?: boolean;
   children?: ReactNode;
 }) {
@@ -20,7 +22,7 @@ export function DashboardHero({
       ? player.trophies
       : null;
   const rank = tracking ? player.rank : null;
-  const net = tracking ? (player.today?.net ?? null) : null;
+  const net = tracking && !dayOver ? (player.today?.net ?? null) : null;
   return (
     <section className="lk-wrap da-hero" aria-labelledby="da-name">
       {children}

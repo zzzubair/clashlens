@@ -176,7 +176,15 @@ it("keeps the saved Goal plan when the live Top 200 line cannot be read, from th
     line: 5320,
     lineThen: 5276,
     history: [5249, null, null, null, null, null, null, 5300],
-    plan: null,
+    plan: {
+      need: 8,
+      pace: 51,
+      drift: 6,
+      gap: -27,
+      daysLeft: 20,
+      status: "ahead" as const,
+      shields: [{ days: 1, need: 9, onPace: true }],
+    },
   };
   const client = {
     getPlayer: reads.getPlayer
@@ -197,6 +205,15 @@ it("keeps the saved Goal plan when the live Top 200 line cannot be read, from th
     ...dashboardGoal,
     name: "Nova",
     live: { line: null, you: 5300 },
+  });
+  expect(card?.plan).toEqual({
+    need: 8,
+    pace: 51,
+    drift: 6,
+    gap: -27,
+    daysLeft: 20,
+    status: "ahead",
+    shields: [{ days: 1, need: 9, onPace: true }],
   });
   expect(client.getTrackedLeaderboard).toHaveBeenCalledWith(1, "live", 199, undefined);
 });

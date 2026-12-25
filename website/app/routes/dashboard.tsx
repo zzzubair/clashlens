@@ -28,7 +28,7 @@ import { FRONT_PAGE_PLAYERS, FrontPage } from "../components/FrontPage";
 import { DashboardHero } from "../components/DashboardHero";
 import { DashboardPicker } from "../components/DashboardToday";
 import { HomeA } from "../components/HomeA";
-import { SeasonDaysRead } from "../components/SeasonDaysBoard";
+import { SeasonDaysBoard } from "../components/SeasonDaysBoard";
 import { SeasonStory } from "../components/SeasonStory";
 import { ViewAsBar, ViewAsForm } from "../components/ViewAs";
 import type { LinkedPlayerCard } from "../lib/account-contracts";
@@ -46,7 +46,7 @@ import {
   serializeSettings,
   shownCards,
 } from "../lib/dashboard";
-import type { CardReads } from "../lib/dashboard-cards";
+import type { CardReads, SeasonData } from "../lib/dashboard-cards";
 import { retryShownPage } from "../lib/keep-page";
 import { leftDate, leftLine, type LeftLegendI } from "../lib/left-legend";
 import { LOOKUP_MESSAGES } from "../lib/player-lookup-text";
@@ -584,15 +584,15 @@ function SignedInDashboard({
   const todayFirst = preview?.layout === "today";
   const hero =
     newLook && selected ? (
-      <DashboardHero player={selected} deck={!todayFirst}>
+      <DashboardHero player={selected} dayOver={dayOver} deck={!todayFirst}>
         {tabs}
       </DashboardHero>
     ) : null;
   const story =
     selected && newLook && !dayOver
-      ? (read: CardReads["heat-map"]) => (
-          <SeasonDaysRead
-            read={read}
+      ? (data: SeasonData) => (
+          <SeasonDaysBoard
+            data={data}
             now={{ trophies: selected.trophies, rank: selected.rank }}
           />
         )
