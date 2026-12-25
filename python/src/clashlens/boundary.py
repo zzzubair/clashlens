@@ -207,10 +207,12 @@ def _lock_to_begin(connection: Any, boundary_at: datetime, wait: str | None) -> 
     Every job that saw no generation queues here. Each kept the full lock to
     the end of its transaction, so the Reset's results were saved in single
     file until the queue was through, and jobs waiting to share it gave up.
+    Of several jobs in step only the first queues: another asking for the full
+    lock once they share it would hold up every other holder.
     """
-    with connection.transaction() as attempt:
-        lock_boundary_publication(connection, boundary_at, wait)
-        if connection.execute(
+
+    def begun() -> bool:
+        return connection.execute(
             """
             SELECT EXISTS (
                 SELECT FROM boundary_publication_generations
@@ -218,9 +220,14 @@ def _lock_to_begin(connection: Any, boundary_at: datetime, wait: str | None) -> 
                   AND army_state <> 'superseded')
             """,
             (boundary_at,),
-        ).fetchone()[0]:
-            raise Rollback(attempt)
-        return False
+        ).fetchone()[0]
+
+    if not begun():
+        with connection.transaction() as attempt:
+            lock_boundary_publication(connection, boundary_at, wait)
+            if begun():
+                raise Rollback(attempt)
+            return False
     return lock_boundary_members(connection, boundary_at, wait)
 
 
