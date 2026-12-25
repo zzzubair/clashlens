@@ -7,7 +7,7 @@ import type { SeasonData, SeasonDay } from "../../app/lib/dashboard-cards";
 import type { DashboardLoaderData, DashboardPreview } from "../../app/lib/dashboard-data";
 import type { RootLoaderData } from "../../app/lib/root-data";
 import DashboardRoute from "../../app/routes/dashboard";
-import { defaultSettings } from "../../app/lib/dashboard";
+import { defaultSettings, type CardId } from "../../app/lib/dashboard";
 import { readSampleDay } from "../../app/services/sample-day.server";
 import { linked } from "../fixtures/dashboard-data";
 import { renderStaticRoute } from "../fixtures/static-route";
@@ -129,14 +129,17 @@ describe("the Dashboard preview's full day, from the agreed redesign notes (show
 });
 
 describe("the today-first Dashboard, from the agreed redesign notes (trophies and rank once, the clock inside)", () => {
-  async function render(preview: DashboardPreview) {
+  async function render(
+    preview: DashboardPreview,
+    layout: CardId[] = ["legend-day", "legend-clock"],
+  ) {
     const read = await readSampleDay(SEASON, linked(TAG, { trophies: 5250, rank: 640 }));
     const data: DashboardLoaderData = {
       kind: "signed-in",
       players: [linked(TAG, { name: "Sample Clasher", trophies: 5250, rank: 640 })],
       playersUnavailable: false,
       selectedTag: TAG,
-      settings: { ...defaultSettings(), layout: ["legend-day", "legend-clock"] },
+      settings: { ...defaultSettings(), layout },
       cards: {
         "legend-day": {
           player: read!.player,
@@ -148,6 +151,7 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
           projected: null,
         },
         "legend-clock": read!.clock,
+        "heat-map": SEASON,
       },
       dayEndsMs: Date.UTC(2099, 0, 1, 5),
       leftPlayer: null,
@@ -185,5 +189,14 @@ describe("the today-first Dashboard, from the agreed redesign notes (trophies an
     const html = await render({ layout: "current", day: "sample" });
     expect(html).toContain('class="da-deck');
     expect(html).not.toContain('aria-label="Today"');
+  });
+
+  it("leaves the Season story out once Customise removes it, in either layout", async () => {
+    const story = ["legend-day", "legend-clock", "heat-map"] satisfies CardId[];
+    for (const layout of ["today", "current"] as const) {
+      const preview = { layout, day: "sample" } as const;
+      expect(await render(preview, story)).toContain(">Season story<");
+      expect(await render(preview)).not.toContain(">Season story<");
+    }
   });
 });
