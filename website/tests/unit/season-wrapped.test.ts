@@ -355,6 +355,21 @@ describe("the Wrapped page", () => {
     expect(await renderRoute(data)).toContain("Season not found");
   });
 
+  it.each([
+    [true, "/sundown/og-clashlens.png"],
+    [false, "/images/og-clashlens.png"],
+  ])("shares the site's own picture when the new look is %s", async (newLook, image) => {
+    mocks.requestJson.mockResolvedValue(wrappedPayload());
+    const tags = meta({
+      loaderData: await load(),
+      matches: [{ id: "root", loaderData: { newLook } }],
+    } as never);
+    expect(tags).toContainEqual({
+      property: "og:image",
+      content: `https://clashlens.example${image}`,
+    });
+  });
+
   it("sends the canonical address and a preview naming the Season", async () => {
     await expect(
       load("https://clashlens.example/players/2pp/wrapped"),
@@ -363,7 +378,10 @@ describe("the Wrapped page", () => {
     });
     mocks.requestJson.mockResolvedValue(wrappedPayload());
     const data = await load();
-    const tags = meta({ loaderData: data } as never) as Record<string, string>[];
+    const tags = meta({ loaderData: data, matches: [] } as never) as Record<
+      string,
+      string
+    >[];
     expect(tags).toContainEqual({
       title: "#2PP's Season Wrapped · 13 Jul – 9 Aug 2026 · Clash Lens",
     });

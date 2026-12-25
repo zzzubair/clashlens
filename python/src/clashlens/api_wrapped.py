@@ -16,6 +16,7 @@ import bisect
 import math
 from collections import Counter
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from threading import Lock
 from time import monotonic
 from typing import Any
@@ -48,6 +49,12 @@ CACHED_SEASONS = 4
 LEAGUE_ARMY_POPULATION = "top-10000"
 LATE_HOURS = 3
 LEAGUE_WAIT_SECONDS = 5
+
+
+def _one_decimal(value: float) -> str:
+    """One decimal, a tie rounded up as the website's toFixed does, so 16.25
+    reads 16.3 in the Legend Persona and on the poster alike."""
+    return str(Decimal(value).quantize(Decimal("0.1"), ROUND_HALF_UP))
 
 
 class LeagueBusy(Exception):
@@ -538,7 +545,7 @@ def _persona(
                               f"attacks with a known army used {top['name']}."}
     if def_beats is not None and def_beats >= 85 and defenses >= PERSONA_BATTLES:
         return {"key": "brick_wall", "name": "Brick Wall",
-                "reason": f"You lost {defense['yours']:.1f} trophies a defense, "
+                "reason": f"You lost {_one_decimal(defense['yours'])} trophies a defense, "
                           f"fewer than {def_beats}% of players."}
     if off_beats is not None and off_beats >= 85 and attacks >= PERSONA_BATTLES:
         return {"key": "offense_machine", "name": "Offense Machine",

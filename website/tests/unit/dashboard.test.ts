@@ -937,6 +937,16 @@ describe("dashboard route", () => {
     expect((await load()).wrapped).toMatchObject({ atMs: expect.any(Number) });
   });
 
+  it("reads the Seasons once for the Wrapped link and the Season graph, and never for a card refresh", async () => {
+    vi.stubEnv("CLASHLENS_SEASON_WRAPPED_ENABLED", "true");
+    vi.stubEnv("CLASHLENS_NEW_LOOK", "true");
+    account.preferences = { dashboard: { v: 3, layout: ["season-graph"] } };
+    await load();
+    expect(client.getPlayerSeasons).toHaveBeenCalledTimes(1);
+    expect((await load(`${ORIGIN}/?cards=goal`)).wrapped).toBeNull();
+    expect(client.getPlayerSeasons).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the front page to a sign-in with no account yet", async () => {
     client.getAccount.mockRejectedValue(
       new PythonApiError(404, { error: "account_not_found" }),

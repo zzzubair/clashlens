@@ -185,6 +185,10 @@ export async function loader({ request }: Route.LoaderArgs) {
         null);
 
   const preview = dashboardPreview(request, isNewLookEnabled());
+  const wrapped =
+    selected && !only && isSeasonWrappedEnabled()
+      ? { seasons: getPlayerSeasons(selected.tag).catch(() => null), atMs: Date.now() }
+      : null;
   let cards: CardReads = {};
   if (selected?.state === "tracking") {
     const { readCards, settleWithin } = await import("../services/dashboard.server");
@@ -201,6 +205,7 @@ export async function loader({ request }: Route.LoaderArgs) {
           waitForBoard: query.get("board") === "wait",
           sample: preview?.day === "sample",
           goalLine: preview?.layout === "today",
+          seasons: wrapped?.seasons,
         },
         identity,
       ),
@@ -259,13 +264,7 @@ export async function loader({ request }: Route.LoaderArgs) {
             idempotencyKey,
           }
         : null,
-      wrapped:
-        selected && isSeasonWrappedEnabled()
-          ? {
-              seasons: getPlayerSeasons(selected.tag).catch(() => null),
-              atMs: Date.now(),
-            }
-          : null,
+      wrapped,
     },
     { headers: NO_STORE },
   );

@@ -13,7 +13,7 @@ import type { BackHandle } from "../components/BackLink";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { WrappedDeck } from "../components/WrappedDeck";
 import { SLIDE_TITLES, SlideContent } from "../components/WrappedSlides";
-import { pageMeta } from "../lib/blog";
+import { pageMeta, pictureForLinksWithoutTheirOwn } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
 import { seasonDates } from "../lib/season-end";
@@ -89,7 +89,7 @@ export function headers() {
   return { "Cache-Control": "no-store" };
 }
 
-export function meta({ loaderData }: Route.MetaArgs) {
+export function meta({ loaderData, matches }: Route.MetaArgs) {
   const tag = loaderData?.tag;
   if (!tag) return [{ title: "Season Wrapped · Clash Lens" }];
   const wrapped = loaderData.wrapped;
@@ -119,7 +119,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
     url: `${loaderData.origin}${wrappedPath(tag, story?.season.seasonId)}`,
     origin: loaderData.origin,
     type: "website",
-    image: "/images/og-clashlens.png",
+    image: pictureForLinksWithoutTheirOwn(matches),
     imageAlt: "The Clash Lens logo",
   });
 }
