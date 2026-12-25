@@ -64,6 +64,8 @@ async function signInWith(page: Page, provider: "Google" | "Discord"): Promise<v
 }
 
 export async function useIdentity(page: Page, identity: string): Promise<void> {
+  const address = `203.0.${identity.slice(0, 2)}.${Number(identity.slice(2))}`;
+  await page.context().setExtraHTTPHeaders({ "CF-Connecting-IP": address });
   await page.route("**/authorize?*", async (route) => {
     const url = new URL(route.request().url());
     url.searchParams.set("login_hint", `fixture-google-subject-${identity}`);
@@ -110,9 +112,8 @@ let lastLinkAttempt = 0;
  * Link a fake player on the open Link page, which the fixture verifies by its
  * token, and wait to land on `done`. The game answers one verify call a second,
  * so attempts stay that far apart and a busy second is tried again. Every
- * attempt counts toward six a minute per account and per address: tests that
- * link more than one player browse from their own address, and a third try
- * waits 11 seconds.
+ * attempt counts toward six a minute per account and per address, and each
+ * identity has an address of its own, so a third try waits 11 seconds.
  */
 export async function linkPlayer(
   page: Page,
