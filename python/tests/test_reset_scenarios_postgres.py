@@ -22,7 +22,12 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from domain_test_support import as_api_role, domain_database, store_observation
+from domain_test_support import (
+    as_api_role,
+    close_kept_databases,
+    domain_database,
+    store_observation,
+)
 from fastapi.testclient import TestClient
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from reset_scenarios_postgres_support import (
@@ -777,7 +782,8 @@ def _seed_population(connection_info: str) -> None:
 
 def _battle_reads(connection_info: str) -> tuple[int, int]:
     """Rows of the battles table read by full scans so far, and its size,
-    once every closed connection has reported its reads."""
+    once every connection is closed and has reported its reads."""
+    close_kept_databases(connection_info)
     counts = None
     for _ in range(50):
         with psycopg.connect(connection_info) as connection:
