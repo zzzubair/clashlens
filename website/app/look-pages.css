@@ -754,6 +754,14 @@
   .word-sign > h2:first-child {
     margin-top: 0;
   }
+  /* A post's own headings start at h3 (blog.server.ts) and stand above its
+     words. */
+  .blog-body h3 {
+    font-size: 1.5rem;
+  }
+  .blog-body h4 {
+    font-size: 1.2rem;
+  }
   .blog-list {
     gap: 1.75rem;
   }
