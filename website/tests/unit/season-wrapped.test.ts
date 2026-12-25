@@ -298,6 +298,9 @@ describe("the Wrapped page", () => {
       "Play the story",
     ])
       expect(html).toContain(text);
+    expect(html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toContain(
+      "When it mattered, you reached for… Thrower your most used army type",
+    );
     expect(html).not.toContain("Replay story");
     expect(html).not.toContain("no longer kept");
     expect(html).not.toMatch(/tracked (Legends|players)/);

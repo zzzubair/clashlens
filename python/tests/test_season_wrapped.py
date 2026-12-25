@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 
 import pytest
 
@@ -85,7 +86,7 @@ def test_waiting_for_a_comparison_takes_no_connection_and_ready_seasons_pass() -
             assert finish.wait(10)
             return super().execute(query, params)
 
-    figures = LeagueFigures(wait_seconds=0.05)
+    figures = LeagueFigures(wait_seconds=1)
     assert _players(figures, summaries, "ready", SETTLED) == 1
     slow = Slow([5100, 5200])
     answers: list[int] = []
@@ -96,7 +97,9 @@ def test_waiting_for_a_comparison_takes_no_connection_and_ready_seasons_pass() -
         with pytest.raises(LeagueBusy):
             figures.read(slow, "new", SEASON_END, SETTLED)
         assert slow.taken == 1
+        asked = monotonic()
         assert _players(figures, summaries, "ready", SETTLED) == 1
+        assert monotonic() - asked < 0.5
     finally:
         finish.set()
         reader.join()
