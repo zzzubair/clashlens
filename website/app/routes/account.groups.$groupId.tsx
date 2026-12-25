@@ -316,7 +316,7 @@ export default function GroupCompareRoute() {
             lit={lit}
             light={light}
           />
-          <div className="compare-board open-board" data-metric={metric}>
+          <div className="compare-board open-board lk-posts" data-metric={metric}>
             <div className="compare-key">
               <div
                 className="leaderboard-view-switch compare-metric"

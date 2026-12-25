@@ -592,7 +592,7 @@ export default function TrackedLeaderboardRoute() {
       ) : leaderboard ? (
         <section
           ref={board}
-          className="standings-board open-board"
+          className="standings-board open-board lk-posts"
           aria-labelledby="standings-table-title"
           onPointerMove={(event) => {
             if (event.movementX || event.movementY)
