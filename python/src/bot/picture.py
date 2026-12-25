@@ -90,6 +90,7 @@ _DAY = {
     "bevel": ("#9dc4e0", "#88aabf", "#395d7a", "#244662", "#23405f", "#385a72", "#5d839b",
               "#85aec8"),
     "tray": _TRAY, "skins": _SKINS, "score_edge": "#0c1932", "roof": None,
+    "pending": None,
 }
 _NIGHT = {
     **_DAY, "art": "dark", "dark": True, "title": "#f5fbff", "label": "#c7dafa",
@@ -118,7 +119,7 @@ _SUNDOWN_DAY = {
     "bevel": ("#c7743f", "#b0612f", "#6e2f18", "#5a2612", "#5a2612", "#6e2f18", "#9a4e26",
               "#b8683a"),
     "tray": _SUNDOWN_TRAY, "skins": _SUNDOWN_SKINS, "score_edge": "#2a1008",
-    "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#3a1710"),
+    "roof": ("#c7403d", "#8f2d3a", "#ff8f49", "#3a1710"), "pending": "rank",
 }
 _SUNDOWN_NIGHT = {
     **_SUNDOWN_DAY, "art": "sundown-dark", "dark": True, "title": "#fff1d6", "label": "#f0cdb8",
@@ -496,7 +497,9 @@ def _score(canvas: _Canvas, centre: float, baseline: float, text: str, size: flo
 
 def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
     """The Season day and the player, then trophies, rank and net now in
-    raised figures; the compact sky leaves room for 8 rows a side below."""
+    raised figures, each unknown one as "pending", raised in Sundown so it
+    stays readable over the sun; the compact sky leaves room for 8 rows a
+    side below."""
     colours = canvas.colours
     canvas.centred(WIDTH / 2, 36 if compact else 48, f"Day {day['day_number']}", 40,
                    colours["label"])
@@ -513,8 +516,12 @@ def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
     for centre, (label, value, skin) in zip(centres, values, strict=True):
         canvas.centred(centre, 160 if compact else 224, label, 40, colours["label"])
         size, baseline = (100, 276) if compact else (108, 352)
+        middle = baseline - round(size * 0.35)
+        if value is None and colours["pending"]:
+            _score(canvas, centre, middle + round(48 * 0.35), "pending", 48, colours["pending"])
+            continue
         if value is None:
-            canvas.centred(centre, baseline - round(size * 0.35), "pending", 48, colours["label"])
+            canvas.centred(centre, middle, "pending", 48, colours["label"])
             continue
         while canvas.width(value, size) > (396 if centre == 800 else 308):
             size -= 1
@@ -522,8 +529,9 @@ def _sky(canvas: _Canvas, day: Mapping[str, Any], compact: bool) -> None:
 
 
 def _tray(canvas: _Canvas, x: float, y: float, rows: int, marked: int | None) -> None:
-    """A die-cast metal tray: its rim, a planed top edge facing the sun and
-    a header band, then `rows` rows, row `marked` lit up."""
+    """A tray, die-cast metal in the lake look and a wooden sign under a red
+    tiled roof in Sundown: its rim, a planed top edge facing the sun and a
+    header band, then `rows` rows, row `marked` lit up."""
     image, colours = canvas.image, canvas.colours
     width, height, corner = 776, 96 + _ROW * rows + (16 if rows else 0), 24
     _cut(image, x, y + 8, width, height, corner, colours["edge"])
