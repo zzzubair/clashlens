@@ -822,18 +822,23 @@ function BattleRow({
 }
 
 let zoneNames: Intl.DateTimeFormat | null = null;
+let clock: Intl.DateTimeFormat | null = null;
 
-const twoDigits = (part: number) => String(part).padStart(2, "0");
+function battleZoneNames() {
+  zoneNames ??= new Intl.DateTimeFormat("en-GB", { timeZoneName: "short" });
+  return zoneNames;
+}
 
 function BattleTime({ value }: { value: string }) {
   const [local, setLocal] = useState<string | null>(null);
   useEffect(() => {
     const date = new Date(value);
-    setLocal(
-      Number.isNaN(date.getTime())
-        ? "Unknown"
-        : `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`,
-    );
+    clock ??= new Intl.DateTimeFormat("en-GB", {
+      timeZone: battleZoneNames().resolvedOptions().timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    setLocal(Number.isNaN(date.getTime()) ? "Unknown" : clock.format(date));
   }, [value]);
   const utc = Number.isNaN(Date.parse(value))
     ? "Unknown"
@@ -863,10 +868,10 @@ function TimeZone({ at }: { at: string }) {
   const [zone, setZone] = useState("UTC time");
   useEffect(() => {
     const date = Number.isNaN(Date.parse(at)) ? new Date() : new Date(at);
-    zoneNames ??= new Intl.DateTimeFormat("en-GB", { timeZoneName: "short" });
-    const { timeZone } = zoneNames.resolvedOptions();
+    const names = battleZoneNames();
+    const { timeZone } = names.resolvedOptions();
     const place = timeZone.split("/").at(-1)?.replaceAll("_", " ");
-    const short = zoneNames
+    const short = names
       .formatToParts(date)
       .find((part) => part.type === "timeZoneName")?.value;
     if (place && timeZone !== "UTC")
