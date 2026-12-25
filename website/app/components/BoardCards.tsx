@@ -179,9 +179,15 @@ function LiveGap({
         <dt>{title} line now</dt>
         <dd>{count(live.line)}</dd>
       </div>
-      <div className={gap === null ? undefined : gap >= 0 ? "positive" : "negative"}>
-        <dt>{gap !== null && gap >= 0 ? "You're ahead by" : "You need"}</dt>
-        <dd>{gap === null ? "–" : `${gap >= 0 ? "" : "+"}${count(Math.abs(gap))}`}</dd>
+      <div className={!gap ? undefined : gap > 0 ? "positive" : "negative"}>
+        <dt>
+          {gap === 0
+            ? "Level with the line"
+            : gap && gap > 0
+              ? "Above the line"
+              : "To match the line"}
+        </dt>
+        <dd>{gap === null ? "–" : `${gap < 0 ? "+" : ""}${count(Math.abs(gap))}`}</dd>
       </div>
     </dl>
   );

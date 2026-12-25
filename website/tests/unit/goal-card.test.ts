@@ -55,3 +55,21 @@ it("hides the skip menu on Day 28 when zero is the only choice", () => {
   });
   expect(html).not.toContain("Plan: skip");
 });
+
+it("calls a tie with the Top 200 line level, not a lead, since ties are ranked apart (review of the today-first preview)", () => {
+  const near = (you: number) =>
+    renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(GoalCard, {
+          data: { ...data, live: { line: data.line, you } },
+          near: true,
+        }),
+      ),
+    ).replace(/<[^>]+>/g, " ");
+  expect(near(5320)).toMatch(/Level with the line\s+0/);
+  expect(near(5320)).not.toContain("ahead");
+  expect(near(5300)).toMatch(/To match the line\s+\+20/);
+  expect(near(5331)).toMatch(/Above the line\s+11/);
+});

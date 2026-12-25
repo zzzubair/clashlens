@@ -27,7 +27,16 @@ export function SeasonDaysBoard({
   now: { trophies: number | null; rank: number | null };
 }) {
   const [picked, setPicked] = useState<number | null>(null);
-  const today = data.today ?? 1;
+  if (data.today === null)
+    return (
+      <section className="da-story" aria-labelledby="da-story-title">
+        <header className="da-story-head">
+          <h2 id="da-story-title">Season story</h2>
+        </header>
+        <p className="da-story-read">This Season's days are not known yet.</p>
+      </section>
+    );
+  const today = data.today;
   const byDay = new Map(data.days.map((day) => [day.day, day]));
   const widest = Math.max(1, ...data.days.map((day) => Math.abs(day.net ?? 0)));
   const date = (day: number) =>

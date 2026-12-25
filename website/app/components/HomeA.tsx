@@ -10,7 +10,7 @@ import type { FrontPageData } from "./FrontPage";
 import { ShieldIcon, SwordIcon } from "./GameIcons";
 import { latestObservation } from "./LeaderboardShared";
 import { PageSearch } from "./PageSearch";
-import { formatTimestamp, useServerTime } from "./Provenance";
+import { formatTimestamp, OLD_UPDATE_SECONDS, useServerTime } from "./Provenance";
 import { SavedLine } from "./SavedLine";
 import { useSeasonReread } from "./SeasonReread";
 
@@ -97,6 +97,12 @@ function LiveTopTen({
   const observedAt = leaderboard
     ? (leaderboard.sourceObservations?.newestObservedAt ?? latestObservation(entries))
     : null;
+  const ages = entries.map((entry) =>
+    Math.max(0, Math.floor((now - Date.parse(entry.freshness.observedAt)) / 1000)),
+  );
+  const old = ages.filter((age) => age > OLD_UPDATE_SECONDS).length;
+  const shownAt =
+    old > 0 && old === entries.length ? latestObservation(entries) : observedAt;
   return (
     <section
       className="ha-live lk-sign lk-posts"
@@ -147,18 +153,24 @@ function LiveTopTen({
           <p>The saved leaderboard could not be loaded. Try again later.</p>
         </div>
       )}
-      {leaderboard && leaderboard.totalEntries > 0 && observedAt ? (
+      {leaderboard && leaderboard.totalEntries > 0 && shownAt ? (
         <p className="ha-live-foot">
           <Link to={RANKINGS_PATH}>
             All {count(leaderboard.totalEntries)} ranked players
           </Link>
-          <span>
-            Updated{" "}
-            <time dateTime={observedAt} title={formatTimestamp(observedAt)}>
-              {shortAge(Math.max(0, Math.floor((now - Date.parse(observedAt)) / 1000)))}{" "}
-              ago
-            </time>
-          </span>
+          {old > 0 && old < entries.length ? (
+            <span>
+              {old} of {entries.length} more than 10 minutes old
+            </span>
+          ) : (
+            <span>
+              Updated{" "}
+              <time dateTime={shownAt} title={formatTimestamp(shownAt)}>
+                {shortAge(Math.max(0, Math.floor((now - Date.parse(shownAt)) / 1000)))}{" "}
+                ago
+              </time>
+            </span>
+          )}
         </p>
       ) : null}
     </section>
