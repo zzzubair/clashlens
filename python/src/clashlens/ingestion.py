@@ -127,12 +127,14 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
                 SELECT version.id
                 FROM player_profile_versions AS version
                 JOIN players AS current_player ON current_player.id = version.player_id
-                WHERE version.player_id = %s AND version.semantic_projection = %s
+                WHERE version.player_id = %s AND version.trophies = %s
+                  AND COALESCE(version.semantic_projection,
+                               clashlens_profile_projection(version)) = %s
                 ORDER BY (version.id = current_player.current_profile_version_id) DESC,
                          version.id DESC
                 LIMIT 1
                 """,
-                (player[0], Jsonb(projection)),
+                (player[0], profile.trophies, Jsonb(projection)),
             ).fetchone()
             created_profile = profile_version is None
             if created_profile:
@@ -145,11 +147,11 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
                         eligibility_state, current_league_season_id,
                         previous_league_season_id, eligibility_reason,
                         source_contract_state, season_anchor_state, profile_json,
-                        parsed_payload_id, semantic_projection
+                        parsed_payload_id
                     ) VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s
+                        %s
                     )
                     RETURNING id
                     """,
@@ -164,7 +166,7 @@ def complete_profile(database: Database, claim: Claim, profile: ParsedProfile) -
                         profile.eligibility_reason, profile.source_contract_state,
                         profile.season_anchor_state,
                         Jsonb({"clan": {"name": projection["clan_name"], "tag": clan_tag}}),
-                        parsed_payload_id, Jsonb(projection),
+                        parsed_payload_id,
                     ),
                 ).fetchone()
                 assert profile_version is not None
