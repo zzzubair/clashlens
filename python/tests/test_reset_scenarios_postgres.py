@@ -1041,6 +1041,8 @@ DRAGON_SQUADS = ("h1p9e48_17-2m1p16e4_34-6p17e49_43-7p4e52_60i1x8-1x76d2x70"
                  "u4x205-1x188-1x23-2x1s3x120-1x2-3x5-1x9-1x98")
 MINER_SQUADS = ("h0p4e14_32-1p11e16_48-2p8e4_5-4p10e40_50i1x75-12x11d1x53-1x70"
                 "u1x5-1x203-3x202-1x201-1x28-4x57s2x9-3x35-1x2-1x1-2x5")
+PEKKA_TITAN_SQUADS = ("h0p8e63_32-1p9e48_39-2p7e19_4-7p4e59_60i1x12-2x109d1x2-1x70"
+                      "u1x200-1x75-2x28-1x58-4x204-1x203-1x97s2x109-3x98-1x5-2x120")
 
 
 @pytest.mark.parametrize(
@@ -1055,8 +1057,12 @@ MINER_SQUADS = ("h0p4e14_32-1p11e16_48-2p8e4_5-4p10e40_50i1x75-12x11d1x53-1x70"
          {"Miner Squad": 4, "Hog Rider Squad": 4, "Healer Squad": 4,
           "Rocket Balloon": 4, "Super Wall Breaker": 4, "Balloon": 4},
          {"troop:202": "Miner Squad", "troop:201": "Hog Rider Squad"}, "troop:24"),
+        (PEKKA_TITAN_SQUADS, "P.E.K.K.A Titan",
+         {"P.E.K.K.A Titan Squad": 4, "Healer Squad": 4, "Golem Witch Squad": 4,
+          "Super Wall Breaker": 4, "Ice Golem": 4, "Apprentice Warden": 4},
+         {"troop:204": "P.E.K.K.A Titan Squad"}, "troop:95"),
     ],
-    ids=["dragon-squads", "miner-and-hog-rider-squads"],
+    ids=["dragon-squads", "miner-and-hog-rider-squads", "pekka-titan-squads"],
 )
 def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
     database_url: str, archive_server, monkeypatch, code, army_type, units, shown, member
@@ -1065,7 +1071,8 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
     of troops, saved under its own id. A day of attacks with Squads goes
     through the worker to the Monday board. The Armies view types them by
     the Squads' members, while Unit usage and the player's battles show
-    each Squad itself, never its members."""
+    each Squad itself, never its members. The player's Armies on defense card
+    names the same armies when they attack the player, leaving out Other."""
     sunday, monday = day(7), day(8)
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, STEADY)
@@ -1074,7 +1081,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         story.players[STEADY].battles = (
             attacks(sunday + timedelta(hours=8), 40, 40, 32, 40, army=code)
             + attacks(sunday + timedelta(hours=12), *[40] * 4, army=THROWER)
-            + defenses(sunday, *[30] * 8)
+            + defenses(sunday, *[30] * 8, army=code)
         )
         story.reset(sunday, {STEADY: (5300, SEASON)})
         story.reset(monday, {STEADY: (5372, SEASON)})
@@ -1083,6 +1090,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         noon = monday + timedelta(hours=7)
         story.count_armies(noon)
         army_types_view = story.served_army_types(noon)
+        defended = story.served_armies(STEADY, noon)
         api = ApiDatabase(as_api_role(info))
         try:
             unit_usage = api_analytics.get_army_analytics(
@@ -1104,6 +1112,9 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         (row["label"], row["usage_count"], row["average_trophies"])
         for row in army_types_view["rows"]
     ] == [("Thrower", 4, 40.0), (army_type, 4, 38.0)]
+    assert defended is not None and defended["total"]["battles"] == 8
+    assert [(row["name"], row["battles"]) for row in defended["rows"]] == (
+        [] if army_type == "Other" else [(army_type, 8)])
     assert unit_usage is not None
     assert {row["label"]: row["usage_count"] for row in unit_usage["rows"]} == {
         **units, "Thrower": 4, "Healer": 4,

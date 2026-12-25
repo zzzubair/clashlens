@@ -12,10 +12,12 @@ from clashlens.army_types import (
     HYDRA,
     LAVALOON,
     OTHER,
+    PEKKA_TITAN,
     ROOT_RIDER,
     SUPER_ARCHER_RUIN_WITCH,
     SUPER_BOWLER,
     SUPER_WITCH,
+    SUPER_YETI,
     THROWER,
     THROWER_RUIN_WITCH,
     UNREADABLE,
@@ -169,6 +171,29 @@ def test_types_without_variants_and_every_variant_id_is_used_once() -> None:
     ],
 )
 def test_a_squad_counts_as_its_members(troops, expected) -> None:
+    assert classify(troops) == expected
+
+
+@pytest.mark.parametrize(
+    ("troops", "expected"),
+    [
+        pytest.param(army(t204=4, t203=1, t200=1, t97=1, t58=1, t197=1, t5=1, t10=1, t1=1),
+                     PEKKA_TITAN, id="most-used-army"),
+        pytest.param(army(t204=3, t203=1, t195=4, t58=2, t28=2, t23=1, t12=1, t197=1, t53=1,
+                          t5=1, t3=1, t1=3), PEKKA_TITAN, id="three-squads"),
+        pytest.param(army(t147=4, t204=3, t109=2, t97=1, t12=1), SUPER_YETI,
+                     id="behind-super-yetis"),
+        pytest.param(army(t80=5, t203=1, t204=1, t58=2, t28=3, t97=1, t12=1, t53=1),
+                     SUPER_BOWLER, id="behind-super-bowlers"),
+        pytest.param(army(t95=5, t7=5, t109=2, t97=1, t28=2, t58=1, t5=2, t1=5, t3=1), OTHER,
+                     id="electro-titans-without-a-pekka"),
+    ],
+)
+def test_pekka_titans_name_an_army_only_when_they_lead_it(troops, expected) -> None:
+    """Until 25 December 2026 armies led by P.E.K.K.A Titan Squads were Other,
+    35% of the Top 1,000's attacks that Season. Naming them must leave every
+    army that already had a name as it was, and Electro Titans with no
+    P.E.K.K.A stay Other. These are armies saved that Season."""
     assert classify(troops) == expected
 
 
