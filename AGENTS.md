@@ -77,6 +77,7 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **Monday comparison**: each Monday, a player's new league as their Group final table, their own profile and the Monday re-check each say it, side by side, to show whether the groups could decide promotions.
 - **Group finding**: each week from 18:00 UTC Monday, reading Legend II and III players' profiles, last week's group members first, to learn every League group's tag, skipping every member of a group already found, until no player is left or after 75,000 reads.
 - **Unsettled loss**: the previous day's automatic defense loss that a Reset reading was taken before the game applied, so the next day starts from the reading less it.
+- **Short battle list**: a saved battle log's list of battles that keeps only what an earlier full list of the same player does not have, and names that list for the rest.
 - **Season repair**: the one operator command that recalculates a Season's saved days, Daily boards and Season summaries under the current rules, with a before-and-after receipt.
 - **Board deadline**: 05:30 UTC, when a Reset's Daily board publishes without at most 50 players whose day result is still unfinished, and 06:00 UTC, when it publishes without every one still unfinished; each is shown as unavailable until their day saves and the board is rebuilt with them.
 - **Overlay link**: the private web address a Clasher pastes into OBS as a browser source to show their overlay; making a new one retires the old one for good.

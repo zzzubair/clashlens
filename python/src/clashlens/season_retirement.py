@@ -670,10 +670,26 @@ def _delete_battles(connection: Any, battle_ids: list[int]) -> int:
         )
         connection.execute(
             """
+            UPDATE battle_payload_row_lists AS list
+            SET saved_row_ids = whole.source_row_ids, base_payload_id = NULL,
+                own_before = NULL, base_from = NULL, base_to = NULL
+            FROM battle_payload_row_lists_in_full AS whole
+            WHERE list.base_payload_id IS NOT NULL
+              AND whole.parsed_payload_id = list.parsed_payload_id
+              AND whole.reporting_player_id = list.reporting_player_id
+              AND (list.saved_row_ids && %(ids)s::bigint[] OR list.base_payload_id IN (
+                  SELECT base.parsed_payload_id FROM battle_payload_row_lists AS base
+                  WHERE base.saved_row_ids && %(ids)s::bigint[]
+              ))
+            """,
+            {"ids": unreferenced},
+        )
+        connection.execute(
+            """
             DELETE FROM battle_payload_row_lists AS list
-            WHERE list.source_row_ids && %(ids)s::bigint[]
+            WHERE list.saved_row_ids && %(ids)s::bigint[]
               AND NOT EXISTS (
-                  SELECT 1 FROM unnest(list.source_row_ids) AS member (id)
+                  SELECT 1 FROM unnest(list.saved_row_ids) AS member (id)
                   WHERE member.id <> ALL(%(ids)s::bigint[])
               )
             """,
@@ -682,14 +698,14 @@ def _delete_battles(connection: Any, battle_ids: list[int]) -> int:
         connection.execute(
             """
             UPDATE battle_payload_row_lists AS list
-            SET source_row_ids = ARRAY(
+            SET saved_row_ids = ARRAY(
                 SELECT CASE WHEN member.id = ANY(%(ids)s::bigint[]) THEN NULL
                             ELSE member.id END
-                FROM unnest(list.source_row_ids) WITH ORDINALITY
+                FROM unnest(list.saved_row_ids) WITH ORDINALITY
                     AS member (id, position)
                 ORDER BY member.position
             )
-            WHERE list.source_row_ids && %(ids)s::bigint[]
+            WHERE list.saved_row_ids && %(ids)s::bigint[]
             """,
             {"ids": unreferenced},
         )
@@ -711,7 +727,7 @@ def _delete_battles(connection: Any, battle_ids: list[int]) -> int:
               )
               AND NOT EXISTS (
                   SELECT 1 FROM battle_payload_row_lists AS remaining
-                  WHERE remaining.source_row_ids @> ARRAY[battle_source_rows.id]
+                  WHERE remaining.saved_row_ids @> ARRAY[battle_source_rows.id]
               )
             """,
             (source_rows,),
