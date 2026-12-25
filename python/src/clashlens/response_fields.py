@@ -16,6 +16,7 @@ import json
 from collections.abc import Container
 from typing import Any
 
+from .answer_body import read_json
 from .profile import built_in_name, ranked_tier
 
 # The profile fields Clash Lens uses, per the standing decision on issue #110.
@@ -72,7 +73,7 @@ def content_fingerprint(
     if not 200 <= http_status < 300 or endpoint not in _FIELD_ENDPOINTS:
         return response_hash
     try:
-        payload = json.loads(body)
+        payload = read_json(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return response_hash
     projection = (

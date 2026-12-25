@@ -32,6 +32,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Literal
 
+from .answer_body import read_json
 from .battle import (
     LIVE_SOURCE_PARSER_VERSION,
     BattleLogParseError,
@@ -242,6 +243,7 @@ class _Player:
     battles: bytes = b""
     # Digests of the malformed rows of the last log, each of its own content.
     malformed: bytes = b""
+    log_digest: str | None = None
     # The Legend day on which the last log showed exactly 8 valid attacks and
     # 8 valid defenses, with no malformed rows.
     finished_day: datetime | None = None
@@ -261,8 +263,10 @@ class BattleLogSchedule:
         *,
         started_at: datetime,
         completed_at: datetime,
+        digest: str | None = None,
     ) -> bool:
-        """Record one saved successful response; False when it is unusable."""
+        """Record one saved successful response; False when it is unusable.
+        ``digest`` names the body, so a repeat of the last log is not read again."""
         if endpoint == "profile":
             signals = _profile_signals(body)
             if signals is None:
@@ -284,6 +288,10 @@ class BattleLogSchedule:
             _note_profile(player, signals, completed_at)
             return True
         if endpoint == "battle_log":
+            player = self._players.get(normalized_tag)
+            if digest is not None and player is not None and player.log_digest == digest:
+                _note_complete_log(player, started_at, completed_at)
+                return True
             read = _battles(body, normalized_tag)
             if read is None:
                 return False
@@ -293,11 +301,10 @@ class BattleLogSchedule:
             # a corrected copy. Live logs keep rows with no opponent for days.
             complete = _row_digests(malformed) <= _row_digests(player.malformed)
             player.malformed = malformed
+            player.log_digest = digest
             player.finished_day = None if malformed else _finished_day(battles)
             if complete:
-                if player.battle_log_at is None or completed_at > player.battle_log_at:
-                    player.battle_log_at = completed_at
-                player.debt = log_debt_after(player.debt, "log_saved", started_at)
+                _note_complete_log(player, started_at, completed_at)
             else:
                 player.debt = log_debt_after(
                     player.debt, "follow_up", started_at + FOLLOW_UP_GAP
@@ -460,6 +467,12 @@ def _record(battle_at: datetime, opponent_tag: str, attack: bool) -> tuple[int, 
     )
 
 
+def _note_complete_log(player: _Player, started_at: datetime, completed_at: datetime) -> None:
+    if player.battle_log_at is None or completed_at > player.battle_log_at:
+        player.battle_log_at = completed_at
+    player.debt = log_debt_after(player.debt, "log_saved", started_at)
+
+
 def _note_profile(
     player: _Player, signals: tuple[int | None, ...], completed_at: datetime
 ) -> None:
@@ -473,7 +486,7 @@ def _note_profile(
 
 def _profile_signals(body: bytes) -> tuple[int | None, ...] | None:
     try:
-        payload = json.loads(body)
+        payload = read_json(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):
@@ -502,7 +515,7 @@ def _season_zero(
 ) -> bool:
     """Whether the worker rejects this profile as Legend I with Season ID 0."""
     try:
-        season = json.loads(body).get("currentLeagueSeasonId")
+        season = read_json(body).get("currentLeagueSeasonId")
     except (ValueError, AttributeError):
         return False
     if season not in (0, "0") or isinstance(season, bool):
@@ -539,7 +552,7 @@ def _battles(
     is not a battle log at all.
     """
     try:
-        payload = json.loads(body)
+        payload = read_json(body)
     except ValueError:
         return None
     items = payload.get("items") if isinstance(payload, dict) else payload
