@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
@@ -95,13 +95,42 @@ WRITE_UNRESOLVED_SQL = f"""
 # collector_response_uploads_claim_order matches this filter and order, so
 # claims can stop at the first due row they can lock without sorting the backlog.
 NEXT_DUE_UPLOAD_SQL = f"""
-    SELECT upload.response_hash, {WRITE_UNRESOLVED_SQL}
+    SELECT upload.response_hash, {WRITE_UNRESOLVED_SQL} AS unresolved_write_attempt
     FROM collector_response_uploads AS upload
     WHERE state IN ('pending', 'failed')
       AND next_attempt_at <= %s
     ORDER BY next_attempt_at, created_at, response_hash
     FOR UPDATE SKIP LOCKED
     LIMIT 1
+"""
+
+
+CLAIM_NEXT_UPLOAD_SQL = f"""
+    WITH tick AS MATERIALIZED (
+        SELECT COALESCE(%s::timestamptz, clock_timestamp()) AS at
+    ), due AS MATERIALIZED (
+        {NEXT_DUE_UPLOAD_SQL.replace("%s", "(SELECT at FROM tick)")}
+    )
+    UPDATE collector_response_uploads AS upload
+    SET state = 'leased', lease_owner = %s, lease_token = %s,
+        lease_expires_at = (SELECT at FROM tick) + %s * interval '1 second',
+        attempt_count = upload.attempt_count + 1,
+        settled_lease_token = NULL, last_error_retryable = NULL,
+        upload_generation = CASE
+            WHEN upload.upload_generation = '' AND EXISTS (
+                SELECT 1 FROM archive_catalogue AS catalogue
+                WHERE catalogue.response_hash = upload.response_hash
+                  AND catalogue.availability <> 'verified'
+                  AND position('/generation/' IN catalogue.archive_reference) = 0
+            ) THEN %s
+            ELSE upload.upload_generation
+        END,
+        updated_at = clock_timestamp()
+    FROM due
+    WHERE upload.response_hash = due.response_hash
+    RETURNING upload.response_hash, upload.spool_key, upload.byte_size,
+              upload.lease_expires_at, upload.attempt_count,
+              upload.upload_generation, due.unresolved_write_attempt
 """
 
 
@@ -146,37 +175,16 @@ def claim_upload(
         raise ValueError("upload owner and positive lease are required")
     token = str(uuid4())
     with database.pool.connection() as connection:
-        with connection.transaction():
-            claim_time = (
-                now or connection.execute("SELECT clock_timestamp()").fetchone()[0]
-            )
-            expires = claim_time + timedelta(seconds=lease_seconds)
-            row = connection.execute(NEXT_DUE_UPLOAD_SQL, (claim_time,)).fetchone()
-            if row is None:
-                return None
+        connection.autocommit = True
+        try:
             claimed = connection.execute(
-                """
-                UPDATE collector_response_uploads
-                SET state = 'leased', lease_owner = %s, lease_token = %s,
-                    lease_expires_at = %s, attempt_count = attempt_count + 1,
-                    settled_lease_token = NULL, last_error_retryable = NULL,
-                    upload_generation = CASE
-                        WHEN upload_generation = '' AND EXISTS (
-                            SELECT 1 FROM archive_catalogue AS catalogue
-                            WHERE catalogue.response_hash = %s
-                              AND catalogue.availability <> 'verified'
-                              AND position('/generation/' IN catalogue.archive_reference) = 0
-                        ) THEN %s
-                        ELSE upload_generation
-                    END,
-                    updated_at = clock_timestamp()
-                WHERE response_hash = %s
-                RETURNING response_hash, spool_key, byte_size, lease_expires_at,
-                          attempt_count, upload_generation
-                """,
-                (owner, token, expires, row[0], uuid4().hex, row[0]),
+                CLAIM_NEXT_UPLOAD_SQL, (now, owner, token, lease_seconds, uuid4().hex)
             ).fetchone()
-            assert claimed is not None
+        finally:
+            if not connection.broken:
+                connection.autocommit = False
+    if claimed is None:
+        return None
     return UploadClaim(
         str(claimed[0]),
         str(claimed[1]),
@@ -186,7 +194,7 @@ def claim_upload(
         claimed[3],
         int(claimed[4]),
         str(claimed[5]),
-        None if row[1] is None else WriteMayLand(int(row[1])),
+        None if claimed[6] is None else WriteMayLand(int(claimed[6])),
     )
 
 

@@ -45,6 +45,8 @@ from .spool import SpoolError
 from .stage_metrics import StageMetrics
 
 UPLOADS_AT_ONCE = 16
+LOOK_SECONDS = 0.25
+CLOSED_SECONDS = 1.0
 DATABASE_CONNECTIONS = 4
 LEASE_SECONDS = 60
 RENEW_INTERVAL = 20.0
@@ -102,8 +104,8 @@ class UploadGate(StrEnum):
       safe until a restart rechecks the spool; the collector pauses too.
 
     The first claim also checks the archive's identity against PostgreSQL once
-    per process; a mismatch is a terminal failure. Owners that may not claim
-    wait a second and ask again.
+    per process; a mismatch is a terminal failure. While owners may not
+    claim, one of them asks again every second.
     """
 
     OPEN = "open"
@@ -113,7 +115,13 @@ class UploadGate(StrEnum):
 
 
 class Uploader:
-    """Copies saved responses to the archive, one upload per owner at a time."""
+    """Copies saved responses to the archive, one upload per owner at a time.
+
+    One waiting owner looks for a due upload every LOOK_SECONDS, and each
+    upload found lets one more look at once. All 16 looking on their own,
+    once a second and after every upload, was most of what the uploads asked
+    the database.
+    """
 
     def __init__(
         self,
@@ -141,6 +149,9 @@ class Uploader:
         self._archive_identity_validated = False
         self._next_release = 0.0
         self._database_slots = asyncio.Semaphore(DATABASE_CONNECTIONS)
+        self._waiting = asyncio.Lock()
+        self._more_due = asyncio.Semaphore(0)
+        self._next_look = 0.0
 
     def gate(self) -> UploadGate:
         if self.archive is None:
@@ -178,7 +189,7 @@ class Uploader:
         owners = [f"python-uploader-{uuid4()}" for _index in range(UPLOADS_AT_ONCE)]
         owner_tasks = {
             owner: asyncio.create_task(
-                self._owner_loop(owner, stop_requested, idle_seconds)
+                self._owner_loop(owner, stop_requested)
             )
             for owner in owners
         }
@@ -189,9 +200,10 @@ class Uploader:
                     if task.done():
                         await task
                         owner_tasks[owner] = asyncio.create_task(
-                            self._owner_loop(owner, stop_requested, idle_seconds)
+                            self._owner_loop(owner, stop_requested)
                         )
                 await wait_or_stop(stop_requested, max(1.0, idle_seconds))
+            self._more_due.release()
             await asyncio.gather(*owner_tasks.values())
             graceful = True
         finally:
@@ -203,18 +215,24 @@ class Uploader:
                 asyncio.gather(*owner_tasks.values(), return_exceptions=True)
             )
 
-    async def _owner_loop(
-        self, owner: str, stop_requested: asyncio.Event, idle_seconds: float
-    ) -> None:
+    async def _owner_loop(self, owner: str, stop_requested: asyncio.Event) -> None:
         while not stop_requested.is_set():
-            if self.gate() is UploadGate.SPOOL_FAILED:
-                await wait_or_stop(stop_requested, max(1.0, idle_seconds))
-                continue
-            if not await self.upload_once(owner=owner):
-                await wait_or_stop(stop_requested, max(1.0, idle_seconds))
+            async with self._waiting:
+                if not stop_requested.is_set():
+                    await self._turn_to_look()
+            if not stop_requested.is_set():
+                await self.upload_once(owner=owner)
+
+    async def _turn_to_look(self) -> None:
+        try:
+            async with asyncio.timeout(max(0.0, self._next_look - time.monotonic())):
+                await self._more_due.acquire()
+        except TimeoutError:
+            self._next_look = time.monotonic() + LOOK_SECONDS
 
     async def upload_once(self, *, owner: str) -> bool:
-        if self.gate() in {UploadGate.NO_ARCHIVE, UploadGate.ARCHIVE_STOPPED}:
+        if self.gate() is not UploadGate.OPEN:
+            self._next_look = time.monotonic() + CLOSED_SECONDS
             return False
         if time.monotonic() >= self._next_release:
             self._next_release = time.monotonic() + LEASE_SECONDS / 2
@@ -243,6 +261,7 @@ class Uploader:
         )
         if claim is None:
             return False
+        self._more_due.release()
         # Counted from before the claim, so never later than the real expiry.
         lease = {"until": claimed_at + LEASE_SECONDS}
         renewal_stop = asyncio.Event()
