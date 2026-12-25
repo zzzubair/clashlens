@@ -30,7 +30,7 @@ from .army_season_summaries import (
     store_army_day_totals,
 )
 from .catalog import CATALOG_HASH, CATALOG_VERSION
-from .db import Claim, Database
+from .db import Claim, Database, lock_wait
 from .db_rows import text_value
 from .domain import SEASON_ANCHOR_RULE_VERSION, DomainRuleError, anchored_ranked_day
 from .publication_states import DecodeVerdict, decode_verdict
@@ -47,6 +47,13 @@ def _upsert_army_decodes(
     reset_lock_wait: str | None = None,
     skip_busy_battles: bool = False,
 ) -> None:
+    """Save these battles' armies as their selected reports show them.
+
+    A busy Reset is given up on after ``reset_lock_wait``, but the one a
+    Reset's own battle log is for, ``reset_baseline``, after TAIL_LOCK_WAIT:
+    the first player to finish holds it while beginning the board, and a log
+    put off then came back 30 s later while the board waited for it.
+    """
     if not battle_ids:
         return
     rows = connection.execute(
@@ -147,16 +154,20 @@ def _upsert_army_decodes(
         connection.execute(
             "SELECT set_config('lock_timeout', %s, true)", (reset_lock_wait,)
         )
+    own_reset = None
     if reset_baseline is not None:
         work_id, _, boundary_at = reset_baseline
         connection.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (f"reset-baseline:{work_id}",),
         )
-        boundaries.add(boundary_at.astimezone(UTC))
+        own_reset = boundary_at.astimezone(UTC)
+        boundaries.add(own_reset)
     unswept: set[datetime] = set()
     for boundary_at in sorted(boundaries):
-        if not boundary.lock_boundary_publication_once_swept(connection, boundary_at):
+        with lock_wait(connection, boundary.TAIL_LOCK_WAIT if boundary_at == own_reset else None):
+            swept = boundary.lock_boundary_publication_once_swept(connection, boundary_at)
+        if not swept:
             unswept.add(boundary_at)
     if reset_lock_wait is not None:
         connection.execute(
