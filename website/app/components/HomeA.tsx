@@ -41,7 +41,7 @@ export function HomeA({ data }: { data: FrontPageData }) {
       ) : null}
       <div className="lk-wrap ha-stage">
         <section className="ha-lead" aria-label="Clash Lens" data-land="horizon">
-          <h1 data-plot="open" data-land-sun data-land-crest>
+          <h1 data-plot="open" data-land-sun>
             <img
               className="ha-logo"
               src="/images/clashlens-wordmark.svg"
@@ -101,7 +101,7 @@ function LiveTopTen({
     <section
       className="ha-live lk-sign lk-posts"
       aria-labelledby="ha-live-title"
-      data-plot="parts"
+      data-plot
     >
       <div className="ha-live-head">
         <h2 id="ha-live-title">
@@ -271,14 +271,6 @@ function Leaders({
           </li>
         );
       })}
-      <li className="ha-guide ha-guide-2" aria-hidden="true">
-        <span>Rank</span>
-        <span>Player</span>
-        <span className="ha-clan">Clan</span>
-        <span>Move</span>
-        <span>To first</span>
-        <span>Trophies</span>
-      </li>
     </ol>
   );
 }

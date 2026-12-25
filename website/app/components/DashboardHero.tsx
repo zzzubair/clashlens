@@ -44,7 +44,7 @@ export function DashboardHero({
         </div>
       </div>
       {tracking ? (
-        <dl className="da-deck lk-sign" data-plot>
+        <dl className="da-deck lk-sign" data-plot="open">
           <div>
             <dt>Trophies</dt>
             <dd className="da-deck-trophies">

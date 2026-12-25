@@ -1,11 +1,10 @@
 /* The new look, on only while CLASHLENS_NEW_LOOK is "true": root sets
    html[data-look="a"], and every rule here sits under that attribute, so
    the site without it is exactly as before. A painted land fills the whole
-   page behind solid signs; there is no blue. Four versions of the meadow
-   are being chosen between (html[data-take]): "meadow", "sundown",
-   "terraces" and "trail". Tomorrow for
-   titles, Saira for numbers and Reddit Sans for words. A page's own body
-   takes the look once it is rebuilt for it (its main is marked .look-a). */
+   page behind solid signs, at sundown by day and by night; there is no
+   blue. Tomorrow for titles, Saira for numbers and Reddit Sans for words.
+   A page's own body takes the look once it is rebuilt for it (its main is
+   marked .look-a). */
 
 @font-face {
   font-family: "Reddit Sans";
@@ -42,15 +41,15 @@
   --lk-num: Saira, "Reddit Sans", sans-serif;
   /* One painted pixel; the signs' edges are drawn in it. */
   --lk-px: 3px;
-  /* Wooden signs on the meadow, by day. */
+  /* Roofed notice boards under an orange evening sky. */
   --lk-ink: #2a1708;
   --lk-soft: #6a4a2a;
-  --lk-sheet: #fff5db;
-  --lk-inset: #f9e9bf;
-  --lk-raised: #f0dba6;
-  --lk-line: #e6cf98;
-  --lk-edge: #3a2110;
-  --lk-lip: #8a5a2e;
+  --lk-sheet: #fff3d6;
+  --lk-inset: #fbe4ba;
+  --lk-raised: #f3d09c;
+  --lk-line: #e8c38c;
+  --lk-edge: #3a1710;
+  --lk-lip: #8a3f24;
   --lk-cast: rgb(28 60 18 / 0.34);
   --lk-link: #9c3f08;
   --lk-trophy: #865000;
@@ -62,21 +61,23 @@
   --lk-gold-lip: #c75f0a;
   --lk-on-gold: #1a1206;
   /* The sky's top band and the words written straight on the land. */
-  --lk-bar: #fff6d8;
+  --lk-bar: #f5894f;
   --lk-on-land: #2a1708;
-  --lk-on-land-soft: #5c3d1f;
+  --lk-on-land-soft: #4a2a12;
   /* A one-pixel rim in the land's own colour keeps those words readable
      wherever the painting runs behind them. */
-  --lk-rim-ink: #fff3cf;
+  --lk-rim-ink: #ffe6ae;
   --lk-rim:
     1px 0 0 var(--lk-rim-ink), -1px 0 0 var(--lk-rim-ink), 0 1px 0 var(--lk-rim-ink),
     0 -1px 0 var(--lk-rim-ink), 1px 1px 0 var(--lk-rim-ink),
     -1px -1px 0 var(--lk-rim-ink), 1px -1px 0 var(--lk-rim-ink),
     -1px 1px 0 var(--lk-rim-ink);
   --lk-on-soil: #ffe9c4;
-  --land-cloud-top: #fffdf4;
-  --land-cloud-mid: #ffeed2;
-  --land-cloud-base: #ffd9b4;
+  /* The bar under the current tab: dark on the orange sky, orange at night. */
+  --lk-tab: #2a1708;
+  --land-cloud-top: #ffdcae;
+  --land-cloud-mid: #ffb78c;
+  --land-cloud-base: #f0917c;
   --cl-header-bg: transparent;
   --cl-header-solid: var(--lk-bar);
   --cl-header-ink: var(--lk-on-land);
@@ -89,16 +90,16 @@
   }
 }
 
-/* Walnut signs under a dusk sky. */
+/* Walnut boards under a night sky the low sun still lights. */
 :root[data-look="a"][data-theme="dark"] {
   --lk-ink: #fff1d6;
   --lk-soft: #dcc09a;
-  --lk-sheet: #2c1c12;
-  --lk-inset: #38241a;
-  --lk-raised: #493121;
-  --lk-line: #4f3726;
-  --lk-edge: #0e0704;
-  --lk-lip: #1a0e08;
+  --lk-sheet: #2a1712;
+  --lk-inset: #361e17;
+  --lk-raised: #47281d;
+  --lk-line: #4d2d21;
+  --lk-edge: #0c0504;
+  --lk-lip: #190b08;
   --lk-cast: rgb(4 14 9 / 0.5);
   --lk-link: #ffab5c;
   --lk-trophy: #ffca4f;
@@ -106,105 +107,16 @@
   --lk-down: #ff9382;
   --lk-up-fill: #1f4a2a;
   --lk-down-fill: #5a2420;
-  --lk-bar: #150c26;
-  --lk-on-land: #fff1d6;
-  --lk-on-land-soft: #e2c9ea;
-  --lk-rim-ink: #1b0f2e;
-  --lk-on-soil: #f3dcc0;
-  --land-cloud-top: #5a3a6e;
-  --land-cloud-mid: #44285a;
-  --land-cloud-base: #331d48;
-  --cl-header-soft: rgb(255 255 255 / 0.1);
-}
-
-/* Sundown: roofed notice boards under an orange evening sky. */
-:root[data-look="a"][data-take="sundown"] {
-  --lk-sheet: #fff3d6;
-  --lk-inset: #fbe4ba;
-  --lk-raised: #f3d09c;
-  --lk-line: #e8c38c;
-  --lk-edge: #3a1710;
-  --lk-lip: #8a3f24;
-  --lk-bar: #f5894f;
-  --lk-on-land-soft: #4a2a12;
-  --lk-rim-ink: #ffe6ae;
-  --lk-tab: #2a1708;
-  --land-cloud-top: #ffdcae;
-  --land-cloud-mid: #ffb78c;
-  --land-cloud-base: #f0917c;
-}
-:root[data-look="a"][data-take="sundown"][data-theme="dark"] {
-  --lk-sheet: #2a1712;
-  --lk-inset: #361e17;
-  --lk-raised: #47281d;
-  --lk-line: #4d2d21;
-  --lk-edge: #0c0504;
-  --lk-lip: #190b08;
   --lk-bar: #170a12;
+  --lk-on-land: #fff1d6;
   --lk-on-land-soft: #f0cdb8;
   --lk-rim-ink: #1c0c14;
+  --lk-on-soil: #f3dcc0;
   --lk-tab: #ff8a1f;
   --land-cloud-top: #5a2a3a;
   --land-cloud-mid: #44202f;
   --land-cloud-base: #331724;
-}
-
-/* Terraces: stone slabs on walled lawns at noon. */
-:root[data-look="a"][data-take="terraces"] {
-  --lk-ink: #1f2414;
-  --lk-soft: #535a3f;
-  --lk-sheet: #fbf8ec;
-  --lk-inset: #f0ebd6;
-  --lk-raised: #e3dcc0;
-  --lk-line: #dbd3b4;
-  --lk-edge: #3d3a2e;
-  --lk-lip: #a39c86;
-  --lk-bar: #fffbe9;
-  --lk-rim-ink: #fffbe9;
-  --land-cloud-top: #ffffff;
-  --land-cloud-mid: #fff6e0;
-  --land-cloud-base: #f1e0ba;
-}
-:root[data-look="a"][data-take="terraces"][data-theme="dark"] {
-  --lk-ink: #eef2e2;
-  --lk-soft: #b9c2a6;
-  --lk-sheet: #1b1f17;
-  --lk-inset: #242a1e;
-  --lk-raised: #2f3727;
-  --lk-line: #343d2b;
-  --lk-edge: #070906;
-  --lk-lip: #0e120b;
-  --lk-bar: #12140c;
-  --lk-on-land-soft: #d9e2c4;
-  --lk-rim-ink: #14180e;
-  --land-cloud-top: #3d4530;
-  --land-cloud-mid: #2f3625;
-  --land-cloud-base: #23291c;
-}
-
-/* Trail: loose planks down a dirt road, under a rose dusk. */
-:root[data-look="a"][data-take="trail"] {
-  --lk-sheet: #f8e6bd;
-  --lk-inset: #f1d9a6;
-  --lk-raised: #e6c88c;
-  --lk-line: #d9b878;
-  --lk-bar: #eeb4bd;
-  --lk-rim-ink: #ffeadc;
-  --land-cloud-top: #fff3e4;
-  --land-cloud-mid: #f8d2c6;
-  --land-cloud-base: #e6adb2;
-}
-:root[data-look="a"][data-take="trail"][data-theme="dark"] {
-  --lk-sheet: #2e2014;
-  --lk-inset: #3a2919;
-  --lk-raised: #4a3520;
-  --lk-line: #503a24;
-  --lk-bar: #120d0a;
-  --lk-on-land-soft: #e0cfae;
-  --lk-rim-ink: #1a130c;
-  --land-cloud-top: #4a3a2a;
-  --land-cloud-mid: #3a2c20;
-  --land-cloud-base: #2b2018;
+  --cl-header-soft: rgb(255 255 255 / 0.1);
 }
 
 /* A rebuilt page carries the look all through: its words, panels, menus,
@@ -299,19 +211,11 @@
   left: 57%;
 }
 @media (min-width: 1000px) {
-  /* Where a version's board or castle stands in the sky, the balloon flies
-     clear of it. */
-  :root[data-look="a"][data-take="sundown"]:has(.home-a) .land-balloon {
+  /* Home's board and logo stand in the sky, so the balloon flies at the
+     right edge, clear of both. */
+  :root[data-look="a"]:has(.home-a) .land-balloon {
     top: 16%;
     left: 95.5%;
-  }
-  :root[data-look="a"][data-take="terraces"]:has(.home-a) .land-balloon {
-    top: 22%;
-    left: 66%;
-  }
-  :root[data-look="a"][data-take="trail"]:has(.home-a) .land-balloon {
-    top: 36%;
-    left: 60%;
   }
 }
 @media (max-width: 899px) {
@@ -431,7 +335,7 @@
   bottom: 0.2rem;
   left: 0.9rem;
   height: var(--lk-px);
-  background: var(--lk-tab, #ff8a1f);
+  background: var(--lk-tab);
   border-radius: 0;
   content: "";
 }
@@ -572,25 +476,59 @@
     0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
     0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
 }
-/* A sign on two wooden posts. */
+/* A sign under a tiled roof, on two wooden posts. */
+:root[data-look="a"] .lk-posts {
+  margin-top: calc(6 * var(--lk-px));
+}
 :root[data-look="a"] .lk-posts::before,
 :root[data-look="a"] .lk-posts::after {
   position: absolute;
-  top: calc(100% + 3 * var(--lk-px));
-  z-index: -1;
-  width: calc(4 * var(--lk-px));
-  height: calc(7 * var(--lk-px));
-  background: var(--lk-lip);
-  box-shadow:
-    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
-    var(--lk-px) 0 0 0 var(--lk-edge);
   content: "";
 }
 :root[data-look="a"] .lk-posts::before {
-  left: 12%;
+  top: calc(-6 * var(--lk-px));
+  right: calc(-4 * var(--lk-px));
+  left: calc(-4 * var(--lk-px));
+  z-index: 1;
+  height: calc(5 * var(--lk-px));
+  background:
+    linear-gradient(#ff8f49 0 var(--lk-px), transparent 0),
+    repeating-linear-gradient(
+      90deg,
+      #c7403d 0 calc(5 * var(--lk-px)),
+      #8f2d3a 0 calc(6 * var(--lk-px))
+    );
+  border: var(--lk-px) solid var(--lk-edge);
+  clip-path: polygon(
+    calc(2 * var(--lk-px)) 0,
+    calc(100% - 2 * var(--lk-px)) 0,
+    calc(100% - 2 * var(--lk-px)) calc(2 * var(--lk-px)),
+    100% calc(2 * var(--lk-px)),
+    100% 100%,
+    0 100%,
+    0 calc(2 * var(--lk-px)),
+    calc(2 * var(--lk-px)) calc(2 * var(--lk-px))
+  );
 }
+/* Both posts are one piece under the sign, drawn 12% in from each side. */
 :root[data-look="a"] .lk-posts::after {
-  right: 12%;
+  top: calc(100% + 3 * var(--lk-px));
+  right: 0;
+  left: 0;
+  z-index: -1;
+  height: calc(7 * var(--lk-px));
+  background: linear-gradient(
+    90deg,
+    transparent 12%,
+    var(--lk-edge) 0 calc(12% + var(--lk-px)),
+    var(--lk-lip) 0 calc(12% + 5 * var(--lk-px)),
+    var(--lk-edge) 0 calc(12% + 6 * var(--lk-px)),
+    transparent 0 calc(88% - 6 * var(--lk-px)),
+    var(--lk-edge) 0 calc(88% - 5 * var(--lk-px)),
+    var(--lk-lip) 0 calc(88% - var(--lk-px)),
+    var(--lk-edge) 0 88%,
+    transparent 0
+  );
 }
 
 /* The page's footer, written on the soil. */
@@ -615,42 +553,4 @@
     calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
     var(--lk-px) 0 0 0 var(--lk-edge),
     0 var(--lk-px) 0 0 var(--lk-edge);
-}
-
-/* Preview only: the take switch, bottom centre, above a phone's tab bar. */
-.take-picker {
-  position: fixed;
-  bottom: calc(var(--cl-bottom-bar-top, 0px) + 0.6rem);
-  left: 50%;
-  translate: -50% 0;
-  white-space: nowrap;
-  z-index: 60;
-  display: flex;
-  gap: 0.25rem;
-  align-items: center;
-  padding: 0.3rem 0.35rem;
-  color: #fff;
-  background: #1a1206;
-  font:
-    700 0.8125rem/1 "Reddit Sans",
-    system-ui,
-    sans-serif;
-}
-.take-picker button {
-  min-height: 2.75rem;
-  padding: 0 0.7rem;
-  color: #fff;
-  background: #3a2a18;
-  border: 0;
-  font: inherit;
-  cursor: pointer;
-}
-.take-picker button[aria-pressed="true"] {
-  color: #1a1206;
-  background: #ffb52e;
-}
-@media (min-width: 64.0625rem) and (hover: hover) {
-  .take-picker {
-    bottom: 0.6rem;
-  }
 }

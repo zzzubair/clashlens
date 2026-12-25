@@ -1,13 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router";
 
-import { landPitch, paintLand, type LandPlot, type LandTake } from "../lib/land";
-
-export const LAND_TAKES: readonly LandTake[] = ["meadow", "sundown", "terraces", "trail"];
-
-export function landTake(value: string | null | undefined): LandTake {
-  return LAND_TAKES.find((take) => take === value) ?? "meadow";
-}
+import { landPitch, paintLand, type LandPlot } from "../lib/land";
 
 export function Land() {
   const view = useRef<HTMLDivElement>(null);
@@ -28,58 +22,30 @@ export function Land() {
       const height = document.body.offsetHeight;
       const at = (element: Element | null, edge: "top" | "bottom") =>
         element ? element.getBoundingClientRect()[edge] + window.scrollY : null;
-      const take = landTake(root.dataset.take);
-      const horizon =
-        (take === "trail"
-          ? at(page.querySelector("[data-land-crest]"), "bottom")
-          : null) ??
-        at(page.querySelector("[data-land='horizon']"), "bottom") ??
-        0;
+      const horizon = at(page.querySelector("[data-land='horizon']"), "bottom") ?? 0;
       const soil = at(document.querySelector(".page-footer"), "top") ?? height;
-      const box = (element: Element): LandPlot => {
+      const plots: LandPlot[] = [
+        ...page.querySelectorAll("[data-plot]"),
+        ...document.querySelectorAll(".page-footer > *"),
+      ].map((element) => {
         const rect = element.getBoundingClientRect();
         return {
           x: rect.left + window.scrollX,
           y: rect.top + window.scrollY,
           w: rect.width,
           h: rect.height,
+          open: element.getAttribute("data-plot") === "open",
         };
-      };
-      const plots: LandPlot[] = [
-        ...page.querySelectorAll("[data-plot]"),
-        ...document.querySelectorAll(".page-footer > *"),
-      ].flatMap((element) => {
-        const kind = element.getAttribute("data-plot");
-        if (kind !== "parts") return [{ ...box(element), open: kind !== "" }];
-        const columns = new Map<number, LandPlot>();
-        for (const part of element.querySelectorAll(":scope > *, :scope > ol > li")) {
-          if (part.tagName === "OL") continue;
-          const piece = box(part);
-          if (!piece.w || !piece.h) continue;
-          const column = columns.get(Math.round(piece.x));
-          if (!column) {
-            columns.set(Math.round(piece.x), { ...piece, road: true });
-            continue;
-          }
-          const foot = Math.max(column.y + column.h, piece.y + piece.h);
-          column.y = Math.min(column.y, piece.y);
-          column.w = Math.max(column.w, piece.w);
-          column.h = foot - column.y;
-        }
-        return columns.size > 1
-          ? [...columns.values()]
-          : [{ ...box(element), road: true }];
       });
       const sunAt = page.querySelector("[data-land-sun]")?.getBoundingClientRect();
       const sun = sunAt ? sunAt.left + sunAt.width / 2 + window.scrollX : null;
       const night = root.dataset.theme === "dark";
-      const key = JSON.stringify([take, night, width, height, horizon, soil, sun, plots]);
+      const key = JSON.stringify([night, width, height, horizon, soil, sun, plots]);
       if (key === last) return;
       last = key;
       land.style.setProperty("--land-horizon", `${horizon}px`);
       land.style.setProperty("--land-pitch", `${landPitch(width)}px`);
       paintLand(canvas, {
-        take,
         night,
         width,
         height,
@@ -98,7 +64,7 @@ export function Land() {
     const main = document.querySelector("body > .look-a");
     if (main) sized.observe(main);
     const themed = new MutationObserver(queue);
-    themed.observe(root, { attributeFilter: ["data-theme", "data-take"] });
+    themed.observe(root, { attributeFilter: ["data-theme"] });
     const moved = new MutationObserver(queue);
     if (main) moved.observe(main, { childList: true, subtree: true });
     void document.fonts?.ready.then(queue);
@@ -157,30 +123,5 @@ function Balloon() {
       <path fill="#fff3b8" d="M7 6h3v3H7v4H4V9h3Zm7-2h3v5h-3Z" />
       <path fill="#f29c35" d="M13 31h6v4h-6Zm0 6h6v2h-6Z" />
     </svg>
-  );
-}
-
-export function TakePicker({ take }: { take: LandTake }) {
-  const choose = (next: LandTake) => {
-    document.cookie = `cl-take=${next}; path=/; max-age=2592000; samesite=lax`;
-    document.documentElement.dataset.take = next;
-    for (const button of document.querySelectorAll<HTMLElement>(".take-picker button"))
-      button.setAttribute("aria-pressed", String(button.dataset.take === next));
-  };
-  return (
-    <div className="take-picker" role="group" aria-label="Preview version">
-      {LAND_TAKES.map((name) => (
-        <button
-          key={name}
-          type="button"
-          data-take={name}
-          aria-pressed={name === take}
-          onClick={() => choose(name)}
-        >
-          {name[0]?.toUpperCase()}
-          {name.slice(1)}
-        </button>
-      ))}
-    </div>
   );
 }
