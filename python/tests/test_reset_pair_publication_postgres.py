@@ -942,7 +942,7 @@ def test_failed_ending_reset_finishes_the_day_without_inventing_a_total(
                         row[0] for row in connection.execute(
                             "SELECT id FROM python_processing_jobs"
                             " WHERE deduplication_key LIKE 'reconcile:reset-baseline:%%'"
-                            " AND input_json->>'ranked_day_start' = %s",
+                            " AND input_json->>'ranked_day_start' = %s ORDER BY id",
                             (DAY_START.strftime("%Y-%m-%dT%H:%M:%SZ"),),
                         ).fetchall()
                     ]
