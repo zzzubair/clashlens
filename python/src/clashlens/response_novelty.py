@@ -3,8 +3,12 @@ response is new evidence or confirms the one already saved.
 
 Each player (or the global ranking) and endpoint has one
 ``collector_response_state`` row naming the last saved observation and the
-fingerprint of the fields Clash Lens uses (response_fields.py). Each response
-locks that row and is classified once, by `response_novelty`:
+fingerprint of the fields Clash Lens uses (response_fields.py). Single answers
+are classified under that row's lock by ``response_novelty``. Grouped ordinary
+repeats use ``unchanged_answers._LOCK_UNCHANGED`` and the Monday check in
+``_confirm_together`` instead. Both paths must enforce any rule requiring a
+repeat to stand as separate proof. Answers left out of a group go through
+the single-answer path:
 
 NEW: no row yet, the row's observation was pruned (a work row answered by
 no observation could never finish), or the used fields changed. It becomes a new observation, processing job and upload, and the
