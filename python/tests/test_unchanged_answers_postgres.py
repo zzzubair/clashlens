@@ -12,7 +12,15 @@ import pytest
 from collector_db_postgres_support import _player
 from collector_support import _collector
 from domain_test_support import _as_role, domain_database
-from reset_scenarios_postgres_support import SEASON, Battle, Player, _even, _ranked, _story, day
+from reset_scenarios_postgres_support import (
+    SEASON,
+    Battle,
+    Player,
+    _even,
+    _ranked,
+    _story,
+    day,
+)
 
 from clashlens import game_rankings, league_week
 from clashlens.collector_commits import HandoffRecoveryRequired
@@ -60,9 +68,11 @@ def test_grouped_logs_prove_the_reset_on_the_published_board(
 ):
     """A repeat must cover the reading which finally includes Tuesday's last attack."""
     reset = day(10)
-    with domain_database(database_url) as info, closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool, closing(
-        CollectorDatabase(_as_role(info, "clashlens_collector"))
-    ) as database:
+    with (
+        domain_database(database_url) as info,
+        closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool,
+        closing(CollectorDatabase(_as_role(info, "clashlens_collector"))) as database,
+    ):
         story = _story(info, archive_server, monkeypatch, *TAGS)
         for player in story.players.values():
             player.battles = _even(day(8)) + _even(day(9))
@@ -115,9 +125,11 @@ def test_first_day_and_monday_answers_are_not_ordinary_repeats(database_url, tmp
     monkeypatch.setenv("CLASHLENS_PROFILE_EXTRAS_ENABLED", "true")
     monday = day(8)
     before = monday - timedelta(hours=6)
-    with domain_database(database_url) as info, closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool, closing(
-        CollectorDatabase(_as_role(info, "clashlens_collector"))
-    ) as database:
+    with (
+        domain_database(database_url) as info,
+        closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool,
+        closing(CollectorDatabase(_as_role(info, "clashlens_collector"))) as database,
+    ):
         ids = {tag: _player(info, tag, now=before) for tag in TAGS}
         collector = _collector(spool, database, _Game())
         profiles = {tag: Player(tag).profile(5200, SEASON) for tag in TAGS}
@@ -152,7 +164,10 @@ def test_failed_group_falls_back_and_a_saved_retry_survives_restart(database_url
     profiles = {tag: Player(tag).profile(5200, SEASON) for tag in TAGS}
     with domain_database(database_url) as info:
         ids = {tag: _player(info, tag, now=at) for tag in TAGS}
-        with closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool, closing(CollectorDatabase(info)) as database:
+        with (
+            closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool,
+            closing(CollectorDatabase(info)) as database,
+        ):
             collector = _collector(spool, database, _Game())
             _poll(collector, ids, at, profiles)
             _poll(collector, ids, at + timedelta(minutes=2), profiles)
@@ -180,7 +195,10 @@ def test_failed_group_falls_back_and_a_saved_retry_survives_restart(database_url
             with pytest.raises(HandoffRecoveryRequired):
                 _poll(collector, ids, at + timedelta(minutes=6), {LATE: profiles[LATE]})
             assert len(spool.iter_handoffs()) == 1
-        with closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool, closing(CollectorDatabase(info)) as database:
+        with (
+            closing(Spool(tmp_path / "spool", max_body_bytes=4 << 20)) as spool,
+            closing(CollectorDatabase(info)) as database,
+        ):
             restarted = _collector(spool, database, _Game())
             assert asyncio.run(restarted.commits.recover()) == 1
             assert asyncio.run(restarted.commits.recover()) == 0
