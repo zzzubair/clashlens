@@ -894,13 +894,18 @@ class Collector:
     async def _upload_loop(
         self, stop_requested: asyncio.Event, idle_seconds: float
     ) -> None:
-        """Keep the uploads process running and delete archived spool copies."""
+        """Keep the uploads process running and delete archived spool copies.
+
+        A full spool skips the rest after a short clean-up, never the one after
+        a cancelled one, which would hold a slow database at its limit all the time.
+        """
         uploads = (
             None
             if self.uploads is None
             else asyncio.create_task(self.uploads.run(self, stop_requested))
         )
         last_sweep, next_cleanup, loop = 0.0, 0.0, asyncio.get_running_loop()
+        retry_cancelled = 0.0
         try:
             while not stop_requested.is_set():
                 collector_liveness.mark(self, "uploads")
@@ -908,11 +913,17 @@ class Collector:
                     await wait_or_stop(stop_requested, max(1.0, idle_seconds))
                     continue
                 try:
-                    if self.spool_health.capacity_exhausted or loop.time() >= next_cleanup:
-                        _, found = await asyncio.to_thread(self.cleanup_uploaded)
-                        next_cleanup = loop.time() + _CLEANUP_IDLE_SECONDS * (
-                            found < _CLEANUP_BATCH_SIZE
-                        )
+                    if loop.time() >= retry_cancelled and (
+                        self.spool_health.capacity_exhausted or loop.time() >= next_cleanup
+                    ):
+                        try:
+                            _, found = await asyncio.to_thread(self.cleanup_uploaded)
+                            next_cleanup = loop.time() + _CLEANUP_IDLE_SECONDS * (
+                                found < _CLEANUP_BATCH_SIZE
+                            )
+                        except psycopg.errors.QueryCanceled:
+                            retry_cancelled = loop.time() + _CLEANUP_IDLE_SECONDS
+                            self._count("spool_cleanup_timeout")
                     if time.monotonic() - last_sweep >= 60.0:
                         last_sweep = time.monotonic()
                         await asyncio.to_thread(self.spool.cleanup_stale, 60.0)
@@ -926,6 +937,8 @@ class Collector:
                 await drain_awaitable(asyncio.gather(uploads, return_exceptions=True))
             try:
                 await drain_to_thread(self.cleanup_uploaded, limit=_SHUTDOWN_CLEANUP_SIZE)
+            except psycopg.errors.QueryCanceled:
+                self._count("spool_cleanup_timeout")
             except (OSError, SpoolError) as error:
                 self.spool_health.record_failure(error)
         finally:
