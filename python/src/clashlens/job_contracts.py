@@ -15,6 +15,7 @@ DOMAIN_RULE_VERSION = "clashlens-domain-rules-v1"
 ANALYTICS_RULE_VERSION = "legend-analytics-v1"
 ARMY_ANALYTICS_RULE_VERSION = "army-analytics-v2"
 PYTHON_BACKFILL_PRIORITY = 25
+CLAIM_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +173,7 @@ def supported_job_filter(
     predicate = "(" + " OR ".join(clauses) + ")"
     if claim:
         builds = ", ".join(f"'{kind}'" for kind in POPULATION_BUILD_WORK_TYPES)
-        predicate = f"""{alias}.claim_compatibility_version IN (1, 2, 3, 4, 5, 6, 7)
+        predicate = f"""{alias}.claim_compatibility_version IN {CLAIM_VERSIONS}
             AND {predicate}
             AND NOT COALESCE(
                 {alias}.work_type IN ({builds})

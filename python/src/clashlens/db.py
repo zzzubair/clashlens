@@ -54,6 +54,7 @@ RESET_LOCK_WAIT = "250ms"
 # makes concurrent SKIP LOCKED claims collide on the same prefix and report an
 # empty queue even while eligible work remains behind it.
 _CLAIM_CANDIDATE_LIMIT = 32
+_DUE_JOBS_READ = 200
 
 # Priority classes that can appear in the Python queue. Backfill and day
 # rechecks each have their own indexed class so their probes stay bounded
@@ -70,6 +71,14 @@ _PYTHON_OTHER_CLAIM_PRIORITIES = (
 )
 
 
+def _checked_kinds(work_types: Collection[str] | None) -> list[str]:
+    if work_types is None:
+        return list(job_contracts.SUPPORTED_WORK_TYPES)
+    if not work_types or not set(work_types) <= set(job_contracts.SUPPORTED_WORK_TYPES):
+        raise ValueError("claim work types must be supported work types")
+    return sorted(work_types)
+
+
 def _claim_filters(
     *,
     work_types: Collection[str] | None,
@@ -84,10 +93,8 @@ def _claim_filters(
         operator_build_hold=operator_build_hold,
     )
     if work_types is not None:
-        if not work_types or not set(work_types) <= set(job_contracts.SUPPORTED_WORK_TYPES):
-            raise ValueError("claim work types must be supported work types")
         supported_filter = f"({supported_filter} AND job.work_type = ANY(%(claim_work_types)s::text[]))"
-        params["claim_work_types"] = sorted(work_types)
+        params["claim_work_types"] = _checked_kinds(work_types)
     if backfill is not None:
         supported_filter = (f"({supported_filter} AND job.priority {'' if backfill else 'NOT '}"
                             f"IN ({', '.join(map(str, backfill)) or _BACKGROUND}))")
@@ -115,6 +122,57 @@ def _reset_waiting(jobs_relation: str, supported_filter: str) -> str:
         f"job.state = 'waiting_dependency' AND {due}",
         f"job.state = 'leased' AND job.lease_expires_at <= statement_timestamp() AND {tries}",
     )) + ")"
+
+
+def _ids_with_one_plan(placeholder: str) -> str:
+    """Hide the array length so PostgreSQL can reuse a plan across batch sizes."""
+    return f"(SELECT {placeholder}::bigint[])::bigint[]"
+
+
+def _due_statement() -> str:
+    """A full sample means maybe, even if every job in it is for another lane.
+
+    Split the due ranges as the queue indexes do. Expired leases have one
+    index across all priorities. Only the full claim decides eligibility,
+    ordering and holds, and only it locks jobs.
+    """
+    priorities = f"({_BACKGROUND}, {PYTHON_LIVE_PRIORITY})"
+    waiting = (
+        "state IN ('pending', 'waiting_retry') AND attempt_count < max_attempts",
+        "state = 'waiting_dependency'",
+    )
+    ranges = [
+        f"{state} AND priority {operator} {priorities} AND due_at <= statement_timestamp()"
+        for state in waiting for operator in ("IN", "NOT IN")
+    ]
+    ranges.append("state = 'leased' AND attempt_count < max_attempts"
+                  " AND lease_expires_at <= statement_timestamp()")
+    sample = " UNION ALL ".join(
+        f"SELECT work_type, priority FROM python_processing_jobs_worker WHERE {condition}"
+        f" AND claim_compatibility_version IN {job_contracts.CLAIM_VERSIONS}"
+        for condition in ranges
+    )
+    return f"""
+        SELECT count(*) = {_DUE_JOBS_READ} OR count(*) FILTER (
+                   WHERE work_type = ANY(%(kinds)s::text[]) AND priority NOT IN ({_BACKGROUND})) > 0,
+               count(*) = {_DUE_JOBS_READ} OR count(*) FILTER (
+                   WHERE work_type = ANY(%(kinds)s::text[]) AND priority IN ({_BACKGROUND})) > 0
+        FROM ({sample} LIMIT {_DUE_JOBS_READ}) AS due
+    """
+
+
+_DUE_WORK = _due_statement()
+
+
+def _work_due(connection: Any, work_types: Collection[str] | None) -> tuple[bool, bool]:
+    """An idle poll needs one round trip, without separate BEGIN and COMMIT."""
+    kinds = _checked_kinds(work_types)
+    connection.autocommit = True
+    try:
+        return connection.execute(_DUE_WORK, {"kinds": kinds}).fetchone()
+    finally:
+        if not connection.broken:
+            connection.autocommit = False
 
 
 def _claim_select_statement(
@@ -231,7 +289,7 @@ def _claim_select_statement(
                 ON source_observation.id = COALESCE(
                     job.observation_id, job.replay_observation_id
                 )
-            WHERE job.id = ANY(%(job_ids)s::bigint[])
+            WHERE job.id = ANY({_ids_with_one_plan("%(job_ids)s")})
               AND {claimable}
               {reset_gate}
             ORDER BY ({score}) DESC, job.due_at, job.id
@@ -353,6 +411,7 @@ class Claim:
     # True when this claim resumed waiting_dependency work: the run re-uses
     # its original ordinary slot instead of granting a new one.
     is_dependency_resume: bool = False
+    held_until_monotonic: float = 0.0
 
 
 class Database:
@@ -603,6 +662,12 @@ class Database:
             raise ValueError("lease owner is required")
         if lease_seconds <= 0 or limit < 1:
             raise ValueError("lease duration and claim limit must be positive")
+        live = background = True
+        if job_ids is None:
+            with self.connection() as connection:
+                live, background = _work_due(connection, work_types)
+            if not live and not background:
+                return []
         with self.connection() as connection, connection.transaction():
             builds = set(work_types or job_contracts.SUPPORTED_WORK_TYPES) & set(job_contracts.POPULATION_BUILD_WORK_TYPES)
             if builds and build_permit_busy(connection, "python_processing_jobs_worker", builds):
@@ -634,9 +699,11 @@ class Database:
 
             rows = [] if job_ids is None else claim(limit, job_ids=job_ids, planned=planned)
             if job_ids is None or (not rows and planned):
-                rows = background_pacing.claim_background(
-                    connection, "python_processing_jobs_worker", claim(limit, planned=planned, backfill=()), limit, claim,
-                    held=hold, planned=planned, work_types=work_types, reset_first=reset_first)
+                rows = claim(limit, planned=planned, backfill=()) if live else []
+                if background:
+                    rows = background_pacing.claim_background(
+                        connection, "python_processing_jobs_worker", rows, limit, claim,
+                        held=hold, planned=planned, work_types=work_types, reset_first=reset_first)
             return self._lease_rows(connection, rows, owner, lease_seconds)
 
     def _lease_rows(
@@ -650,7 +717,7 @@ class Database:
         resumes = [text_value(job["state"]) == "waiting_dependency" for job in jobs]
         previous = dict(connection.execute(
             "SELECT job_id, max(attempt_number) FROM python_processing_attempts"
-            " WHERE job_id = ANY(%s::bigint[]) GROUP BY job_id", (ids,),
+            f" WHERE job_id = ANY({_ids_with_one_plan('%s')}) GROUP BY job_id", (ids,),
         ).fetchall())
         # Stale marking keys on the attempts sequence, not the retry budget:
         # dependency deferrals leave attempt_count untouched but their
@@ -665,14 +732,15 @@ class Database:
                 """,
                 (list(previous),),
             )
+        held_until = monotonic() + lease_seconds
         expires = dict(connection.execute(
-            """
+            f"""
             UPDATE python_processing_jobs_worker AS job
             SET state = 'leased', lease_owner = %s, lease_token = claim.token,
                 lease_expires_at = clock_timestamp() + (%s * interval '1 second'),
                 attempt_count = job.attempt_count + CASE WHEN claim.resume THEN 0 ELSE 1 END,
                 updated_at = clock_timestamp()
-            FROM unnest(%s::bigint[], %s::text[], %s::boolean[]) AS claim (id, token, resume)
+            FROM unnest({_ids_with_one_plan("%s")}, %s::text[], %s::boolean[]) AS claim (id, token, resume)
             WHERE job.id = claim.id
             RETURNING job.id, job.lease_expires_at
             """,
@@ -724,6 +792,7 @@ class Database:
                 domain_rule_version=text_value(job["domain_rule_version"]),
                 analytics_rule_version=text_value(job["analytics_rule_version"]),
                 max_attempts=int(job["max_attempts"]),
+                held_until_monotonic=held_until,
             )
             for job, job_id, token, resume, number in zip(
                 jobs, ids, tokens, resumes, numbers, strict=True
@@ -867,15 +936,19 @@ class Database:
                     )
                 return len(job_ids)
 
-    def renew_claim(self, claim: Claim, *, lease_seconds: int, always: bool = False) -> None:
-        """Raise LeaseLost unless the claim still holds the job; extend it if due.
+    def renew_claim(
+        self, claim: Claim, *, lease_seconds: int, always: bool = False, trust_recent: bool = False
+    ) -> None:
+        """Check ownership and extend a lease once half its time is used.
 
-        Unless ``always``, a lease with at least half of ``lease_seconds`` left
-        is only checked: each rewrite changed the job row and its lookup lists,
-        and the worker renews a response's job just after claiming it.
+        Only callers about to check ownership under the job lock when saving
+        (``claimed_jobs.lock_live_claim``) can defer a recent check. A forced
+        renewal before a remote read must always reach the database.
         """
         if lease_seconds <= 0:
             raise ValueError("lease duration must be positive")
+        if not always and trust_recent and claim.held_until_monotonic - monotonic() >= lease_seconds / 2:
+            return
         live = """id = %s AND state = 'leased' AND lease_owner = %s
                       AND lease_token = %s AND lease_expires_at > clock_timestamp()"""
         fence = (claim.job_id, claim.lease_owner, claim.lease_token)
