@@ -178,9 +178,8 @@ LEADERBOARD_OLDEST = 1200
 LEADERBOARD_HOLD = 300
 UNTRACKED_BATTLER_LIMIT = 10
 OTHER_ARMIES_LIMIT, UNNAMED_ARMY_LIMIT = 3, 1
-# Even with a date limit, both battle checks cover every recent player.
-# Share each successful reading across a quarter hour (:00, :15, :30, :45 UTC)
-# rather than adding that work to every minute of the Reset.
+# Some of these checks cover every recent player, so a successful reading is
+# shared across a quarter hour (:00, :15, :30, :45 UTC), not taken every minute.
 SLOW_PROBE_INTERVAL = 900
 # The early warning. Podman kills a container after six failed health checks
 # in a row, about three minutes, so two failures leave time to act. Overdue
