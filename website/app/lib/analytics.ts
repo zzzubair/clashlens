@@ -405,6 +405,7 @@ type ClientLoad =
 let load: ClientLoad = { kind: "notLoaded", queue: [] };
 const readyClient = (): PostHog | null => (load.kind === "ready" ? load.posthog : null);
 let clientCounting = false;
+let restorePending = false;
 let unsavedChoice: AnalyticsChoice | undefined;
 let reopened = false;
 let watchingTabs = false;
@@ -457,10 +458,27 @@ function forgetPostHog(): void {
   }
 }
 
+function refreshVisitor(posthog: PostHog): boolean {
+  try {
+    const saved = window.localStorage.getItem(`ph_${posthog.config.token}_posthog`);
+    const id: unknown = saved && JSON.parse(saved)?.distinct_id;
+    if (typeof id !== "string" || !id || !posthog.persistence) return false;
+    const previous = posthog.get_distinct_id();
+    posthog.persistence.load(true);
+    if (posthog.get_distinct_id() !== id) return false;
+    if (id !== previous) posthog.sessionManager?.resetSessionId();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function applyChoice(
   posthog: PostHog,
   accepted = analyticsChoice() === "accepted",
 ): boolean {
+  if (accepted && restorePending && !refreshVisitor(posthog)) return false;
+  restorePending = false;
   if (accepted && !clientCounting) {
     posthog.opt_in_capturing({ captureEventName: false });
   } else if (!accepted && clientCounting) {
@@ -507,6 +525,16 @@ export function reopenAnalyticsChoice(): void {
 export function onAnalyticsChoiceChange(listener: () => void): () => void {
   if (!watchingTabs) {
     watchingTabs = true;
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (!event.persisted) return;
+        if (unsavedChoice === "accepted") unsavedChoice = undefined;
+        restorePending = load.kind === "ready";
+        notifyChoice();
+      },
+      true,
+    );
     window.addEventListener("storage", (event) => {
       if (event.key === ANALYTICS_CHOICE_KEY || event.key === null) {
         unsavedChoice = undefined;
