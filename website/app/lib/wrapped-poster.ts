@@ -389,12 +389,3 @@ export async function drawPoster(facts: PosterFacts): Promise<HTMLCanvasElement>
   context.fillText(facts.tag, width - pad, 1412);
   return canvas;
 }
-
-export function posterBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) =>
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("empty"))),
-      "image/png",
-    ),
-  );
-}
