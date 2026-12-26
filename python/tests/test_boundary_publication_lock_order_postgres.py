@@ -504,9 +504,13 @@ def test_waiting_to_share_does_not_restart_the_first_board_wait(
 
 def _reset_logs(ci, archive_server, monkeypatch, tags, *, late_battle=False):
     story = _story(ci, archive_server, monkeypatch, *tags)
+    if late_battle:
+        story.reset(day(2), dict.fromkeys(tags, (5240, SEASON)))
+        for player in story.players.values():
+            player.battles = attacks(day(2), *[40] * 7) + defenses(day(2), *[30] * 8)
     story.reset(day(3), dict.fromkeys(tags, (5320, SEASON)))
     for number, tag in enumerate(tags):
-        story.players[tag].battles = (
+        story.players[tag].battles += (
             (attacks(day(3) - timedelta(minutes=65), 40) if late_battle else [])
             + multiplayer(day(3), 2 * number) + attacks(day(3), 40) + defenses(day(3), 30)
         )
@@ -547,8 +551,9 @@ def test_a_board_being_begun_puts_off_no_players_battle_log(
 def test_a_reset_log_holding_an_older_reset_keeps_the_short_wait(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """A log with a late battle must not hold that earlier board for five
-    seconds while it waits for its own Reset's first list."""
+    """Day 2's eighth attack arrives in Day 3's closing log, completing
+    5,240 + 320 - 240. The log must not hold Day 2's board for five seconds
+    while it waits for Day 3's first list. Its retry must count Day 3's +10."""
     with domain_database(database_url) as ci:
         story, (log,) = _reset_logs(
             ci, archive_server, monkeypatch, ("#2PP",), late_battle=True
@@ -558,7 +563,9 @@ def test_a_reset_log_holding_an_older_reset_keeps_the_short_wait(
             first = workers.submit(story.run_jobs, log)
             assert first.result(timeout=4) == [("retrying", "database_lock_busy")]
         story.run_worker()
-        assert _ranked(story.served_board(day(4))) == {"#2PP": 5330}
+        board = story.served_board(day(4))
+        assert _ranked(board) == {"#2PP": 5330}
+        assert board["entries"][0]["confidence"] == "confirmed"
 
 
 def test_players_queued_while_their_board_is_begun_are_saved_side_by_side(
