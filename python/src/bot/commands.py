@@ -135,12 +135,14 @@ class Commands:
         elif account is None:
             return replies.name_a_player()
         else:
-            cards = self.store.players(account, now)
-            if not cards:
-                return replies.name_a_player()
-            tag = self._default(account, cards)
+            tag = self.store.default_tag(account)
             if tag is None:
-                return replies.which_player(self.site, cards)
+                cards = self.store.players(account, now)
+                if not cards:
+                    return replies.name_a_player()
+                if len(cards) > 1:
+                    return replies.which_player(self.site, cards)
+                tag = cards[0]["tag"]
         page = self.store.player_page(tag, now)
         if page is None:
             return replies.not_tracked(self.site, tag)
