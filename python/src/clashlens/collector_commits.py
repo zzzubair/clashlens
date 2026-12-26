@@ -18,6 +18,7 @@ from . import profile_extras
 from .async_runtime import drain_awaitable, drain_to_thread
 from .collector_db import ResponseHandoff
 from .spool import SpoolError
+from .unchanged_answers import UnchangedAnswers
 
 _HANDOFF_LOCK_STRIPES = 4096
 _HANDOFF_PROTOCOL = 2
@@ -139,6 +140,7 @@ class SavedResponses:
             asyncio.Lock() for _ in range(_HANDOFF_LOCK_STRIPES)
         )
         self._turns = CommitTurns()
+        self._unchanged = UnchangedAnswers(database, count)
         self._later: dict[asyncio.Task[None], int | None] = {}
         self._unrecovered: list[tuple[str, ResponseHandoff, bool]] = []
         self._committed: dict[Identity, tuple[datetime, str]] = {}
@@ -201,9 +203,7 @@ class SavedResponses:
             and self._turns.state(identity) is TurnState.SETTLED
             and not self.spool_health.recovery_required
         ):
-            check = asyncio.ensure_future(
-                asyncio.to_thread(self.database.record_unchanged_response, handoff)
-            )
+            check = asyncio.ensure_future(self._unchanged.confirm(handoff))
             try:
                 await drain_awaitable(check)
             except asyncio.CancelledError:

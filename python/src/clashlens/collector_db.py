@@ -1097,7 +1097,7 @@ class CollectorDatabase:
             ),
         )
         if handoff.profile_extras is not None:
-            profile_extras.store(connection, handoff)
+            profile_extras.store(connection, [handoff])
         if (
             handoff.endpoint == "battle_log"
             and 200 <= handoff.http_status < 300
@@ -1119,8 +1119,8 @@ class CollectorDatabase:
         )
 
     def record_unchanged_response(self, handoff: ResponseHandoff) -> bool:
-        # Compaction keeps no upload or observation for these bytes, so they
-        # need no spool copy. False: nothing recorded, use record_response.
+        """No spool copy needed on success. A group can commit just before
+        losing its connection, so its retry must not count the check twice."""
         self._validate_handoff(handoff)
         if handoff.collector_work_id is not None:
             return False
@@ -1128,6 +1128,10 @@ class CollectorDatabase:
             with connection.transaction():
                 connection.execute("SET LOCAL transaction_timeout = '2s'")
                 state = response_novelty.lock_saved_response(connection, handoff)
+                # A confirmed repeat advances only the latest occurrence, not
+                # the replay marker for a response published on disk.
+                if state is not None and state.occurrence_key == handoff.occurrence_key:
+                    return True
                 body = self._record_unchanged(connection, handoff, state, None, False)
         if body is None:
             return False
@@ -1165,8 +1169,7 @@ class CollectorDatabase:
         # which a day's precision serves. Marked ones never pass.
         at = handoff.response_completed_at
         key = (retained[0], retained[1])
-        day, confirmed = self._confirmed
-        if day == _utc_day(at) and key in confirmed:
+        if self.sighting_confirmed(at, key):
             sighted, deadline = True, True
         else:
             sighted, deadline = self._sighting(connection, retained, at)
@@ -1212,6 +1215,10 @@ class CollectorDatabase:
                 FROM archive_catalogue WHERE response_hash = %(h)s AND archive_reference = %(r)s)""",
             {"h": retained[0], "r": retained[1], "at": at},
         ).fetchone()
+
+    def sighting_confirmed(self, at: datetime, key: tuple[str, str | None]) -> bool:
+        day, confirmed = self._confirmed
+        return day == _utc_day(at) and key in confirmed
 
     def _confirm(self, at: datetime, key: tuple[str, str | None]) -> None:
         """Skip the sighting check for this body for the rest of ``at``'s UTC

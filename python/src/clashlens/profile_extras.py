@@ -79,7 +79,7 @@ def extract(body: bytes, tag: str, at: datetime) -> str | None:
     return encoded
 
 
-def store(connection: Any, handoff: Any) -> None:
+def store(connection: Any, handoffs: list[Any]) -> None:
     """A later failure makes profile confirmation skip its player lock (0078).
     Lock the active row here too so a concurrent stop cannot miss this write.
     Check the last success, not the last change: after A, B, B a delayed A
@@ -88,20 +88,26 @@ def store(connection: Any, handoff: Any) -> None:
     connection.execute(
         """
         INSERT INTO player_profile_extras (player_id, observed_at, response_hash, details)
-        SELECT p.id, %(at)s, %(hash)s, %(details)s::jsonb
-        FROM players p JOIN collector_response_state s
+        SELECT p.id, answer.at, answer.hash, answer.details::jsonb
+        FROM unnest(%s::bigint[], %s::text[], %s::timestamptz[], %s::text[], %s::text[])
+            AS answer (player_id, tag, at, hash, details)
+        JOIN players p ON p.id = answer.player_id AND p.normalized_tag = answer.tag AND p.active
+        JOIN collector_response_state s
           ON s.scope = 'player' AND s.identity_key = p.normalized_tag AND s.endpoint = 'profile'
-        WHERE p.id = %(player)s AND p.normalized_tag = %(tag)s AND p.active
-          AND s.last_success_at = %(at)s
-          AND NOT EXISTS (SELECT FROM player_profile_extras e
-                          WHERE e.player_id = p.id AND e.details = %(details)s::jsonb)
+         AND s.last_success_at = answer.at
+        WHERE NOT EXISTS (SELECT FROM player_profile_extras e
+                          WHERE e.player_id = p.id AND e.details = answer.details::jsonb)
         FOR NO KEY UPDATE OF p
         ON CONFLICT (player_id) DO UPDATE
         SET observed_at = EXCLUDED.observed_at, response_hash = EXCLUDED.response_hash,
             details = EXCLUDED.details
         WHERE player_profile_extras.observed_at <= EXCLUDED.observed_at
         """,
-        {"player": handoff.player_id, "tag": handoff.normalized_tag,
-         "at": handoff.response_completed_at, "hash": handoff.response_hash,
-         "details": handoff.profile_extras},
+        (
+            [handoff.player_id for handoff in handoffs],
+            [handoff.normalized_tag for handoff in handoffs],
+            [handoff.response_completed_at for handoff in handoffs],
+            [handoff.response_hash for handoff in handoffs],
+            [handoff.profile_extras for handoff in handoffs],
+        ),
     )
