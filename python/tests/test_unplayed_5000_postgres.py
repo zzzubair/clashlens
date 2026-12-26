@@ -716,13 +716,27 @@ def test_a_player_promoted_back_has_not_played_since_the_promotion(
                     """,
                     (player, monday, entry, monday + READ_AFTER),
                 )
+                connection.execute(
+                    """
+                    INSERT INTO api_player_daily_logs (
+                        player_id, ranked_day_start, version, state, coverage, battles)
+                    VALUES (%s, %s, 1, 'Complete', 'complete', '[{"stars": 3}]')
+                    """,
+                    (player, DAY_2),
+                )
                 readings[name] = (player, reset, profile, reset + READ_AFTER)
             unplayed = {
                 name: reset_baselines._unplayed(connection, *reading)
                 for name, reading in readings.items()
             }
+            on_wednesdays_board = boundary_manifest.unplayed_profiles(
+                connection, reset + timedelta(days=1),
+                [player for player, *_ in readings.values()])
 
-    assert unplayed == {name: case[2] for name, case in cases.items()}
+    expected = {name: case[2] for name, case in cases.items()}
+    assert unplayed == expected
+    assert {name: reading[0] in on_wednesdays_board
+            for name, reading in readings.items()} == expected
 
 
 def test_the_never_played_check_reads_only_the_players_own_battles(

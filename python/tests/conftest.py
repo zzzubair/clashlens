@@ -174,6 +174,7 @@ def worker_maintenance_services(monkeypatch):
         (worker.projected_place, "refresh_remaining_changes"),
         (worker.analytics, "refresh_live_attack_tallies"),
         (worker.live_board, "refresh_live_unplayed"),
+        (worker.newest_profiles, "save_missing"),
     ):
         monkeypatch.setattr(target, name, lambda *_args, **_kwargs: None)
 
