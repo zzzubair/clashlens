@@ -967,30 +967,32 @@ def test_a_later_reading_that_repeats_a_late_total_does_not_undo_the_proof(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """A proven Reset total stays proven, whatever later readings show, and
-    counts no automatic loss (AGENTS.md, Reset total). PROVEN: from 5,050, 5 defenses for 10 and an attack for 30 at
-    04:00 end the day at 5,030. The 04:05 and 05:04 readings lack the
-    attack's credit, 5,000, and the 05:08 one shows it. The loss for the 3
-    unused defenses, 30, makes the 07:01 reading 5,000 again. UNEXPLAINED:
-    from 5,080 with 8 defenses, so no loss, the same but for nothing that
-    explains the 07:01 reading."""
+    counts no automatic loss (AGENTS.md, Reset total). PROVEN: from 5,050,
+    5 defenses for 10 and an attack for 30 at 04:00 end the day at 5,030.
+    The 04:05 and 05:04 readings lack the attack's credit, 5,000, and the
+    05:08 one shows it. The loss for the 3 unused defenses, 30, makes the
+    07:01 reading 5,000 again. UNEXPLAINED
+    is the same with an attack for 40, so its day ends at 5,040 and its loss
+    leaves 5,010: nothing explains its 07:01 reading."""
     start, end = day(2), day(3)
-    played = {PROVEN: (5050, 5), UNEXPLAINED: (5080, 8)}
+    played = {PROVEN: 30, UNEXPLAINED: 40}
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *played)
-        for tag, (_total, defended) in played.items():
+        for tag, gained in played.items():
             story.players[tag].battles = [*attacks(day(1), 40, 40), *defenses(day(1), *[10] * 8),
-                                          *defenses(start, *[10] * defended), Battle(_at(4, 0, 0), 30, True)]
+                                          *defenses(start, *[10] * 5), Battle(_at(4, 0, 0), gained, True)]
         for boundary_at in (day(1), start):
-            story.reset(boundary_at, {tag: (total, SEASON) for tag, (total, _defended) in played.items()})
+            story.reset(boundary_at, dict.fromkeys(played, (5050, SEASON)))
         story.reads(_at(4, 5, 0), dict.fromkeys(played, 5000))
         story.run_worker()
         story.reset(end, dict.fromkeys(played, (5000, SEASON)))
         boards = []
-        for at, trophies in ((_at(5, 8, 0), 5030), (_at(7, 1, 0), 5000)):
-            story.reads(at, dict.fromkeys(played, trophies))
+        ended = {tag: 5000 + gained for tag, gained in played.items()}
+        for at, totals in ((_at(5, 8, 0), ended), (_at(7, 1, 0), dict.fromkeys(played, 5000))):
+            story.reads(at, totals)
             story.wait(timedelta(hours=1))
             boards.append(_entries(story.served_board(end)))
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []
-    assert boards == [dict.fromkeys(played, (5030, "confirmed"))] * 2
+    assert boards == [{tag: (total, "confirmed") for tag, total in ended.items()}] * 2
