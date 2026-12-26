@@ -1135,7 +1135,7 @@ def unnamed_armies(connection: Any) -> list[tuple[str, int, int, int, str]]:
         )) or "support troops only")
         for (group, armies), count in zip(unnamed.items(), map(int, attacks), strict=True):
             totals[group] += count
-            if name:
+            if name and count:
                 armies[name] += count
     return [
         (group, totals[group], armies.total(), *max(

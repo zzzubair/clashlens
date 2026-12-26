@@ -162,4 +162,7 @@ def test_an_army_without_a_name_alerts_once_and_recovers(
             recovered()
 
             count_day(top={"titan": 1000}, outside={"titan": 900, "furnace": 100})
-            alerted("0 of 1,000", "100 of 2,000", "Furnace + Ruin Witch")
+            [post] = check()
+            top, everyone = post.split("All tracked players")
+            assert "0 of 1,000" in top and "Furnace + Ruin Witch" not in top
+            assert "100 of 2,000" in everyone and "Furnace + Ruin Witch" in everyone
