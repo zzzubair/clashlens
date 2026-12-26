@@ -132,20 +132,21 @@ def _ids_with_one_plan(placeholder: str) -> str:
 def _due_statement() -> str:
     """A full sample means maybe, even if every job in it is for another lane.
 
-    Give each range its index order and limit. Otherwise a plan for a busy
-    queue can scan every finished job just after the queue drains. Only the
-    full claim decides eligibility, ordering and holds, and only it locks jobs.
+    Keep each indexed priority separate. A combined range can sort every
+    due job before limiting it; without the index order a plan for a busy
+    queue can scan every finished job after it drains. Only the full claim
+    decides eligibility, ordering and holds, and only it locks jobs.
     """
-    priorities = f"({_BACKGROUND}, {PYTHON_LIVE_PRIORITY})"
+    priorities = (job_contracts.PYTHON_BACKFILL_PRIORITY, DAY_RECHECK_PRIORITY, PYTHON_LIVE_PRIORITY)
+    filters = [(f"priority = {p}", "priority, due_at, created_at, id") for p in priorities]
+    filters.append((f"priority NOT IN {priorities}", "due_at, created_at, id"))
     waiting = (
         "state IN ('pending', 'waiting_retry') AND attempt_count < max_attempts",
         "state = 'waiting_dependency'",
     )
     ranges = [
-        (f"{state} AND priority {operator} {priorities} AND due_at <= statement_timestamp()", order)
-        for state in waiting
-        for operator, order in (("IN", "priority, due_at, created_at, id"),
-                                ("NOT IN", "due_at, created_at, id"))
+        (f"{state} AND {priority} AND due_at <= statement_timestamp()", order)
+        for state in waiting for priority, order in filters
     ]
     ranges.append((
         "state = 'leased' AND attempt_count < max_attempts AND lease_expires_at <= statement_timestamp()",
