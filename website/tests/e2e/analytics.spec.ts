@@ -427,19 +427,19 @@ test("a Decline another tab made is applied even if it accepted again before thi
 
 async function saveAcceptedPage(page: Page) {
   const { events } = await fakePostHog(page);
+  await page.addInitScript(() => {
+    const holdNotices = (event: StorageEvent) => event.stopImmediatePropagation();
+    window.addEventListener("storage", holdNotices, true);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.removeEventListener("storage", holdNotices, true);
+    });
+  });
   await page.goto(`${analyticsFixtureOrigin}/privacy`);
   await banner(page).getByRole("button", { name: "Accept" }).click();
   await expect.poll(() => events[0]?.properties.distinct_id).toEqual(expect.any(String));
-  await page.evaluate((key) => {
-    window.addEventListener(
-      "storage",
-      (event) => {
-        if (event.key === key && event.isTrusted) event.stopImmediatePropagation();
-      },
-      true,
-    );
+  await page.evaluate(() => {
     window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
-  }, choiceKey);
+  });
   return events;
 }
 
@@ -481,6 +481,7 @@ for (const notice of ["neither notice", "only Accept"]) {
       .toEqual(expect.any(String));
     const current = second[1].properties.distinct_id;
     expect(current).not.toBe(original.distinct_id);
+    expect(events).toHaveLength(1);
 
     await restorePage(page, notice === "only Accept");
     await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
@@ -501,6 +502,7 @@ test("a restored page applies a continuing Decline before its storage notice", a
 }) => {
   const events = await saveAcceptedPage(page);
   await declineInOtherTab(await context.newPage(), events[0].properties.distinct_id);
+  await expect(page.getByText("You accepted visitor counting")).toBeVisible();
   await restorePage(page);
   await expect(page.getByText("You declined visitor counting")).toBeVisible();
   await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
