@@ -18,6 +18,8 @@ import reset_scenarios_postgres_support as scenarios
 from domain_test_support import domain_database, text
 from reset_scenarios_postgres_support import (
     PREVIOUS_SEASON,
+    SEASON,
+    _even,
     _ranked,
     _saturday,
     _story,
@@ -135,3 +137,64 @@ def test_monday_corrections_battles_and_army_counts_save_only_what_changed(
     assert all(before["counts"][table] for table in COUNTS)
     assert after["counts"] == before["counts"]
     assert armies_after == armies_before
+
+
+def test_defense_recount_does_not_search_the_whole_day_per_saved_army(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Day 26 is newer than both tables' statistics. Each player faced eight
+    different armies; only one army's previous count needs replacing."""
+    tags = PLAYERS[:4]
+    start, end = day(26), day(27)
+    noon = end + timedelta(hours=7)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, *tags)
+        for player in story.players.values():
+            player.battles = _even(day(25)) + attacks(start, 40)
+            for n in range(8):
+                player.battles += defenses(start + timedelta(hours=n), 30, army=f"u{n + 1}x8")
+        story.reset(day(25), dict.fromkeys(tags, (5300, SEASON)))
+        story.reset(start, dict.fromkeys(tags, (5300, SEASON)))
+        story.count_armies(start + timedelta(hours=7))
+        with psycopg.connect(info) as connection:
+            connection.execute("ANALYZE army_analytics_battle_facts, army_package_defense_day_counts")
+        story.reset(end, dict.fromkeys(tags, (5100, SEASON)))
+        story.count_armies(noon)
+        before = _saved(info, start)["counts"][COUNTS[1]]
+        assert len(before) == 8 * len(tags)
+        with psycopg.connect(info) as connection:
+            connection.execute(
+                "UPDATE army_package_defense_day_counts SET trophies_lost = 25 "
+                "WHERE ranked_day_start = %s AND exact_army_id = %s", (start, before[0][2]))
+            connection.execute(
+                "UPDATE army_type_defense_counted_days SET fact_input_hash = repeat('0', 64) "
+                "WHERE ranked_day_start = %s", (start,))
+        assert story.served_armies(tags[0], noon)["legends_total"] is None
+
+        plans = []
+        execute = psycopg.Connection.execute
+
+        def measured(connection, query, params=None, **kwargs):
+            if "army_package_defense_day_counts" in str(query):
+                with connection.transaction(force_rollback=True):
+                    plans.append(execute(
+                        connection, f"EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) {query}", params
+                    ).fetchone()[0][0]["Plan"])
+            return execute(connection, query, params, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(psycopg.Connection, "execute", measured)
+            story.count_armies(noon)
+        after = _saved(info, start)["counts"][COUNTS[1]]
+        assert sorted(row[1:] for row in after) == sorted(row[1:] for row in before)
+        assert len(set(before) - set(after)) == len(tags)
+        assert story.served_armies(tags[0], noon)["legends_total"] == {
+            "battles": 32, "three_stars": 0, "trophies": 960,
+        }
+        assert _ranked(story.served_board(end)) == dict.fromkeys(tags, 5100)
+
+    def rejected_pairs(plan):
+        return (plan.get("Rows Removed by Join Filter", 0) * plan["Actual Loops"]
+                + sum(rejected_pairs(child) for child in plan.get("Plans", [])))
+
+    assert plans and sum(map(rejected_pairs, plans)) <= 8 * len(before)
