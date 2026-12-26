@@ -44,7 +44,6 @@ def supersede_profile(database: Database, claim: Claim) -> bool:
     day = ranked_day_for(claim.observed_at)
     if claim.observed_at < day.start + RESET_SETTLING_WINDOW:
         return False
-    day_end = day.end
 
     def covered(connection: Any) -> bool:
         return connection.execute(
@@ -52,15 +51,24 @@ def supersede_profile(database: Database, claim: Claim) -> bool:
             SELECT EXISTS (
                 SELECT 1
                 FROM players AS player
-                JOIN player_profile_versions AS version ON version.player_id = player.id
-                JOIN player_profile_effects AS effect
-                  ON effect.profile_version_id = version.id
-                WHERE player.normalized_tag = %s
-                  AND version.source_contract_state = 'accepted'
-                  AND effect.observed_at > %s AND effect.observed_at < %s
+                WHERE player.normalized_tag = %(tag)s
+                  -- No applied accepted profile is newer than the later of
+                  -- these times, so past it there is no newer one to find.
+                  AND GREATEST(player.current_observed_at,
+                               player.current_profile_confirmed_at) > %(at)s
+                  AND EXISTS (
+                      SELECT 1
+                      FROM player_profile_versions AS version
+                      JOIN player_profile_effects AS effect
+                        ON effect.profile_version_id = version.id
+                      WHERE version.player_id = player.id
+                        AND version.source_contract_state = 'accepted'
+                        AND effect.observed_at > %(at)s
+                        AND effect.observed_at < %(day_end)s
+                  )
             )
             """,
-            (claim.normalized_tag, claim.observed_at, day_end),
+            {"tag": claim.normalized_tag, "at": claim.observed_at, "day_end": day.end},
         ).fetchone()[0]
 
     return claimed_jobs.complete_superseded(database, claim, covered)
