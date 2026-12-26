@@ -513,21 +513,35 @@ test("a restored page applies a continuing Decline before its storage notice", a
   expect(events[1].properties.distinct_id).not.toBe(events[0].properties.distinct_id);
 });
 
+test("a restored page keeps the same visit when acceptance is uninterrupted", async ({
+  page,
+}) => {
+  const events = await saveAcceptedPage(page);
+  const { distinct_id, $session_id } = events[0].properties;
+  await restorePage(page);
+  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
+  await expect
+    .poll(() => events[1]?.properties)
+    .toMatchObject({
+      route: "blog",
+      distinct_id,
+      $session_id,
+    });
+});
+
 test("a restored page skips counts until it can confirm the saved visitor ID", async ({
   page,
 }) => {
   const events = await saveAcceptedPage(page);
   const saved = await page.evaluate((key) => {
     const record = localStorage.getItem(key)!;
-    localStorage.setItem(key, record.slice(0, -1));
+    localStorage.removeItem(key);
     return record;
   }, storedId);
   await restorePage(page);
   await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
   await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
-  expect(await page.evaluate((key) => localStorage.getItem(key), storedId)).toBe(
-    saved.slice(0, -1),
-  );
+  expect(await storedKeys(page)).not.toContain(storedId);
   await page.evaluate(
     ([key, value]) => localStorage.setItem(key, value),
     [storedId, saved],
