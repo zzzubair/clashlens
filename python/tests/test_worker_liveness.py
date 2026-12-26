@@ -18,8 +18,6 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
-import pytest
-
 from clashlens import cli, worker_liveness
 from clashlens.spool import Spool
 from clashlens.worker import (
@@ -133,22 +131,20 @@ finally:
 PODMAN_CHECK = ("ready", "--expected-contract-version", str(cli.CONTRACT_VERSION))
 
 
-@pytest.mark.parametrize(("minutes_ago", "exit_code"), [(1, 0), (21, 1)])
-def test_a_running_workers_check_answers_without_loading_the_program(
-    tmp_path, minutes_ago: int, exit_code: int
-) -> None:
+def test_a_running_workers_check_answers_without_loading_the_program(tmp_path) -> None:
     """Podman's half-minute check must spot a single stalled lane without starting services."""
-    progress = tmp_path / "progress"
-    now = time.time()
-    progress.write_text(json.dumps({
-        "lane-1": [now - 60 * minutes_ago, worker_liveness.STUCK_SECONDS],
-        "lane-2": [now, worker_liveness.STUCK_SECONDS],
-    }))
-    check = _command(tmp_path, progress, *PODMAN_CHECK)
-    assert (check.returncode, check.stderr) == (exit_code, "")
-    payload = json.loads(check.stdout)
-    assert payload["status"] == ("not_ready" if exit_code else "ready")
-    assert payload.get("stuck_thread") == ("lane-1" if exit_code else None)
+    for minutes_ago, exit_code in ((1, 0), (21, 1)):
+        progress = tmp_path / "progress"
+        now = time.time()
+        progress.write_text(json.dumps({
+            "lane-1": [now - 60 * minutes_ago, worker_liveness.STUCK_SECONDS],
+            "lane-2": [now, worker_liveness.STUCK_SECONDS],
+        }))
+        check = _command(tmp_path, progress, *PODMAN_CHECK)
+        assert (check.returncode, check.stderr) == (exit_code, "")
+        payload = json.loads(check.stdout)
+        assert payload["status"] == ("not_ready" if exit_code else "ready")
+        assert payload.get("stuck_thread") == ("lane-1" if exit_code else None)
 
 
 def test_the_shortcut_preserves_argument_and_progress_errors(tmp_path) -> None:

@@ -148,15 +148,13 @@ def _due_statement() -> str:
     ranges.append("state = 'leased' AND attempt_count < max_attempts"
                   " AND lease_expires_at <= statement_timestamp()")
     sample = " UNION ALL ".join(
-        f"SELECT work_type, priority FROM python_processing_jobs_worker WHERE {condition}"
+        f"SELECT work_type FROM python_processing_jobs_worker WHERE {condition}"
         f" AND claim_compatibility_version IN {job_contracts.CLAIM_VERSIONS}"
         for condition in ranges
     )
     return f"""
-        SELECT count(*) = {_DUE_JOBS_READ} OR count(*) FILTER (
-                   WHERE work_type = ANY(%(kinds)s::text[]) AND priority NOT IN ({_BACKGROUND})) > 0,
-               count(*) = {_DUE_JOBS_READ} OR count(*) FILTER (
-                   WHERE work_type = ANY(%(kinds)s::text[]) AND priority IN ({_BACKGROUND})) > 0
+        SELECT count(*) = {_DUE_JOBS_READ}
+            OR count(*) FILTER (WHERE work_type = ANY(%(kinds)s::text[])) > 0
         FROM ({sample} LIMIT {_DUE_JOBS_READ}) AS due
     """
 
@@ -164,12 +162,12 @@ def _due_statement() -> str:
 _DUE_WORK = _due_statement()
 
 
-def _work_due(connection: Any, work_types: Collection[str] | None) -> tuple[bool, bool]:
+def _work_due(connection: Any, work_types: Collection[str] | None) -> bool:
     """An idle poll needs one round trip, without separate BEGIN and COMMIT."""
     kinds = _checked_kinds(work_types)
     connection.autocommit = True
     try:
-        return connection.execute(_DUE_WORK, {"kinds": kinds}).fetchone()
+        return connection.execute(_DUE_WORK, {"kinds": kinds}).fetchone()[0]
     finally:
         if not connection.broken:
             connection.autocommit = False
@@ -662,12 +660,10 @@ class Database:
             raise ValueError("lease owner is required")
         if lease_seconds <= 0 or limit < 1:
             raise ValueError("lease duration and claim limit must be positive")
-        live = background = True
         if job_ids is None:
             with self.connection() as connection:
-                live, background = _work_due(connection, work_types)
-            if not live and not background:
-                return []
+                if not _work_due(connection, work_types):
+                    return []
         with self.connection() as connection, connection.transaction():
             builds = set(work_types or job_contracts.SUPPORTED_WORK_TYPES) & set(job_contracts.POPULATION_BUILD_WORK_TYPES)
             if builds and build_permit_busy(connection, "python_processing_jobs_worker", builds):
@@ -699,11 +695,9 @@ class Database:
 
             rows = [] if job_ids is None else claim(limit, job_ids=job_ids, planned=planned)
             if job_ids is None or (not rows and planned):
-                rows = claim(limit, planned=planned, backfill=()) if live else []
-                if background:
-                    rows = background_pacing.claim_background(
-                        connection, "python_processing_jobs_worker", rows, limit, claim,
-                        held=hold, planned=planned, work_types=work_types, reset_first=reset_first)
+                rows = background_pacing.claim_background(
+                    connection, "python_processing_jobs_worker", claim(limit, planned=planned, backfill=()), limit, claim,
+                    held=hold, planned=planned, work_types=work_types, reset_first=reset_first)
             return self._lease_rows(connection, rows, owner, lease_seconds)
 
     def _lease_rows(

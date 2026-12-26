@@ -19,7 +19,14 @@ from claim_jobs_postgres_support import (
     _processor,
 )
 from domain_test_support import domain_database, store_observation
-from reset_scenarios_postgres_support import SEASON, _ranked, _story, attacks, day, defenses
+from reset_scenarios_postgres_support import (
+    SEASON,
+    _ranked,
+    _story,
+    attacks,
+    day,
+    defenses,
+)
 
 from clashlens import background_pacing, claimed_jobs, db, reconciliation_db
 from clashlens.db import (
