@@ -217,7 +217,7 @@ class RankingStep(StrEnum):
       its reasons whenever a pull failed or is missing; a later version is
       scored again. From R+12 h until R+13 h each country's list is pulled
       once more as ``MIDDAY``, with the newest saved location list, a failed
-      one again after 2 minutes, only for its untracked Legend I players.
+      one again after 2 minutes, for discovery and the worker's totals.
 
     ``pull_due`` moves through the pulling steps on the collector's 15 s
     tick and ``run`` scores every 10 minutes. Pulls are saved rows, so a
@@ -435,6 +435,36 @@ def _gunzip(saved: bytes) -> bytes:
     if len(body) > _MAX_BODY_BYTES or not unpacker.eof or unpacker.unused_data:
         raise ValueError("saved ranking body is not one whole kept answer")
     return body
+
+
+def midday_row(connection: Any, boundary: datetime, tag: str) -> tuple[datetime, Row] | None:
+    """When the country list pulled at ``MIDDAY`` that holds Legend I player
+    ``tag`` was requested, and their row; ``None`` for one ``score`` leaves
+    out, a stuck 5,000 with no attack wins or a tag in two countries. A list
+    that cannot be read is passed over. Unpacking a day's about 255 lists
+    takes about 0.2 s, so ask only when the row can decide something."""
+    query = """
+        SELECT DISTINCT ON (location_id) location_id, requested_at, body_gzip
+        FROM game_ranking_pulls
+        WHERE boundary_at = %s AND purpose = %s AND failure IS NULL AND location_id = ANY(%s)
+        ORDER BY location_id, requested_at DESC
+        """
+    found = []
+    for batch in batched([location for (location,) in connection.execute(
+            "SELECT DISTINCT location_id FROM game_ranking_pulls"
+            " WHERE boundary_at = %s AND purpose = %s AND failure IS NULL",
+            (boundary, MIDDAY)).fetchall()], BODIES_AT_ONCE):
+        for _location, requested_at, saved in connection.execute(
+                query, (boundary, MIDDAY, list(batch))).fetchall():
+            try:
+                rows = read_rows(_gunzip(saved))
+            except (KeyError, ValueError, zlib.error):
+                continue
+            found += [(requested_at, row) for row in rows if row.tag == tag]
+    if len(found) != 1 or not found[0][1].legend_i or (
+            found[0][1].trophies == 5000 and found[0][1].attack_wins == 0):
+        return None
+    return found[0]
 
 
 def _latest(pulls: list[Pull], purpose: str, location_id: int | None = None) -> Pull | None:

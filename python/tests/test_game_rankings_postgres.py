@@ -1074,9 +1074,10 @@ UNITED_STATES_PATH = "/v1/locations/32000249/rankings/players"
 def test_a_midday_pull_hands_new_legend_i_players_to_discovery_and_is_never_scored(
     database_url: str, tmp_path, capsys, monkeypatch
 ) -> None:
-    """At 17:00 every country's list is pulled once more, only so a player
-    who reached Legend I during the day is due a discovery check before the
-    next Reset's sweep. The score reads the morning's lists alone."""
+    """At 17:00 every country's list is pulled once more, so a player who
+    reached Legend I during the day is due a discovery check before the next
+    Reset's sweep. The worker may also calculate a total from it, so the
+    score, the independent check, reads the morning's lists alone."""
     monkeypatch.setattr(game_rankings, "REQUEST_SECONDS", 0.0)
     answers = {
         "/v1/locations": (200, LOCATIONS),

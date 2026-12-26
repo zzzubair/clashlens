@@ -9,7 +9,7 @@
 -- stored, and nothing changes in how long the lists are kept (28 days).
 BEGIN;
 
-GRANT SELECT (boundary_at, purpose, failure, requested_at, body_gzip)
+GRANT SELECT (boundary_at, purpose, location_id, failure, requested_at, body_gzip)
     ON TABLE game_ranking_pulls TO clashlens_python_worker;
 
 INSERT INTO clash_lens_schema_migrations(version) VALUES (188)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -152,7 +152,7 @@ class ReconciliationInput:
     next_day_start: int | None = None
     attack_ends: Mapping[str, datetime] = field(default_factory=dict)
     older_reading: reading_rule.Reading | None = None
-    listed: reading_rule.Reading | None = None
+    listed: Callable[[], reading_rule.Reading | None] = lambda: None
 
     def __post_init__(self) -> None:
         if self.boundary_kind not in {None, "weekly", "season"}:

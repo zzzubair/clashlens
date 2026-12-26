@@ -237,19 +237,43 @@ def test_only_a_reading_hours_after_the_last_battle_rules_lag_out() -> None:
     minutes. Here a reading at 05:04 repeats an old one that lacks the day's
     last defense, for 20. It rules nothing out when it may show the weekly
     raise or, after a battle at 05:03 only its opponent reported, that one's
-    trophies (review of CLAS-124)."""
+    trophies, or, when it lacks an attack for 20, the automatic loss for 20: later battles and losses are no
+    part of the day's Reset total."""
     def shown(last: datetime, floor: int | None = None,
-              unknown_from: datetime | None = None) -> int | None:
-        battles = (Battle(40, last - timedelta(hours=1), False), Battle(-20, last, True))
-        effects = (Effect("attack", 40, last - timedelta(hours=1)), Effect("defense", -20, last))
-        repeated = Reading(_after(4), 5040)
+              unknown_from: datetime | None = None,
+              change: int = -20, loss: int = 30) -> int | None:
+        battles = (Battle(40, last - timedelta(hours=1), False), Battle(change, last, change < 0))
+        effects = (Effect("attack", 40, last - timedelta(hours=1)), Effect("last", change, last))
+        repeated = Reading(_after(4), 5020 - change)
         return _total(state="Inconsistent", failures=("trophy_equation_mismatch",),
-                      old=Reading(last + timedelta(minutes=5), 5040), battles=battles,
+                      old=Reading(last + timedelta(minutes=5), 5020 - change), battles=battles,
                       end_proof=None, reading_proof={
                           "readings": (repeated,), "reset_at": RESET, "unknown_from": unknown_from,
-                          **(LEDGER | {"day_effects": effects, "floor": floor})}).value
+                          **(LEDGER | {"day_effects": effects, "floor": floor,
+                                      "loss_candidates": (loss,)})}).value
 
     assert [shown(RESET - timedelta(hours=6)), shown(RESET - timedelta(minutes=107)),
             shown(RESET - timedelta(hours=6), floor=5040),
             shown(RESET - timedelta(hours=6), unknown_from=_after(3)),
-            shown(RESET - timedelta(hours=6), unknown_from=_after(5))] == [5040, 5020, 5020, 5020, 5040]
+            shown(RESET - timedelta(hours=6), unknown_from=_after(5)),
+            shown(RESET - timedelta(hours=6), change=20),
+            shown(RESET - timedelta(hours=6), change=20, loss=20)] == [
+                5040, 5020, 5020, 5020, 5040, 5000, 5020]
+
+
+def test_the_country_lists_are_read_only_when_nothing_else_settles_a_late_reading() -> None:
+    """A day's country lists hold about 22 MB, so unpacking them for every
+    day of a player's Season would unpack about 616 MB. They are read once
+    for a reading that looks late with nothing else to judge it by, and not
+    at all for one that fits the day or that an earlier reading settles."""
+    rule = {"day_start": DAY_START, "reset_at": RESET, "start": 5000, "pending_loss": 0,
+            "day_effects": EFFECTS}
+    late = Reading(_at(4, 55), 5040, requested_at=_at(4, 55))
+    settling = Reading(DAY_START + timedelta(hours=10), 5020)
+    reads = []
+    for old, earlier in ((OLD, ()), (late, (settling,)), (late, ())):
+        asked: list[None] = []
+        _total(state="Inconsistent", failures=("trophy_equation_mismatch",), old=old,
+               earlier_readings=earlier, day_rule=rule, listed=lambda asked=asked: asked.append(None))
+        reads.append(len(asked))
+    assert reads == [0, 0, 1]
