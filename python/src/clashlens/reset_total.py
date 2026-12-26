@@ -19,7 +19,8 @@ newest profile reading taken at or before the Reset; the reading side is
 that reading plus every battle stamped after it, less those whose attack
 ended at or after the Reset; unproven, it also counts the latest battles
 stamped before the reading that it lags (``lagged``), unless earlier
-readings already differed as much (``_differed_before``). Usable battles are
+readings already differed as much (``_differed_before``) or one from the
+Reset on still does long after (``_still_differs``). Usable battles are
 the day's continuous battle logs, an old reading taken at least
 ``reading_rule.DAY_READINGS_FROM`` into the day, a time on every battle,
 and no battle the two players' reports disagree on.
@@ -63,6 +64,7 @@ from .reading_rule import Reading
 # A defense is reported near the attack's start; the attack can end up to
 # this long after, when the attacker's own report is stamped.
 ATTACK_ENDS_WITHIN = timedelta(minutes=4)
+LATE_NO_LONGER = timedelta(hours=3)
 
 OFFICIAL_FINAL = "official_final"
 CALCULATED_END = "calculated_end"
@@ -135,7 +137,7 @@ def reset_total(
     end_unknown = any(may_end_after(battle, reset_at) for battle in battles)
     complete = state == "Complete" and end_before_loss is not None
     side = _reading_side(old_reading, earlier_readings, day_rule, battles, day_start, reset_at,
-                         battles_usable, end_before_loss)
+                         battles_usable, end_before_loss, reading_proof)
     reading_at = None if old_reading is None else old_reading.read_at
     if season_end:
         if complete:
@@ -184,6 +186,7 @@ def _reading_side(
     old_reading: Reading | None, earlier_readings: Iterable[Reading],
     day_rule: Mapping[str, Any] | None, battles: tuple[Battle, ...], day_start: datetime,
     reset_at: datetime, battles_usable: bool, end_before_loss: int | None,
+    reading_proof: Mapping[str, Any] | None,
 ) -> tuple[int, int, list[int], int] | None:
     """The old reading plus the battles stamped after it, at the day's end
     and at the Reset, the changes of the battles it may or may not show,
@@ -208,8 +211,12 @@ def _reading_side(
     end = old_reading.trophies + sum(battle.change for battle in after)
     value = end - sum(battle.change for battle in after if _ended_after(battle, reset_at))
     lags = recent[len(recent) - lagged([battle.change for battle in recent], end, end_before_loss):]
-    if lags and day_rule is not None and _differed_before(
-            earlier_readings, day_rule, battles, lags[0].stamped_at, end):
+    if lags and (
+        day_rule is not None and _differed_before(
+            earlier_readings, day_rule, battles, lags[0].stamped_at, end)
+        or reading_proof is not None and _still_differs(
+            reading_proof, max(battle.stamped_at for battle in battles), end)
+    ):
         lags = []
     return end, value, unshown, value + sum(
         battle.change for battle in lags if not _ended_after(battle, reset_at))
@@ -264,6 +271,25 @@ def _differed_before(
         if reading_rule.contradiction_during_day([reading], **day_rule)[0] is not None:
             return True
     return False
+
+
+def _still_differs(reading_proof: Mapping[str, Any], last_battle: datetime, shown: int) -> bool:
+    """Whether a trustworthy reading from the Reset on, taken
+    ``LATE_NO_LONGER`` after the day's last battle and before any of the new
+    day, still says ``shown``, the old reading's total. A total of the
+    raise or reset the game may have applied since says nothing.
+    By then the game left the battle out: on the days of 10 to 24 December
+    2026 that a reading contradicted, its country lists at the Reset showed
+    profiles still late 111 minutes after a battle, and none later.
+
+    On 24 December 2026 #QC90LQJY read 5,161 at 22:31:09, 5 minutes after a
+    defense for 40, and again at 05:03:50, as the game's country list said.
+    The board showed 5,121."""
+    return shown != reading_proof["floor"] and any(
+        reading.trophies == shown and not reading.confirm_only and not reading.uncovered
+        and reading.read_at >= last_battle + LATE_NO_LONGER
+        and all(effect.lands_from > reading.read_at for effect in reading_proof["new_day_effects"])
+        for reading in reading_proof["readings"])
 
 
 def _ended_after(battle: Battle, reset_at: datetime) -> bool:

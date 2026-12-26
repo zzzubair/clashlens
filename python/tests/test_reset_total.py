@@ -228,3 +228,23 @@ def test_only_an_unbroken_difference_from_well_into_the_day_rules_lag_out() -> N
                      earlier_readings=earlier, day_rule=rule | {"pending_loss": loss}).value
               for earlier, loss in (((older,), 0), ((older, gone), 0), ((older,), 20))]
     assert values == [5040, 5020, 5020]
+
+
+def test_only_a_reading_hours_after_the_last_battle_rules_lag_out() -> None:
+    """The board follows a Reset reading that still shows the old total over
+    six hours after the last battle (#QC90LQJY, 24 December 2026), but the
+    game's lists showed one of 16 December (#GG88GU9V) still late after 111
+    minutes. Here a reading at 05:04 repeats an old one that lacks the day's
+    last defense, for 20."""
+    def shown(last: datetime, floor: int | None = None) -> int | None:
+        battles = (Battle(40, last - timedelta(hours=1), False), Battle(-20, last, True))
+        effects = (Effect("attack", 40, last - timedelta(hours=1)), Effect("defense", -20, last))
+        repeated = Reading(_after(4), 5040)
+        return _total(state="Inconsistent", failures=("trophy_equation_mismatch",),
+                      old=Reading(last + timedelta(minutes=5), 5040), battles=battles,
+                      end_proof=None, reading_proof={
+                          "readings": (repeated,), "reset_at": RESET,
+                          **(LEDGER | {"day_effects": effects, "floor": floor})}).value
+
+    assert [shown(RESET - timedelta(hours=6)), shown(RESET - timedelta(minutes=107)),
+            shown(RESET - timedelta(hours=6), floor=5040)] == [5040, 5020, 5020]
