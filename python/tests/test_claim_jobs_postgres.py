@@ -1149,36 +1149,6 @@ def test_a_claim_finds_due_work_of_every_priority_and_state(database_url: str) -
                             " completed_at = clock_timestamp() WHERE id = %s", (job_id,))
 
 
-def test_claims_of_named_jobs_stop_being_planned_again(database_url: str) -> None:
-    """Picking named jobs should reuse plans rather than plan every lookup and update."""
-    with domain_database(database_url) as connection_info:
-        with psycopg.connect(connection_info, autocommit=True) as connection:
-            job_ids = [
-                _insert_job(
-                    connection,
-                    work_type="reconcile_ranked_day",
-                    deduplication_key=f"named:{number}",
-                    input_json={"player_id": 1, "ranked_day_start": "2026-08-03T05:00:00Z"},
-                )
-                for number in range(20)
-            ]
-            connection.execute("ANALYZE python_processing_jobs")
-        with closing(Database(connection_info, max_size=1)) as database:
-            for job_id in job_ids:
-                claim = database.claim_job(owner="lane", job_id=job_id)
-                assert claim is not None and claim.job_id == job_id
-            with database.connection() as connection:
-                plans = connection.execute(
-                    "SELECT custom_plans, generic_plans, statement FROM pg_prepared_statements"
-                    " WHERE statement LIKE '%WITH candidate%'"
-                    " OR statement LIKE '%max(attempt_number)%'"
-                    " OR statement LIKE '%attempt_count = job.attempt_count%'"
-                ).fetchall()
-    assert len(plans) == 3
-    for custom, generic, statement in plans:
-        assert custom <= 6 and generic >= 5, (custom, generic, statement[:80])
-
-
 def test_a_claim_finds_its_work_behind_a_backlog_of_other_kinds(database_url: str) -> None:
     """An idle lane's question reads a bounded number of due jobs, then lets
     the claim itself look past the ones that are not the lane's."""

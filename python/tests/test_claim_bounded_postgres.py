@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from contextlib import closing
 
 import psycopg
 import pytest
@@ -11,6 +12,7 @@ from claim_jobs_postgres_support import (
 )
 from domain_test_support import domain_database
 
+from clashlens import db
 from clashlens.db import (
     PYTHON_LIVE_PRIORITY,
     PYTHON_RESET_PRIORITY,
@@ -378,6 +380,75 @@ def _insert_daily_jobs(connection: psycopg.Connection, count: int, due: str) -> 
         (due, due, count),
     )
     connection.execute("ANALYZE python_processing_jobs")
+
+
+def test_claims_of_named_jobs_stop_being_planned_again(
+    database_url: str, production_depth: str
+) -> None:
+    # Small tables hide repeated planning: PostgreSQL can reuse an ordinary
+    # array lookup on a few jobs, or on an empty history of attempts.
+    with domain_database(database_url, template=production_depth) as info:
+        with psycopg.connect(info, autocommit=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO python_processing_attempts (
+                    job_id, attempt_number, lease_owner, lease_token,
+                    started_at, lease_expires_at, state
+                )
+                SELECT id, attempt_count, lease_owner, lease_token,
+                       lease_expires_at - interval '30 seconds', lease_expires_at, 'running'
+                FROM python_processing_jobs WHERE status = 'leased'
+                """
+            )
+            connection.execute("ANALYZE python_processing_attempts")
+        with closing(Database(info, max_size=1)) as database:
+            job_ids = database.newest_job_plan(limit=20)
+            assert len(job_ids) == 20
+            for job_id in job_ids:
+                claim = database.claim_job(
+                    owner="lane", job_id=job_id, work_types=RESPONSE_WORK_TYPES
+                )
+                assert claim is not None and claim.job_id == job_id
+            with database.connection() as connection:
+                plans = connection.execute(
+                    "SELECT custom_plans, generic_plans, left(ltrim(statement), 80)"
+                    " FROM pg_prepared_statements WHERE statement LIKE '%WITH candidate%'"
+                    " OR statement LIKE '%max(attempt_number)%'"
+                    " OR statement LIKE '%attempt_count = job.attempt_count%'"
+                ).fetchall()
+    assert len(plans) == 3, plans
+    assert all(reused > individual for individual, reused, _ in plans), plans
+
+
+def test_idle_poll_skips_finished_jobs_at_production_depth(
+    database_url: str, production_depth: str
+) -> None:
+    # A poll after the backlog clears can still get a plan for a busy queue.
+    # Its limit cannot stop a table scan when fewer jobs than the limit are due.
+    with domain_database(database_url, template=production_depth) as info:
+        with psycopg.connect(info, autocommit=True) as connection:
+            connection.execute(
+                "ALTER TABLE python_processing_jobs SET (autovacuum_enabled = false)"
+            )
+            _insert_daily_jobs(connection, 8, "1 minute")
+            connection.execute(
+                """
+                UPDATE python_processing_jobs
+                SET status = 'complete', completed_at = clock_timestamp(),
+                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+                WHERE work_type = 'process_observation' AND due_at <= statement_timestamp()
+                """
+            )
+            params = {"kinds": ["reconcile_pass"]}
+            assert connection.execute(db._DUE_WORK, params).fetchone() == (False,)
+            for refreshed in (False, True):
+                if refreshed:
+                    connection.execute("ANALYZE python_processing_jobs")
+                plan = connection.execute(
+                    f"EXPLAIN (ANALYZE, COSTS OFF) {db._DUE_WORK}", params
+                )
+                text = "\n".join(_database_text(row[0]) for row in plan)
+                assert "Seq Scan on python_processing_jobs" not in text, text
 
 
 def test_limited_claims_find_their_work_behind_the_other_kind(

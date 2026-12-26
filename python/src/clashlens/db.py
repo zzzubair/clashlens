@@ -132,9 +132,9 @@ def _ids_with_one_plan(placeholder: str) -> str:
 def _due_statement() -> str:
     """A full sample means maybe, even if every job in it is for another lane.
 
-    Split the due ranges as the queue indexes do. Expired leases have one
-    index across all priorities. Only the full claim decides eligibility,
-    ordering and holds, and only it locks jobs.
+    Give each range its index order and limit. Otherwise a plan for a busy
+    queue can scan every finished job just after the queue drains. Only the
+    full claim decides eligibility, ordering and holds, and only it locks jobs.
     """
     priorities = f"({_BACKGROUND}, {PYTHON_LIVE_PRIORITY})"
     waiting = (
@@ -142,15 +142,20 @@ def _due_statement() -> str:
         "state = 'waiting_dependency'",
     )
     ranges = [
-        f"{state} AND priority {operator} {priorities} AND due_at <= statement_timestamp()"
-        for state in waiting for operator in ("IN", "NOT IN")
+        (f"{state} AND priority {operator} {priorities} AND due_at <= statement_timestamp()", order)
+        for state in waiting
+        for operator, order in (("IN", "priority, due_at, created_at, id"),
+                                ("NOT IN", "due_at, created_at, id"))
     ]
-    ranges.append("state = 'leased' AND attempt_count < max_attempts"
-                  " AND lease_expires_at <= statement_timestamp()")
+    ranges.append((
+        "state = 'leased' AND attempt_count < max_attempts AND lease_expires_at <= statement_timestamp()",
+        "lease_expires_at, due_at, created_at, id",
+    ))
     sample = " UNION ALL ".join(
-        f"SELECT work_type FROM python_processing_jobs_worker WHERE {condition}"
+        f"(SELECT work_type FROM python_processing_jobs_worker WHERE {condition}"
         f" AND claim_compatibility_version IN {job_contracts.CLAIM_VERSIONS}"
-        for condition in ranges
+        f" ORDER BY {order} LIMIT {_DUE_JOBS_READ})"
+        for condition, order in ranges
     )
     return f"""
         SELECT count(*) = {_DUE_JOBS_READ}
