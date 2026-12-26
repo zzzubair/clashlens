@@ -882,9 +882,10 @@ def test_the_1700_country_list_shows_a_battle_the_game_left_out(
     LEFT_OUT is #8V28L2C8P, 23 December 2026, from its saved battles and
     readings: the game left out its 15:06:46 defense for 40, and its last,
     at 04:34:00, was also for 40. Every reading 40 above its battles came
-    within minutes of one of them, so each could be late. The game's country
-    list at 17:00:21 still said 5,138, 40 above. The board showed 5,058
-    confirmed; the game's list at the Reset said 5,098.
+    within minutes of one of them, so each could be late, and its
+    05:57:30 one, after the Reset, was no longer above them. The game's
+    country list at 17:00:21 still said 5,138, 40 above. The board showed
+    5,058 confirmed; the game's list at the Reset said 5,098.
     FROZEN has the same day, but the list still names its total of the day
     before, 5,027, as a few players' entries do for days: it says nothing.
 
@@ -896,7 +897,7 @@ def test_the_1700_country_list_shows_a_battle_the_game_left_out(
         (7, 14, 3, -32), (7, 15, 55, 40), (7, 20, 4, 40), (8, 50, 9, -40), (15, 6, 46, -40))]
     battles += [Battle(_at(*at), change, change > 0) for *at, change in (
         (4, 34, 0, -40), (5, 13, 4, 40), (5, 15, 55, 40), (5, 18, 39, 40), (5, 20, 43, -14),
-        (5, 21, 24, 40))]
+        (5, 21, 24, 40), (5, 36, 7, 28), (5, 38, 48, 40), (5, 41, 21, 40), (5, 43, 51, -40))]
     readings = [(_at(*at) - timedelta(days=1), trophies) for *at, trophies in (
         (5, 26, 19, 5048), (5, 35, 31, 5058), (6, 7, 13, 4986), (6, 22, 46, 5066),
         (7, 5, 7, 5037), (7, 13, 29, 5106), (7, 21, 15, 5138), (7, 30, 19, 5178),
@@ -920,7 +921,7 @@ def test_the_1700_country_list_shows_a_battle_the_game_left_out(
             story.reads(at, dict.fromkeys(story.players, trophies))
             story.run_worker()
         story.reset(end, dict.fromkeys(story.players, (5098, SEASON)))
-        for at, trophies in ((_at(5, 21, 45), 5138), (_at(5, 24, 30), 5218)):
+        for at, trophies in ((_at(5, 21, 45), 5138), (_at(5, 24, 30), 5218), (_at(5, 57, 30), 5272)):
             story.reads(at, dict.fromkeys(story.players, trophies))
             story.run_worker()
         story.wait(timedelta(hours=1))
