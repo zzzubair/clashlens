@@ -1,5 +1,7 @@
 import type { MetaDescriptor } from "react-router";
 
+import type { RootLoaderData } from "./root-data";
+
 export interface BlogPostSummary {
   slug: string;
   title: string;
@@ -72,17 +74,29 @@ export function pageMeta(page: PageMeta): MetaDescriptor[] {
   ];
 }
 
+export type RouteMatches = readonly ({ id: string; loaderData: unknown } | undefined)[];
+
+function rootData(matches: RouteMatches): RootLoaderData | undefined {
+  return matches.find((match) => match?.id === "root")?.loaderData as
+    RootLoaderData | undefined;
+}
+
+export function pictureForLinksWithoutTheirOwn(matches: RouteMatches): string {
+  return rootData(matches)?.newLook
+    ? "/sundown/og-clashlens.png"
+    : "/images/og-clashlens.png";
+}
+
 /**
  * The tags for a public page at `path`, with the site's public origin from
  * the root loader. Without it, the settings being unreadable, only the title
  * and description.
  */
 export function publicPageMeta(
-  matches: readonly ({ id: string; loaderData: unknown } | undefined)[],
+  matches: RouteMatches,
   page: { path: string; title: string; description: string },
 ): MetaDescriptor[] {
-  const root = matches.find((match) => match?.id === "root")?.loaderData;
-  const origin = (root as { origin?: string | null } | undefined)?.origin;
+  const origin = rootData(matches)?.origin;
   if (!origin)
     return [
       { title: `${page.title} · Clash Lens` },
@@ -94,7 +108,7 @@ export function publicPageMeta(
     url: `${origin}${page.path}`,
     origin,
     type: "website",
-    image: "/images/og-clashlens.png",
+    image: pictureForLinksWithoutTheirOwn(matches),
     imageAlt: "The Clash Lens logo",
   });
 }

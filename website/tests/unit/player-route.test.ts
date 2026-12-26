@@ -210,6 +210,26 @@ describe("player route historical independence", () => {
     expect(data.refreshError).not.toBeNull();
   });
 
+  it("offers Season Wrapped only with Wrapped and the new look both on", async () => {
+    mocks.createPythonClient.mockReturnValue({
+      getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),
+      getPlayerSeasons: vi.fn().mockResolvedValue(SEASONS),
+      getPlayerSeason: vi.fn(),
+    });
+    const open = async (look: string) => {
+      vi.stubEnv("CLASHLENS_SEASON_WRAPPED_ENABLED", "true");
+      vi.stubEnv("CLASHLENS_NEW_LOOK", look);
+      const data = await playerLoader({
+        request: requestFor(null),
+        params: { tag: TAG },
+      } as never);
+      vi.unstubAllEnvs();
+      return data.wrappedAtMs;
+    };
+    expect(await open("")).toBeNull();
+    expect(await open("true")).toEqual(expect.any(Number));
+  });
+
   it("reports an unavailable season without substituting live detail", async () => {
     mocks.createPythonClient.mockReturnValue({
       getPlayer: vi.fn().mockRejectedValue(new PythonApiError(404, { error: "missing" })),

@@ -1,0 +1,32 @@
+/* The way into Season Wrapped from a player's page and the Dashboard: a small
+   sign of its own, one line high. */
+.wrapped-link.wrapped-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.75rem;
+  align-items: center;
+  min-height: 3.25rem;
+  margin-block: 1.25rem;
+  padding: 0.6rem 1rem;
+  text-decoration: none;
+}
+
+.wrapped-link:hover .wrapped-link-title {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+}
+
+.wrapped-link-title {
+  font: 800 1.125rem/1.2 var(--lk-title);
+}
+
+.wrapped-link-dates {
+  color: var(--lk-soft);
+}
+
+.wrapped-link-arrow {
+  margin-left: auto;
+  color: var(--lk-link);
+  font-weight: 800;
+}

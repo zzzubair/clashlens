@@ -1,9 +1,14 @@
 import type { FrontPageData } from "../components/FrontPage";
 import type { OwnerChoices } from "../components/ViewAs";
 import type { LinkedPlayerCard } from "./account-contracts";
-import type { PlayerPage, WebsiteErrorResponse } from "./contracts";
+import type { PlayerPage, SummarizedSeasonRef, WebsiteErrorResponse } from "./contracts";
 import type { DashboardSettings } from "./dashboard";
 import type { CardReads } from "./dashboard-cards";
+
+export interface DashboardPreview {
+  layout: "today" | "current";
+  day: "live" | "sample";
+}
 
 export type DashboardLoaderData =
   | ({ kind: "signed-out" } & FrontPageData)
@@ -21,6 +26,7 @@ export type DashboardLoaderData =
       /** The selected account's player page, when it left Legend I this Season. */
       leftPlayer: PlayerPage | null;
       idempotencyKey: string;
+      preview?: DashboardPreview | null;
       /** The signed-in account is the site owner, who may View as any player. */
       canViewAs?: boolean;
       /**
@@ -30,6 +36,7 @@ export type DashboardLoaderData =
       viewAs?: { tag: string; name: string | null } | "not-found" | null;
       /** The owner's own pin and Discord switches; null for anyone else. */
       ownerChoices?: OwnerChoices | null;
+      wrapped?: { seasons: Promise<SummarizedSeasonRef[] | null>; atMs: number } | null;
     };
 
 export interface DashboardActionData {

@@ -28,7 +28,7 @@ export type DashboardEditEvent =
   | { type: "openSettings"; card: CardId }
   | { type: "closeSettings" }
   | { type: "dragStart"; card: CardId }
-  | { type: "dragOver"; over: CardId; before: boolean }
+  | { type: "dragOver"; over: CardId; before: boolean; today: boolean }
   | { type: "dragEnd" }
   | { type: "done"; after: DashboardActionData | undefined }
   | { type: "answered"; answer: DashboardActionData | undefined }
@@ -84,7 +84,7 @@ export function dashboardEditStep(
     case "dragOver": {
       const { dragging } = state;
       if (dragging === null) return state;
-      const was = shownCards(state.draft);
+      const was = shownCards(state.draft, event.today);
       const list = was.filter((card) => card !== dragging);
       list.splice(list.indexOf(event.over) + (event.before ? 0 : 1), 0, dragging);
       return list.join() === was.join() ? state : { ...state, draft: list };

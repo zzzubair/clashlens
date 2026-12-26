@@ -52,6 +52,7 @@ import {
 import { CardHead, CardNote } from "./DashboardParts";
 import { updatedAgo } from "../lib/age-format";
 import { LegendDayCard, dayReadAt } from "./LegendDayCard";
+import { FollowSample, TodayClock, TodayLayout } from "./DashboardToday";
 import { OpponentsCard, useBasesDay, type BasesDay } from "./OpponentsCard";
 import {
   HeatMapCard,
@@ -61,6 +62,9 @@ import {
 } from "./SeasonCards";
 
 interface ViewContext {
+  today: boolean;
+  dayCard: boolean;
+  clock: boolean;
   tag: string;
   viewAs: string | null;
   dayOver: boolean;
@@ -71,6 +75,7 @@ interface ViewContext {
   saving: boolean;
   pickGroup: (groupId: string) => void;
   retryCard: (card: keyof CardDataMap) => void;
+  story: ((data: CardDataMap["heat-map"]) => ReactNode) | null;
 }
 
 const CARD_VIEWS: {
@@ -79,7 +84,18 @@ const CARD_VIEWS: {
     context: ViewContext,
   ) => ReactNode;
 } = {
-  "legend-day": (data, context) => <LegendDayCard {...data} nowMs={context.nowMs} />,
+  "legend-day": (data, context) => (
+    <>
+      <LegendDayCard
+        {...data}
+        nowMs={data.sample?.asOfMs ?? context.nowMs}
+        countdown={!context.today || !context.clock}
+      />
+      {data.sample ? (
+        <FollowSample days={context.basesDay} day={data.sample.day} />
+      ) : null}
+    </>
+  ),
   bases: (data, context) => (
     <OpponentsCard
       dayNumber={data.dayNumber}
@@ -92,11 +108,32 @@ const CARD_VIEWS: {
   "armies-defense": (data) => <ArmiesOnDefenseCard data={data} />,
   "armies-offense": (data) => <ArmiesOnOffenseCard data={data} />,
   "legend-clock": (data, context) => (
-    <ClockCard data={data} nowMs={context.nowMs} timeZone={context.timeZone} />
+    <>
+      {data.sample && !context.dayCard ? (
+        <>
+          <p className="legend-day-sample">
+            Sample: Legend day {data.sample.day} replayed
+          </p>
+          <FollowSample days={context.basesDay} day={data.sample.day} />
+        </>
+      ) : null}
+      {context.today && context.dayCard ? (
+        <TodayClock data={data} nowMs={context.nowMs} timeZone={context.timeZone} />
+      ) : (
+        <ClockCard
+          data={data}
+          nowMs={data.sample?.asOfMs ?? context.nowMs}
+          timeZone={context.timeZone}
+        />
+      )}
+    </>
   ),
-  goal: (data) => <GoalCard data={data} />,
-  "rivals-watch": (data) => <RivalsCard data={data} />,
-  "heat-map": (data) => <HeatMapCard data={data} />,
+  goal: (data, context) => <GoalCard data={data} near={context.today} />,
+  "rivals-watch": (data, context) => (
+    <RivalsCard data={data} title={context.today ? "Near you" : undefined} />
+  ),
+  "heat-map": (data, context) =>
+    context.story ? context.story(data) : <HeatMapCard data={data} />,
   cutoffs: (data) => <CutoffsCard data={data} />,
   "season-graph": (data) => <SeasonGraphCard data={data} />,
   "recent-form": (data) => <RecentFormCard data={data} />,
@@ -148,7 +185,15 @@ function cardBody(
   editing: boolean,
   context: ViewContext,
 ): ReactNode {
-  const title = CARDS[card].title;
+  const title = context.story ? "Season story" : CARDS[card].title;
+  const frame = (node: ReactNode) =>
+    context.story ? (
+      <section className="da-story" aria-label={title}>
+        {node}
+      </section>
+    ) : (
+      node
+    );
   if (context.dayOver || !hasView(card))
     return <CardHead icon={CARDS[card].icon} title={title} />;
   const note = (text: string) => (
@@ -159,7 +204,7 @@ function cardBody(
   );
   if (context.viewAs !== null && ACCOUNT_CARDS.includes(card))
     return note("Your Watchlists stay off while you view as another player.");
-  const failed = (
+  const failed = frame(
     <>
       <CardHead icon={CARDS[card].icon} title={title} />
       <CardNote>This card could not be loaded right now.</CardNote>
@@ -170,9 +215,9 @@ function cardBody(
       >
         Try again
       </button>
-    </>
+    </>,
   );
-  const loading = <div aria-busy="true">{note("Loading…")}</div>;
+  const loading = frame(<div aria-busy="true">{note("Loading…")}</div>);
   const read = reads?.[card];
   if (read === undefined)
     return editing && reads !== null
@@ -663,6 +708,9 @@ export function Dashboard({
   dayOver,
   idempotencyKey,
   fetcher,
+  hide = [],
+  today = false,
+  story = null,
 }: {
   tag: string;
   viewAs?: string | null;
@@ -671,6 +719,9 @@ export function Dashboard({
   dayOver: boolean;
   idempotencyKey: string;
   fetcher: FetcherWithComponents<DashboardActionData>;
+  hide?: readonly CardId[];
+  today?: boolean;
+  story?: ViewContext["story"];
 }) {
   const refresher = useFetcher<DashboardLoaderData>();
   const [ownLayout, setOwnLayout] = useState<DashboardSettings["layout"]>(null);
@@ -753,9 +804,9 @@ export function Dashboard({
   const save = (next: DashboardSettings) =>
     saveSettings(fetcher, viewAs, idempotencyKey, next);
 
-  const cards = shownCards(editing ? draft : settings.layout);
-  const wide = cardPlaces(cards, 3, !editing);
-  const medium = cardPlaces(cards, 2, !editing);
+  const layout = editing ? draft : settings.layout;
+  const layoutCards = shownCards(layout, today);
+  const cards = layoutCards.filter((card) => editing || !hide.includes(card));
   const change = (next: CardId[], message: string) =>
     dispatch({ type: "change", draft: next, status: message });
   const cancel = () => dispatch({ type: "cancel" });
@@ -786,7 +837,7 @@ export function Dashboard({
       const before = stacked
         ? event.clientY < box.top + box.height / 2
         : event.clientX < box.left + box.width / 2;
-      dispatch({ type: "dragOver", over, before });
+      dispatch({ type: "dragOver", over, before, today });
     };
     const stop = () => dispatch({ type: "dragEnd" });
     window.addEventListener("pointermove", move);
@@ -797,9 +848,12 @@ export function Dashboard({
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
     };
-  }, [dragging]);
+  }, [dragging, today]);
 
   const context: ViewContext = {
+    today: today && !editing,
+    dayCard: cards.includes("legend-day"),
+    clock: cards.includes("legend-clock"),
     tag,
     viewAs,
     dayOver,
@@ -810,86 +864,18 @@ export function Dashboard({
     saving,
     pickGroup: (groupId) => save({ ...settings, group: groupId }),
     retryCard: (card) => dispatchCards({ type: "outdated", cards: [card] }),
+    story: null,
   };
-  const firstVisit = settings.layout === null && !editing && viewAs === null;
-  const error = answer?.error;
-
-  return (
-    <>
-      {!editing ? (
-        <DashboardTools
-          tag={tag}
-          saving={saving}
-          fresh={
-            dayOver || cards.includes("legend-day") ? null : (
-              <Freshness reads={reads} nowMs={nowMs} />
-            )
-          }
-          customise={() => dispatch({ type: "customise", layout: settings.layout })}
-        />
-      ) : null}
-      {editing ? (
-        <div className="dash-editbar" role="region" aria-label="Customise dashboard">
-          <b className="dash-editbar-title">Customise dashboard</b>
-          <span className="dash-editbar-state">
-            {draft === "default" ? "Default layout" : "Your own layout"}
-          </span>
-          <span className="sr-only" role="status">
-            {edit.status}
-          </span>
-          <button
-            type="button"
-            className="button button-secondary"
-            disabled={saving}
-            onClick={() => dispatch({ type: "openAdd" })}
-          >
-            <DashboardIcon name="plus" /> Add
-            <span className="dash-editbar-long"> a card</span>
-          </button>
-          <button
-            type="button"
-            className="button button-secondary"
-            disabled={saving || draft === "default"}
-            onClick={() => dispatch({ type: "useDefault" })}
-          >
-            Use default<span className="dash-editbar-long"> layout</span>
-          </button>
-          <button
-            type="button"
-            className="button button-secondary"
-            disabled={saving}
-            onClick={cancel}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="button button-primary"
-            disabled={saving}
-            onClick={() => {
-              if (viewAs !== null) {
-                setOwnLayout(draft);
-                return dispatch({ type: "kept" });
-              }
-              dispatch({ type: "done", after: fetcher.data });
-              save({ ...settings, layout: draft });
-            }}
-          >
-            <DashboardIcon name="check" /> {finishing && saving ? "Saving…" : "Done"}
-          </button>
-          {error ? (
-            <p className="dash-editbar-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-        </div>
-      ) : error ? (
-        <p className="notice notice-warning" role="alert">
-          {error}
-        </p>
-      ) : null}
+  const storyShown =
+    story !== null && !editing && layoutCards.includes("heat-map")
+      ? cardBody("heat-map", reads, false, { ...context, story })
+      : null;
+  const grid = (shown: CardId[]) => {
+    const wide = cardPlaces(shown, 3, !editing);
+    const medium = cardPlaces(shown, 2, !editing);
+    return (
       <div className={`dash-grid${editing ? " dash-grid-editing" : ""}`}>
-        {cards.map((card, index) => (
+        {shown.map((card, index) => (
           <section
             key={card}
             className={`dash-card dash-card-${CARDS[card].size}${dragging === card ? " dash-card-dragging" : ""}`}
@@ -978,7 +964,99 @@ export function Dashboard({
           </section>
         ))}
       </div>
-      {cards.length === 0 ? (
+    );
+  };
+  const firstVisit = settings.layout === null && !editing && viewAs === null;
+  const error = answer?.error;
+
+  return (
+    <>
+      {!editing ? (
+        <DashboardTools
+          tag={tag}
+          saving={saving}
+          fresh={
+            dayOver || cards.includes("legend-day") ? null : (
+              <Freshness reads={reads} nowMs={nowMs} />
+            )
+          }
+          customise={() => dispatch({ type: "customise", layout: settings.layout })}
+        />
+      ) : null}
+      {editing ? (
+        <div className="dash-editbar" role="region" aria-label="Customise dashboard">
+          <b className="dash-editbar-title">Customise dashboard</b>
+          <span className="dash-editbar-state">
+            {draft === "default" ? "Default layout" : "Your own layout"}
+          </span>
+          <span className="sr-only" role="status">
+            {edit.status}
+          </span>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={saving}
+            onClick={() => dispatch({ type: "openAdd" })}
+          >
+            <DashboardIcon name="plus" /> Add
+            <span className="dash-editbar-long"> a card</span>
+          </button>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={saving || draft === "default"}
+            onClick={() => dispatch({ type: "useDefault" })}
+          >
+            Use default<span className="dash-editbar-long"> layout</span>
+          </button>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={saving}
+            onClick={cancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={saving}
+            onClick={() => {
+              if (viewAs !== null) {
+                setOwnLayout(draft);
+                return dispatch({ type: "kept" });
+              }
+              dispatch({ type: "done", after: fetcher.data });
+              save({ ...settings, layout: draft });
+            }}
+          >
+            <DashboardIcon name="check" /> {finishing && saving ? "Saving…" : "Done"}
+          </button>
+          {error ? (
+            <p className="dash-editbar-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : error ? (
+        <p className="notice notice-warning" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {context.today ? (
+        <TodayLayout
+          cards={layoutCards}
+          body={(card) => cardBody(card, reads, false, context)}
+          grid={grid}
+          story={storyShown}
+        />
+      ) : (
+        <>
+          {storyShown}
+          {grid(cards)}
+        </>
+      )}
+      {layoutCards.length === 0 ? (
         <div className="dash-empty">
           <b>Your dashboard is empty</b>
           <button

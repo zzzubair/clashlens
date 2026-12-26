@@ -39,8 +39,9 @@ import { SeasonHeatMap, heatDays } from "../components/SeasonSummary";
 import { SelectedSeason } from "../components/SelectedSeason";
 import { TagSearchAgain } from "../components/TagSearchAgain";
 import { TrophyLine } from "../components/TrophyLine";
+import { WrappedLink } from "../components/WrappedLink";
 import detailsStyles from "../details.css?url";
-import { pageMeta } from "../lib/blog";
+import { pageMeta, pictureForLinksWithoutTheirOwn, type RouteMatches } from "../lib/blog";
 import type {
   HistoricalSeasonSummary,
   PastSeasonFinish,
@@ -124,6 +125,7 @@ export interface PlayerLoaderData {
   liveRank?: Promise<LiveRankRead | null>;
   // The site's public address, for absolute links in link previews.
   origin?: string;
+  wrappedAtMs?: number | null;
 }
 
 export async function loader({
@@ -198,6 +200,9 @@ export async function loader({
   const crews = import("../services/crews.server")
     .then((api) => api.getPlayerCrews(normalizedTag))
     .catch(() => null);
+  const wrappedOpen = import("../server/config.server").then((config) =>
+    config.isSeasonWrappedEnabled(),
+  );
   const origin = import("../server/blog.server").then(({ blogOrigin }) =>
     blogOrigin(request),
   );
@@ -292,12 +297,19 @@ export async function loader({
     liveRank,
     crews: await Promise.race([crews, null]),
     origin: await origin,
+    wrappedAtMs: (await wrappedOpen) ? Date.now() : null,
   };
 }
 
 // Link previews name the player exactly as the served page does, and never
 // show trophies or ranks, which go stale the moment the link is shared.
-export function meta({ loaderData }: { loaderData?: PlayerLoaderData }) {
+export function meta({
+  loaderData,
+  matches = [],
+}: {
+  loaderData?: PlayerLoaderData;
+  matches?: RouteMatches;
+}) {
   const tag = loaderData?.requestedTag;
   if (!tag || !loaderData.origin) return [{ title: "Player not found · Clash Lens" }];
   const player = newestPlayer(loaderData.refreshStatus, loaderData);
@@ -313,7 +325,7 @@ export function meta({ loaderData }: { loaderData?: PlayerLoaderData }) {
     url: `${loaderData.origin}${canonicalPlayerPath(tag)}`,
     origin: loaderData.origin,
     type: "website",
-    image: "/images/og-clashlens.png",
+    image: pictureForLinksWithoutTheirOwn(matches),
     imageAlt: "The Clash Lens logo",
   });
 }
@@ -420,6 +432,15 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         currentAvailable={currentAvailable}
       />
     );
+  const wrappedLink =
+    data.requestedTag && data.wrappedAtMs ? (
+      <WrappedLink
+        tag={data.requestedTag}
+        seasons={data.seasons}
+        selectedSeason={data.selectedSeason}
+        nowMs={data.wrappedAtMs}
+      />
+    ) : null;
   const allHistory = seasonExpired ? [] : selectPlayerHistory(player);
   // A partial Season's log: one row for each stretch with no Legend I
   // battles, in place of its days.
@@ -674,6 +695,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         {data.selectedSeason === null && current && shape ? (
           <SeasonStory shape={shape} />
         ) : null}
+        {wrappedLink}
         {data.selectedSeason !== null ? (
           <SelectedSeason
             seasonId={data.selectedSeason}
@@ -842,6 +864,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         <SeasonsError tag={trackedPlayer.tag} selectedSeason={data.selectedSeason} />
       ) : null}
       {data.selectedSeason === null && shape ? <SeasonStory shape={shape} /> : null}
+      {wrappedLink}
       {data.selectedSeason !== null ? (
         <SelectedSeason
           seasonId={data.selectedSeason}

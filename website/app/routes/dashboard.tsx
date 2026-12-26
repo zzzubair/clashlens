@@ -1,7 +1,12 @@
-import type { DashboardLoaderData, DashboardActionData } from "../lib/dashboard-data";
-import { useEffect, useRef, useState } from "react";
+import type {
+  DashboardActionData,
+  DashboardLoaderData,
+  DashboardPreview,
+} from "../lib/dashboard-data";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import {
+  Await,
   Link,
   data,
   redirect,
@@ -9,20 +14,27 @@ import {
   useLoaderData,
   useNavigation,
   useRevalidator,
+  useRouteLoaderData,
   useSearchParams,
 } from "react-router";
 import { BattleStatistics } from "../components/BattleStatistics";
 import { getTrackedLeaderboard } from "../services/leaderboard.server";
-import { getPlayer } from "../services/players.server";
+import { getPlayer, getPlayerSeasons } from "../services/players.server";
 import { getPublicUser } from "../services/public-user.server";
 
 import { Dashboard } from "../components/DashboardGrid";
 import { DashboardIcon } from "../components/DashboardIcon";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { FRONT_PAGE_PLAYERS, FrontPage } from "../components/FrontPage";
+import { DashboardHero } from "../components/DashboardHero";
+import { DashboardPicker } from "../components/DashboardToday";
+import { HomeA } from "../components/HomeA";
+import { SeasonDaysBoard } from "../components/SeasonDaysBoard";
 import { SeasonStory } from "../components/SeasonStory";
 import { ViewAsBar, ViewAsForm } from "../components/ViewAs";
+import { WrappedLink } from "../components/WrappedLink";
 import type { LinkedPlayerCard } from "../lib/account-contracts";
+import type { RootLoaderData } from "../lib/root-data";
 import { publicPageMeta } from "../lib/blog";
 import type { Calendar, PlayerPage, WebsiteErrorResponse } from "../lib/contracts";
 import type { DashboardSettings } from "../lib/dashboard";
@@ -36,7 +48,7 @@ import {
   serializeSettings,
   shownCards,
 } from "../lib/dashboard";
-import type { CardReads } from "../lib/dashboard-cards";
+import type { CardReads, SeasonData } from "../lib/dashboard-cards";
 import { retryShownPage } from "../lib/keep-page";
 import { leftDate, leftLine, type LeftLegendI } from "../lib/left-legend";
 import { LOOKUP_MESSAGES } from "../lib/player-lookup-text";
@@ -51,6 +63,9 @@ import "../dashboard-armies.css";
 import "../front-page.css";
 import "../player.css";
 import "../view-as.css";
+import "../look-home.css";
+import "../look-dashboard.css";
+import "../look-today.css";
 
 // Never kept by Cloudflare or any other shared cache: View as above all.
 const NO_STORE = { "Cache-Control": "private, no-store" };
@@ -87,8 +102,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (query.has("q")) {
     throw redirect(`/search?${new URLSearchParams({ q: query.get("q") ?? "" })}`);
   }
-  const { getWebsiteConfig, isDashboardEnabled } =
-    await import("../server/config.server");
+  const {
+    getWebsiteConfig,
+    isDashboardEnabled,
+    isNewLookEnabled,
+    isSeasonWrappedEnabled,
+  } = await import("../server/config.server");
   const { readLoginIdentity, freshIdempotencyKey, isAccountNotFoundError } =
     await import("../server/actions.server");
   let config;
@@ -165,6 +184,11 @@ export async function loader({ request }: Route.LoaderArgs) {
         players[0] ??
         null);
 
+  const preview = dashboardPreview(request, isNewLookEnabled());
+  const wrapped =
+    selected && !only && isSeasonWrappedEnabled()
+      ? { seasons: getPlayerSeasons(selected.tag).catch(() => null), atMs: Date.now() }
+      : null;
   let cards: CardReads = {};
   if (selected?.state === "tracking") {
     const { readCards, settleWithin } = await import("../services/dashboard.server");
@@ -179,6 +203,9 @@ export async function loader({ request }: Route.LoaderArgs) {
           selected,
           settings,
           waitForBoard: query.get("board") === "wait",
+          sample: preview?.day === "sample",
+          goalLine: preview?.layout === "today",
+          seasons: wrapped?.seasons,
         },
         identity,
       ),
@@ -220,6 +247,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       })(),
       leftPlayer,
       idempotencyKey,
+      preview,
       canViewAs: owner.owner,
       viewAs:
         viewing === undefined
@@ -236,9 +264,22 @@ export async function loader({ request }: Route.LoaderArgs) {
             idempotencyKey,
           }
         : null,
+      wrapped,
     },
     { headers: NO_STORE },
   );
+}
+
+function dashboardPreview(request: Request, newLook: boolean): DashboardPreview | null {
+  if (!newLook) return null;
+  const cookie = (name: string) =>
+    new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(
+      request.headers.get("Cookie") ?? "",
+    )?.[1];
+  return {
+    layout: cookie("cl-dash") === "current" ? "current" : "today",
+    day: cookie("cl-day") === "sample" ? "sample" : "live",
+  };
 }
 
 /** The front page, with the top players when the private API answers. */
@@ -400,7 +441,7 @@ function AccountTabs({
 }) {
   const [searchParams] = useSearchParams();
   return (
-    <nav className="dash-accounts" aria-label="Your Clash players">
+    <nav className="dash-accounts" aria-label="Your Clash players" data-plot="open">
       <span className="dash-account-track">
         {players.map((player) => {
           const next = new URLSearchParams(searchParams);
@@ -480,7 +521,9 @@ export default function DashboardRoute() {
     loaderData.kind === "signed-in" ? loaderData.dayEndsMs : Number.POSITIVE_INFINITY,
     loaderData.kind === "signed-in" ? loaderData.cards : null,
   );
-  if (loaderData.kind === "signed-out") return <FrontPage data={loaderData} />;
+  const newLook = useRouteLoaderData<RootLoaderData>("root")?.newLook === true;
+  if (loaderData.kind === "signed-out")
+    return newLook ? <HomeA data={loaderData} /> : <FrontPage data={loaderData} />;
   if (loaderData.kind === "error") {
     return (
       <main id="main-content" tabIndex={-1} className="page-shell dash-page">
@@ -492,15 +535,19 @@ export default function DashboardRoute() {
       </main>
     );
   }
-  return <SignedInDashboard loaderData={loaderData} dayOver={dayOver} />;
+  return (
+    <SignedInDashboard loaderData={loaderData} dayOver={dayOver} newLook={newLook} />
+  );
 }
 
 function SignedInDashboard({
   loaderData,
   dayOver,
+  newLook,
 }: {
   loaderData: Extract<DashboardLoaderData, { kind: "signed-in" }>;
   dayOver: boolean;
+  newLook: boolean;
 }) {
   // A switch shows the new player's tab and empty cards at once, never the
   // last player's numbers under the new name.
@@ -537,19 +584,37 @@ function SignedInDashboard({
         <ViewAsBar viewAs={viewAs} choices={loaderData.ownerChoices ?? null} />
       </main>
     );
-  return (
-    <main id="main-content" tabIndex={-1} className="page-shell dash-page">
-      <h1 className="sr-only">Dashboard</h1>
+  const tabs =
+    !viewAs && loaderData.players.length > 0 ? (
+      <AccountTabs
+        players={loaderData.players}
+        selectedTag={selectedTag}
+        dayOver={dayOver}
+      />
+    ) : null;
+  const preview = newLook ? (loaderData.preview ?? null) : null;
+  const todayFirst = preview?.layout === "today";
+  const hero =
+    newLook && selected ? (
+      <DashboardHero player={selected} dayOver={dayOver} deck={!todayFirst}>
+        {tabs}
+      </DashboardHero>
+    ) : null;
+  const story =
+    selected && newLook && !dayOver
+      ? (data: SeasonData) => (
+          <SeasonDaysBoard
+            data={data}
+            now={{ trophies: selected.trophies, rank: selected.rank }}
+          />
+        )
+      : null;
+  const body = (
+    <>
       {viewAs ? (
         <ViewAsBar viewAs={viewAs} choices={loaderData.ownerChoices ?? null} />
       ) : null}
-      {!viewAs && loaderData.players.length > 0 ? (
-        <AccountTabs
-          players={loaderData.players}
-          selectedTag={selectedTag}
-          dayOver={dayOver}
-        />
-      ) : null}
+      {hero ? null : tabs}
       {!viewAs && loaderData.canViewAs ? (
         <ViewAsForm pinned={loaderData.ownerChoices?.pinned ?? null} />
       ) : null}
@@ -570,6 +635,22 @@ function SignedInDashboard({
             {retrying ? "Retrying…" : "Try again"}
           </button>
         </p>
+      ) : null}
+      {selected && !switching && loaderData.wrapped ? (
+        <Suspense fallback={null}>
+          <Await resolve={loaderData.wrapped.seasons} errorElement={null}>
+            {(seasons) =>
+              seasons ? (
+                <WrappedLink
+                  tag={selected.tag}
+                  seasons={seasons}
+                  selectedSeason={null}
+                  nowMs={loaderData.wrapped!.atMs}
+                />
+              ) : null
+            }
+          </Await>
+        </Suspense>
       ) : null}
       {selected === null ? (
         loaderData.playersUnavailable ? null : (
@@ -604,8 +685,29 @@ function SignedInDashboard({
             dayOver={dayOver}
             idempotencyKey={loaderData.idempotencyKey}
             fetcher={fetcher}
+            hide={newLook ? ["heat-map"] : []}
+            today={todayFirst}
+            story={story}
           />
         </>
+      )}
+    </>
+  );
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className={newLook ? "dash-page dash-a look-a" : "page-shell dash-page"}
+    >
+      <h1 className="sr-only">Dashboard</h1>
+      {hero}
+      {newLook ? (
+        <div className="lk-wrap da-body">
+          {body}
+          {preview ? <DashboardPicker preview={preview} /> : null}
+        </div>
+      ) : (
+        body
       )}
     </main>
   );

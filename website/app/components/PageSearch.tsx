@@ -12,9 +12,11 @@ import { SearchIcon, SearchSuggestions, usePlayerSuggestions } from "./PlayerSea
 export function PageSearch({
   query = "",
   results,
+  submitLabel = "Search",
 }: {
   query?: string;
   results?: ReactNode;
+  submitLabel?: string;
 }) {
   const suggestions = usePlayerSuggestions(query);
   const { setQuery } = suggestions;
@@ -78,7 +80,7 @@ export function PageSearch({
             onChange={(event) => suggestions.change(event.currentTarget.value)}
           />
           <button type="submit" disabled={searching}>
-            {searching ? "Searching…" : "Search"}
+            {searching ? "Searching…" : submitLabel}
           </button>
         </div>
         <span className="sr-only" id="search-keyboard-help">

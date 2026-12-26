@@ -50,21 +50,28 @@ function topLabel(rank: number): string {
   return `Top ${rank.toLocaleString("en-US")}`;
 }
 
-export function GoalCard({ data }: { data: GoalData }) {
+export function GoalCard({ data, near = false }: { data: GoalData; near?: boolean }) {
   const [shield, setShield] = useState(0);
   const plan = data.plan;
   const title = topLabel(data.rank);
   const head = (meta?: ReactNode) => (
-    <CardHead
-      icon={CARDS["goal"].icon}
-      title={
-        <>
-          {"Goal "}
-          <small className="dash-muted">· {title}</small>
-        </>
-      }
-      meta={meta}
-    />
+    <>
+      <CardHead
+        icon={near ? undefined : CARDS["goal"].icon}
+        title={
+          near ? (
+            title
+          ) : (
+            <>
+              {"Goal "}
+              <small className="dash-muted">· {title}</small>
+            </>
+          )
+        }
+        meta={meta}
+      />
+      {near && data.live ? <LiveGap live={data.live} title={title} /> : null}
+    </>
   );
   if (data.finished === 0) {
     return (
@@ -155,6 +162,34 @@ export function GoalCard({ data }: { data: GoalData }) {
       </p>
       <GoalChart data={data} plan={plan} rest={skip} rank={rank} />
     </>
+  );
+}
+
+function LiveGap({
+  live,
+  title,
+}: {
+  live: NonNullable<GoalData["live"]>;
+  title: string;
+}) {
+  const gap = live.line === null || live.you === null ? null : live.you - live.line;
+  return (
+    <dl className="goal-live">
+      <div>
+        <dt>{title} line now</dt>
+        <dd>{count(live.line)}</dd>
+      </div>
+      <div className={!gap ? undefined : gap > 0 ? "positive" : "negative"}>
+        <dt>
+          {gap === 0
+            ? "Level with the line"
+            : gap && gap > 0
+              ? "Above the line"
+              : "To match the line"}
+        </dt>
+        <dd>{gap === null ? "–" : `${gap < 0 ? "+" : ""}${count(Math.abs(gap))}`}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -596,7 +631,13 @@ function netOf(row: RivalRow): number | null {
   return Math.round((row.offense ?? 0) - Math.abs(row.defense ?? 0));
 }
 
-export function RivalsCard({ data }: { data: RivalsData }) {
+export function RivalsCard({
+  data,
+  title = "Rivals watch",
+}: {
+  data: RivalsData;
+  title?: string;
+}) {
   const [view, setView] = useState<"live" | "season">("live");
   const [allShown, setAllShown] = useState(false);
   const shown = view === "live" ? data.live : data.season;
@@ -608,7 +649,7 @@ export function RivalsCard({ data }: { data: RivalsData }) {
         icon={CARDS["rivals-watch"].icon}
         title={
           <>
-            {"Rivals watch "}
+            {`${title} `}
             <small className="dash-muted">
               · {view === "live" ? "since Reset" : "at last Reset"}
             </small>

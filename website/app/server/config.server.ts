@@ -62,6 +62,18 @@ export function isDashboardEnabled(
   return env.CLASHLENS_DASHBOARD_ENABLED === "true";
 }
 
+export function isNewLookEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.CLASHLENS_NEW_LOOK === "true";
+}
+
+export function isSeasonWrappedEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.CLASHLENS_SEASON_WRAPPED_ENABLED === "true" && isNewLookEnabled(env);
+}
+
 /** Crews stay hidden, as an unknown page, until this is "true". */
 export function isCrewsEnabled(
   env: Record<string, string | undefined> = process.env,
