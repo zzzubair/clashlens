@@ -911,14 +911,19 @@ def test_reset_pair_reads_every_profile_before_the_new_day_then_its_battle_log(
         assert [endpoint for endpoint, _at in _Provider.requests] == ["profile"]
         assert [intent.player_id for intent in due(SEASON_RESET + timedelta(minutes=7, seconds=19))] == [second]
 
-        # From 05:07:20 a profile still owed goes first, with its log after it;
-        # a saved profile's log and the Season's league history follow.
+        # From 05:07:20 a profile still owed goes first and alone once usable;
+        # every log and the Season's league history follow in the sweep's order.
         owed, saved = due(SEASON_RESET + collector_reset.BATTLE_LOG_PASS_FROM)
         assert [needs(owed), needs(saved)] == [
             (second, True, True, True), (first, False, True, True)
         ]
         _Provider.requests.clear()
-        for intent in (owed, saved):
+        assert asyncio.run(collector.intents.collect(owed)) == "profile_saved"
+        logs = due(SEASON_RESET + collector_reset.BATTLE_LOG_PASS_FROM)
+        assert [needs(intent) for intent in logs] == [
+            (first, False, True, True), (second, False, True, True)
+        ]
+        for intent in logs:
             assert asyncio.run(collector.intents.collect(intent)) == "complete"
         assert [endpoint for endpoint, _at in _Provider.requests] == [
             "profile", "battlelog", "leaguehistory", "battlelog", "leaguehistory"
@@ -934,6 +939,40 @@ def test_reset_pair_reads_every_profile_before_the_new_day_then_its_battle_log(
                 WHERE work.kind = 'reset_baseline'
                 """
             ).fetchone()[0]
+
+
+@pytest.mark.parametrize(("profile", "outcome"), [("rejected", "complete"), ("too-large", "failed")])
+def test_a_late_reset_profile_with_no_usable_answer_still_brings_the_rest(
+    database_url: str, tmp_path, profile: str, outcome: str
+) -> None:
+    """A rejected profile request, or one too large to save, is made once; the
+    battle log and league history follow it, and the pair finishes instead of
+    holding ordinary checks and the next Reset."""
+    with (
+        domain_database(database_url) as connection_info,
+        _provider() as origin,
+    ):
+        _players(connection_info, TAG)
+        database = CollectorDatabase(connection_info)
+        sweep_id = database.begin_reset(SEASON_RESET)
+        collector = _collector(origin, database, tmp_path)
+        if profile == "rejected":
+            _Provider.status["profile"] = 400
+        else:
+            _Provider.profile_body = b"x" * (collector.max_body_bytes + 1)
+        (intent,) = database.pending_intents(
+            limit=20, now=SEASON_RESET + collector_reset.BATTLE_LOG_PASS_FROM, interactive=False)
+
+        assert asyncio.run(collector.intents.collect(intent)) == outcome
+        assert [endpoint for endpoint, _at in _Provider.requests] == [
+            "profile", "battlelog", "leaguehistory"
+        ]
+        with psycopg.connect(connection_info) as connection:
+            assert connection.execute(
+                "SELECT status, battle_log_status, league_history_status"
+                " FROM collector_work WHERE kind = 'reset_baseline'"
+            ).fetchone() == (outcome, "observed", "observed")
+        assert database.reset_ready(sweep_id) is True
 
 
 def test_regular_checks_hand_over_to_each_reset_and_back(database_url: str) -> None:
