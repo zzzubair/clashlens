@@ -228,6 +228,10 @@ def test_pekka_titans_name_an_army_only_when_they_lead_it(troops, expected) -> N
                      id="barch-squads-and-a-valkyrie"),
         pytest.param(army(t195=18, t57=4, t58=2, t23=1, t28=1, t1=2), ROCKET_BALLOON,
                      id="barch-squads-behind-rocket-balloons"),
+        pytest.param(army(t195=15, t199=4, t197=2, t58=1, t82=2, t5=2, t55=2, t1=2, t10=1),
+                     BARCH, id="barch-squads-and-balloon-squads"),
+        pytest.param(army(t205=2, t8=1, t202=2, t201=1, t7=1, t1=4), HYDRA,
+                     id="made-up-dragon-squads-beside-miners-and-hog-riders"),
         pytest.param(army(t80=4, t147=3, t7=4, t58=2, t97=1, t5=2, t4=3, t10=2, t1=1),
                      SUPER_BOWLER_SUPER_YETI, id="super-bowlers-level-with-super-yetis"),
         pytest.param(army(t57=9, t7=5, t150=3, t84=4, t123=2, t58=2, t53=1, t82=2, t4=5, t1=4,
@@ -235,9 +239,9 @@ def test_pekka_titans_name_an_army_only_when_they_lead_it(troops, expected) -> N
     ],
 )
 def test_names_the_other_armies_people_use(troops, expected) -> None:
-    """On 25 December 2026 Zubair asked for the armies people use now to be
-    named. These are armies saved that Season: the ones that were in Other,
-    and beside each the nearest one that must keep its own answer."""
+    """Players must find the armies they use by name. These are armies saved in
+    December 2026 (one is made up, where noted by its id): the ones that were
+    in Other, and beside each the nearest one that must keep its own answer."""
     assert classify(troops) == expected
 
 

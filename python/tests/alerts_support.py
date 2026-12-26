@@ -55,7 +55,9 @@ def runtime(tmp_path, monkeypatch):
         database="healthy 0",
         completeness="0",
         battle_day="0",
-        unnamed_armies="27 10 Electro Titan + Witch",
+        unnamed_armies=(
+            '[["Top 1,000", 7895, 9, 8, "Electro Titan + Witch"],'
+            ' ["All tracked players", 95276, 571, 99, "Furnace + Rocket Balloon"]]'),
         reconcile="1 0 0 0 2 2 2 0 1 3",
         health_streaks={},
         site_status=200,

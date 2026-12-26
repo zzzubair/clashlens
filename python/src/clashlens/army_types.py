@@ -137,9 +137,9 @@ COMBINATIONS = (
     Combination(LAVALOON, ((("troop:5",), 12), (("troop:17", "troop:76"), 1)), 40),
     Combination(FIREBALL_SUPER_MINION, ((("troop:84",), 4), (("troop:57",), 8)), 35),
     Combination(SUPER_ARCHER_RUIN_WITCH, ((("troop:27",), 8), (("troop:109",), 3)), 55),
-    Combination(HYBRID, ((("troop:24",), 5), (("troop:11",), 5)), 30),
 )
 LAST_COMBINATIONS = (
+    Combination(HYBRID, ((("troop:24",), 5), (("troop:11",), 5)), 30),
     Combination(FIREBALL_SUPER_MINION,
                 ((("troop:84",), 4), (("troop:57",), 7), (("troop:150",), 2)), 35),
     Combination(BARCH, ((("troop:0",), 100), (("troop:1",), 100)), 50),
@@ -173,6 +173,8 @@ LEADING_PAIRS = {
     frozenset({"troop:80", "troop:147"}): SUPER_BOWLER_SUPER_YETI,
 }
 PAIR_MINIMUM, PAIR_SHARE = 3, 50
+LAST_LEADING_TYPES = frozenset(
+    {HOG_RIDER, MASS_BALLOON, ELECTRO_DRAGON, SUPER_BOWLER_SUPER_YETI})
 
 
 def _camp_space(home_troops: Iterable[Any]) -> tuple[Counter[str], Counter[str]] | None:
@@ -206,8 +208,10 @@ def _main_troops(space: Counter[str]) -> list[tuple[str, Any]]:
 def classify(home_troops: Iterable[Any]) -> int:
     """The type id for an army's home troops, as [troop id, count] pairs.
 
-    ``LAST_COMBINATIONS`` are tried in order and only on an army no other rule
-    names, so they never take one from a named type.
+    ``LAST_COMBINATIONS`` are tried in order, before a type in
+    ``LAST_LEADING_TYPES`` is given and after every other rule: they never take
+    an army from an older name, and a few Balloons beside a majority of
+    Barbarians and Archers do not name it.
     """
     army = _camp_space(home_troops)
     if army is None or not army[1]:
@@ -218,10 +222,10 @@ def classify(home_troops: Iterable[Any]) -> int:
     if matches:
         return matches[0] if len(matches) == 1 else OTHER
     type_id = _leading_type(quantities, _main_troops(space))
-    if type_id != OTHER:
+    if type_id != OTHER and type_id not in LAST_LEADING_TYPES:
         return type_id
     return next((rule.type_id for rule in LAST_COMBINATIONS
-                 if rule.matches(quantities, space, total)), OTHER)
+                 if rule.matches(quantities, space, total)), type_id)
 
 
 def _leading_type(quantities: Counter[str], ranked: list[tuple[str, Any]]) -> int:
@@ -1077,35 +1081,35 @@ def read_day_totals(
     return totals
 
 
-def unnamed_armies(connection: Any) -> tuple[int, int, str] | None:
-    """How much of the newest counted Legend day no name covers: the share of
-    attacks in Other and in its largest unnamed army, in hundredths of a
-    percent, and that army's two largest main troops. Each share is the higher
-    of the Top 1,000's and all tracked players'. None until a day is counted
-    and every army has its type under these rules.
+def unnamed_armies(connection: Any) -> list[tuple[str, int, int, int, str]]:
+    """What no name covers on the newest completed Legend day, for the Top 1,000
+    and for all tracked players: the group, its attacks, those in Other, those
+    with its most used unnamed army, and that army's two largest main troops.
+    Empty until the day's current battles are counted and every army has its
+    type under these rules.
 
     An older partly read army has no saved type and counts as named.
     """
     if not rules_ready(connection):
-        return None
-    day = connection.execute(
+        return []
+    day, snapshot = connection.execute(
         """
-        SELECT counted.ranked_day_start, (
+        SELECT day.ranked_day_start, (
             SELECT id FROM leaderboard_snapshots
             WHERE snapshot_kind = 'frozen' AND state = 'published'
-              AND boundary_at = counted.ranked_day_start + interval '1 day'
+              AND boundary_at = day.ranked_day_start + interval '1 day'
             ORDER BY version DESC LIMIT 1)
-        FROM army_type_counted_days AS counted
-        ORDER BY counted.ranked_day_start DESC LIMIT 1
+        FROM army_analytics_completed_days AS day
+        ORDER BY day.ranked_day_start DESC LIMIT 1
         """
-    ).fetchone()
-    if day is None:
-        return None
-    totals, other = [0, 0], [0, 0]
-    unnamed: dict[str, list[int]] = {}
+    ).fetchone() or (None, None)
+    if day is None or not counted_days(connection, [day]):
+        return []
+    totals: Counter[str] = Counter()
+    unnamed: dict[str, Counter[str]] = {"Top 1,000": Counter(), "All tracked players": Counter()}
     for troops, *attacks in connection.execute(
         """
-        SELECT army.home_troops, sum(saved.attacks), sum(saved.top_attacks)
+        SELECT army.home_troops, sum(saved.top_attacks), sum(saved.attacks)
         FROM (
             SELECT CASE WHEN label.type_id = %s THEN counts.exact_army_id END AS other_id,
                    sum(counts.attacks) AS attacks,
@@ -1123,32 +1127,29 @@ def unnamed_armies(connection: Any) -> tuple[int, int, str] | None:
         LEFT JOIN exact_armies AS army ON army.id = saved.other_id
         GROUP BY 1
         """,
-        (OTHER, day[1], day[0]),
+        (OTHER, snapshot, day),
     ).fetchall():
         army = None if troops is None else _camp_space(troops)
-        name = "" if army is None else " + ".join(sorted(
+        name = army and (" + ".join(sorted(
             unit_label(troop) for troop, _used in _main_troops(army[1])[:2]
-        )) or "support troops only"
-        for index, count in enumerate(map(int, attacks)):
-            totals[index] += count
+        )) or "support troops only")
+        for (group, armies), count in zip(unnamed.items(), map(int, attacks), strict=True):
+            totals[group] += count
             if name:
-                other[index] += count
-                unnamed.setdefault(name, [0, 0])[index] += count
-
-    def share(counts: list[int]) -> int:
-        return max(count * 10_000 // total if total else 0
-                   for count, total in zip(counts, totals, strict=True))
-
-    largest = max(unnamed, key=lambda name: (share(unnamed[name]), name), default="none")
-    return share(other), share(unnamed.get(largest, [0, 0])), largest
+                armies[name] += count
+    return [
+        (group, totals[group], armies.total(), *max(
+            ((count, name) for name, count in armies.items()), default=(0, "none")))
+        for group, armies in unnamed.items() if totals[group]
+    ]
 
 
 def unnamed_armies_probe() -> None:
     """Run by the alert check inside the worker container; prints
-    ``unnamed_armies``, or -1 while there is no answer yet."""
+    ``unnamed_armies`` as JSON."""
     url = Path(os.environ["CLASHLENS_DATABASE_URL_FILE"]).read_text().strip()
     with psycopg.connect(url) as connection:
-        print(*(unnamed_armies(connection) or (-1, -1, "none")))
+        print(json.dumps(unnamed_armies(connection)))
 
 
 def type_result(

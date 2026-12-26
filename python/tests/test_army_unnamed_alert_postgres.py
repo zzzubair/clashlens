@@ -1,5 +1,6 @@
-"""On 25 December 2026 Zubair asked for the armies people use now to be named,
-and for an alert when one without a name passes 1% of attacks or Other 3%.
+"""Players must find the armies they use by name, so the alert check says when
+one without a name passes 1% of a Legend day's attacks or Other passes 3%: with
+every army above 0.2% named, both stayed under a third of that in December 2026.
 
 ``ARMIES`` are real armies saved that month: a named one, then ones left in Other.
 """
@@ -34,11 +35,12 @@ TOP, OUTSIDE = 1000, 1001
 def test_an_army_without_a_name_alerts_once_and_recovers(
     database_url, tmp_path, monkeypatch, capsys, runtime
 ):
-    """In order: two versions of one army add up to 1.1% of the Top 1,000 and
-    0.1% of all tracked players, silent until the armies have their types;
-    exactly 1% and 3% are fine; Other passes 3% with no army over 1%; and an
-    army popular only outside the Top 1,000. Each day's counts are saved
-    without the players, readings and battles behind them."""
+    """In order: two versions of one army add up to 79 of the Top 1,000's 7,895
+    attacks, silent while older rules' answers, all Other, are being replaced;
+    exactly 1% and 3% are fine; a corrected day's old counts say nothing; Other
+    passes 3% with 237 of 7,895 and no army over 1%; and an army popular only
+    outside the Top 1,000. Each day's counts are saved without the players,
+    readings and battles behind them."""
     with domain_database(database_url) as info:
         url_file = tmp_path / "database-url"
         url_file.write_text(_as_worker(info))
@@ -57,14 +59,27 @@ def test_an_army_without_a_name_alerts_once_and_recovers(
                 ).fetchone()[0]
                 for index, (name, troops) in enumerate(ARMIES.items())
             }
+            owner.execute(
+                "INSERT INTO army_package_types (exact_army_id, type_id, rules_version)"
+                " SELECT id, %s, 'army-types-v8' FROM exact_armies", (army_types.OTHER,))
             days = iter(FIRST_DAY + timedelta(days=index) for index in range(9))
 
-            def count_day(**attacks: dict[str, int]) -> None:
-                """Save one counted Legend day: attacks by army for the player
-                in 1,000th place and for the one just outside."""
+            def count_day(counted: str = "b", **attacks: dict[str, int]) -> None:
+                """Save one completed Legend day and the counts made from its
+                battles, or from older ones when ``counted`` is not "b": attacks
+                by army for the player in 1,000th place and the one just outside."""
                 start = next(days)
                 owner.execute(
-                    "INSERT INTO army_type_counted_days VALUES (%s, repeat('b', 64))", (start,))
+                    """
+                    INSERT INTO army_analytics_completed_days (
+                        ranked_day_start, official_season_id, season_day_number, fact_input_hash)
+                    VALUES (%s, '2026-12', %s, repeat('b', 64))
+                    """,
+                    (start, (start - FIRST_DAY).days + 19),
+                )
+                owner.execute(
+                    "INSERT INTO army_type_counted_days VALUES (%s, repeat(%s, 64))",
+                    (start, counted))
                 snapshot = owner.execute(
                     """
                     INSERT INTO leaderboard_snapshots (
@@ -108,31 +123,43 @@ def test_an_army_without_a_name_alerts_once_and_recovers(
                 assert runtime.run() == 0
                 return [post["content"] for post in runtime.posts[sent:]]
 
-            count_day(top={"titan": 989, "electro titan + witch": 6,
-                           "the same with a headhunter": 5}, outside={"titan": 9000})
+            def alerted(*facts: str) -> None:
+                """The check posted one alert, and it gives these facts."""
+                [post] = check()
+                assert post.startswith("Clash Lens alert")
+                assert [fact for fact in facts if fact not in post] == []
+
+            def recovered() -> None:
+                [post] = check()
+                assert post.startswith("Clash Lens recovered")
+
+            count_day(top={"titan": 7816, "electro titan + witch": 40,
+                           "the same with a headhunter": 39}, outside={"titan": 9000})
             assert check() == []
             database = Database(_as_worker(info))
             try:
                 army_types.refresh_army_types(database, NOON)
             finally:
                 database.close()
-            [alert] = check()
-            assert alert.startswith("Clash Lens alert: Players are using an army Clash Lens has")
-            assert "Now: Other 1.1%, its largest army Electro Titan + Witch 1.1%" in alert
+            alerted("Top 1,000", "79 of 7,895", "All tracked players", "79 of 16,895",
+                    "Electro Titan + Witch")
             assert check() == []
 
             fine = {"titan": 970, "electro titan + witch": 10, "furnace": 10, "root rider": 10}
+            count_day(counted="a", top=fine, outside={"titan": 1000})
+            assert check() == []
             count_day(top=fine, outside={"titan": 1000})
-            [recovery] = check()
-            assert recovery.startswith("Clash Lens recovered")
+            recovered()
 
-            count_day(top={**fine, "titan": 960, "super minion": 10}, outside={"titan": 1000})
-            [alert] = check()
-            assert "Now: Other 4.0%, its largest army" in alert
+            count_day(counted="a", top={"furnace": 1000}, outside={"titan": 1000})
+            assert check() == []
+
+            count_day(top={"titan": 7658, "electro titan + witch": 78, "furnace": 78,
+                           "root rider": 78, "super minion": 3}, outside={"titan": 9000})
+            alerted("237 of 7,895", "237 of 16,895")
 
             count_day(top=fine, outside={"titan": 1000})
-            assert len(check()) == 1
+            recovered()
 
             count_day(top={"titan": 1000}, outside={"titan": 900, "furnace": 100})
-            [alert] = check()
-            assert "Now: Other 5.0%, its largest army Furnace + Ruin Witch 5.0%" in alert
+            alerted("0 of 1,000", "100 of 2,000", "Furnace + Ruin Witch")
