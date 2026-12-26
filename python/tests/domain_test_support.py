@@ -29,6 +29,22 @@ def text(value: Any) -> Any:
     return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
+def keep_own_army_contents(connection: Any) -> None:
+    """Give each saved army reading its own copy of its contents, the way rows
+    were saved before migration 0170, for tests that change one row's army."""
+    connection.execute(
+        """
+        UPDATE battle_army_decodes AS decode
+        SET (raw_code, catalog_hash, identity_hash, home_troops, spells, home_spells,
+             cc_spells, siege, cc_troops, heroes, raw_m, contents_id)
+          = (SELECT raw_code, catalog_hash, identity_hash, home_troops, spells,
+                    home_spells, cc_spells, siege, cc_troops, heroes, raw_m, NULL::bigint
+             FROM battle_army_decodes_with_contents AS whole WHERE whole.id = decode.id)
+        WHERE contents_id IS NOT NULL
+        """
+    )
+
+
 def enable_direct_army_fixture(database: Any, monkeypatch: Any) -> None:
     """Exercise historical army calculation without a collected Reset board.
 

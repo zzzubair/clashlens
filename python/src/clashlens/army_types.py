@@ -563,7 +563,7 @@ def _facts(lens: str) -> str:
                     0) AS exact_army_id,
            fact.stars, fact.destruction_percentage, decode.raw_code
     FROM army_analytics_battle_facts AS fact
-    LEFT JOIN battle_army_decodes AS decode ON decode.id = fact.decode_id
+    LEFT JOIN battle_army_decodes_with_contents AS decode ON decode.id = fact.decode_id
     WHERE fact.is_current AND fact.lens = '{lens}'
       AND fact.official_season_id = %s
       AND fact.season_day_number = ANY(%s::integer[])
@@ -970,7 +970,7 @@ def variant_examples(
     votes: Counter[tuple[int, str]] = Counter()
     for decode_id, army_id, code in connection.execute(
         """
-        SELECT id, COALESCE(exact_army_id, -id), raw_code FROM battle_army_decodes
+        SELECT id, COALESCE(exact_army_id, -id), raw_code FROM battle_army_decodes_with_contents
         WHERE id = ANY(%s::bigint[]) AND raw_code IS NOT NULL
           AND COALESCE(exact_army_id, -id) = ANY(%s::bigint[])
         """,

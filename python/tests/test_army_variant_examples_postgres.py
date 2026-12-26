@@ -15,7 +15,13 @@ from army_analytics_publication_postgres_support import (
 )
 from army_analytics_publication_seasons_postgres_support import _seed_frozen_snapshot_at
 from army_types_postgres_support import NOON
-from domain_test_support import as_api_role, domain_database, store_observation, text
+from domain_test_support import (
+    as_api_role,
+    domain_database,
+    keep_own_army_contents,
+    store_observation,
+    text,
+)
 
 from clashlens import api_analytics, army_rank_bands, army_types
 from clashlens.api_db import ApiDatabase
@@ -82,6 +88,7 @@ def test_variant_examples_from_saved_battles_to_the_armies_page(
                 # The Wall Wrecker-less battles seen from their defenders'
                 # side too, and older saved versions of them: still 2 battles
                 # against the Wall Wrecker code's 3.
+                keep_own_army_contents(connection)
                 connection.execute(
                     """
                     INSERT INTO battle_army_decodes (
@@ -186,6 +193,7 @@ def test_variant_examples_from_saved_battles_to_the_armies_page(
                 decodes = """(SELECT decode_id FROM army_analytics_battle_facts
                               WHERE is_current AND lens = 'offense'
                                 AND battle_id = ANY(%s::bigint[]))"""
+                keep_own_army_contents(connection)
                 connection.execute(
                     f"""
                     UPDATE battle_army_decodes
