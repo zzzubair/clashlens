@@ -67,7 +67,11 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
       at 05:06, before it does. These three attack for 30 at 06:30.
 
     The finished days stay Inconsistent, and the board shows what their
-    battles say before the automatic loss, uncertain, throughout.
+    battles say before the automatic loss, uncertain, throughout. Only
+    TAKEN_BACK, 40 above its battles since 01:37:38, keeps the 5,164 it had
+    at the Reset, as the game's country list of 24 December 2026 showed.
+    Its readings before the Reset are each saved before the next is taken,
+    as the worker skips one a newer reading of the day overtook.
     TAKEN_BACK's next day, given three more defenses of 40, then ends at the
     5,105 its battles say."""
     before, start, end = day(1), day(2), day(3)
@@ -88,6 +92,7 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
         story.reset(start, {TAKEN_BACK: (5195, SEASON), **dict.fromkeys(simple, (5000, SEASON))})
         for at, trophies in BEFORE_RESET.items():
             story.reads(_at(at), {TAKEN_BACK: trophies})
+            story.run_worker()
             if at == "06 06:50:17":
                 story.reads(_at("06 10:00:00"), dict.fromkeys(simple, 5030))
         story.reset(end, {TAKEN_BACK: (5164, SEASON), LATER_MISFIT: (5040, SEASON),
@@ -129,7 +134,7 @@ def test_the_next_day_starts_from_the_total_the_game_corrected_to(
     assert uncorrected == 5040
     assert starts == later_starts == {**ends, NEVER: 5040}
     assert board == later_board == {
-        TAKEN_BACK: (5124, "uncertain"), LATER_MISFIT: (5000, "uncertain"),
+        TAKEN_BACK: (5164, "confirmed"), LATER_MISFIT: (5000, "uncertain"),
         NEVER: (5000, "uncertain"), LOSS_TAKEN: (5020, "uncertain"),
         LOSS_DUE: (5020, "uncertain")}
     assert (next_day["state"], next_day["start"], next_day["end"]) == ("Complete", 5124, 5105)

@@ -5,6 +5,7 @@ import json
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -536,6 +537,7 @@ def recalculate_ranked_day(
         next_day_start=next_day_start,
         attack_ends=attack_ends,
         older_reading=older_reading,
+        listed=partial(ranked_day_inputs.load_listed, connection, text_value(player[1]), ranked_day),
     )
     result = reconcile_ranked_day(data)
     result_data = {

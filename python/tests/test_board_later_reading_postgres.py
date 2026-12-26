@@ -11,6 +11,7 @@ reading plus the 8 attacks.
 
 from __future__ import annotations
 
+import gzip
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -23,6 +24,7 @@ from board_later_reading_postgres_support import (
 )
 from domain_test_support import domain_database
 from reconciliation_postgres_support import _processor
+from reset_acceptance_postgres_support import _as_worker
 from reset_scenarios_postgres_support import (
     SEASON,
     Battle,
@@ -37,8 +39,15 @@ from reset_scenarios_postgres_support import (
     defenses,
 )
 
-from clashlens import background_pacing, boundary, boundary_publication, reconciliation
+from clashlens import (
+    background_pacing,
+    boundary,
+    boundary_publication,
+    ranked_day_inputs,
+    reconciliation,
+)
 from clashlens.db import Database
+from clashlens.domain import ranked_day_for
 
 # PROVEN is #CLU28LR2's numbers. EARLY's 02:54:19 reading came before that
 # defense showed, so the reading plus the attacks is 26 too many: its later
@@ -553,6 +562,107 @@ def test_a_reading_repeating_a_lagging_old_reading_proves_nothing(
     assert board == {REPEATING: (5053, "uncertain")}
 
 
+COINCIDED, SKIPPED, LANDING, CREDITED_LATE, STILL_SKIPPED = "#9QR", "#28P", "#2VC", "#8LV", "#QC9"
+
+
+def test_an_old_reading_that_differed_all_day_does_not_lag_its_last_battles(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The Daily board shows the trophies at exactly 05:00:00 UTC (AGENTS.md,
+    Reset total) when a reading only looks late.
+
+    COINCIDED is #9R8YPLCUJ, 12 December 2026: the day starts 57 too low, so
+    every reading is 57 above its battles, and the last two defenses before
+    its 03:20:47 reading, 32 and 25, happen to add up to 57. The board showed
+    4,921; the game's Nepal list and its 05:04:23 reading said 4,978.
+    SKIPPED is #28PRQVRCY, 24 December: from 12:18:11 the game left out a
+    defense for 40, taking it off only after the Reset, and the last defense
+    before its 03:08:18 reading was also for 40. The board showed 5,377; the
+    game's Brazil list and its 05:03:58 reading said 5,417.
+    STILL_SKIPPED is #QC90LQJY, 24 December: the game left out one of its
+    last two defenses, both for 40, and no reading came between them. Its
+    22:31:09 reading could be late, but the one at the Reset, over six hours
+    after its last battle, still says 5,161, as did the game's Canada list.
+    The board showed 5,121.
+
+    LANDING's and CREDITED_LATE's readings are both late, for the same trophies, so the
+    board still counts the last battle. LANDING's 19:10 reading lacks two
+    defenses for 20, 70 and 62 minutes old, and its 04:05 one a defense for
+    40. CREDITED_LATE's 19:00 reading lacks the credit of an hour-old attack
+    for 40, and its 04:05 and 05:04 ones that of the next.
+
+    The worker runs after each reading, as once a newer one is applied it
+    skips an older one still waiting, unless that was read in the day's
+    first 30 minutes (``ingestion.supersede_profile``)."""
+    start, end = day(2), day(3)
+
+    def told(*battles: tuple[int, int, int, int]) -> list[Battle]:
+        return [Battle(_told_at(*at), change, change > 0) for *at, change in battles]
+
+    def _told_at(hour: int, minute: int, second: int) -> datetime:
+        return _at(hour, minute, second) - timedelta(days=hour >= 5)
+
+    battles = {
+        COINCIDED: told(
+            (5, 21, 11, 31), (5, 24, 36, 25), (8, 4, 45, -40), (9, 7, 40, -24),
+            (14, 10, 58, -40), (17, 25, 6, 40), (17, 28, 33, 25), (17, 32, 54, 27),
+            (17, 39, 19, 28), (17, 46, 35, 23), (18, 36, 22, -29), (1, 40, 57, -30),
+            (3, 7, 55, -32), (3, 15, 3, -25), (4, 50, 55, -25)),
+        SKIPPED: [*told(
+            (5, 49, 52, -40), (9, 25, 40, -40), (10, 26, 9, -40), (12, 10, 20, -31),
+            (14, 55, 49, -13), (16, 9, 46, 28), (16, 12, 35, 21), (16, 15, 21, 40),
+            (16, 18, 9, 40), (16, 21, 19, 40), (16, 24, 58, 40), (16, 28, 18, 40),
+            (16, 31, 4, 40), (16, 33, 18, -22), (0, 31, 31, -40), (3, 1, 32, -40)),
+            Battle(_at(5, 16, 52), -40, False)],
+        STILL_SKIPPED: told(
+            (5, 22, 29, 40), (5, 23, 25, -31), (5, 25, 50, 31), (5, 28, 45, 40), (5, 31, 43, 40),
+            (6, 5, 56, -27), (7, 39, 36, -40), (9, 8, 32, -27), (14, 31, 34, -30),
+            (15, 50, 41, -31), (18, 56, 47, 23), (19, 0, 26, 32), (19, 3, 31, 29),
+            (19, 6, 32, 40), (19, 21, 54, -40), (22, 26, 8, -40)),
+        LANDING: [*defenses(start, *[10] * 5),
+                  *told((18, 0, 0, -20), (18, 8, 0, -20), (4, 0, 0, -40))],
+        CREDITED_LATE: [*defenses(start, *[10] * 8), *told((18, 0, 0, 40), (4, 0, 0, 40))],
+    }
+    readings = {
+        COINCIDED: ((5, 27, 4, 5080), (9, 11, 40, 5016), (17, 51, 56, 5119), (18, 42, 24, 5090),
+                    (1, 44, 59, 5060), (3, 11, 52, 5028), (3, 20, 47, 5003)),
+        SKIPPED: ((9, 31, 40, 5274), (12, 18, 11, 5243), (15, 1, 11, 5230), (16, 39, 9, 5497),
+                  (0, 37, 39, 5457), (3, 8, 18, 5417)),
+        STILL_SKIPPED: ((5, 53, 31, 5232), (6, 15, 8, 5205), (7, 47, 11, 5165), (9, 12, 5, 5138),
+                        (14, 39, 27, 5108), (15, 54, 28, 5077), (19, 9, 28, 5201),
+                        (22, 31, 9, 5161)),
+        LANDING: ((19, 10, 0, 4950), (4, 5, 0, 4910)),
+        CREDITED_LATE: ((19, 0, 0, 4960), (4, 5, 0, 5000)),
+    }
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *battles)
+        for tag, played in battles.items():
+            story.players[tag].battles = played
+        story.reset(start, {COINCIDED: (4967, SEASON), SKIPPED: (5354, SEASON),
+                            LANDING: (5000, SEASON), CREDITED_LATE: (5040, SEASON),
+                            STILL_SKIPPED: (5112, SEASON)})
+        for at, tag, trophies in sorted((_told_at(*at), tag, trophies)
+                                        for tag, read in readings.items() for *at, trophies in read):
+            story.reads(at, {tag: trophies})
+            story.run_worker()
+        story.reset(end, {COINCIDED: (4978, SEASON), SKIPPED: (5417, SEASON),
+                          LANDING: (4910, SEASON), CREDITED_LATE: (5000, SEASON),
+                          STILL_SKIPPED: (5161, SEASON)})
+        story.reads(_at(5, 20, 20), {COINCIDED: 4978, SKIPPED: 5377, LANDING: 4870,
+                                     CREDITED_LATE: 5040, STILL_SKIPPED: 5121})
+        story.wait(timedelta(hours=1))
+        ends = {tag: story.saved_day(tag, start)["end"] for tag in battles}
+        board = _entries(story.served_board(end))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert ends == {COINCIDED: 4921, SKIPPED: 5377, LANDING: 4870, CREDITED_LATE: 5040,
+                    STILL_SKIPPED: 5121}
+    assert board == {COINCIDED: (4978, "confirmed"), SKIPPED: (5417, "confirmed"),
+                     LANDING: (4870, "uncertain"), CREDITED_LATE: (5040, "confirmed"),
+                     STILL_SKIPPED: (5161, "confirmed")}
+
+
 DEFENDER, ATTACKER, WAITED_FOR = "#2VV", "#8VV", "#9VV"
 
 
@@ -759,3 +869,130 @@ def test_a_new_day_defense_lands_when_its_attack_ends(
     assert results == {ATTACKED: 0, UNTRACKED: 1}
     assert later == ({ATTACKED: (5000, "confirmed"), UNTRACKED: (5000, "uncertain")},
                      {ATTACKED: proven, UNTRACKED: (5000, "uncertain", "calculated_end", None)})
+
+
+LEFT_OUT, FROZEN, DOUBLED, STUCK = "#8V2", "#2PQ", "#8PQ", "#9PQ"
+
+
+def test_the_1700_country_list_shows_a_battle_the_game_left_out(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The Daily board shows the trophies at exactly 05:00:00 UTC (AGENTS.md,
+    Reset total) when each reading looks late.
+
+    LEFT_OUT is #8V28L2C8P, 23 December 2026, from its saved battles and
+    readings: the game left out its 15:06:46 defense for 40, and its last,
+    at 04:34:00, was also for 40. Every reading 40 above its battles came
+    within minutes of one of them, so each could be late, and its
+    05:57:30 one, after the Reset, was no longer above them. The game's
+    country list at 17:00:21 still said 5,138, 40 above. The board showed
+    5,058 confirmed; the game's list at the Reset said 5,098.
+    FROZEN has the same day, but the list still names its total of the day
+    before, 5,027, as a few players' entries do for days: it says nothing.
+    DOUBLED has it too, but two countries list it. STUCK's 04:05 and 05:04
+    readings lack an attack for 40 at 04:00; the list's 5,000 with no attack
+    wins would match them, but the game leaves such rows frozen
+    (``game_rankings.score``), so the board follows the 05:21:45 reading.
+    One saved list is damaged, and the others still count.
+
+    The worker's own database role reads the lists (migration 0188)."""
+    start, end = day(2), day(3)
+    battles = [Battle(_at(*at) - timedelta(days=1), change, change > 0) for *at, change in (
+        (5, 24, 53, -30), (5, 32, 18, 40), (5, 55, 17, -40), (6, 0, 4, -32), (6, 12, 11, 40),
+        (6, 15, 22, 40), (6, 57, 39, -29), (7, 3, 42, 29), (7, 7, 21, 40), (7, 11, 48, 24),
+        (7, 14, 3, -32), (7, 15, 55, 40), (7, 20, 4, 40), (8, 50, 9, -40), (15, 6, 46, -40))]
+    battles += [Battle(_at(*at), change, change > 0) for *at, change in (
+        (4, 34, 0, -40), (5, 13, 4, 40), (5, 15, 55, 40), (5, 18, 39, 40), (5, 20, 43, -14),
+        (5, 21, 24, 40), (5, 36, 7, 28), (5, 38, 48, 40), (5, 41, 21, 40), (5, 43, 51, -40))]
+    readings = [(_at(*at) - timedelta(days=1), trophies) for *at, trophies in (
+        (5, 26, 19, 5048), (5, 35, 31, 5058), (6, 7, 13, 4986), (6, 22, 46, 5066),
+        (7, 5, 7, 5037), (7, 13, 29, 5106), (7, 21, 15, 5138), (7, 30, 19, 5178),
+        (15, 11, 34, 5138))] + [(_at(4, 38, 22), 5098)]
+    listed_at = _at(17, 0, 21) - timedelta(days=1)
+    same = (LEFT_OUT, FROZEN, DOUBLED)
+    checks = sorted([(at, dict.fromkeys(same, trophies)) for at, trophies in readings]
+                    + [(_at(4, 5, 0), {STUCK: 5040})], key=lambda check: check[0])
+
+    def listing(*entries: tuple[str, int, int]) -> bytes:
+        return gzip.compress(json.dumps({"items": [
+            {"tag": tag, "trophies": trophies, "attackWins": wins, "previousRank": 140,
+             "leagueTier": {"id": 105000036}} for tag, trophies, wins in entries]}).encode())
+
+    lists = {32000026: listing((LEFT_OUT, 5138, 756), (FROZEN, 5027, 756),
+                               (DOUBLED, 5138, 756), (STUCK, 5000, 0)),
+             32000087: listing((DOUBLED, 5138, 756)), 32000249: listing()[:-9]}
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *same, STUCK)
+        for tag in same:
+            story.players[tag].battles = battles
+        story.players[STUCK].battles = [*defenses(start, *[10] * 8), Battle(_at(4, 0, 0), 40, True)]
+        with psycopg.connect(connection_info) as connection:
+            connection.cursor().executemany(
+                "INSERT INTO game_ranking_pulls (boundary_at, purpose, location_id, requested_at,"
+                " completed_at, http_status, body_gzip)"
+                " VALUES (%s, 'country_midday', %s, %s, %s, 200, %s)",
+                [(start, location, listed_at, listed_at, body) for location, body in lists.items()])
+        story.reset(start, {**dict.fromkeys(same, (5048, SEASON)), STUCK: (5120, SEASON)})
+        for at, totals in checks:
+            story.reads(at, totals)
+            story.run_worker()
+        story.reset(end, {**dict.fromkeys(same, (5098, SEASON)), STUCK: (5040, SEASON)})
+        for at, trophies in ((_at(5, 21, 45), 5138), (_at(5, 24, 30), 5218), (_at(5, 57, 30), 5272)):
+            story.reads(at, {**dict.fromkeys(same, trophies), STUCK: 5080})
+            story.run_worker()
+        story.wait(timedelta(hours=1))
+        ends = {tag: story.saved_day(tag, start)["end"] for tag in story.players}
+        board = _entries(story.served_board(end))
+        unfinished = story.unfinished_jobs()
+        worker = Database(_as_worker(connection_info))
+        try:
+            with worker.connection() as connection:
+                listed = {tag: ranked_day_inputs.load_listed(connection, tag, ranked_day_for(start))
+                          for tag in story.players}
+        finally:
+            worker.close()
+
+    assert unfinished == []
+    assert ends == {**dict.fromkeys(same, 5058), STUCK: 5080}
+    assert board == {LEFT_OUT: (5098, "confirmed"), FROZEN: (5058, "confirmed"),
+                     DOUBLED: (5058, "confirmed"), STUCK: (5080, "confirmed")}
+    assert {tag: entry and (entry.read_at, entry.trophies) for tag, entry in listed.items()} == {
+        LEFT_OUT: (listed_at, 5138), FROZEN: (listed_at, 5027), DOUBLED: None, STUCK: None}
+
+
+UNEXPLAINED = "#8QP"
+
+
+def test_a_later_reading_that_repeats_a_late_total_does_not_undo_the_proof(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """A proven Reset total stays proven, whatever later readings show, and
+    counts no automatic loss (AGENTS.md, Reset total). PROVEN: from 5,050,
+    5 defenses for 10 and an attack for 30 at 04:00 end the day at 5,030.
+    The 04:05 and 05:04 readings lack the attack's credit, 5,000, and the
+    05:08 one shows it. The loss for the 3 unused defenses, 30, makes the
+    07:01 reading 5,000 again. UNEXPLAINED
+    is the same with an attack for 40, so its day ends at 5,040 and its loss
+    leaves 5,010: nothing explains its 07:01 reading."""
+    start, end = day(2), day(3)
+    played = {PROVEN: 30, UNEXPLAINED: 40}
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *played)
+        for tag, gained in played.items():
+            story.players[tag].battles = [*attacks(day(1), 40, 40), *defenses(day(1), *[10] * 8),
+                                          *defenses(start, *[10] * 5), Battle(_at(4, 0, 0), gained, True)]
+        for boundary_at in (day(1), start):
+            story.reset(boundary_at, dict.fromkeys(played, (5050, SEASON)))
+        story.reads(_at(4, 5, 0), dict.fromkeys(played, 5000))
+        story.run_worker()
+        story.reset(end, dict.fromkeys(played, (5000, SEASON)))
+        boards = []
+        ended = {tag: 5000 + gained for tag, gained in played.items()}
+        for at, totals in ((_at(5, 8, 0), ended), (_at(7, 1, 0), dict.fromkeys(played, 5000))):
+            story.reads(at, totals)
+            story.wait(timedelta(hours=1))
+            boards.append(_entries(story.served_board(end)))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert boards == [{tag: (total, "confirmed") for tag, total in ended.items()}] * 2
