@@ -114,8 +114,8 @@ class FakeStore:
         self.accounts: dict[str, AccountContext] = {}
         self.cards: dict[int, list[dict[str, Any]]] = {}
         self.mains: dict[int, str] = {}
-        # Accounts whose default read finds no player, as when their links
-        # are removed between the player and default reads.
+        # The lookup finds no Default player when the account has chosen
+        # none and Clash Lens tracks none of its linked players.
         self.no_default: set[int] = set()
         # Accounts that chose the Legend day picture dark.
         self.dark: set[int] = set()

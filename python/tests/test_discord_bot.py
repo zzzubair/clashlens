@@ -288,6 +288,13 @@ def test_player_names_cannot_become_links_or_timestamps(store) -> None:
     assert len(typed) < 200
 
 
+def test_stats_shows_the_only_untracked_player_instead_of_a_menu(store) -> None:
+    store.connect(ME, [card("#L82", "Drift", None, state="unknown")])
+    store.no_default.add(1)
+    message = run_command(store, "stats", FakeInteraction(), player=None)
+    assert message["text"].startswith("Clash Lens hasn't tracked #L82 yet.")
+
+
 def test_a_default_player_no_longer_verified_gives_way_to_the_first(store) -> None:
     """The Default player lookup covers both the choice and its replacement.
     Neither /stats request should pay for every linked player's card."""
