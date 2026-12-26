@@ -363,6 +363,23 @@ describe("the Wrapped page", () => {
     );
   });
 
+  it("calls a chart's only bar all finishes, as it holds those on both sides of it (review of the end bars)", async () => {
+    const payload = wrappedPayload();
+    Object.assign(payload.league.final_trophies, {
+      players: 101,
+      average: 5000,
+      histogram: [{ from: 5000, to: 5050, count: 101 }],
+      yours: 4950,
+      beats_percent: 0,
+      bucket: 0,
+    });
+    mocks.requestJson.mockResolvedValue(payload);
+    const html = await renderRoute(await load(), "?view=all");
+    expect(html).toContain(">All finishes</text>");
+    expect(html).toContain("The one bar holds all finishes.");
+    expect(html).not.toMatch(/under 5,050|5,000 and up/i);
+  });
+
   it("drops only the detail slides once battle detail is retired", async () => {
     mocks.requestJson.mockResolvedValue({
       ...wrappedPayload(),
