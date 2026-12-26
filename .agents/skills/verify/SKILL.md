@@ -13,7 +13,7 @@ It does not replace the end-to-end test that `CLAUDE.md` requires for calculatio
 
 - **An InstaBox machine** runs the stack, the tests and the browser. Each Launch or test run makes its own from InstaBox's `ci` template (Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner), 4 vCPU and 8 GiB, and deletes it after, so runs never share ports or files. It installs Node 24 as CI does, rootless Podman with CI's registry mirror, and Playwright's browsers. For rootless Podman it adds the two helpers the template lacks and removes the boot id file InstaBox lays over `/proc`, which otherwise stops every container. It costs about $0.034 an hour while it runs.
 - **This machine (shake)** keeps the evidence and runs nothing: it has Node 22, no Podman, and its ports 5173, 8011 and 8012 are taken. It drives the machines with the `instabox` command line tool, installed and signed in, in `~/.bun/bin`. Use only the `ci` template, and ask Zubair before any GPU or macOS machine.
-- Before it makes a machine, each command checks, as the [Python tests](../clashlens-python-checks/SKILL.md#tests-run-on-throwaway-instabox-machines) do, that at least $1 of this month's credit is left and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing; run it again later. Runs started together on shake take turns at this check and the machine's creation.
+- Before it makes a machine, each command checks, as the [Python tests](../clashlens-python-checks/SKILL.md#tests-run-on-throwaway-instabox-machines) do, that at least $1 remains under this month's spending cap and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing; run it again later. Runs started together on shake take turns at this check and the machine's creation.
 - Never send `app.env`, secrets or production data. Only files git tracks go, as they are in your worktree, and nothing reached through a tracked folder that became a link; to send a new file, run `git add -N <file>` first. A command stops before it makes a machine if git would send a file its ignore rules exclude, or one such as `.env`, a copy of `app.env`, `.npmrc`, a `secrets/` folder, a private key or a database copy. Machines get no InstaBox Secrets or Vault items. **Never** run this on the Fedora server (`rogue`); it is production.
 
 ## Launch
@@ -34,10 +34,10 @@ import json, sys
 cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
 cpu = add + sum(m.get("vcpus", 8) for m in ours)
 mem = add * 2048 + sum(m.get("memMiB", 16384) for m in ours)
-left = cost["creditRemainingUSD"]
-print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
-if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
-    print("BUSY: under $1 of credit left, or no room within 8 vCPU and 16 GiB")
+left = cost["remainingUSD"]
+print(f"InstaBox: ${left:.2f} left under the monthly cap; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
+if left < 1 or cpu > 8 or mem > 16384:
+    print("BUSY: less than $1 left under the cap, or no room within 8 vCPU and 16 GiB")
     sys.exit(75)
 ' "$u" "$l" "$1"
 }
@@ -273,10 +273,10 @@ import json, sys
 cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
 cpu = add + sum(m.get("vcpus", 8) for m in ours)
 mem = add * 2048 + sum(m.get("memMiB", 16384) for m in ours)
-left = cost["creditRemainingUSD"]
-print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
-if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
-    print("BUSY: under $1 of credit left, or no room within 8 vCPU and 16 GiB")
+left = cost["remainingUSD"]
+print(f"InstaBox: ${left:.2f} left under the monthly cap; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
+if left < 1 or cpu > 8 or mem > 16384:
+    print("BUSY: less than $1 left under the cap, or no room within 8 vCPU and 16 GiB")
     sys.exit(75)
 ' "$u" "$l" "$1"
 }
