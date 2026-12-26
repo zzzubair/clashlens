@@ -173,7 +173,7 @@
   "python/tests/test_board_crossing_postgres.py": 6,
   "python/tests/test_board_later_reading_postgres.py": 34,
   "python/tests/test_board_row_change_postgres.py": 4,
-  "python/tests/test_board_transcript_postgres.py": 4,
+  "python/tests/test_board_transcript_postgres.py": 2,
   "python/tests/test_bookkeeping_storage_postgres.py": 5,
   "python/tests/test_boundary_manifest_postgres.py": 56,
   "python/tests/test_boundary_publication_lock_order_postgres.py": 12,
