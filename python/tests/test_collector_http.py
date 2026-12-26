@@ -318,9 +318,13 @@ def test_queued_request_waits_for_the_first_key_to_leave_its_pause() -> None:
     assert 0.9 <= elapsed < 2
 
 
+_DAMAGED_ERRORS = {"GZIPBUSY": 429, "GZIPDENIED": 403, "GZIPDOWN": 503}
+
+
 class _OfficialHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     authorization = ""
+    accept_encoding = ""
     paths_started: ClassVar[dict[str, list[float]]] = defaultdict(list)
     cancel_calls = 0
     cancel_started = threading.Event()
@@ -331,6 +335,7 @@ class _OfficialHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         type(self).authorization = self.headers.get("Authorization", "")
+        type(self).accept_encoding = self.headers.get("Accept-Encoding", "")
         with type(self).state_lock:
             type(self).paths_started[self.path].append(monotonic())
         if self.path.endswith("%23SLOWHEADERS"):
@@ -387,10 +392,17 @@ class _OfficialHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"b\r\nxxxxxxxxxxx\r\n0\r\n\r\n")
             return
-        if self.path.endswith("%23COMPRESSED"):
+        if "%23GZIP" in self.path or self.path.endswith("%23COMPRESSED"):
             body = gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)
-            self.send_response(200)
-            self.send_header("Content-Encoding", "gzip")
+            tag = self.path.rsplit("%23", 1)[1]
+            body = {
+                "GZIPLARGE": gzip.compress(b'{"tag":"#GZIPLARGE","pad":"' + b" " * 2048 + b'"}'),
+                "GZIPCUT": body[:-6],
+                "GZIPTWO": gzip.compress(b'{"tag":') + gzip.compress(b'"#GZIPTWO"}'),
+                "GZIPTRAIL": body + b"junk",
+            }.get(tag, body[:-6] if tag in _DAMAGED_ERRORS else body)
+            self.send_response(_DAMAGED_ERRORS.get(tag, 200))
+            self.send_header("Content-Encoding", "x-gzip" if tag == "GZIPTWO" else "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -604,10 +616,18 @@ def test_unread_responses_do_not_poison_or_drain_single_connection_pool(
     assert following.body == b"ok"
 
 
-def test_official_client_keeps_content_encoded_response_bytes_exact(
+def test_official_client_asks_for_gzip_and_keeps_the_json_bytes(
     official_server: str,
 ) -> None:
-    client = OfficialApiClient(official_server, allow_insecure_test_origin=True)
+    """PR 730: gzip shrinks game answers on the wire; the saved raw response
+    stays the JSON itself, so its hash matches an uncompressed answer, however
+    many gzip members it came in. The unpacked size counts against the cap; a
+    cut-off stream or trailing bytes are not an answer. An error whose body is
+    damaged keeps its status and the bytes the game sent, marked as gzip, so a
+    rate limit still pauses its key and a denied key is still set aside."""
+    client = OfficialApiClient(
+        official_server, allow_insecure_test_origin=True, max_body_bytes=1024
+    )
     pool = KeyPool(
         [ApiKey("regular-1", "secret")],
         starts_per_second=25,
@@ -616,7 +636,24 @@ def test_official_client_keeps_content_encoded_response_bytes_exact(
 
     response = asyncio.run(client.fetch_player(pool, "#COMPRESSED", "profile"))
 
-    assert response.body == gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)
+    assert _OfficialHandler.accept_encoding == "gzip"
+    assert response.body == b'{"tag":"#COMPRESSED"}'
+    assert asyncio.run(client.fetch_player(pool, "#GZIPTWO", "profile")).body == b'{"tag":"#GZIPTWO"}'
+    with pytest.raises(ProviderFailure, match="response_too_large"):
+        asyncio.run(client.fetch_player(pool, "#GZIPLARGE", "profile"))
+    for damaged in ("#GZIPCUT", "#GZIPTRAIL"):
+        with pytest.raises(ProviderFailure, match="invalid_provider_response"):
+            asyncio.run(client.fetch_player(pool, damaged, "profile"))
+    sent = gzip.compress(b'{"tag":"#COMPRESSED"}', mtime=0)[:-6]
+    for tag, status, health in (
+        ("#GZIPDOWN", 503, {"configured": 1, "healthy": 1, "paused": 0}),
+        ("#GZIPBUSY", 429, {"configured": 1, "healthy": 1, "paused": 1}),
+        ("#GZIPDENIED", 403, {"configured": 1, "healthy": 0, "paused": 0}),
+    ):
+        keys = KeyPool([ApiKey("regular-1", "secret")], starts_per_second=25, concurrency_per_key=1)
+        failed = asyncio.run(client.fetch_player(keys, tag, "profile"))
+        assert (failed.http_status, failed.body, failed.headers["content-encoding"]) == (status, sent, "gzip")
+        assert keys.health() == health
 
 
 def test_cancellation_keeps_key_permit_until_blocking_request_ends(

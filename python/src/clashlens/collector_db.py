@@ -48,6 +48,7 @@ _PLAYER_ENDPOINTS = {"profile", "battle_log", "league_history"}
 # are retried later instead of holding collection behind it.
 _WORKER_LOCK_WAIT = "SET LOCAL lock_timeout = '3s'"
 _SPOOL_DELETE_THREADS = 16
+_CONFIRMED_LIMIT = 200_000
 # Cleanup's walk starts here: before every kept upload.
 _CLEANUP_START = (datetime.min.replace(tzinfo=UTC), datetime.min.replace(tzinfo=UTC), "")
 
@@ -62,6 +63,13 @@ class CollectorWork:
     first_battle_pending: bool = False
     eligibility_recheck: bool = False
     collect_before: datetime | None = None
+
+
+class DueClaim(list[CollectorWork]):
+    """Claimed players. `held` is true when a due player was skipped because
+    another transaction was changing its row, so more are due than came back."""
+
+    held = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +146,11 @@ class TransportFailure:
     key_label: str
 
 
+def _utc_day(at: datetime) -> int:
+    """The day clashlens_season_retire_after rounds to (migration 0087)."""
+    return int(at.timestamp() // 86400)
+
+
 class CollectorDatabase:
     """Synchronous DB interface for calls made from collector threads."""
 
@@ -147,6 +160,7 @@ class CollectorDatabase:
         self.database_url = database_url
         self._cleanup_after = _CLEANUP_START
         self._next_missing_check = datetime.min.replace(tzinfo=UTC)
+        self._confirmed: tuple[int | None, set[tuple[str, str | None]]] = (None, set())
         self.pool = ConnectionPool(
             conninfo=database_url,
             min_size=1,
@@ -433,8 +447,13 @@ class CollectorDatabase:
         first_battle_pending: bool | None = None,
         only: list[int] | None = None,
         due_by: datetime | None = None,
-    ) -> list[CollectorWork]:
-        """Due players, or with `only` those of them due by `due_by`."""
+    ) -> DueClaim:
+        """Due players, or with `only` those of them due by `due_by`. Missing
+        players it sets aside are replaced from the queue, so fewer than
+        `limit` means no more are due unless `held` says one was skipped. Claimed
+        rows stop being due, so a row still due after a short claim was locked.
+        A claim limited by `first_battle_pending` never reports `held`: the
+        collector follows it with an unlimited claim that does."""
         if limit < 1:
             raise ValueError("player claim limit must be positive")
         claim_time = now or datetime.now(UTC)
@@ -446,73 +465,95 @@ class CollectorDatabase:
         priority_order = "first_battle_pending DESC, next_due_at, id" if first_battle_pending is None else "next_due_at, id"
         with self.connection() as connection:
             with connection.transaction():
+                claimed = DueClaim()
                 if not self._regular_admission_open(connection, claim_time):
-                    return []
-                rows = connection.execute(
-                    f"""
-                    WITH due AS (
-                        SELECT id, normalized_tag, next_due_at,
-                               first_battle_pending
-                        FROM players
-                        WHERE active = true
-                          AND next_due_at IS NOT NULL
-                          AND next_due_at <= %s
-                          {priority_filter}
-                        ORDER BY {priority_order}
-                        -- Only next_due_at changes. FOR UPDATE would also skip
-                        -- players a worker transaction merely references.
-                        FOR NO KEY UPDATE SKIP LOCKED
-                        LIMIT %s
-                    ), claimed AS (
-                        UPDATE players AS player
-                        SET next_due_at = %s
-                        FROM due
-                        WHERE player.id = due.id
-                        RETURNING due.id, due.normalized_tag, due.next_due_at,
-                                  due.first_battle_pending
-                    )
-                    SELECT claimed.id, claimed.normalized_tag, claimed.next_due_at,
-                           CASE
-                               WHEN profile.last_success_at <= %s
-                                AND profile.last_success_at > %s
-                                AND battle.last_success_at IS NULL
-                               THEN profile.last_success_at + %s
-                               ELSE NULL
-                           END AS profile_fresh_until,
-                           claimed.first_battle_pending
-                    FROM claimed
-                    LEFT JOIN collector_response_state AS profile
-                      ON profile.scope = 'player'
-                     AND profile.identity_key = claimed.normalized_tag
-                     AND profile.endpoint = 'profile'
-                    LEFT JOIN collector_response_state AS battle
-                      ON battle.scope = 'player'
-                     AND battle.identity_key = claimed.normalized_tag
-                     AND battle.endpoint = 'battle_log'
-                    WHERE NOT (%s AND {missing_profiles.pause_sql('%s', paused='false')})
-                    """,
-                    (
-                        due_by or claim_time,
-                        *priority_params,
-                        limit,
-                        claim_time + REVISIT_INTERVAL,
-                        claim_time,
-                        claim_time - PROFILE_CACHE_WINDOW,
-                        PROFILE_CACHE_WINDOW,
-                        missing_profiles.enabled(), cutoff, cutoff,
-                    ),
-                    prepare=False,
-                ).fetchall()
-        return [
-            CollectorWork(
-                int(row[0]),
-                str(row[1]),
-                row[2],
-                profile_fresh_until=row[3],
-                first_battle_pending=bool(row[4]),
-            )
-            for row in rows
-        ]
+                    return claimed
+                while True:
+                    asked = limit - len(claimed)
+                    rows = connection.execute(
+                        f"""
+                        WITH due AS (
+                            SELECT id, normalized_tag, next_due_at,
+                                   first_battle_pending
+                            FROM players
+                            WHERE active = true
+                              AND next_due_at IS NOT NULL
+                              AND next_due_at <= %s
+                              {priority_filter}
+                            ORDER BY {priority_order}
+                            -- Only next_due_at changes. FOR UPDATE would also skip
+                            -- players a worker transaction merely references.
+                            FOR NO KEY UPDATE SKIP LOCKED
+                            LIMIT %s
+                        ), claimed AS (
+                            UPDATE players AS player
+                            SET next_due_at = %s
+                            FROM due
+                            WHERE player.id = due.id
+                            RETURNING due.id, due.normalized_tag, due.next_due_at,
+                                      due.first_battle_pending
+                        )
+                        SELECT claimed.id, claimed.normalized_tag, claimed.next_due_at,
+                               CASE
+                                   WHEN profile.last_success_at <= %s
+                                    AND profile.last_success_at > %s
+                                    AND battle.last_success_at IS NULL
+                                   THEN profile.last_success_at + %s
+                                   ELSE NULL
+                               END AS profile_fresh_until,
+                               claimed.first_battle_pending,
+                               %s AND {missing_profiles.pause_sql('%s', paused='false')}
+                        FROM claimed
+                        LEFT JOIN collector_response_state AS profile
+                          ON profile.scope = 'player'
+                         AND profile.identity_key = claimed.normalized_tag
+                         AND profile.endpoint = 'profile'
+                        LEFT JOIN collector_response_state AS battle
+                          ON battle.scope = 'player'
+                         AND battle.identity_key = claimed.normalized_tag
+                         AND battle.endpoint = 'battle_log'
+                        """,
+                        (
+                            due_by or claim_time,
+                            *priority_params,
+                            asked,
+                            claim_time + REVISIT_INTERVAL,
+                            claim_time,
+                            claim_time - PROFILE_CACHE_WINDOW,
+                            PROFILE_CACHE_WINDOW,
+                            missing_profiles.enabled(), cutoff, cutoff,
+                        ),
+                        prepare=False,
+                    ).fetchall()
+                    claimed += [
+                        CollectorWork(
+                            int(row[0]),
+                            str(row[1]),
+                            row[2],
+                            profile_fresh_until=row[3],
+                            first_battle_pending=bool(row[4]),
+                        )
+                        for row in rows
+                        if not row[5]
+                    ]
+                    if len(claimed) == limit:
+                        return claimed
+                    if len(rows) < asked and first_battle_pending is None:
+                        claimed.held = connection.execute(
+                            f"""
+                            SELECT EXISTS (
+                                SELECT 1 FROM players
+                                WHERE active = true
+                                  AND next_due_at IS NOT NULL
+                                  AND next_due_at <= %s
+                                  {priority_filter}
+                            )
+                            """,
+                            (due_by or claim_time, *priority_params),
+                            prepare=False,
+                        ).fetchone()[0]
+                    if len(rows) < asked:
+                        return claimed
 
     def defer_regular_check(self, player_id: int, until: datetime) -> None:
         """Make an active player's next regular check due no earlier than `until`."""
@@ -1087,17 +1128,24 @@ class CollectorDatabase:
             with connection.transaction():
                 connection.execute("SET LOCAL transaction_timeout = '2s'")
                 state = response_novelty.lock_saved_response(connection, handoff)
-                return self._record_unchanged(connection, handoff, state, None, False)
+                body = self._record_unchanged(connection, handoff, state, None, False)
+        if body is None:
+            return False
+        self._confirm(handoff.response_completed_at, body)
+        return True
 
     def _record_unchanged(
         self, connection: Any, handoff: ResponseHandoff,
         state: response_novelty.SavedResponse | None, work_kind: str | None, saved: bool,
-    ) -> bool:
-        """Confirm an UNCHANGED response into the saved observation (response_novelty)."""
+    ) -> tuple[str, str | None] | None:
+        """Confirm an UNCHANGED response into the saved observation
+        (response_novelty). Returns the kept body's hash and archive reference,
+        or None when nothing was recorded. Unsaved, the body's upload then
+        covers the day and so does its archive deadline once committed."""
         if response_novelty.response_novelty(connection, handoff, state, work_kind) is not (
             response_novelty.ResponseNovelty.UNCHANGED
         ):
-            return False
+            return None
         assert state is not None and state.observation_id is not None
         # Unsaved, skip a row another transaction holds (a body players share,
         # or the worker's player): the caller saves, not waits. The rows a
@@ -1110,30 +1158,29 @@ class CollectorDatabase:
             (state.observation_id,),
         ).fetchone()
         if retained is None:
-            return False
+            return None
         # A deadline runs to the end of its sighting's UTC day (migration 0087), so
         # a row already holding this day's deadline is not locked or updated. It is
         # 86 days off, never due now; the sighting time also orders spool cleanup,
         # which a day's precision serves. Marked ones never pass.
         at = handoff.response_completed_at
-        sighted, deadline = connection.execute(
-            """SELECT EXISTS (SELECT FROM collector_response_uploads WHERE response_hash = %(h)s
-                AND clashlens_season_retire_after(latest_sighting_at) >= clashlens_season_retire_after(%(at)s)),
-            (SELECT availability = 'verified' AND retire_after >= clashlens_season_retire_after(%(at)s)
-                FROM archive_catalogue WHERE response_hash = %(h)s AND archive_reference = %(r)s)""",
-            {"h": retained[0], "r": retained[1], "at": at},
-        ).fetchone()
+        key = (retained[0], retained[1])
+        day, confirmed = self._confirmed
+        if day == _utc_day(at) and key in confirmed:
+            sighted, deadline = True, True
+        else:
+            sighted, deadline = self._sighting(connection, retained, at)
         moves_deadline = retained[1] is not None and not deadline
         if moves_deadline and connection.execute(
             """SELECT availability FROM archive_catalogue
             WHERE response_hash = %s AND archive_reference = %s FOR UPDATE""" + skip, retained,
         ).fetchone() != ("verified",):
-            return False
+            return None
         # The 0040 trigger locks the player on a successful profile check.
         if skip and handoff.endpoint == "profile" and 200 <= handoff.http_status < 300:
             held = "SELECT 1 FROM players WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
             if connection.execute(held, (handoff.player_id,)).fetchone() is None:
-                return False
+                return None
         sighted = sighted or connection.execute(
             """UPDATE collector_response_uploads SET latest_sighting_at = GREATEST(latest_sighting_at, %s)
             WHERE response_hash = (SELECT response_hash FROM collector_response_uploads
@@ -1141,7 +1188,7 @@ class CollectorDatabase:
             (at, retained[0]),
         ).rowcount
         if not (saved or sighted):
-            return False
+            return None
         if handoff.endpoint == "battle_log" and 200 <= handoff.http_status < 300:
             queue_refresh.queue_for_check(connection, handoff)
         self._upsert_response_state(connection, handoff, state.observation_id, saved)
@@ -1154,7 +1201,31 @@ class CollectorDatabase:
                   AND retire_after < clashlens_season_retire_after(%s)""",
                 (at, *retained, at),
             )
-        return True
+        return key
+
+    @staticmethod
+    def _sighting(connection: Any, retained: Any, at: datetime) -> Any:
+        return connection.execute(
+            """SELECT EXISTS (SELECT FROM collector_response_uploads WHERE response_hash = %(h)s
+                AND clashlens_season_retire_after(latest_sighting_at) >= clashlens_season_retire_after(%(at)s)),
+            (SELECT availability = 'verified' AND retire_after >= clashlens_season_retire_after(%(at)s)
+                FROM archive_catalogue WHERE response_hash = %(h)s AND archive_reference = %(r)s)""",
+            {"h": retained[0], "r": retained[1], "at": at},
+        ).fetchone()
+
+    def _confirm(self, at: datetime, key: tuple[str, str | None]) -> None:
+        """Skip the sighting check for this body for the rest of ``at``'s UTC
+        day, once a committed sighting made its upload's latest sighting and
+        its copy's deadline cover the day: both only move later, and retention
+        retires a verified copy only after its deadline. About 39,000 bodies a
+        day (Dec 2026). A new archive reference is a new body here."""
+        day, confirmed = self._confirmed
+        if day is not None and _utc_day(at) < day:
+            return
+        if _utc_day(at) != day or len(confirmed) >= _CONFIRMED_LIMIT:
+            confirmed = set()
+            self._confirmed = (_utc_day(at), confirmed)
+        confirmed.add(key)
 
     def _record_response(
         self,
@@ -1190,7 +1261,7 @@ class CollectorDatabase:
                         "legacy response handoff has no durable commit identity"
                     )
 
-                if self._record_unchanged(connection, handoff, state, work_kind, True):
+                if self._record_unchanged(connection, handoff, state, work_kind, True) is not None:
                     return ResponseResult(
                         False, None, None, handoff.response_hash, parser_version
                     )
