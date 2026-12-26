@@ -8,7 +8,7 @@
   "python/src/bot/replies.py": 22,
   "python/src/bot/summaries.py": 1,
   "python/src/clashlens/accounts.py": 2,
-  "python/src/clashlens/alerts.py": 81,
+  "python/src/clashlens/alerts.py": 80,
   "python/src/clashlens/analytics.py": 3,
   "python/src/clashlens/api.py": 25,
   "python/src/clashlens/api_accounts.py": 5,
