@@ -940,3 +940,33 @@ def test_the_1700_country_list_shows_a_battle_the_game_left_out(
     assert board == {LEFT_OUT: (5098, "confirmed"), FROZEN: (5058, "confirmed")}
     assert {tag: (entry.read_at, entry.trophies) for tag, entry in listed.items()} == {
         LEFT_OUT: (listed_at, 5138), FROZEN: (listed_at, 5027)}
+
+
+def test_an_automatic_loss_that_repeats_a_late_total_does_not_prove_it(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The review of CLAS-124: a proven Reset total stays proven, and counts
+    no automatic loss. From 5,050, 5 defenses for 10 and an attack for 30 at
+    04:00 end the day at 5,030. The 04:05 and 05:04 readings lack the
+    attack's credit, 5,000, and the 05:08 one shows it. The loss for the 3
+    unused defenses, 30, makes the 07:01 reading 5,000 again."""
+    start, end = day(2), day(3)
+    tag = PROVEN
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, tag)
+        story.players[tag].battles = [*attacks(day(1), 40, 40), *defenses(day(1), *[10] * 8),
+                                      *defenses(start, *[10] * 5), Battle(_at(4, 0, 0), 30, True)]
+        story.reset(day(1), {tag: (5050, SEASON)})
+        story.reset(start, {tag: (5050, SEASON)})
+        story.reads(_at(4, 5, 0), {tag: 5000})
+        story.run_worker()
+        story.reset(end, {tag: (5000, SEASON)})
+        boards = []
+        for at, trophies in ((_at(5, 8, 0), 5030), (_at(7, 1, 0), 5000)):
+            story.reads(at, {tag: trophies})
+            story.wait(timedelta(hours=1))
+            boards.append(_entries(story.served_board(end)))
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert boards == [{tag: (5030, "confirmed")}] * 2

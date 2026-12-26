@@ -217,7 +217,7 @@ def _reading_side(
         day_rule is not None and _differed_before(
             earlier_readings, listed, day_rule, battles, lags[0].stamped_at, end)
         or reading_proof is not None and _still_differs(
-            reading_proof, max(battle.stamped_at for battle in battles), end)
+            reading_proof, max(battle.stamped_at for battle in battles), end, end_before_loss)
     ):
         lags = []
     return end, value, unshown, value + sum(
@@ -286,11 +286,15 @@ def _differed_before(
     return False
 
 
-def _still_differs(reading_proof: Mapping[str, Any], last_battle: datetime, shown: int) -> bool:
+def _still_differs(
+    reading_proof: Mapping[str, Any], last_battle: datetime, shown: int, end_before_loss: int,
+) -> bool:
     """Whether a trustworthy reading from the Reset on, taken
     ``LATE_NO_LONGER`` after the day's last battle and before any of the new
     day, still says ``shown``, the old reading's total. A total of the
-    raise or reset the game may have applied since says nothing.
+    raise or reset the game may have applied since says nothing, nor one the
+    day's automatic loss takes ``end_before_loss`` to, nor any from the
+    first new-day battle only its opponent reported on (``unknown_from``).
     By then the game left the battle out: on the days of 10 to 24 December
     2026 that a reading contradicted, its country lists at the Reset showed
     profiles still late 111 minutes after a battle, and none later.
@@ -298,9 +302,12 @@ def _still_differs(reading_proof: Mapping[str, Any], last_battle: datetime, show
     On 24 December 2026 #QC90LQJY read 5,161 at 22:31:09, 5 minutes after a
     defense for 40, and again at 05:03:50, as the game's country list said.
     The board showed 5,121."""
-    return shown != reading_proof["floor"] and any(
+    unknown_from = reading_proof.get("unknown_from")
+    return shown != reading_proof["floor"] and (
+        end_before_loss - shown not in reading_proof["loss_candidates"]) and any(
         reading.trophies == shown and not reading.confirm_only and not reading.uncovered
         and reading.read_at >= last_battle + LATE_NO_LONGER
+        and (unknown_from is None or reading.read_at < unknown_from)
         and all(effect.lands_from > reading.read_at for effect in reading_proof["new_day_effects"])
         for reading in reading_proof["readings"])
 
