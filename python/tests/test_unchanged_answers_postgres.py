@@ -22,7 +22,7 @@ from reset_scenarios_postgres_support import (
     day,
 )
 
-from clashlens import game_rankings, league_week
+from clashlens import game_rankings, league_week, unchanged_answers
 from clashlens.collector_commits import HandoffRecoveryRequired
 from clashlens.collector_db import CollectorDatabase, CollectorWork
 from clashlens.collector_http import FetchedResponse
@@ -171,6 +171,16 @@ def test_failed_group_falls_back_and_a_saved_retry_survives_restart(database_url
             collector = _collector(spool, database, _Game())
             _poll(collector, ids, at, profiles)
             _poll(collector, ids, at + timedelta(minutes=2), profiles)
+            commit_group = unchanged_answers._confirm_together
+
+            def disconnect(database, answers):
+                commit_group(database, answers)
+                raise psycopg.OperationalError("connection lost after commit")
+
+            with monkeypatch.context() as lost:
+                lost.setattr(unchanged_answers, "_confirm_together", disconnect)
+                _poll(collector, ids, at + timedelta(minutes=3), profiles)
+            assert _transactions(info) == (1, 6, 2)
             with psycopg.connect(info) as connection:
                 connection.execute("""
                     CREATE FUNCTION reject_group() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -182,8 +192,8 @@ def test_failed_group_falls_back_and_a_saved_retry_survives_restart(database_url
                     REFERENCING NEW TABLE AS counted FOR EACH STATEMENT EXECUTE FUNCTION reject_group()
                 """)
             _poll(collector, ids, at + timedelta(minutes=4), profiles)
-            assert collector.outcomes.get("confirm_together_failed") == 1
-            assert _transactions(info) == (2, 6, 2)
+            assert collector.outcomes.get("confirm_together_failed") == 2
+            assert _transactions(info) == (2, 8, 2)
             save = database.record_response
 
             def interrupted(handoff):
@@ -203,8 +213,8 @@ def test_failed_group_falls_back_and_a_saved_retry_survives_restart(database_url
             assert asyncio.run(restarted.commits.recover()) == 1
             assert asyncio.run(restarted.commits.recover()) == 0
             assert spool.iter_handoffs() == []
-            assert _transactions(info) == (2, 7, 2)
-            _poll(restarted, ids, at + timedelta(minutes=8), profiles)
-            print("Failed group: two individual saves; restart: replayed once, pending 0;",
-                  "transactions, polls, originals", _transactions(info))
             assert _transactions(info) == (2, 9, 2)
+            _poll(restarted, ids, at + timedelta(minutes=8), profiles)
+            print("Lost reply: counted once; rejected group: two saves; restart: replayed once, pending 0;",
+                  "transactions, polls, originals", _transactions(info))
+            assert _transactions(info) == (2, 11, 2)
