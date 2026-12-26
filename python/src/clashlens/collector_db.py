@@ -708,20 +708,16 @@ class CollectorDatabase:
             return collector_reset.reset_ready(connection, sweep_id)
 
     @staticmethod
-    def save_upload(
-        connection: Any, handoff: ResponseHandoff
-    ) -> tuple[str | None, str | None]:
+    def save_upload(connection: Any, handoff: ResponseHandoff) -> str | None:
         """Give spooled bytes their upload row, in the caller's transaction.
 
-        Returns where they are archived, or ``(None, None)`` until an upload
+        Returns where they are archived, or ``None`` until an upload
         completes; bytes whose archived copy is being retired upload again."""
         connection.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (handoff.response_hash,),
         )
-        archive_reference, archive_catalogue_hash = CollectorDatabase._upsert_upload(
-            connection, handoff
-        )
+        archive_reference = CollectorDatabase._upsert_upload(connection, handoff)
         if archive_reference is not None:
             availability = connection.execute(
                 """
@@ -760,13 +756,10 @@ class CollectorDatabase:
                     (uuid4().hex, handoff.response_hash, archive_reference),
                 )
                 archive_reference = None
-                archive_catalogue_hash = None
-        return archive_reference, archive_catalogue_hash
+        return archive_reference
 
     @staticmethod
-    def _upsert_upload(
-        connection: Any, handoff: ResponseHandoff
-    ) -> tuple[str | None, str | None]:
+    def _upsert_upload(connection: Any, handoff: ResponseHandoff) -> str | None:
         row = connection.execute(
             """
             INSERT INTO collector_response_uploads (
@@ -803,15 +796,14 @@ class CollectorDatabase:
                 raise ValueError("response hash was reused for different spool bytes")
             raise RuntimeError("response upload upsert returned no row")
         if row[0] == "complete":
-            return str(row[1]), handoff.response_hash
-        return None, None
+            return str(row[1])
+        return None
 
     @staticmethod
     def _upsert_observation(
         connection: Any,
         handoff: ResponseHandoff,
         archive_reference: str | None,
-        archive_catalogue_hash: str | None,
     ) -> int:
         request_method, request_path, request_query, paging_state = (
             CollectorDatabase._path_for(handoff)
@@ -827,13 +819,13 @@ class CollectorDatabase:
             INSERT INTO collector_observations (
                 occurrence_key, player_id, normalized_tag, scope, endpoint,
                 request_started_at, response_completed_at, http_status,
-                response_hash, archive_reference, archive_catalogue_hash,
+                response_hash, archive_reference,
                 collector_version, key_label, evidence_headers, request_method,
                 request_path, request_query, paging_envelope_state,
                 source_adapter_version
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s
+                %s, %s, %s, %s
             )
             ON CONFLICT (occurrence_key) DO NOTHING
             RETURNING id
@@ -849,7 +841,6 @@ class CollectorDatabase:
                 handoff.http_status,
                 handoff.response_hash,
                 archive_reference,
-                archive_catalogue_hash,
                 handoff.collector_version,
                 handoff.key_label,
                 Jsonb(dict(handoff.evidence_headers)),
@@ -1195,14 +1186,11 @@ class CollectorDatabase:
                         False, None, None, handoff.response_hash, parser_version
                     )
 
-                archive_reference, archive_catalogue_hash = self.save_upload(
-                    connection, handoff
-                )
+                archive_reference = self.save_upload(connection, handoff)
                 observation_id = self._upsert_observation(
                     connection,
                     handoff,
                     archive_reference,
-                    archive_catalogue_hash,
                 )
                 processing_job_id = self._upsert_processing_job(
                     connection, handoff, observation_id, parser_version, work_kind

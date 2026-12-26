@@ -1005,7 +1005,7 @@ def test_hash_reuse_attaches_existing_archive_without_second_upload(
         )
         with psycopg.connect(connection_info) as connection:
             assert connection.execute(
-                "SELECT archive_reference, archive_catalogue_hash FROM collector_observations WHERE id = %s",
+                "SELECT archive_reference, archive_catalogue_hash FROM collector_observations_in_full WHERE id = %s",
                 (reused.observation_id,),
             ).fetchone() == ("s3://evidence/a", hash_a)
             assert (
