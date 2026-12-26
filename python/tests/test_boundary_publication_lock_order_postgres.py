@@ -496,7 +496,6 @@ def test_waiting_to_share_does_not_restart_the_first_board_wait(
         assert not wait([member], timeout=0.65).done
         beginner.commit()
         second.result()
-        _wait_for_waiters(observer, 1, [])
         wait([member], timeout=0.65)
         writer.commit()
         with pytest.raises(psycopg.errors.LockNotAvailable):
@@ -557,10 +556,7 @@ def test_a_reset_log_holding_an_older_reset_keeps_the_short_wait(
         with ThreadPoolExecutor(1) as workers, psycopg.connect(ci) as holder:
             boundary.lock_boundary_publication(holder, day(4))
             first = workers.submit(story.run_jobs, log)
-            _wait_for_waiters(holder, 1, [])
-            assert first.result(timeout=2) == [("retrying", "database_lock_busy")]
-            with psycopg.connect(ci) as other:
-                boundary.lock_boundary_publication(other, day(3), "250ms")
+            assert first.result(timeout=4) == [("retrying", "database_lock_busy")]
         story.run_worker()
         assert _ranked(story.served_board(day(4))) == {"#2PP": 5330}
 

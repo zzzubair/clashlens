@@ -42,9 +42,9 @@ MAX_POOL_SIZE = 64
 # waiting for a lock, after 15 minutes. Its slowest statements since
 # 2026-10-01 took under a minute, so only stuck work reaches this.
 WORKER_STATEMENT_TIMEOUT_SECONDS = 900
-# Work that can give up and retry waits at most this long for a busy Reset.
-# Otherwise it keeps its own rows, and any earlier Resets it already took,
-# locked for as long as a slow publication holds that Reset.
+# Short waits keep a busy Reset from holding up earlier Resets. Only the
+# last members and a Reset's own log waiting for the first member list
+# without an earlier Reset can use boundary.TAIL_LOCK_WAIT instead.
 RESET_LOCK_WAIT = "250ms"
 
 # Claim probe candidate count per indexed range. The probes are refreshed on
