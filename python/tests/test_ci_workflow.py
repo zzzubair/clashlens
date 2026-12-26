@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import conftest
 import pytest
+import test_ops_backup
 import yaml
 
 CI_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
@@ -616,7 +617,8 @@ def test_main_and_manual_runs_require_the_backup_language_test_on_ubuntu(
     assert not _calls(command_workspace)
 
     locale.write_text("#!/bin/sh\nprintf '%s\\n' C C.utf8 en_US.utf8 POSIX\n")
-    case = "tests/test_ops_backup.py::test_backup_accepts_unchanged_release_across_locales"
+    backup = test_ops_backup.test_backup_accepts_unchanged_release_across_locales
+    case = f"tests/{test_ops_backup.__name__}.py::{backup.__name__}"
     command = ["uv", "run", "--locked", "pytest", "-v", case]
     env["FAIL_COMMAND"] = json.dumps(command)
     assert _run_step(step, command_workspace).returncode == 23

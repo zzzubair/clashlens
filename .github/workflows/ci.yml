@@ -31,9 +31,9 @@ env:
 jobs:
   python-tests:
     name: Python PostgreSQL tests, group ${{ matrix.group }}
-    # Main pushes and manual runs test the same suite, with the same Ruff,
-    # compile and development service checks, in the packaged groups below,
-    # so this copy runs only for pull requests.
+    # Main pushes and manual runs use the packaged groups instead. The image
+    # lacks US English and skips the backup language test, so the packaging
+    # job runs that one test directly on Ubuntu.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     strategy:
