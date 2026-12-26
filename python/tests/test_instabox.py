@@ -18,7 +18,9 @@ import pytest
 def test_instabox_machine_minimum(skill, index, remaining, machines, status):
     """The $1 minimum includes unused room under the $10 cap beyond plan credit."""
     path = Path(__file__).parents[2] / ".agents" / "skills" / skill / "SKILL.md"
-    room = re.findall(r"^room\(\) \{.*?^\}", path.read_text(), re.M | re.S)[index]
+    room = re.findall(
+        r"^room\(\) \{.*?^\}", path.read_text(), flags=re.MULTILINE | re.DOTALL
+    )[index]
     cost = {
         "remainingUSD": remaining,
         "creditRemainingUSD": max(0, remaining - 10),
@@ -39,6 +41,7 @@ room 4
             "USAGE": json.dumps({"cost": cost}),
             "MACHINES": json.dumps([{"vcpus": 4, "memMiB": 8192}] * machines),
         },
+        check=False,
         capture_output=True,
         text=True,
         timeout=5,
