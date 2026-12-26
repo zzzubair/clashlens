@@ -96,8 +96,7 @@ const slide = (page: Page) => page.locator(".wr-slide");
 
 const letCheckerReadBoards = (page: Page) =>
   page.addStyleTag({
-    content:
-      ":is(.wr-deck, .wr-page) *::before, :is(.wr-deck, .wr-page) *::after { content: none !important }",
+    content: ".wr-deck *::before, .wr-deck *::after { content: none !important }",
   });
 
 for (const scheme of ["light", "dark"] as const) {
@@ -204,7 +203,6 @@ test("the story moves by tap, key, swipe, progress bar and skip", async ({ page 
   await expect(page.locator(".site-header")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Signature army" })).toBeVisible();
   await expect(page.getByText("Revenge Thrower").first()).toBeVisible();
-  await letCheckerReadBoards(page);
   await expectNoSeriousAccessibilityViolations(page);
   await page.getByRole("link", { name: "Play the story" }).click();
   await expect(page.locator(".wr-deck")).toBeVisible();
@@ -279,18 +277,36 @@ test.describe("on a phone's touch screen", () => {
     await at(1);
     await page.touchscreen.tap(350, 150);
     await at(2);
-    const small = await page
-      .locator(".wr-deck :is(a, button, select)")
-      .evaluateAll((controls) =>
-        controls
-          .map((control) => ({
-            name: control.getAttribute("aria-label") ?? control.textContent,
-            box: control.getBoundingClientRect(),
-          }))
-          .filter(({ box }) => box.width < 44 || box.height < 44)
-          .map(({ name, box }) => `${name}: ${box.width} by ${box.height}`),
-      );
-    expect(small).toEqual([]);
+    const targetsFit = async () => {
+      for (const width of [360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const small = () =>
+          page.locator(".wr-deck :is(a, button, select)").evaluateAll(
+            (controls, screenWidth) =>
+              controls
+                .map((control) => {
+                  const box = control.getBoundingClientRect();
+                  return {
+                    name: control.getAttribute("aria-label") ?? control.textContent,
+                    shown: Math.min(box.right, screenWidth) - Math.max(box.left, 0),
+                    height: box.height,
+                  };
+                })
+                .filter(({ shown, height }) => shown < 44 || height < 44)
+                .map(({ name, shown, height }) => `${name}: ${shown} by ${height}`),
+            width,
+          );
+        await expect.poll(small, `${width}px wide`).toEqual([]);
+      }
+    };
+    await targetsFit();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.getByRole("button", { name: "Pause story" }).tap();
+    await expect(page.getByRole("button", { name: "Play story" })).toBeVisible();
+    await targetsFit();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(page.getByRole("button", { name: "Play story" })).toHaveCount(0);
+    await at(2);
     const touch = await context.newCDPSession(page);
     const swipe = async (from: number, to: number) => {
       const point = (x: number) => ({ touchPoints: [{ x, y: 150 }] });
