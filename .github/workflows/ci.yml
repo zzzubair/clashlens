@@ -31,6 +31,10 @@ env:
 jobs:
   python-tests:
     name: Python PostgreSQL tests, group ${{ matrix.group }}
+    # Main pushes and manual runs use the packaged groups instead. The image
+    # lacks US English and skips the backup language test, so the packaging
+    # job runs that one test directly on Ubuntu.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -205,6 +209,12 @@ jobs:
         run: |
           podman run --rm --tmpfs /tmp:rw,mode=1777 clashlens-python-check:ci \
             uv run --locked pytest -q tests/test_ops_backup.py tests/test_ops_keep_running.py tests/test_support_wrapper.py
+      - name: Check backups across languages on Ubuntu
+        if: github.event_name != 'pull_request'
+        working-directory: python
+        run: |
+          locale -a | grep -Fx en_US.utf8
+          uv run --locked pytest -v tests/test_ops_backup.py::test_backup_accepts_unchanged_release_across_locales
 
   packaged-python-tests:
     name: Packaged Python tests, group ${{ matrix.group }}
@@ -276,7 +286,8 @@ jobs:
   # The one status to require. GitHub creates a job that waits on others only
   # after they finish, and on October 7, 2026 it failed to create three such
   # jobs, failing runs whose every job passed. One waiting job instead of three
-  # leaves one such chance per run. Pull requests skip the two main-only jobs.
+  # leaves one such chance per run. Pull requests skip the two main-only jobs,
+  # and main pushes and manual runs skip the pull-request-only Python tests.
   required:
     name: Required checks
     if: always()
@@ -297,11 +308,14 @@ jobs:
           PACKAGED: ${{ needs.packaged-python-tests.result }}
           RUNTIME: ${{ needs.container-runtime.result }}
         run: |
-          main_only=success
-          [ "$EVENT" = pull_request ] && main_only=skipped
-          for result in "$PYTHON" "$WEBSITE" "$CONTAINERS"; do
+          main_only=success pull_request_only=skipped
+          if [ "$EVENT" = pull_request ]; then
+            main_only=skipped pull_request_only=success
+          fi
+          for result in "$WEBSITE" "$CONTAINERS"; do
             test "$result" = success
           done
+          test "$PYTHON" = "$pull_request_only"
           for result in "$PACKAGED" "$RUNTIME"; do
             test "$result" = "$main_only"
           done

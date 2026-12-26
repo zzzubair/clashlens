@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import conftest
 import pytest
+import test_ops_backup
 import yaml
 
 CI_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
@@ -203,7 +204,7 @@ def test_python_groups_have_independent_postgresql_and_run_development_tests_onc
     command_workspace, group
 ) -> None:
     job = _python_job()
-    assert "if" not in job
+    assert _runs(job["if"], "pull_request")
     assert job["strategy"] == {"fail-fast": False, "matrix": {"group": [1, 2, 3, 4]}}
     assert job["env"]["CLASHLENS_TEST_DATABASE_URL"] == TEST_DATABASE_URL
     postgres = job["services"]["postgres"]
@@ -516,7 +517,9 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
     for step in job["steps"]:
         if "run" not in step:
             continue
-        assert "if" not in step
+        if "if" in step:
+            assert not _runs(step["if"], "pull_request")
+            continue
         completed = _run_step(step, command_workspace)
         assert completed.returncode == 0, completed.stderr
     operations = [(call["command"], call["args"]) for call in _calls(command_workspace)]
@@ -597,6 +600,31 @@ def test_pr_packaging_audits_builds_and_runs_packaged_tests(
         ),
     ]
     assert _calls(command_workspace)[-1]["cwd"] == str(command_workspace[0] / "python")
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_main_and_manual_runs_require_the_backup_language_test_on_ubuntu(
+    command_workspace, event
+) -> None:
+    job = _workflow()["jobs"]["containers"]
+    (step,) = [s for s in job["steps"] if "if" in s and _runs(s["if"], event)]
+    assert not step.get("continue-on-error")
+    workspace, env = command_workspace
+    locale = workspace / "bin" / "locale"
+    locale.write_text("#!/bin/sh\nprintf '%s\\n' C C.utf8 POSIX\n")
+    locale.chmod(0o700)
+    assert _run_step(step, command_workspace).returncode != 0
+    assert not _calls(command_workspace)
+
+    locale.write_text("#!/bin/sh\nprintf '%s\\n' C C.utf8 en_US.utf8 POSIX\n")
+    backup = test_ops_backup.test_backup_accepts_unchanged_release_across_locales
+    case = f"tests/{test_ops_backup.__name__}.py::{backup.__name__}"
+    command = ["uv", "run", "--locked", "pytest", "-v", case]
+    env["FAIL_COMMAND"] = json.dumps(command)
+    assert _run_step(step, command_workspace).returncode == 23
+    (call,) = _calls(command_workspace)
+    assert [call["command"], *call["args"]] == command
+    assert call["cwd"] == str(workspace / "python")
 
 
 def test_packaging_test_failure_fails_the_container_step(command_workspace) -> None:
@@ -766,6 +794,7 @@ def test_full_container_runtime_runs_only_on_main_pushes_and_manual_runs(
     selected = _runs(job["if"], event)
     assert selected == (event != "pull_request")
     assert _runs(workflow["jobs"]["packaged-python-tests"]["if"], event) == selected
+    assert _runs(workflow["jobs"]["python-tests"]["if"], event) != selected
     if selected:
         for step in job["steps"]:
             if "run" in step:
