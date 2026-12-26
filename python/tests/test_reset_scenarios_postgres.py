@@ -139,6 +139,7 @@ def test_monday_reset_of_12_october_2026(
         noon = monday + timedelta(hours=7)
         story.count_armies(noon)
         armies = story.served_armies(STEADY, noon)
+        others = story.served_armies(P39803153, noon)
         army_types_view = story.served_army_types(noon)
 
     assert unfinished == []
@@ -173,6 +174,8 @@ def test_monday_reset_of_12_october_2026(
     ] == [("Thrower", 8, 0, 240, {"battles": 14, "three_stars": 4, "trophies": 423})]
     assert armies["total"] == {"battles": 8, "three_stars": 0, "trophies": 240}
     assert armies["legends_total"] == {"battles": 17, "three_stars": 4, "trophies": 484}
+    assert others is not None and others["rows"] == []
+    assert others["total"] == {"battles": 3, "three_stars": 0, "trophies": 61}
     # Thrower's two attacks won 26 and 40. The other 16 attacks, by Other
     # armies, won 573: P41426's 184, P39803153's 69 and STEADY's 320.
     assert army_types_view is not None
@@ -1049,6 +1052,10 @@ MINER_SQUADS = ("h0p4e14_32-1p11e16_48-2p8e4_5-4p10e40_50i1x75-12x11d1x53-1x70"
                 "u1x5-1x203-3x202-1x201-1x28-4x57s2x9-3x35-1x2-1x1-2x5")
 PEKKA_TITAN_SQUADS = ("h0p8e63_32-1p9e48_39-2p7e19_4-7p4e59_60i1x12-2x109d1x2-1x70"
                       "u1x200-1x75-2x28-1x58-4x204-1x203-1x97s2x109-3x98-1x5-2x120")
+HOG_SQUADS = ("h1p9e17_48-2p7e4_34-4p10e40_50-7p4e53_59i1x135-1x6-2x123-1x56d1x1-1x9-1x5"
+              "u2x195-6x201-1x97-2x82-2x1s3x10-3x120-3x5-1x70")
+BARCH_SQUADS = ("h0p8e14_8-1p9e48_17-2p7e5_19-7p11e57_53i1x135-2x80d1x10-1x120-1x70"
+                "u23x195-3x4-1x1s1x10-5x35-1x2-1x9-2x5")
 
 
 @pytest.mark.parametrize(
@@ -1058,8 +1065,8 @@ PEKKA_TITAN_SQUADS = ("h0p8e63_32-1p9e48_39-2p7e19_4-7p4e59_60i1x12-2x109d1x2-1x
         (DRAGON_SQUADS, "Hydra",
          {"Dragon Squad": 4, "Baby Dragon": 4, "Archer": 4},
          {"troop:205": "Dragon Squad"}, "troop:65"),
-        # Other by the Squads' 30 Miners, who lead but name no type.
-        (MINER_SQUADS, "Other",
+        # Hybrid by the Squads' 30 Miners and 12 Hog Riders.
+        (MINER_SQUADS, "Hybrid",
          {"Miner Squad": 4, "Hog Rider Squad": 4, "Healer Squad": 4,
           "Rocket Balloon": 4, "Super Wall Breaker": 4, "Balloon": 4},
          {"troop:202": "Miner Squad", "troop:201": "Hog Rider Squad"}, "troop:24"),
@@ -1067,8 +1074,15 @@ PEKKA_TITAN_SQUADS = ("h0p8e63_32-1p9e48_39-2p7e19_4-7p4e59_60i1x12-2x109d1x2-1x
          {"P.E.K.K.A Titan Squad": 4, "Healer Squad": 4, "Golem Witch Squad": 4,
           "Super Wall Breaker": 4, "Ice Golem": 4, "Apprentice Warden": 4},
          {"troop:204": "P.E.K.K.A Titan Squad"}, "troop:95"),
+        (HOG_SQUADS, "Hog Rider",
+         {"Hog Rider Squad": 4, "Barch Squad": 4, "Apprentice Warden": 4, "Headhunter": 4,
+          "Archer": 4},
+         {"troop:201": "Hog Rider Squad"}, "troop:11"),
+        (BARCH_SQUADS, "Barch", {"Barch Squad": 4, "Wall Breaker": 4, "Archer": 4},
+         {"troop:195": "Barch Squad"}, "troop:0"),
     ],
-    ids=["dragon-squads", "miner-and-hog-rider-squads", "pekka-titan-squads"],
+    ids=["dragon-squads", "miner-and-hog-rider-squads", "pekka-titan-squads",
+         "hog-rider-squads", "barch-squads"],
 )
 def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
     database_url: str, archive_server, monkeypatch, code, army_type, units, shown, member
@@ -1078,7 +1092,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
     through the worker to the Monday board. The Armies view types them by
     the Squads' members, while Unit usage and the player's battles show
     each Squad itself, never its members. The player's Armies on defense card
-    names the same armies when they attack the player, leaving out Other."""
+    names the same armies when they attack the player."""
     sunday, monday = day(7), day(8)
     with domain_database(database_url) as info:
         story = _story(info, archive_server, monkeypatch, STEADY)
@@ -1119,8 +1133,7 @@ def test_squad_attacks_are_typed_by_their_members_and_shown_as_squads(
         for row in army_types_view["rows"]
     ] == [("Thrower", 4, 40.0), (army_type, 4, 38.0)]
     assert defended is not None and defended["total"]["battles"] == 8
-    assert [(row["name"], row["battles"]) for row in defended["rows"]] == (
-        [] if army_type == "Other" else [(army_type, 8)])
+    assert [(row["name"], row["battles"]) for row in defended["rows"]] == [(army_type, 8)]
     assert unit_usage is not None
     assert {row["label"]: row["usage_count"] for row in unit_usage["rows"]} == {
         **units, "Thrower": 4, "Healer": 4,

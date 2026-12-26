@@ -115,6 +115,10 @@ CONDITIONS = {
         ),
         "./ops logs worker",
     ),
+    "unnamed_armies": (
+        "Players are using an army with no name: over 3% of a Legend day's attacks are in Other, or over 1% are one unnamed army",
+        "have the army named in army_types.py; nothing on the server needs repair",
+    ),
     "health": (
         "Early warning: a container may soon be restarted by its health check",
         "./ops status, then ./ops logs",
@@ -126,7 +130,7 @@ CONDITIONS = {
     "monitoring": (
         (
             "A disk, restart-history, Live Leaderboard, Reset publication, Reset progress,"
-            " untracked battler or battle-day check has been unreadable for at least 10 minutes"
+            " untracked battler, battle-day or unnamed army check has been unreadable for at least 10 minutes"
         ),
         "journalctl --user -u clashlens-alert.service --since '30 minutes ago' --no-pager",
     ),
@@ -161,6 +165,7 @@ UNREADABLE = {
     "Reset progress unavailable; run ./ops logs worker",
     "Untracked Legend I battler count unavailable; run ./ops logs worker",
     "Battle-day check unavailable; run ./ops logs worker",
+    "Unnamed army share unavailable; run ./ops logs worker",
 }
 
 # A recovery is sent only after this long without the problem, so a problem
@@ -172,6 +177,7 @@ LEADERBOARD_STALE_SHARE = 0.05
 LEADERBOARD_OLDEST = 1200
 LEADERBOARD_HOLD = 300
 UNTRACKED_BATTLER_LIMIT = 10
+OTHER_ARMIES_LIMIT, UNNAMED_ARMY_LIMIT = 3, 1
 # Even with a date limit, both battle checks cover every recent player.
 # Share each successful reading across a quarter hour (:00, :15, :30, :45 UTC)
 # rather than adding that work to every minute of the Reset.
@@ -872,6 +878,15 @@ def deliver(
     return not failed
 
 
+def army_shares(output: str) -> list[list]:
+    """``army_types.unnamed_armies`` as its probe prints it."""
+    shares = [[str(group), int(attacks), int(other), int(most), str(name)]
+              for group, attacks, other, most, name in json.loads(output)]
+    if any(attacks <= 0 for _group, attacks, *_counts in shares):
+        raise ValueError
+    return shares
+
+
 def observe(
     config: dict, state: dict, now: float, root: Path, send: Callable[[dict], None]
 ) -> tuple[dict, list[str]]:
@@ -1067,15 +1082,15 @@ def observe(
         findings["reads"] = True
     check_health()
 
-    def run_probe(service: str, arguments: list[str], count: int, unavailable: str):
+    def run_probe(service: str, arguments: list[str], count: int, unavailable: str, read=None):
         try:
             container = f"clashlens-python-{service}"
             result = command([podman, "exec", container, *probe[3:-1], *arguments], 25)
-            values = [int(value) for value in result.stdout.split()]
+            values = read(result.stdout) if read else [int(value) for value in result.stdout.split()]
             # A newer probe may print more values than this check reads.
             if result.returncode or len(values) < count:
                 raise ValueError
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, TypeError, ValueError, subprocess.SubprocessError):
             errors.append(f"{unavailable} unavailable; run ./ops logs {service}")
             values = None
         check_health()
@@ -1124,12 +1139,12 @@ def observe(
     elif late:
         findings["publication"] = True
 
-    def slow_probe(argument: str, unavailable: str):
+    def slow_probe(argument: str, unavailable: str, count: int = 1, read=None):
         # A failed reading is not kept, so the next check retries it.
         last = state.setdefault("slow_probes", {}).get(argument)
         if last and last["at"] // SLOW_PROBE_INTERVAL == now // SLOW_PROBE_INTERVAL:
             return last["values"]
-        values = run_probe("worker", [argument], 1, unavailable)
+        values = run_probe("worker", [argument], count, unavailable, read)
         if values is not None:
             state["slow_probes"][argument] = {"at": now, "values": values}
         return values
@@ -1140,6 +1155,14 @@ def observe(
     battle_day = slow_probe("--battle-day", "Battle-day check")
     if battle_day is not None:
         findings["battle_day"] = battle_day[0] > 0
+    if armies := slow_probe("--unnamed-armies", "Unnamed army share", 0, army_shares):
+        findings["unnamed_armies"] = any(
+            other * 100 > OTHER_ARMIES_LIMIT * attacks or most * 100 > UNNAMED_ARMY_LIMIT * attacks
+            for _group, attacks, other, most, _name in armies)
+        state.setdefault("details", {})["unnamed_armies"] = "Now: " + "; ".join(
+            f"{group}: {other:,} of {attacks:,} attacks in Other ({other / attacks:.2%}),"
+            f" its most used army {name}, {most:,} ({most / attacks:.2%})"
+            for group, attacks, other, most, name in armies)
     today = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d")
     if clock >= RECONCILE_LINE_AT and state.get("reconcile_line_day") != today:
         counts = run_probe("worker", ["--reconcile-pass"], len(RECONCILE_CHECKS) + 4,
@@ -1432,6 +1455,10 @@ def main() -> int:
             return 0
         if sys.argv[1:] == ["--battle-day"]:
             battle_day_probe()
+            return 0
+        if sys.argv[1:] == ["--unnamed-armies"]:
+            from clashlens.army_types import unnamed_armies_probe
+            unnamed_armies_probe()
             return 0
         if sys.argv[1:] == ["--reconcile-pass"]:
             reconcile_probe()
