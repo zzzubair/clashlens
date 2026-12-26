@@ -34,6 +34,10 @@ export function Histogram({
     low: `Under ${format(buckets[0]?.to ?? 0)}`,
     high: `${format(buckets.at(-1)?.from ?? 0)} and up`,
   };
+  const spread =
+    buckets.length === 1
+      ? "The one bar holds all finishes."
+      : `The first bar is everyone ${ends.low.toLowerCase()}, the last everyone on ${ends.high}.`;
   const last = buckets.at(-1)?.to ?? 1;
   const averageX = ((figure.average - first) / (last - first || 1)) * width;
   const you = figure.bucket;
@@ -50,7 +54,7 @@ export function Histogram({
       <svg
         viewBox={`0 0 ${width} ${height + 32}`}
         role="img"
-        aria-label={`${label} of ${figure.players.toLocaleString("en-US")} players. Average ${format(figure.average)}.${youLine} The first bar is everyone ${ends.low.toLowerCase()}, the last everyone on ${ends.high}.`}
+        aria-label={`${label} of ${figure.players.toLocaleString("en-US")} players. Average ${format(figure.average)}.${youLine} ${spread}`}
       >
         {buckets.map((bucket, index) => {
           const barHeight = Math.max(
@@ -82,11 +86,13 @@ export function Histogram({
           </text>
         ) : null}
         <text className="wr-axis" x={0} y={height + 26}>
-          {ends.low}
+          {buckets.length === 1 ? "All finishes" : ends.low}
         </text>
-        <text className="wr-axis" x={width} y={height + 26} textAnchor="end">
-          {ends.high}
-        </text>
+        {buckets.length === 1 ? null : (
+          <text className="wr-axis" x={width} y={height + 26} textAnchor="end">
+            {ends.high}
+          </text>
+        )}
       </svg>
     </figure>
   );
