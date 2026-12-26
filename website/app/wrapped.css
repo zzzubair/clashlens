@@ -18,7 +18,7 @@
   z-index: 40;
   inset: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   color: var(--lk-on-land);
   background: var(--lk-bar);
 }
@@ -94,8 +94,17 @@
 .wr-chrome-row {
   justify-content: space-between;
 }
+/* Beside Play and Close, only the Season list gives way on a narrow phone. */
+.wr-chrome :is(.wr-chrome-side:first-child, .wr-picker, select) {
+  min-width: 0;
+}
+.wr-chrome select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
 .wr-mark {
   display: inline-grid;
+  flex: none;
   place-items: center;
   min-height: 2.75rem;
 }
@@ -131,6 +140,7 @@
   background: var(--lk-raised);
 }
 .wr-square {
+  flex: none;
   width: 2.75rem;
   padding: 0;
 }
@@ -140,6 +150,19 @@
 .wr-deck :is(a, button, select):focus-visible {
   outline: 3px solid var(--lk-ink);
   outline-offset: 4px;
+}
+
+@media (max-width: 30rem) {
+  .wr-chrome-row,
+  .wr-chrome-side {
+    gap: 0.5rem;
+  }
+  .wr-chrome-row {
+    margin: 0 -0.25rem;
+  }
+  .wr-chrome select {
+    padding: 0 0.25rem 0 0.5rem;
+  }
 }
 
 /* ---------- The stage: one board, scrolling only if it must ---------- */
