@@ -36,8 +36,8 @@ Resolve executable and test paths against the command's actual working directory
 Every test runs on an InstaBox cloud machine made for that run and deleted when it ends: all four groups, targeted tests, repeat rounds and heavy replays. shake only sends the committed code and reads the result. GitHub's checks stay the final gate before merge. The website's checks and browser tests run the same way, from the verify skill's [Website tests on InstaBox](../verify/SKILL.md#website-tests-on-instabox).
 
 - The `instabox` command line tool is installed and signed in on shake, in `~/.bun/bin`. Use only its `ci` template, and ask Zubair before any GPU or macOS machine.
-- Each machine comes from InstaBox's `ci` template: Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner. It sets itself up as CI's Python job does, with CI's PostgreSQL 18 image, uv 0.13.5 and Python 3.12. A 4 vCPU, 8 GiB machine costs about $0.034 an hour while it runs, out of the plan's monthly credit.
-- Before it makes a machine, a run checks that at least $1 of this month's credit is left and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing. Runs started together on shake take turns at this check and the machine's creation, so two never count the same room. Two 4 vCPU runs fit at once: run groups 1 and 2 together, then 3 and 4.
+- Each machine comes from InstaBox's `ci` template: Ubuntu 24.04 with the tools of GitHub's `ubuntu-24.04` runner. It sets itself up as CI's Python job does, with CI's PostgreSQL 18 image, uv 0.13.5 and Python 3.12. A 4 vCPU, 8 GiB machine costs about $0.034 an hour while it runs.
+- Before it makes a machine, a run checks that at least $1 remains under this month's spending cap and that Clash Lens machines, running or paused, would stay within 8 vCPU and 16 GiB. If not, it prints `BUSY`, exits 75 and makes nothing. Runs started together on shake take turns at this check and the machine's creation, so two never count the same room. Two 4 vCPU runs fit at once: run groups 1 and 2 together, then 3 and 4.
 - Only the commit `HEAD` named when the run started reaches the machine, and it gets no InstaBox Secrets or Vault items. A run stops before it makes a machine if git would send a file its ignore rules exclude, or one such as `.env`, a copy of `app.env`, `.npmrc`, a `secrets/` folder, a private key or a database copy. Never send `app.env`, secrets or production data.
 - When the run ends, even after a failure or Ctrl-C, it deletes its own machine, by the ID InstaBox returned or the run's random name, and checks it is gone; `LEFTOVER` or `CANNOT CHECK` fails a passing run. If the shell is killed outright, the machine pauses after 10 idle or 60 running minutes, and InstaBox deletes it 3 hours after it was made; until then it still counts against the 8 vCPU and 16 GiB.
 - The output ends with the machine's peak memory use, sampled every 2 seconds.
@@ -57,10 +57,10 @@ import json, sys
 cost, ours, add = json.loads(sys.argv[1])["cost"], json.loads(sys.argv[2]), int(sys.argv[3])
 cpu = add + sum(m.get("vcpus", 8) for m in ours)
 mem = add * 2048 + sum(m.get("memMiB", 16384) for m in ours)
-left = cost["creditRemainingUSD"]
-print(f"InstaBox: ${left:.2f} credit left this month; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
-if left < 1 or cost["overageUSD"] > 0 or cpu > 8 or mem > 16384:
-    print("BUSY: under $1 of credit left, or no room within 8 vCPU and 16 GiB")
+left = cost["remainingUSD"]
+print(f"InstaBox: ${left:.2f} left under the monthly cap; Clash Lens machines would use {cpu} vCPU, {mem} MiB")
+if left < 1 or cpu > 8 or mem > 16384:
+    print("BUSY: less than $1 left under the cap, or no room within 8 vCPU and 16 GiB")
     sys.exit(75)
 ' "$u" "$l" "$1"
 }
