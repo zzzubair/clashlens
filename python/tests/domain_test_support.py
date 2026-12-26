@@ -225,6 +225,36 @@ def domain_database(database_url: str, *, clock: Any | None = None) -> Iterator[
             admin.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
 
 
+def count_insert_statements(connection_info: str, table: str) -> None:
+    """Count every INSERT statement on ``table`` from now on, in this test's
+    own database, for insert_statements to read. PostgreSQL's own statement
+    history cannot give an exact count: it is optional, shared by every
+    database on the server and drops old entries when full."""
+    with psycopg.connect(connection_info) as connection:
+        connection.execute(
+            f"""
+            CREATE SEQUENCE insert_statements;
+            CREATE FUNCTION count_insert_statement() RETURNS trigger
+            LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM nextval('insert_statements');
+                RETURN NULL;
+            END
+            $$;
+            CREATE TRIGGER count_insert_statement BEFORE INSERT ON {table}
+            FOR EACH STATEMENT EXECUTE FUNCTION count_insert_statement();
+            """
+        )
+
+
+def insert_statements(connection_info: str) -> int:
+    with psycopg.connect(connection_info) as connection:
+        return connection.execute(
+            "SELECT CASE WHEN is_called THEN last_value ELSE 0 END "
+            "FROM insert_statements"
+        ).fetchone()[0]
+
+
 def legend_i_week(connection: psycopg.Connection[Any], player_ids: list[int],
                   week_start: datetime) -> None:
     """Record the players' week from ``week_start`` as Legend I, proven by an

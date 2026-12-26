@@ -8,7 +8,9 @@ import psycopg
 import pytest
 from domain_test_support import (
     _processor,
+    count_insert_statements,
     domain_database,
+    insert_statements,
     seed_battles,
     store_observation,
     text,
@@ -87,25 +89,6 @@ def _process_rankings(
         database.close()
 
 
-def _snapshot_insert_calls(connection_info: str) -> int | None:
-    try:
-        with psycopg.connect(connection_info) as connection:
-            return int(
-                connection.execute(
-                    """
-                    SELECT COALESCE(sum(calls), 0)::bigint
-                    FROM pg_stat_statements
-                    WHERE query ILIKE '%INSERT INTO leaderboard_snapshot_entries%'
-                    """
-                ).fetchone()[0]
-            )
-    except (
-        psycopg.errors.ObjectNotInPrerequisiteState,
-        psycopg.errors.UndefinedTable,
-    ):
-        return None
-
-
 def _publish_snapshot_population(
     connection_info: str,
     archive_server,
@@ -172,7 +155,7 @@ def _publish_snapshot_population(
             return original_execute(cursor, *args, **kwargs)
 
         monkeypatch.setattr(psycopg.Cursor, "execute", counted_execute)
-        before_pg = _snapshot_insert_calls(connection_info)
+        before_inserts = insert_statements(connection_info)
         before_app = calls[0]
         snapshots._publish_snapshot_kind(
             connection,
@@ -186,11 +169,8 @@ def _publish_snapshot_population(
             ordering_rule_version=SNAPSHOT_ORDERING_RULE_VERSION,
         )
         connection.commit()
-        after_pg = _snapshot_insert_calls(connection_info)
-        return (
-            calls[0] - before_app,
-            None if before_pg is None or after_pg is None else after_pg - before_pg,
-        )
+        after_inserts = insert_statements(connection_info)
+        return calls[0] - before_app, after_inserts - before_inserts
 
 
 def test_snapshot_entry_statements_are_bounded_as_population_grows(
@@ -198,11 +178,13 @@ def test_snapshot_entry_statements_are_bounded_as_population_grows(
     archive_server,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """One INSERT saves a board's entries, however many it has (issue 71)."""
     with domain_database(database_url) as connection_info:
-        small_app, small_postgres = _publish_snapshot_population(
+        count_insert_statements(connection_info, "leaderboard_snapshot_entries")
+        small_app, small_inserts = _publish_snapshot_population(
             connection_info, archive_server, 2, monkeypatch
         )
-        large_app, large_postgres = _publish_snapshot_population(
+        large_app, large_inserts = _publish_snapshot_population(
             connection_info, archive_server, 5, monkeypatch
         )
         assert small_app <= 10 and large_app <= 10
@@ -214,15 +196,7 @@ def test_snapshot_entry_statements_are_bounded_as_population_grows(
                 ).fetchone()[0]
                 == 7
             )
-        if small_postgres is not None:
-            assert small_postgres <= 1
-        if large_postgres is not None:
-            assert large_postgres <= 1
-        if small_postgres is None or large_postgres is None:
-            pytest.skip(
-                "pg_stat_statements is unavailable; PostgreSQL statement ceilings not asserted"
-            )
-        assert large_postgres <= small_postgres + 1
+        assert (small_inserts, large_inserts) == (1, 1)
 
 
 def test_snapshot_uses_only_profile_evidence_observed_at_or_before_boundary(
