@@ -126,7 +126,7 @@ finally:
 """, str(progress), *arguments],
         env={"CLASHLENS_SPOOL_ROOT": str(tmp_path / "spool"),
              "PYTHONPATH": str(Path(cli.__file__).parents[1])},
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=60, check=False,
     )
 
 

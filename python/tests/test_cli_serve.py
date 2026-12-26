@@ -76,11 +76,11 @@ def test_a_missing_web_package_is_named_when_the_api_starts(
     tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Deferring web imports must leave the missing package visible at startup."""
-    arguments = _serve_argv(tmp_path)
+    secret_file = _write_secret_file(tmp_path, bytes(range(32)))
     monkeypatch.setitem(sys.modules, "uvicorn", None)
-    assert cli.main(arguments) == 1
+    assert cli.main(["serve", "--secret-file", secret_file]) == 1
     error = capsys.readouterr().err
-    assert "uvicorn" in error and arguments[2] not in error
+    assert "uvicorn" in error and secret_file not in error
 
 
 def test_serve_requires_fixed_egress_proxy(tmp_path: Path, capsys) -> None:
