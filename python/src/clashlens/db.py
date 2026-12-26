@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -585,7 +585,8 @@ class Database:
         owner: str,
         lease_seconds: int = 30,
         limit: int = 1,
-        job_ids: Collection[int] | None = None,
+        ahead: int = 0,
+        job_ids: Collection[int] | Callable[[int], Collection[int]] | None = None,
         work_types: Collection[str] | None = None,
         planned: bool = False,
         reset_first: bool | None = None,
@@ -598,6 +599,12 @@ class Database:
         claimed while another runs or waits to start, in any worker process.
         ``reset_rush`` marks a turn that takes Reset work first while the
         Reset's board waits, until 05:30 UTC (``reset_first_claim``).
+
+        In the Reset-first window it claims up to ``ahead`` more, for threads
+        still busy. Those wait before they start, so none is on its last try:
+        a crash while it waited would fail it for good. ``job_ids`` may be a
+        function given the size of the claim, as only this transaction knows
+        whether the window is open.
         """
         if not owner:
             raise ValueError("lease owner is required")
@@ -614,6 +621,11 @@ class Database:
                 connection, work_types, reset_first, rush=reset_rush)
             planned = planned or (reset_rush and hold and first is True and job_ids is not None)
             reset_first = first
+            startable = limit
+            if hold:
+                limit += ahead
+            if callable(job_ids):
+                job_ids = job_ids(limit)
             options = {
                 "work_types": work_types,
                 "reset_first": reset_first,
@@ -637,6 +649,10 @@ class Database:
                 rows = background_pacing.claim_background(
                     connection, "python_processing_jobs_worker", claim(limit, planned=planned, backfill=()), limit, claim,
                     held=hold, planned=planned, work_types=work_types, reset_first=reset_first)
+            rows = rows[:startable] + [
+                row for row in rows[startable:]
+                if row["attempt_count"] + (text_value(row["state"]) != "waiting_dependency")
+                < row["max_attempts"]]
             return self._lease_rows(connection, rows, owner, lease_seconds)
 
     def _lease_rows(
