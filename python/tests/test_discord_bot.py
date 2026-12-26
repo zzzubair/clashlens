@@ -289,6 +289,8 @@ def test_player_names_cannot_become_links_or_timestamps(store) -> None:
 
 
 def test_a_default_player_no_longer_verified_gives_way_to_the_first(store) -> None:
+    """The Default player lookup covers both the choice and its replacement.
+    Neither /stats request should pay for every linked player's card."""
     store.connect(ME, [card("#2PP", "Drift", 5842), card("#8QQ", "Lens", 5100)])
     store.mains[1] = "#8QQ"
     store.pages["#8QQ"] = page("#8QQ", "Lens", [])
@@ -299,6 +301,7 @@ def test_a_default_player_no_longer_verified_gives_way_to_the_first(store) -> No
     store.cards[1].append(card("#9RR", "New", 5000))
     after = run_command(store, "stats", FakeInteraction(), player=None)
     assert after["text"].startswith("### Drift #2PP")
+    assert "players" not in store.reads
 
 
 def test_only_the_person_who_ran_the_command_can_use_its_dropdown(store) -> None:
