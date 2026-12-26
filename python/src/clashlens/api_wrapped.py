@@ -442,12 +442,15 @@ def _battle_detail(
 
 
 def _league_type_rates(connection: Any, season_id: str) -> dict[int, float]:
+    """Each army type's three-star rate in the Top 10,000's saved Season. Empty
+    when it was counted under other army rules than the player's attacks: a
+    finished Season keeps the names it was saved with."""
     row = connection.execute(
         """
         SELECT type_rows FROM army_type_season_summaries
-        WHERE official_season_id = %s AND population = %s
+        WHERE official_season_id = %s AND population = %s AND rules_version = %s
         """,
-        (season_id, LEAGUE_ARMY_POPULATION),
+        (season_id, LEAGUE_ARMY_POPULATION, army_types.RULES_VERSION),
     ).fetchone()
     totals: dict[int, list[int]] = {}
     for type_id, _variant, attacks, _one, _two, three, *_rest in (row[0] if row else []):

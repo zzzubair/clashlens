@@ -403,6 +403,23 @@ def test_a_finished_season_with_its_battles_still_kept(
         }
 
 
+def test_a_top_10000_rate_saved_under_older_army_rules_is_left_out(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """Newer rules can move a player's attacks to a name the saved Season
+    counted under Other, so only rates from the same rules are compared."""
+    with domain_database(database_url) as ci:
+        _season(ci, archive_server, monkeypatch)
+        same_rules = _wrapped(ci).json()["armies"]
+        assert [row["league_three_star_rate"] for row in same_rules["offense"]] == [0.5, 0.5]
+        with psycopg.connect(ci) as connection:
+            connection.execute("UPDATE army_type_season_summaries SET rules_version = 'army-types-v9'")
+        older_rules = _wrapped(ci).json()["armies"]
+        for row in same_rules["offense"]:
+            row["league_three_star_rate"] = None
+        assert older_rules == same_rules
+
+
 def test_a_finished_season_after_its_battle_detail_is_retired(
     database_url: str, archive_server, monkeypatch
 ) -> None:
