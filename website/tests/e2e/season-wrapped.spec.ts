@@ -302,6 +302,21 @@ test.describe("on a phone's touch screen", () => {
       }
     };
     await targetsFit();
+    await page.setViewportSize({ width: 320, height: 640 });
+    const labelLines = page.locator(".wr-controls .wr-chip").evaluateAll((chips) =>
+      chips
+        .filter((chip) => chip.textContent)
+        .map((chip) => {
+          const label = document.createRange();
+          label.selectNodeContents(chip);
+          return `${chip.textContent}: ${label.getClientRects().length}`;
+        }),
+    );
+    expect(await labelLines, "lines each button's words take at 320px wide").toEqual([
+      "All numbers: 1",
+      "Skip: 1",
+    ]);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.getByRole("button", { name: "Pause story" }).tap();
     await expect(page.getByRole("button", { name: "Play story" })).toBeVisible();
