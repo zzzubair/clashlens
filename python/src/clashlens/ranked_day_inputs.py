@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import gzip
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Any
+from weakref import WeakKeyDictionary
 
-from . import battle, domain, reading_rule, reset_total
+from . import battle, domain, game_rankings, reading_rule, reset_total
 from .day_result import shield_run_length
 from .db import Database
 from .db_rows import text_value
@@ -706,6 +708,39 @@ def load_older_reading(
     ).fetchone()
     return None if row is None or row[1] is None else reading_rule.Reading(
         row[0], int(row[1]), requested_at=row[2])
+
+
+_LISTED: WeakKeyDictionary[Database, dict[datetime, dict[str, reading_rule.Reading]]] = (
+    WeakKeyDictionary())
+
+
+def load_listed(
+    database: Database, connection: Any, ranked_day: RankedDay,
+) -> dict[str, reading_rule.Reading]:
+    """Each Legend I player's total in the game's country lists pulled at
+    17:00 UTC during an ended day (``game_rankings.MIDDAY``), by tag, for
+    ``reset_total``; empty when none is kept, as 28 days later.
+
+    Kept in memory for the last two days asked for: a day's pulls end at
+    18:00, before its first calculation, and reading its about 255 lists
+    again for each of 14,000 players would unpack 22 MB each time."""
+    kept = _LISTED.setdefault(database, {})
+    if ranked_day.start not in kept:
+        rows = connection.execute(
+            """
+            SELECT requested_at, body_gzip FROM game_ranking_pulls
+            WHERE boundary_at = %s AND purpose = %s AND failure IS NULL
+            ORDER BY requested_at DESC
+            """, (ranked_day.start, game_rankings.MIDDAY),
+        ).fetchall()
+        while len(kept) >= 2:
+            kept.pop(next(iter(kept)), None)
+        kept[ranked_day.start] = {
+            row.tag: reading_rule.Reading(requested_at, row.trophies, requested_at=requested_at)
+            for requested_at, body in rows
+            for row in game_rankings.read_rows(gzip.decompress(body)) if row.legend_i
+        }
+    return kept[ranked_day.start]
 
 
 def load_attack_ends(

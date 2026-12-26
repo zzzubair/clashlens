@@ -9,10 +9,11 @@ switch by R+1 h, the countries are pulled anyway. Untracked Legend I players
 in country lists are saved as due a discovery check. From R+2 h each newly
 published frozen Daily board for R is scored against the pulls: S1-S6 from
 the 11 Oct 2026 blind review, ``unknown`` whenever a pull failed or is
-missing. At R+12 h every country's list is pulled once more (``MIDDAY``),
-only to hand its untracked Legend I players to discovery, so they are tracked
-before the next Reset's sweep and on its first board; the score never reads
-it.
+missing. At R+12 h every country's list is pulled once more (``MIDDAY``), to
+hand its untracked Legend I players to discovery, so they are tracked before
+the next Reset's sweep and on its first board, and to show the worker a total
+the game kept all day (``reset_total``); the score never reads it, so it
+stays a check on the board.
 """
 
 from __future__ import annotations

@@ -152,6 +152,7 @@ class ReconciliationInput:
     next_day_start: int | None = None
     attack_ends: Mapping[str, datetime] = field(default_factory=dict)
     older_reading: reading_rule.Reading | None = None
+    listed: reading_rule.Reading | None = None
 
     def __post_init__(self) -> None:
         if self.boundary_kind not in {None, "weekly", "season"}:
@@ -803,7 +804,7 @@ def _reset_total(
         ) for item in contributions],
         battles_usable=coverage_complete and not DISPUTED_BATTLE_REASONS & set(failures) and all(
             item.battle_timestamp is not None and not item.disagreement for item in contributions),
-        old_reading=old, earlier_readings=before[:-1],
+        old_reading=old, earlier_readings=before[:-1], listed=data.listed,
         day_rule=day_rule, end_proof=end_proof,
         reading_proof=None if ledger is None else {
             "readings": _readings(data), "reset_at": data.ranked_day.end, **ledger,

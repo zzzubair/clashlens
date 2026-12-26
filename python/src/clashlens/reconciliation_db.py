@@ -435,6 +435,7 @@ def recalculate_ranked_day(
     next_day_start: int | None = None
     attack_ends: dict[str, datetime] = {}
     older_reading: reading_rule.Reading | None = None
+    listed: reading_rule.Reading | None = None
     if now >= ranked_day.end:
         readings, unreadable_from, covered_until = ranked_day_inputs.load_readings(
             database, connection, player_id, ranked_day,
@@ -453,6 +454,8 @@ def recalculate_ranked_day(
         )
         day_unshown_report, first_unshown_report = ranked_day_inputs.load_unshown_reports(
             connection, player_id, ranked_day)
+        listed = ranked_day_inputs.load_listed(
+            database, connection, ranked_day).get(text_value(player[1]))
         attack_ends = ranked_day_inputs.load_attack_ends(
             connection, ranked_day, contributions, new_day_contributions)
         if not any(reading.read_at <= ranked_day.end and not reading.confirm_only
@@ -536,6 +539,7 @@ def recalculate_ranked_day(
         next_day_start=next_day_start,
         attack_ends=attack_ends,
         older_reading=older_reading,
+        listed=listed,
     )
     result = reconcile_ranked_day(data)
     result_data = {

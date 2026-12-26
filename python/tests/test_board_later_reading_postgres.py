@@ -11,6 +11,7 @@ reading plus the 8 attacks.
 
 from __future__ import annotations
 
+import gzip
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
@@ -23,6 +24,7 @@ from board_later_reading_postgres_support import (
 )
 from domain_test_support import domain_database
 from reconciliation_postgres_support import _processor
+from reset_acceptance_postgres_support import _as_worker
 from reset_scenarios_postgres_support import (
     SEASON,
     Battle,
@@ -37,8 +39,15 @@ from reset_scenarios_postgres_support import (
     defenses,
 )
 
-from clashlens import background_pacing, boundary, boundary_publication, reconciliation
+from clashlens import (
+    background_pacing,
+    boundary,
+    boundary_publication,
+    ranked_day_inputs,
+    reconciliation,
+)
 from clashlens.db import Database
+from clashlens.domain import ranked_day_for
 
 # PROVEN is #CLU28LR2's numbers. EARLY's 02:54:19 reading came before that
 # defense showed, so the reading plus the attacks is 26 too many: its later
@@ -860,3 +869,74 @@ def test_a_new_day_defense_lands_when_its_attack_ends(
     assert results == {ATTACKED: 0, UNTRACKED: 1}
     assert later == ({ATTACKED: (5000, "confirmed"), UNTRACKED: (5000, "uncertain")},
                      {ATTACKED: proven, UNTRACKED: (5000, "uncertain", "calculated_end", None)})
+
+
+LEFT_OUT, FROZEN = "#8V2", "#2PQ"
+
+
+def test_the_1700_country_list_shows_a_battle_the_game_left_out(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The goal of CLAS-124: the board shows the trophies at the Reset.
+
+    LEFT_OUT is #8V28L2C8P, 23 December 2026, from its saved battles and
+    readings: the game left out its 15:06:46 defense for 40, and its last,
+    at 04:34:00, was also for 40. Every reading 40 above its battles came
+    within minutes of one of them, so each could be late. The game's country
+    list at 17:00:21 still said 5,138, 40 above. The board showed 5,058
+    confirmed; the game's list at the Reset said 5,098.
+    FROZEN has the same day, but the list still names its total of the day
+    before, 5,027, as a few players' entries do for days: it says nothing.
+
+    The worker's own database role reads the lists (migration 0188)."""
+    start, end = day(2), day(3)
+    battles = [Battle(_at(*at) - timedelta(days=1), change, change > 0) for *at, change in (
+        (5, 24, 53, -30), (5, 32, 18, 40), (5, 55, 17, -40), (6, 0, 4, -32), (6, 12, 11, 40),
+        (6, 15, 22, 40), (6, 57, 39, -29), (7, 3, 42, 29), (7, 7, 21, 40), (7, 11, 48, 24),
+        (7, 14, 3, -32), (7, 15, 55, 40), (7, 20, 4, 40), (8, 50, 9, -40), (15, 6, 46, -40))]
+    battles += [Battle(_at(*at), change, change > 0) for *at, change in (
+        (4, 34, 0, -40), (5, 13, 4, 40), (5, 15, 55, 40), (5, 18, 39, 40), (5, 20, 43, -14),
+        (5, 21, 24, 40))]
+    readings = [(_at(*at) - timedelta(days=1), trophies) for *at, trophies in (
+        (5, 26, 19, 5048), (5, 35, 31, 5058), (6, 7, 13, 4986), (6, 22, 46, 5066),
+        (7, 5, 7, 5037), (7, 13, 29, 5106), (7, 21, 15, 5138), (7, 30, 19, 5178),
+        (15, 11, 34, 5138))] + [(_at(4, 38, 22), 5098)]
+    listed_at = _at(17, 0, 21) - timedelta(days=1)
+    items = [{"tag": tag, "trophies": trophies, "attackWins": 756, "previousRank": 140,
+              "leagueTier": {"id": 105000036}}
+             for tag, trophies in ((LEFT_OUT, 5138), (FROZEN, 5027))]
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, LEFT_OUT, FROZEN)
+        for player in story.players.values():
+            player.battles = battles
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                "INSERT INTO game_ranking_pulls (boundary_at, purpose, location_id, requested_at,"
+                " completed_at, http_status, body_gzip)"
+                " VALUES (%s, 'country_midday', 32000026, %s, %s, 200, %s)",
+                (start, listed_at, listed_at, gzip.compress(json.dumps({"items": items}).encode())))
+        story.reset(start, dict.fromkeys(story.players, (5048, SEASON)))
+        for at, trophies in readings:
+            story.reads(at, dict.fromkeys(story.players, trophies))
+            story.run_worker()
+        story.reset(end, dict.fromkeys(story.players, (5098, SEASON)))
+        for at, trophies in ((_at(5, 21, 45), 5138), (_at(5, 24, 30), 5218)):
+            story.reads(at, dict.fromkeys(story.players, trophies))
+            story.run_worker()
+        story.wait(timedelta(hours=1))
+        ends = {tag: story.saved_day(tag, start)["end"] for tag in story.players}
+        board = _entries(story.served_board(end))
+        unfinished = story.unfinished_jobs()
+        worker = Database(_as_worker(connection_info))
+        try:
+            with worker.connection() as connection:
+                listed = ranked_day_inputs.load_listed(
+                    worker, connection, ranked_day_for(start))
+        finally:
+            worker.close()
+
+    assert unfinished == []
+    assert ends == dict.fromkeys(story.players, 5058)
+    assert board == {LEFT_OUT: (5098, "confirmed"), FROZEN: (5058, "confirmed")}
+    assert {tag: (entry.read_at, entry.trophies) for tag, entry in listed.items()} == {
+        LEFT_OUT: (listed_at, 5138), FROZEN: (listed_at, 5027)}
