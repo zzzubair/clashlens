@@ -192,26 +192,25 @@ def queue_for_reading(connection: Any, player_id: int, evidence: str, at: dateti
     settled day (``settled``), for the profile, or for a battle log, saved
     under ``log_parser``, for each profile it first covers.
 
-    A Legend day starts exactly 24 hours before its end. Materialize that
-    player's range of starts first: with statistics from before the Reset,
-    looking up by end can scan every player's new day for each reading."""
+    Bound both searches by start, exactly 24 hours before the end: with
+    statistics from before the Reset, searching by end can scan every
+    player's new day for each reading."""
     read_at = "%(at)s" if log_parser is None else _FIRST_COVERED
     rows = connection.execute(
         f"""
-        WITH own AS MATERIALIZED (
-            SELECT ranked_day_start, ranked_day_end FROM ranked_day_versions
-            WHERE player_id = %(player)s AND reconciliation_rule_version = %(rule)s
-              AND official_season_id IN (%(season)s, %(previous)s, 'unknown')
-              AND ranked_day_start > %(at)s - %(window)s - interval '24 hours'
-              AND ranked_day_start <= %(at)s
-        )
         SELECT day.ranked_day_start FROM (
-            (SELECT ranked_day_start FROM own
-             WHERE ranked_day_end <= %(at)s AND ranked_day_end > %(at)s - %(window)s
+            (SELECT ranked_day_start FROM ranked_day_versions
+             WHERE player_id = %(player)s AND reconciliation_rule_version = %(rule)s
+               AND official_season_id IN (%(season)s, %(previous)s, 'unknown')
+               AND ranked_day_start <= %(at)s - interval '24 hours'
+               AND ranked_day_start > %(at)s - %(window)s - interval '24 hours'
              ORDER BY ranked_day_start DESC LIMIT 1)
             UNION
-            SELECT ranked_day_start FROM own
-            WHERE ranked_day_end > %(at)s AND ranked_day_end <= clock_timestamp()
+            SELECT ranked_day_start FROM ranked_day_versions
+            WHERE player_id = %(player)s AND reconciliation_rule_version = %(rule)s
+              AND official_season_id IN (%(season)s, %(previous)s, 'unknown')
+              AND ranked_day_start <= %(at)s AND ranked_day_start > %(at)s - interval '24 hours'
+              AND ranked_day_end <= clock_timestamp()
         ) AS day
         WHERE NOT {settled("%(player)s", "day.ranked_day_start", read_at)}
         """,

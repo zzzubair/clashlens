@@ -31,7 +31,7 @@ def test_a_reset_reads_only_its_players_own_saved_days(
 ) -> None:
     """Statistics taken before the new day can make PostgreSQL expect one
     result by day end and read every player's instead. Each swept player
-    also has old results outside the reading's window."""
+    also has older days and a day recalculated 20 times in the window."""
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *TAGS)
         for tag in TAGS:
@@ -51,10 +51,9 @@ def test_a_reset_reads_only_its_players_own_saved_days(
     assert _ranked(board) == dict.fromkeys(TAGS, 5330)
     assert [(one["state"], one["attacks"], one["defenses"]) for one in saved] == [
         ("Complete", 1, 1)] * len(TAGS)
-    for kind, lookups in plans.items():
-        assert len(lookups) == len(TAGS), kind
-        rows = [_rows_read(plan["Plan"], "ranked_day_versions") for plan in lookups]
-        assert max(rows) <= 10, (kind, rows)
+    rows = {kind: [_rows_read(plan["Plan"], "ranked_day_versions") for plan in lookups]
+            for kind, lookups in plans.items()}
+    assert all(len(counts) == len(TAGS) and max(counts) <= 10 for counts in rows.values()), rows
 
 
 @pytest.mark.parametrize(("read_at", "judged"), [
@@ -110,7 +109,7 @@ def _stale_statistics(connection_info: str) -> None:
             "SELECT id FROM players WHERE normalized_tag = ANY(%s)", (list(TAGS),))]
         others = list(range(OTHERS, OTHERS + OTHER_PLAYERS))
 
-        def save(ids: list[int], starts: list[datetime]) -> None:
+        def save(ids: list[int], starts: list[datetime], copies: int = 1) -> None:
             connection.execute(
                 """
                 INSERT INTO ranked_day_versions (
@@ -119,14 +118,16 @@ def _stale_statistics(connection_info: str) -> None:
                     result_hash, version, state, confidence)
                 SELECT player, day, day + interval '24 hours', 'unknown', 1,
                        saved.season_anchor_rule_version, saved.reconciliation_rule_version,
-                       saved.result_hash, 1, 'Partial', saved.confidence
+                       lpad(n::text, 64, '0'), n, 'Partial', saved.confidence
                 FROM (SELECT * FROM ranked_day_versions LIMIT 1) AS saved,
-                     unnest(%s::timestamptz[]) AS day, unnest(%s::bigint[]) AS player
+                     unnest(%s::timestamptz[]) AS day, unnest(%s::bigint[]) AS player,
+                     generate_series(1, %s) AS n
                 """,
-                (starts, ids),
+                (starts, ids, copies),
             )
 
         save(players + others, [day(n) for n in range(-29, 0)])
+        save(players, [day(0)], copies=20)
         connection.execute("ANALYZE ranked_day_versions")
         save(others, [day(4)])
 
