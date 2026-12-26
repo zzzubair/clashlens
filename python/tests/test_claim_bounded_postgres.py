@@ -385,8 +385,7 @@ def _insert_daily_jobs(connection: psycopg.Connection, count: int, due: str) -> 
 def test_claims_of_named_jobs_stop_being_planned_again(
     database_url: str, production_depth: str
 ) -> None:
-    # Small tables hide repeated planning: PostgreSQL can reuse an ordinary
-    # array lookup on a few jobs, or on an empty history of attempts.
+    """A short queue or empty attempt history can hide repeated planning."""
     with domain_database(database_url, template=production_depth) as info:
         with psycopg.connect(info, autocommit=True) as connection:
             connection.execute(
@@ -423,8 +422,7 @@ def test_claims_of_named_jobs_stop_being_planned_again(
 def test_idle_poll_skips_finished_jobs_at_production_depth(
     database_url: str, production_depth: str
 ) -> None:
-    # A poll after the backlog clears can still get a plan for a busy queue.
-    # Its limit cannot stop a table scan when fewer jobs than the limit are due.
+    """After a backlog clears, a poll can still get a plan for a busy queue."""
     with domain_database(database_url, template=production_depth) as info:
         with psycopg.connect(info, autocommit=True) as connection:
             connection.execute(
