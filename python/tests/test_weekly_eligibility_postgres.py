@@ -20,6 +20,7 @@ from domain_test_support import (
     domain_database,
     store_observation,
     text,
+    wait_for_older_writes,
 )
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from weekly_eligibility_postgres_support import (
@@ -737,6 +738,7 @@ def test_weekly_search_reads_only_players_not_yet_checked_this_week(database_url
         # second reads past their replaced rows once more, as each later search
         # does for the few players the search before it noted.
         for batch in range(5):
+            wait_for_older_writes(connection)
             queued, read = _weekly_search(connection, MONDAY + timedelta(days=1, minutes=batch))
             assert queued == players[checked + 30 * batch:checked + 30 * (batch + 1)]
             if batch >= 2:

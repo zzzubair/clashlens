@@ -909,7 +909,8 @@ for (const status of [400, 429]) {
 }
 
 test("season navigation clears refresh state for the same player", async ({ page }) => {
-  // Only the manual Refresh below may spend the shared allowance.
+  // Only the manual Refresh below is real, and it has an address of its own.
+  await page.setExtraHTTPHeaders({ "CF-Connecting-IP": "203.0.113.204" });
   let manual = false;
   await refuseRefreshes(page, () => {
     const allowed = manual;
@@ -934,8 +935,8 @@ test("Back after switching Seasons returns to Your watchlists in one step", asyn
   page,
 }) => {
   await refuseRefreshes(page);
-  await signIn(page);
-  await ensureAccount(page, "lensscout", "Lens Scout");
+  await signIn(page, "3606");
+  await ensureAccount(page, "lensseasons", "Lens Seasons");
   await page.goto("/account/watchlists");
   const group = page.locator(".group-card", { hasText: "War plan" });
   if ((await group.count()) === 0) {
@@ -1086,7 +1087,8 @@ test("first lookup works without JavaScript and exposes a temporary failure with
 test("a Legend I player without a Season is explained, not prepared forever", async ({
   page,
 }) => {
-  // Earlier tests spend this address's six lookups a minute; wait for the next minute.
+  // From its own address, since other tests spend the usual one's six lookups a minute.
+  await page.setExtraHTTPHeaders({ "CF-Connecting-IP": "203.0.113.203" });
   test.setTimeout(150_000);
   const lookup = page.getByRole("region", { name: "Player lookup" });
   const headline =

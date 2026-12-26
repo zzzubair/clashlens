@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -161,29 +162,56 @@ def _as_role(connection_info: str, role: str) -> str:
 
 
 DOMAIN_SCHEMA = "python_domain"
-_templates: dict[str, str] = {}
+MIGRATIONS = Path(__file__).parents[2] / "deploy" / "migrations"
+_templates: dict[tuple[str, int | None], str] = {}
 
 
-def _domain_template(database_url: str) -> str:
-    """Migrate one template database per migration set and server.
+@contextmanager
+def migrations_lock(database_url: str) -> Iterator[psycopg.Connection[Any]]:
+    """Let one test process at a time run migrations on this server: they
+    also change roles, which every database on it shares."""
+    with psycopg.connect(
+        make_conninfo(database_url, dbname="postgres"), autocommit=True
+    ) as admin:
+        admin.execute("SELECT pg_advisory_lock(hashtext('clashlens domain template'))")
+        yield admin
+
+
+def wait_for_older_writes(connection: psycopg.Connection[Any]) -> None:
+    """Return once every transaction already open on the server has ended.
+
+    PostgreSQL reads past replaced rows until then, whichever database the
+    transaction writes to, and other tests' databases share the server. For
+    tests that count the rows a query reads; ``connection`` is in autocommit.
+    """
+    (now,) = connection.execute("SELECT pg_current_xact_id()::text").fetchone()
+    deadline = time.monotonic() + 60
+    while not connection.execute(
+        "SELECT pg_snapshot_xmin(pg_current_snapshot()) > %s::text::xid8", (now,)
+    ).fetchone()[0]:
+        assert time.monotonic() < deadline, "an older transaction never ended"
+        time.sleep(0.01)
+
+
+def _domain_template(database_url: str, through: int | None) -> str:
+    """Migrate one template database per migration set and server, with the
+    worker restrictions ./ops adds once every migration has run.
 
     Copying it takes a fraction of the time that applying every migration
     again for each test takes.
     """
-    if database_url in _templates:
-        return _templates[database_url]
-    migrations = sorted(
-        (Path(__file__).parents[2] / "deploy" / "migrations").glob("*.sql")
-    )
-    sources = [path.read_text(encoding="utf-8") for path in migrations]
-    grants = production_worker_grants()
+    if (database_url, through) in _templates:
+        return _templates[database_url, through]
+    sources = [
+        path.read_text(encoding="utf-8")
+        for path in sorted(MIGRATIONS.glob("*.sql"))
+        if through is None or int(path.name.split("_", 1)[0]) <= through
+    ]
+    grants = production_worker_grants() if through is None else []
     digest = hashlib.sha256("\0".join([*sources, *grants]).encode()).hexdigest()
     template = f"python_domain_template_{digest[:16]}"
-    with psycopg.connect(
-        make_conninfo(database_url, dbname="postgres"), autocommit=True
-    ) as admin:
-        # Another pytest process on this server may be building it too.
-        admin.execute("SELECT pg_advisory_lock(hashtext('clashlens domain template'))")
+    # Another pytest process on this server may be building it too.
+    with migrations_lock(database_url) as admin:
         if not admin.execute(
             "SELECT 1 FROM pg_database WHERE datname = %s", (template,)
         ).fetchone():
@@ -200,19 +228,31 @@ def _domain_template(database_url: str) -> str:
                 for statement in grants:
                     connection.execute(statement)
             admin.execute(f'ALTER DATABASE "{building}" RENAME TO "{template}"')
-    _templates[database_url] = template
+    _templates[database_url, through] = template
     return template
 
 
 @contextmanager
-def domain_database(database_url: str, *, clock: Any | None = None) -> Iterator[str]:
-    template = _domain_template(database_url)
+def domain_database(
+    database_url: str,
+    *,
+    clock: Any | None = None,
+    through: int | None = None,
+    template: str | None = None,
+) -> Iterator[str]:
+    """A database of the test's own with every migration applied, or only
+    those numbered up to ``through``, or a copy of the database named
+    ``template``, which nothing may be connected to."""
+    template = template or _domain_template(database_url, through)
     database = f"python_domain_{uuid4().hex}"
     with psycopg.connect(database_url, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{database}" TEMPLATE "{template}"')
-        # A copy takes default database rights, not the template's; match
-        # production, where migration 0145 takes temporary tables from PUBLIC.
-        admin.execute(f'REVOKE TEMPORARY ON DATABASE "{database}" FROM PUBLIC')
+        # A copy takes default database rights, not the template's, where
+        # migration 0145 takes temporary tables from PUBLIC.
+        if not admin.execute(
+            "SELECT has_database_privilege('public', %s, 'TEMPORARY')", (template,)
+        ).fetchone()[0]:
+            admin.execute(f'REVOKE TEMPORARY ON DATABASE "{database}" FROM PUBLIC')
     connection_info = make_conninfo(
         database_url, dbname=database, options=f"-c search_path={DOMAIN_SCHEMA}"
     )
@@ -221,6 +261,7 @@ def domain_database(database_url: str, *, clock: Any | None = None) -> Iterator[
             connection_info = clock.bind(connection_info)
         yield connection_info
     finally:
+        close_kept_databases(connection_info)
         with psycopg.connect(database_url, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
 
@@ -253,6 +294,26 @@ def insert_statements(connection_info: str) -> int:
             "SELECT CASE WHEN is_called THEN last_value ELSE 0 END "
             "FROM insert_statements"
         ).fetchone()[0]
+
+
+_KEPT: dict[str, Database] = {}
+
+
+def kept_database(connection_info: str) -> Database:
+    """The worker's connections to a test's database. They stay open between
+    its runs, as production's do, until ``domain_database`` drops it: a new
+    connection plans every query again."""
+    if connection_info not in _KEPT:
+        _KEPT[connection_info] = Database(connection_info)
+    return _KEPT[connection_info]
+
+
+def close_kept_databases(connection_info: str) -> None:
+    """Close every kept connection to the same database. An open one reports
+    what it read to PostgreSQL's counters only about once a second."""
+    database = conninfo_to_dict(connection_info)["dbname"]
+    for kept in [info for info in _KEPT if database in info]:
+        _KEPT.pop(kept).close()
 
 
 def legend_i_week(connection: psycopg.Connection[Any], player_ids: list[int],

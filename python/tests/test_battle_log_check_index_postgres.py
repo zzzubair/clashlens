@@ -16,7 +16,7 @@ from datetime import timedelta
 from typing import Any
 
 import psycopg
-from domain_test_support import domain_database, text
+from domain_test_support import close_kept_databases, domain_database, text
 from psycopg import sql
 from reset_scenarios_postgres_support import SEASON, _even, _ranked, _story, day
 
@@ -70,6 +70,7 @@ def _save_older_lists(connection_info: str) -> None:
     with psycopg.connect(connection_info, autocommit=True) as connection:
         connection.execute(sql.SQL("ALTER DATABASE {} SET work_mem = {}").format(
             sql.Identifier(connection.info.dbname), sql.Literal(WORK_MEM)))
+        close_kept_databases(connection_info)
         connection.execute("SET session_replication_role = replica")
         connection.execute(
             """
@@ -102,6 +103,7 @@ def _count_list_pages(monkeypatch) -> list[tuple[int, bool]]:
 
     def counted(database: Any, claim: Any, covered: Any) -> bool:
         def answer(connection: Any) -> bool:
+            assert text(connection.execute("SHOW work_mem").fetchone()[0]) == WORK_MEM
             before = read(connection)
             result = covered(connection)
             pages.append((read(connection) - before, result))

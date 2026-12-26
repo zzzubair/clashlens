@@ -9,7 +9,6 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import pairwise
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -218,6 +217,10 @@ def test_collector_reuses_checked_connections_and_ignores_ambient_proxy(
         relay["origin"], proxy_url=relay["proxy"] if proxied else "", max_connections=1
     )
     pool = key_pool()
+    (key,) = pool._states
+    started, turns = key.limiter.started, []
+    monkeypatch.setattr(
+        key.limiter, "started", lambda: (turns.append(monotonic()), started()))
 
     async def fetch():
         for _ in range(3):
@@ -232,8 +235,8 @@ def test_collector_reuses_checked_connections_and_ignores_ambient_proxy(
     assert [request[1] for request in relay["requests"]] == [
         "Bearer synthetic-secret"
     ] * 3
-    starts = [request[2] for request in relay["requests"]]
-    assert all(b - a >= 0.035 for a, b in pairwise(starts))
+    arrivals = [request[2] for request in relay["requests"]]
+    assert all(at >= turns[0] + turn / 20 for turn, at in enumerate(arrivals))
     assert len(relay["connects"]) == int(proxied)
     assert "synthetic-secret" not in str(relay["connects"])
 

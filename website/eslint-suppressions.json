@@ -721,12 +721,12 @@
   },
   "tests/e2e/dashboard.spec.ts": {
     "clashlens/no-comments": {
-      "count": 44
+      "count": 42
     }
   },
   "tests/e2e/helpers/account.ts": {
     "clashlens/no-comments": {
-      "count": 9
+      "count": 8
     }
   },
   "tests/e2e/helpers/player-page.ts": {
