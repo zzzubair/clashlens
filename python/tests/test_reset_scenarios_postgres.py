@@ -139,6 +139,7 @@ def test_monday_reset_of_12_october_2026(
         noon = monday + timedelta(hours=7)
         story.count_armies(noon)
         armies = story.served_armies(STEADY, noon)
+        others = story.served_armies(P39803153, noon)
         army_types_view = story.served_army_types(noon)
 
     assert unfinished == []
@@ -173,6 +174,8 @@ def test_monday_reset_of_12_october_2026(
     ] == [("Thrower", 8, 0, 240, {"battles": 14, "three_stars": 4, "trophies": 423})]
     assert armies["total"] == {"battles": 8, "three_stars": 0, "trophies": 240}
     assert armies["legends_total"] == {"battles": 17, "three_stars": 4, "trophies": 484}
+    assert others is not None and others["rows"] == []
+    assert others["total"] == {"battles": 3, "three_stars": 0, "trophies": 61}
     # Thrower's two attacks won 26 and 40. The other 16 attacks, by Other
     # armies, won 573: P41426's 184, P39803153's 69 and STEADY's 320.
     assert army_types_view is not None

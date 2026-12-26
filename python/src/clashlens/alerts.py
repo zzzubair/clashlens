@@ -878,14 +878,13 @@ def deliver(
     return not failed
 
 
-def numbers(output: str) -> list[int]:
-    return [int(value) for value in output.split()]
-
-
 def army_shares(output: str) -> list[list]:
     """``army_types.unnamed_armies`` as its probe prints it."""
-    return [[str(group), int(attacks), int(other), int(most), str(name)]
-            for group, attacks, other, most, name in json.loads(output)]
+    shares = [[str(group), int(attacks), int(other), int(most), str(name)]
+              for group, attacks, other, most, name in json.loads(output)]
+    if any(attacks <= 0 for _group, attacks, *_counts in shares):
+        raise ValueError
+    return shares
 
 
 def observe(
@@ -1083,11 +1082,11 @@ def observe(
         findings["reads"] = True
     check_health()
 
-    def run_probe(service: str, arguments: list[str], count: int, unavailable: str, read=numbers):
+    def run_probe(service: str, arguments: list[str], count: int, unavailable: str, read=None):
         try:
             container = f"clashlens-python-{service}"
             result = command([podman, "exec", container, *probe[3:-1], *arguments], 25)
-            values = read(result.stdout)
+            values = read(result.stdout) if read else [int(value) for value in result.stdout.split()]
             # A newer probe may print more values than this check reads.
             if result.returncode or len(values) < count:
                 raise ValueError
@@ -1140,7 +1139,7 @@ def observe(
     elif late:
         findings["publication"] = True
 
-    def slow_probe(argument: str, unavailable: str, count: int = 1, read=numbers):
+    def slow_probe(argument: str, unavailable: str, count: int = 1, read=None):
         # A failed reading is not kept, so the next check retries it.
         last = state.setdefault("slow_probes", {}).get(argument)
         if last and last["at"] // SLOW_PROBE_INTERVAL == now // SLOW_PROBE_INTERVAL:
