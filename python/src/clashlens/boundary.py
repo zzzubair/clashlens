@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -113,23 +114,10 @@ OPEN_GENERATION_TAIL = 100
 TAIL_LOCK_WAIT = "5s"
 
 
-def lock_boundary_members(
-    connection: Any, boundary_at: datetime, wait: str | None = None
-) -> bool:
-    """Take a swept Reset's publication lock to write member results;
-    returns whether it is shared.
-
-    On 2026-10-06 every Reset reading, battle log and day result took the
-    full lock in turn, about 13 a second, and the 12,795-member board was
-    still waiting at 06:00. While the Reset's newest generation is open,
-    with nothing frozen or corrected, and more than OPEN_GENERATION_TAIL
-    members wait, the lock is shared: each holder writes only its own member
-    rows, and the generation changes only under the full lock, which waits
-    for them. A transaction keeps the shared mode it holds, because two
-    upgrading it would deadlock; an open generation cannot change meanwhile.
-    """
-    key = f"boundary-publication:{boundary_at.astimezone(UTC).isoformat()}"
-    held_full, held, begun, open_generation, busy = connection.execute(
+def _member_lock_state(
+    connection: Any, boundary_at: datetime, key: str
+) -> tuple[bool, bool, bool, bool, bool]:
+    return connection.execute(
         """
         WITH generation AS (
             SELECT id, snapshot_state, army_state, correction_state,
@@ -174,6 +162,29 @@ def lock_boundary_members(
         """,
         {"boundary_at": boundary_at, "key": key, "tail": OPEN_GENERATION_TAIL},
     ).fetchone()
+
+
+def lock_boundary_members(
+    connection: Any, boundary_at: datetime, wait: str | None = None,
+    *, begin_wait: str | None = None,
+) -> bool:
+    """Take a swept Reset's publication lock to write member results;
+    returns whether it is shared. Only a Reset's own battle log may use
+    ``begin_wait`` while the first member list is being created.
+
+    On 2026-10-06 every Reset reading, battle log and day result took the
+    full lock in turn, about 13 a second, and the 12,795-member board was
+    still waiting at 06:00. While the Reset's newest generation is open,
+    with nothing frozen or corrected, and more than OPEN_GENERATION_TAIL
+    members wait, the lock is shared: each holder writes only its own member
+    rows, and the generation changes only under the full lock, which waits
+    for them. A transaction keeps the shared mode it holds, because two
+    upgrading it would deadlock; an open generation cannot change meanwhile.
+    """
+    key = f"boundary-publication:{boundary_at.astimezone(UTC).isoformat()}"
+    held_full, held, begun, open_generation, busy = _member_lock_state(
+        connection, boundary_at, key
+    )
     if held_full:
         return False
     # Only a lock shared before the sweep can meet no open generation; it
@@ -181,42 +192,48 @@ def lock_boundary_members(
     if held and open_generation:
         return True
     if not begun:
-        return _lock_to_begin(connection, boundary_at, wait)
-    if not (open_generation and busy):
+        with lock_wait(connection, begin_wait or wait):
+            return _lock_to_begin(connection, boundary_at, key)
+    if not busy:
         if open_generation and wait is not None:
             wait = TAIL_LOCK_WAIT
         lock_boundary_publication(connection, boundary_at, wait)
         return False
     with lock_wait(connection, wait):
-        connection.execute(
-            "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))", (key,)
-        )
+        return _share_publication(connection, key)
+
+
+def _share_publication(connection: Any, key: str) -> bool:
+    connection.execute(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))", (key,)
+    )
     return True
 
 
-def _lock_to_begin(connection: Any, boundary_at: datetime, wait: str | None) -> bool:
-    """Take the full lock to begin a Reset's first generation, or, when another
-    job began it during the wait, the lock ``lock_boundary_members`` decides on
-    then; returns whether it is shared.
-
-    Every job that saw no generation queues here. Each kept the full lock to
-    the end of its transaction, so the Reset's results were saved in single
-    file until the queue was through, and jobs waiting to share it gave up.
+def _lock_to_begin(connection: Any, boundary_at: datetime, key: str) -> bool:
+    """Only the first writer needs to build the member list. If it appeared
+    while we queued and is open for parallel saves, release just the full
+    lock and queue to share it. PostgreSQL restarts lock_timeout on every
+    acquisition, but the two waits must share the caller's one allowance.
     """
+    started = time.monotonic()
     with connection.transaction() as attempt:
-        lock_boundary_publication(connection, boundary_at, wait)
-        if connection.execute(
-            """
-            SELECT EXISTS (
-                SELECT FROM boundary_publication_generations
-                WHERE boundary_at = %s AND snapshot_state <> 'superseded'
-                  AND army_state <> 'superseded')
-            """,
-            (boundary_at,),
-        ).fetchone()[0]:
-            raise Rollback(attempt)
-        return False
-    return lock_boundary_members(connection, boundary_at, wait)
+        lock_boundary_publication(connection, boundary_at)
+        *_, busy = _member_lock_state(connection, boundary_at, key)
+        if not busy:
+            return False
+        raise Rollback(attempt)
+    limit_ms = connection.execute(
+        "SELECT setting::int FROM pg_settings WHERE name = 'lock_timeout'"
+    ).fetchone()[0]
+    remaining = None
+    if limit_ms:
+        left = limit_ms - int(1000 * (time.monotonic() - started))
+        if left <= 0:
+            raise LockNotAvailable(f"Reset {boundary_at.isoformat()} is still busy")
+        remaining = f"{left}ms"
+    with lock_wait(connection, remaining):
+        return _share_publication(connection, key)
 
 
 def require_open_generation(row: Any, boundary_at: datetime) -> None:

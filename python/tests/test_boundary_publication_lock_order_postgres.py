@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -28,6 +29,7 @@ from reconciliation_postgres_support import (
 )
 from reset_scenarios_postgres_support import (
     SEASON,
+    _ranked,
     _story,
     attacks,
     day,
@@ -430,155 +432,175 @@ def test_battle_logs_sharing_a_reset_when_its_sweep_is_saved_both_finish(
     assert results == {"#2PP": "saved", "#2PQ": "saved"}
 
 
+def _begin_board(database, beginner, observer):
+    players = [_player_and_version(observer, tag, 1, "a" * 64)
+               for tag in ("#2PP", "#8PP", "#9PP")]
+    _sweep_with_members(observer, [player_id for player_id, _ in players])
+    _record_correction(database, *players[0])(beginner)
+
+
 def test_jobs_queued_while_a_board_is_begun_then_share_its_reset(
     database_url: str, monkeypatch
 ) -> None:
-    """Two jobs queue for a Reset with no board while another begins it, then
-    save their results side by side. Before, each kept the Reset to itself to
-    the end of its job, and the rest waited in line."""
+    """Results queued before the member list existed kept the Reset to
+    themselves, even after the list was ready for parallel writes."""
     monkeypatch.setattr(boundary, "OPEN_GENERATION_TAIL", 1)
-    with domain_database(database_url) as connection_info:
-        database = Database(connection_info)
-        both_hold_it, results = threading.Barrier(2), []
+    with (
+        domain_database(database_url) as ci,
+        closing(Database(ci)) as database,
+        ThreadPoolExecutor(2) as workers,
+        psycopg.connect(ci) as beginner,
+        psycopg.connect(ci, autocommit=True) as observer,
+    ):
+        _begin_board(database, beginner, observer)
+        both_hold_it = threading.Barrier(2, timeout=3)
+
+        def save() -> bool:
+            with psycopg.connect(ci) as connection:
+                shared = boundary.lock_boundary_members(connection, BOUNDARY, "5s")
+                both_hold_it.wait()
+                return shared
+
+        saves = [workers.submit(save) for _ in range(2)]
+        _wait_for_waiters(observer, 2, [])
+        beginner.commit()
+        assert [save.result() for save in saves] == [True, True]
+
+
+def test_waiting_to_share_does_not_restart_the_first_board_wait(
+    database_url: str, monkeypatch
+) -> None:
+    """A second writer queued behind a member can make it wait twice.
+    Each hold fits the one-second limit by itself, but together they must
+    release the waiting job for retry, not give it a fresh second."""
+    monkeypatch.setattr(boundary, "OPEN_GENERATION_TAIL", 1)
+    with (
+        domain_database(database_url) as ci,
+        closing(Database(ci)) as database,
+        ThreadPoolExecutor(2) as workers,
+        psycopg.connect(ci) as beginner,
+        psycopg.connect(ci) as writer,
+        psycopg.connect(ci, autocommit=True) as observer,
+    ):
+        _begin_board(database, beginner, observer)
 
         def save() -> None:
-            with psycopg.connect(connection_info) as connection:
-                shared = boundary.lock_boundary_members(connection, BOUNDARY, "20s")
-                try:
-                    both_hold_it.wait(10)
-                except threading.BrokenBarrierError:
-                    shared = "alone"
-                results.append(shared)
+            with psycopg.connect(ci) as connection:
+                connection.execute("SET LOCAL lock_timeout = '1s'")
+                boundary.lock_boundary_members(connection, BOUNDARY)
 
-        try:
-            with (psycopg.connect(connection_info) as beginner,
-                  psycopg.connect(connection_info, autocommit=True) as observer):
-                players = [_player_and_version(observer, f"#LOCK{number}", number, f"{number}" * 64)
-                           for number in (1, 2, 3)]
-                _sweep_with_members(observer, [player_id for player_id, _ in players])
-                assert boundary.lock_boundary_members(beginner, BOUNDARY) is False
-                threads = [threading.Thread(target=save) for _ in range(2)]
-                for thread in threads:
-                    thread.start()
-                _wait_for_waiters(observer, 2, [])
-                _record_correction(database, *players[0])(beginner)
-                beginner.commit()
-                for thread in threads:
-                    thread.join(60)
-        finally:
-            database.close()
+        member = workers.submit(save)
+        _wait_for_waiters(observer, 1, [])
+        second = workers.submit(boundary.lock_boundary_publication, writer, BOUNDARY, "3s")
+        _wait_for_waiters(observer, 2, [])
+        assert not wait([member], timeout=0.65).done
+        beginner.commit()
+        second.result()
+        _wait_for_waiters(observer, 1, [])
+        wait([member], timeout=0.65)
+        writer.commit()
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            member.result()
 
-    assert results == [True, True]
+
+def _reset_logs(ci, archive_server, monkeypatch, tags, *, late_battle=False):
+    story = _story(ci, archive_server, monkeypatch, *tags)
+    story.reset(day(3), dict.fromkeys(tags, (5320, SEASON)))
+    for number, tag in enumerate(tags):
+        story.players[tag].battles = (
+            (attacks(day(3) - timedelta(minutes=65), 40) if late_battle else [])
+            + multiplayer(day(3), 2 * number) + attacks(day(3), 40) + defenses(day(3), 30)
+        )
+    story.reset(day(4), dict.fromkeys(tags, (5330, SEASON)), run=False)
+    with psycopg.connect(ci) as connection:
+        profiles, logs = (
+            [row[0] for row in connection.execute(
+                "SELECT id FROM python_processing_jobs WHERE status = 'pending'"
+                " AND endpoint = %s ORDER BY id", (endpoint,))]
+            for endpoint in ("profile", "battle_log"))
+    story.run_jobs(*profiles)
+    return story, logs
 
 
 def test_a_board_being_begun_puts_off_no_players_battle_log(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """Another job holds the Reset, as one beginning its Daily board does,
-    until a battle log has waited 0.4 s for it, or none will. The log waits
-    its turn and the board publishes. It gave up after 0.25 s before, came
-    back 30 s later, and the board waited for it."""
-    waited = """SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
-                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                AND clock_timestamp() - waitstart > interval '0.4 seconds'"""
+    """The first list took longer than 250 ms and put the log off for
+    30 seconds. A different player's ordinary profile must still finish."""
     tags = ("#2PP", "#8PP")
     with domain_database(database_url) as ci:
-        story = _story(ci, archive_server, monkeypatch, *tags)
-        for tag in tags:
-            story.players[tag].battles = (
-                attacks(day(2), 40, 40) + defenses(day(2), 30, 30)
-                + attacks(day(3), 40) + defenses(day(3), 30))
-        story.reset(day(2), dict.fromkeys(tags, (5300, SEASON)))
-        story.reset(day(3), dict.fromkeys(tags, (5320, SEASON)))
-        story.reset(day(4), dict.fromkeys(tags, (5330, SEASON)), run=False)
-        held, worker_idle = threading.Event(), threading.Event()
+        story, (log, other) = _reset_logs(ci, archive_server, monkeypatch, tags)
+        profile = story.read(tags[1], day(4) + timedelta(minutes=8), 5330)
+        with ThreadPoolExecutor(1) as workers, psycopg.connect(ci) as holder:
+            boundary.lock_boundary_publication(holder, day(4))
+            first = workers.submit(story.run_jobs, log)
+            _wait_for_waiters(holder, 1, [])
+            assert not wait([first], timeout=0.4).done
+            assert story.run_jobs(profile) == [("processed", None)]
+            assert not first.done()
+            holder.commit()
+            assert first.result() == [("processed", None)]
+        story.run_jobs(other)
+        story.run_round()
+        assert _ranked(story.served_board(day(4))) == dict.fromkeys(tags, 5330)
 
-        def begin_a_board() -> None:
-            with psycopg.connect(ci) as holder, psycopg.connect(ci, autocommit=True) as watcher:
-                boundary.lock_boundary_publication(holder, day(4))
-                held.set()
-                while not watcher.execute(waited).fetchone()[0] and not worker_idle.wait(0.02):
-                    pass
 
-        other = threading.Thread(target=begin_a_board)
-        other.start()
-        assert held.wait(10)
-        try:
-            story.run_round()
-        finally:
-            worker_idle.set()
-            other.join()
-        board = story.served_board()
-
-    assert board is not None and board["boundary_at"] == day(4).isoformat()
-    assert [(entry["tag"], entry["trophies"]) for entry in board["entries"]] == [
-        ("#2PP", 5330), ("#8PP", 5330)]
+def test_a_reset_log_holding_an_older_reset_keeps_the_short_wait(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """A log with a late battle must not hold that earlier board for five
+    seconds while it waits for its own Reset's first list."""
+    with domain_database(database_url) as ci:
+        story, (log,) = _reset_logs(
+            ci, archive_server, monkeypatch, ("#2PP",), late_battle=True
+        )
+        with ThreadPoolExecutor(1) as workers, psycopg.connect(ci) as holder:
+            boundary.lock_boundary_publication(holder, day(4))
+            first = workers.submit(story.run_jobs, log)
+            _wait_for_waiters(holder, 1, [])
+            assert first.result(timeout=2) == [("retrying", "database_lock_busy")]
+            with psycopg.connect(ci) as other:
+                boundary.lock_boundary_publication(other, day(3), "250ms")
+        story.run_worker()
+        assert _ranked(story.served_board(day(4))) == {"#2PP": 5330}
 
 
 def test_players_queued_while_their_board_is_begun_are_saved_side_by_side(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """Three players' Reset battle logs are saved by three workers. The first
-    begins the Daily board while the other two wait, which then hold the Reset
-    together, and the board publishes with all three. Before, one of the two
-    kept the other waiting to the end of its job. Each player's multiplayer
-    battles before give them their own opponents, so they meet only there."""
+    """The workers behind the first used to save one at a time. Make both
+    write their member rows before either can commit, then read the board."""
     monkeypatch.setattr(boundary, "OPEN_GENERATION_TAIL", 0)
     tags = ("#2PP", "#8PP", "#9PP")
-    queued = """SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"""
     with domain_database(database_url) as ci:
-        story = _story(ci, archive_server, monkeypatch, *tags)
-        for number, tag in enumerate(tags):
-            story.players[tag].battles = (
-                multiplayer(day(3), 2 * number) + attacks(day(3), 40) + defenses(day(3), 30))
-        story.reset(day(2), dict.fromkeys(tags, (5320, SEASON)))
-        story.reset(day(3), dict.fromkeys(tags, (5320, SEASON)))
-        story.reset(day(4), dict.fromkeys(tags, (5330, SEASON)), run=False)
-        with psycopg.connect(ci) as connection:
-            profiles, logs = (
-                [row[0] for row in connection.execute(
-                    "SELECT id FROM python_processing_jobs WHERE status = 'pending'"
-                    " AND endpoint = %s ORDER BY id", (endpoint,)).fetchall()]
-                for endpoint in ("profile", "battle_log"))
-        story.run_jobs(*profiles)
-        together, side_by_side, beginner = threading.Barrier(2), {}, []
-        begin, lock = boundary_members.create_generation, boundary.lock_boundary_members
+        story, logs = _reset_logs(ci, archive_server, monkeypatch, tags)
+        together = threading.Barrier(2, timeout=3)
+        beginner = None
+        writers = set()
+        begin, write = boundary_members.create_generation, boundary_members.write_member_result
 
         def begin_with_two_waiting(*args, **options):
-            beginner.append(threading.get_ident())
-            with psycopg.connect(ci, autocommit=True) as watcher:
-                until = time.monotonic() + 30
-                while watcher.execute(queued).fetchone()[0] < 2:
-                    assert time.monotonic() < until, "two workers never queued on the Reset"
-                    time.sleep(0.02)
+            nonlocal beginner
+            beginner = threading.get_ident()
+            with psycopg.connect(ci, autocommit=True) as observer:
+                _wait_for_waiters(observer, 2, [])
             return begin(*args, **options)
 
-        def lock_then_meet(*args):
-            shared, worker = lock(*args), threading.get_ident()
-            if beginner and worker not in (*beginner, *side_by_side):
-                side_by_side[worker] = shared
-                try:
-                    together.wait(3)
-                except threading.BrokenBarrierError:
-                    side_by_side[worker] = "alone"
-            return shared
+        def write_together(*args, **options):
+            write(*args, **options)
+            worker = threading.get_ident()
+            if worker != beginner and worker not in writers:
+                writers.add(worker)
+                together.wait()
 
-        monkeypatch.setattr(boundary_members, "create_generation", begin_with_two_waiting)
-        monkeypatch.setattr(boundary, "lock_boundary_members", lock_then_meet)
-        workers = [threading.Thread(target=story.run_jobs, args=(log,)) for log in logs]
-        for worker in workers:
-            worker.start()
-        for worker in workers:
-            worker.join(60)
-        monkeypatch.setattr(boundary, "lock_boundary_members", lock)
+        with monkeypatch.context() as patch, ThreadPoolExecutor(3) as workers:
+            patch.setattr(boundary_members, "create_generation", begin_with_two_waiting)
+            patch.setattr(boundary_members, "write_member_result", write_together)
+            assert list(workers.map(story.run_jobs, logs)) == [[("processed", None)]] * 3
+        assert len(writers) == 2
         story.run_round()
-        board = story.served_board()
-
-    assert list(side_by_side.values()) == [True, True]
-    assert board is not None and board["boundary_at"] == day(4).isoformat()
-    assert [(entry["tag"], entry["trophies"]) for entry in board["entries"]] == [
-        (tag, 5330) for tag in tags]
+        board = story.served_board(day(4))
+        assert list(_ranked(board).items()) == [(tag, 5330) for tag in tags]
 
 
 def test_redecode_after_its_evidence_check_keeps_a_later_correction(
