@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+
+import pytest
 
 from clashlens import cli, worker_liveness
 from clashlens.spool import Spool
@@ -106,6 +109,64 @@ def test_worker_without_progress_for_20_minutes_fails_its_health_check(
     exit_code, payload = _ready(arguments, capsys)
     assert exit_code == 1
     assert payload["reason"] == "worker_stuck"
+
+
+def _command(tmp_path, progress: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    Spool(tmp_path / "spool", max_body_bytes=1024)
+    return subprocess.run(
+        [sys.executable, "-c", """
+import runpy, sys
+from clashlens import worker_liveness
+worker_liveness.PROGRESS_FILE = sys.argv.pop(1)
+try:
+    runpy.run_module("clashlens.cli", run_name="__main__")
+finally:
+    if "clashlens.worker" in sys.modules or "psycopg" in sys.modules:
+        print("loaded worker services", file=sys.stderr)
+""", str(progress), *arguments],
+        env={"CLASHLENS_SPOOL_ROOT": str(tmp_path / "spool"),
+             "PYTHONPATH": str(Path(cli.__file__).parents[1])},
+        capture_output=True, text=True, timeout=60,
+    )
+
+
+PODMAN_CHECK = ("ready", "--expected-contract-version", str(cli.CONTRACT_VERSION))
+
+
+@pytest.mark.parametrize(("minutes_ago", "exit_code"), [(1, 0), (21, 1)])
+def test_a_running_workers_check_answers_without_loading_the_program(
+    tmp_path, minutes_ago: int, exit_code: int
+) -> None:
+    """Podman's half-minute check must spot a single stalled lane without starting services."""
+    progress = tmp_path / "progress"
+    now = time.time()
+    progress.write_text(json.dumps({
+        "lane-1": [now - 60 * minutes_ago, worker_liveness.STUCK_SECONDS],
+        "lane-2": [now, worker_liveness.STUCK_SECONDS],
+    }))
+    check = _command(tmp_path, progress, *PODMAN_CHECK)
+    assert (check.returncode, check.stderr) == (exit_code, "")
+    payload = json.loads(check.stdout)
+    assert payload["status"] == ("not_ready" if exit_code else "ready")
+    assert payload.get("stuck_thread") == ("lane-1" if exit_code else None)
+
+
+def test_the_shortcut_preserves_argument_and_progress_errors(tmp_path) -> None:
+    """The service shortcut must not turn an invalid command into a healthy reply."""
+    progress = tmp_path / "progress"
+    progress.write_text(json.dumps({"lane-1": [time.time(), worker_liveness.STUCK_SECONDS]}))
+    for arguments, exit_code in (
+        (("ready", "--expected-contract-version", "five"), 2),
+        (("ready", "--spool", "/missing"), 2),
+        (("ready", "--spool-root", "/missing"), 1),
+    ):
+        check = _command(tmp_path, progress, *arguments)
+        assert check.returncode == exit_code
+    unreadable = tmp_path / "unreadable"
+    unreadable.symlink_to(unreadable)
+    check = _command(tmp_path, unreadable, *PODMAN_CHECK)
+    assert check.returncode == 1
+    assert "OSError" in check.stderr and str(unreadable) not in check.stderr
 
 
 def test_starting_worker_proves_its_dependencies_without_the_spool_lock(

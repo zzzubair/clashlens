@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import sys
+
+if __name__ == "__main__" and sys.argv[1:] == ["ready", "--expected-contract-version", "5"]:
+    from .worker_liveness import answer_health_check
+
+    answer_health_check()
+
 import argparse
 import asyncio
 import getpass
@@ -8,7 +15,6 @@ import json
 import os
 import re
 import signal
-import sys
 import urllib.request
 from collections import deque
 from collections.abc import Sequence
@@ -22,8 +28,6 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import uvicorn
-
 from . import (
     api_verification,
     collector_http,
@@ -36,7 +40,6 @@ from . import (
     republish,
 )
 from . import db as _db
-from .api import create_app
 from .api_db import ApiDatabase
 from .archive import MAX_ARCHIVE_POOL_SIZE, SpoolFirstReader
 from .collector import Collector
@@ -688,7 +691,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if arguments.command == "serve":
-            app, _database = _serve_app(arguments)
+            try:
+                import uvicorn
+
+                app, _database = _serve_app(arguments)
+            except ModuleNotFoundError as error:
+                print(f"service command failed: cannot load {error.name}", file=sys.stderr)
+                return 1
             uvicorn.run(
                 app,
                 host=arguments.host,
@@ -1242,8 +1251,10 @@ def _serve_app(arguments: argparse.Namespace) -> tuple[Any, ApiDatabase]:
     closed here before the error propagates. The official key is required and
     must be file-backed so the shared traffic gate fingerprint is derived from
     the exact ASCII token bytes, never from a command line or environment
-    value.
+    value. Keep the web framework out of collector and worker processes.
     """
+    from .api import create_app
+
     if not arguments.official_key_file:
         raise ValueError("official API key file is required")
     official_key = load_official_api_key_file(arguments.official_key_file)

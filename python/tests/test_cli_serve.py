@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import argparse
 import base64
+import subprocess
+import sys
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import uvicorn
 
 from clashlens import api_verification, cli
 
@@ -67,6 +70,17 @@ def test_serve_requires_file_backed_official_key(tmp_path: Path, capsys) -> None
     assert (
         "service command failed" in captured.err
     )
+
+
+def test_a_missing_web_package_is_named_when_the_api_starts(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deferring web imports must leave the missing package visible at startup."""
+    arguments = _serve_argv(tmp_path)
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    assert cli.main(arguments) == 1
+    error = capsys.readouterr().err
+    assert "uvicorn" in error and arguments[2] not in error
 
 
 def test_serve_requires_fixed_egress_proxy(tmp_path: Path, capsys) -> None:
@@ -217,10 +231,20 @@ def test_serve_app_closes_database_pool_when_hmac_loading_fails(
     _assert_no_key_material(capsys, exc.value)
 
 
+def test_only_the_api_loads_the_web_framework() -> None:
+    """Collector and worker processes must not pay for the web service at startup."""
+    loaded = subprocess.run(
+        [sys.executable, "-c", "import sys, clashlens.cli; print(*sys.modules)"],
+        env={"PYTHONPATH": str(Path(cli.__file__).parents[1])},
+        capture_output=True, text=True, check=True, timeout=60,
+    ).stdout.split()
+    assert not {"fastapi", "starlette", "uvicorn", "clashlens.api"} & set(loaded)
+
+
 def test_serve_never_writes_request_lines_to_the_log(tmp_path: Path, monkeypatch) -> None:
     started: list[dict] = []
     monkeypatch.setattr(cli, "_serve_app", lambda arguments: (object(), None))
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: started.append(options))
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.append(options))
 
     assert cli.main([*_serve_argv(tmp_path), "--log-level", "info"]) == 0
     assert started and started[0]["access_log"] is False
