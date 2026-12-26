@@ -6,7 +6,6 @@ import type { Wrapped, WrappedStory } from "../lib/wrapped";
 import {
   POSTER,
   drawPoster,
-  posterBlob,
   posterDescription,
   posterFacts,
 } from "../lib/wrapped-poster";
@@ -33,19 +32,14 @@ export function WrappedPoster({
   const setStatus = (words: string) => setSaid({ key, words });
 
   useEffect(() => {
-    let url: string | null = null;
     let live = true;
     drawPoster(JSON.parse(key))
-      .then(posterBlob)
-      .then((blob) => {
-        if (!live) return;
-        url = URL.createObjectURL(blob);
-        setDrawn({ key, url });
+      .then((canvas) => {
+        if (live) setDrawn({ key, url: canvas.toDataURL("image/png") });
       })
       .catch(() => live && setSaid({ key, words: "The image could not be drawn here." }));
     return () => {
       live = false;
-      if (url) URL.revokeObjectURL(url);
       setDrawn(NOT_DRAWN);
       setSaid(NOTHING_SAID);
     };

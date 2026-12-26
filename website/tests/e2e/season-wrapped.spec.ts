@@ -393,10 +393,13 @@ test("changing Season redraws the poster and its link, and keeps the selector's 
   const before = await poster.getAttribute("src");
 
   await page.evaluate(() => {
-    const draw = HTMLCanvasElement.prototype.toBlob;
-    HTMLCanvasElement.prototype.toBlob = function (...args) {
-      Object.assign(window, { finishPoster: () => draw.apply(this, args) });
-    };
+    const load = document.fonts.load.bind(document.fonts);
+    const held: (() => void)[] = [];
+    document.fonts.load = (...font) =>
+      new Promise((resolve) => {
+        held.push(() => resolve(load(...font)));
+        Object.assign(window, { finishPoster: () => held.forEach((go) => go()) });
+      });
   });
   const waitsFor = async (seasonId: string, rank: RegExp) => {
     await page.evaluate(() => Reflect.deleteProperty(window, "finishPoster"));
@@ -445,8 +448,14 @@ test("a retired Season tells a shorter story", async ({ page }) => {
   );
 });
 
-test("the poster downloads as a PNG and its link copies", async ({ page, context }) => {
+test("the poster shows in a browser that is never idle, downloads as a PNG and its link copies", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.toBlob = () => {};
+  });
   await openWrapped(page, finished());
   await page.getByRole("button", { name: "Skip to poster" }).click();
   const [download] = await Promise.all([
