@@ -19,6 +19,7 @@ vi.mock("../../app/services/leaderboard-search.server", async (importOriginal) =
 });
 import type { LoaderFunctionArgs } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
+import { unpack } from "../../app/lib/packed";
 import { loader } from "../../app/routes/tracked-leaderboard";
 import { PythonApiError } from "../../app/services/python-response.server";
 
@@ -70,7 +71,7 @@ it("reads the board without waiting for the search", async () => {
   const result = load("&q=Nova");
   await vi.waitFor(() => expect(mocks.getTrackedLeaderboard).toHaveBeenCalled());
   answer({ exactTag: null, hasMore: false, results: [] });
-  expect((await result).leaderboard?.page).toBe(1);
+  expect(unpack((await result).leaderboard)?.page).toBe(1);
 });
 
 it("returns name matches with their ranks for selection", async () => {
@@ -93,7 +94,7 @@ it("asks the backend to locate the player again when opening their row", async (
     undefined,
     "#2PP",
   );
-  expect(result.leaderboard?.page).toBe(3);
+  expect(unpack(result.leaderboard)?.page).toBe(3);
   expect(result.focusTag).toBe("#2PP");
 });
 
@@ -104,7 +105,7 @@ it("explains a vanished player and returns to the board", async () => {
   const result = await load("&player=%232PP");
   expect(result.error?.error.code).toBe("missing");
   expect(result.focusTag).toBeNull();
-  expect(result.leaderboard?.page).toBe(1);
+  expect(unpack(result.leaderboard)?.page).toBe(1);
 });
 
 it("keeps a search failure visible", async () => {

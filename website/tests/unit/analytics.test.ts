@@ -24,6 +24,7 @@ import {
   track,
 } from "../../app/lib/analytics";
 import type { PlayerLookup, PlayerPage, RefreshStatus } from "../../app/lib/contracts";
+import { pack } from "../../app/lib/packed";
 import { newestPlayer, playerLookupView } from "../../app/lib/player-lookup-text";
 import { loadAnalyticsSettings } from "../../app/server/config.server";
 
@@ -271,6 +272,17 @@ describe("events read from what a page shows", () => {
     ...extra,
   });
 
+  it("reads a packed board and packed Armies as it reads plain ones", () => {
+    const shown = board("daily", 3, 12);
+    expect(rankings(board("live", 1), { leaderboard: pack(shown.leaderboard) })).toEqual(
+      rankings(board("live", 1), shown),
+    );
+    const read = armies({ category: "troops" });
+    expect(
+      selectionOf("routes/army-analytics", { ...read, analytics: pack(read.analytics) }),
+    ).toEqual(selectionOf("routes/army-analytics", read));
+  });
+
   it("names the Armies controls that changed, with the shown labels only", () => {
     expect(
       selectionEvents(
@@ -411,7 +423,10 @@ describe("events read from what a page loaded", () => {
     // A refresh the page finished shows its player.
     const refreshed = { tag: "#2PP", state: "complete", player: saved } as RefreshStatus;
     expect(
-      state(newestPlayer(refreshed, { requestedTag: "#2PP", player: null }), null),
+      state(
+        newestPlayer(refreshed, { requestedTag: "#2PP", player: null }) as PlayerPage,
+        null,
+      ),
     ).toBe("available");
   });
 });

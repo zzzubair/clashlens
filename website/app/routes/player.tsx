@@ -89,6 +89,8 @@ import {
   type LookupWait,
 } from "../lib/player-refresh";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
+import { isPageRead } from "../lib/packed";
+import { sendPlayer, useSentPlayer, type SentPlayer } from "../lib/sent-player";
 import { gapLabel, inGap, logGaps, seasonDayDate } from "../lib/season-shape";
 import type { LiveClan } from "../services/live-clan.server";
 import "../player.css";
@@ -103,7 +105,7 @@ export function links() {
 
 export interface PlayerLoaderData {
   requestedTag: string | null;
-  player: PlayerPage | null;
+  player: SentPlayer | null;
   error: WebsiteErrorResponse | null;
   refreshStatus: RefreshStatus | null;
   refreshError: WebsiteErrorResponse | null;
@@ -277,7 +279,7 @@ export async function loader({
         : null;
   return {
     requestedTag: normalizedTag,
-    player,
+    player: player && !isPageRead(request) ? sendPlayer(player) : player,
     error,
     refreshStatus,
     refreshError,
@@ -321,11 +323,18 @@ export function meta({ loaderData }: { loaderData?: PlayerLoaderData }) {
   });
 }
 
-function seasonLog(player: PlayerPage | null) {
-  const allHistory = selectPlayerHistory(player);
+type SavedHistory = Pick<PlayerPage, "historyDays" | "historyDayNumbers">;
+
+const NO_HISTORY: SavedHistory & Pick<PlayerPage, "seasonShape"> = {
+  historyDays: [],
+  historyDayNumbers: {},
+  seasonShape: null,
+};
+
+function seasonLog(saved: SavedHistory, shape: PlayerPage["seasonShape"]) {
+  const allHistory = selectPlayerHistory(saved);
   // A partial Season's log: one row for each stretch with no Legend I
   // battles, in place of its days.
-  const shape = player?.seasonShape ?? null;
   const shapeGaps = shape?.partial ? logGaps(shape) : [];
   const history =
     shape && shapeGaps.length > 0
@@ -338,7 +347,7 @@ function seasonLog(player: PlayerPage | null) {
         kind: gap.kind,
       }))
     : [];
-  return { allHistory, shape, history, gaps };
+  return { allHistory, history, gaps };
 }
 
 function readSeasonParam(value: string | null): string | null {
@@ -409,7 +418,7 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
     refresh,
     data.refreshStatus?.tag === data.requestedTag ? data.refreshStatus : null,
   );
-  const player = newestPlayer(visibleStatus, data);
+  const player = useSentPlayer(newestPlayer(visibleStatus, data));
   const explained = explainsNoResults(data.lookup);
   const [explainedVisit, setExplainedVisit] = useState(explained);
   if (explained && !explainedVisit) setExplainedVisit(true);
@@ -442,9 +451,13 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
         currentAvailable={currentAvailable}
       />
     );
-  const { allHistory, shape, history, gaps } = useMemo(
-    () => seasonLog(seasonExpired ? null : player),
-    [player, seasonExpired],
+  const { historyDays, historyDayNumbers, seasonShape } = seasonExpired
+    ? NO_HISTORY
+    : (player ?? NO_HISTORY);
+  const shape = seasonShape ?? null;
+  const { allHistory, history, gaps } = useMemo(
+    () => seasonLog({ historyDays, historyDayNumbers }, shape),
+    [historyDays, historyDayNumbers, shape],
   );
   const dayCount = player?.calendar.day_count ?? 0;
   const heatMap = useMemo(

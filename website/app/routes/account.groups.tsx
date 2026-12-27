@@ -29,6 +29,7 @@ import {
 } from "../lib/account-validation";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import type { GroupComparison } from "../lib/group-comparison";
+import { packForPage, useUnpacked, type Packed } from "../lib/packed";
 import { canonicalPlayerPath, MAX_PLAYER_TAG_INPUT_LENGTH } from "../lib/player-tag";
 import { expireSeasonTrophies, useSeasonEnded } from "../lib/season-end";
 import { isCanonicalUuid } from "../lib/validation";
@@ -74,7 +75,9 @@ export interface GroupsActionData {
   values: { name: string; tag: string; action: string; groupId: string };
 }
 
-export async function loader({ request }: Route.LoaderArgs): Promise<GroupsLoaderData> {
+export async function loader({
+  request,
+}: Route.LoaderArgs): Promise<GroupsLoaderData | Packed<GroupsLoaderData>> {
   const { requireLogin } = await import("../server/auth-guard.server");
   const identity = await requireLogin(request);
   const { freshIdempotencyKey } = await import("../server/actions.server");
@@ -127,7 +130,7 @@ export async function loader({ request }: Route.LoaderArgs): Promise<GroupsLoade
         group.players.map((player) => [player.tag, freshIdempotencyKey()]),
       );
     }
-    return loaded;
+    return packForPage(request, loaded);
   } catch (cause) {
     const { isAccountNotFoundError } = await import("../server/actions.server");
     if (isAccountNotFoundError(cause)) {
@@ -366,7 +369,7 @@ export function headers() {
 }
 
 export default function GroupsRoute() {
-  const loaderData = useLoaderData<typeof loader>();
+  const loaderData = useUnpacked<GroupsLoaderData>(useLoaderData<typeof loader>());
   const actionData = useActionData<GroupsActionData>();
   const seasonEnded = useSeasonEnded(loaderData.seasonEnd);
   const groups = seasonEnded

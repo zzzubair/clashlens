@@ -1,6 +1,9 @@
 import { expect } from "@playwright/test";
 import { UNSAFE_decodeViaTurboStream } from "react-router";
 import type { PlayerPage } from "../../../app/lib/contracts";
+import { unpack } from "../../../app/lib/packed";
+import type { SentPlayer } from "../../../app/lib/sent-player";
+import { openPlayer } from "../../fixtures/open-player";
 
 // React Router page data is a flat list of values: objects map "_<key index>"
 // to value indexes, arrays list value indexes, -5 is null and -7 undefined.
@@ -15,12 +18,13 @@ export function decodePageData<T = Record<string, { data?: { player?: PlayerPage
     const value = values[index];
     if (Array.isArray(value)) return value[0] === "P" ? undefined : value.map(decode);
     if (value === null || typeof value !== "object") return value;
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
+    const item = Object.fromEntries(
+      Object.entries(value).map(([key, field]) => [
         values[Number(key.slice(1))],
-        decode(item as number),
+        decode(field as number),
       ]),
     );
+    return "saved" in item ? openPlayer(item as SentPlayer) : unpack(item);
   };
   return decode(0) as T;
 }
@@ -64,6 +68,7 @@ export async function withServerData(
     loaderData: Record<string, { player: PlayerPage; pastSeasons: unknown }>;
   };
   const saved = data.loaderData["routes/player"];
+  saved.player = openPlayer(saved.player);
   edit(saved);
   for (const [key, value] of Object.entries(saved))
     Object.assign(saved, { [key]: await value });
