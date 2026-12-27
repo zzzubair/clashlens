@@ -240,7 +240,6 @@ def get_crew_boards(
             """,
             {"tags": tags, **season_params(now)},
         ).fetchall()
-        # One day's battles are cheap to read and would displace week and Season totals.
         if period == "today":
             kept = None
         known = kept.candidates(tags, period, today, now) if kept else {}
