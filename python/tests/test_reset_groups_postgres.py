@@ -4,9 +4,17 @@ from datetime import timedelta
 
 import psycopg
 from domain_test_support import domain_database
-from reset_scenarios_postgres_support import SEASON, _ranked, _story, _tag, attacks, day, defenses
+from reset_scenarios_postgres_support import (
+    SEASON,
+    _ranked,
+    _story,
+    _tag,
+    attacks,
+    day,
+    defenses,
+)
 
-from clashlens import boundary_publication, db
+from clashlens import boundary_publication, claimed_jobs, db
 from clashlens.archive import SpoolFirstReader
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
 from clashlens.worker import DERIVED_WITHOUT_BUILDS
@@ -63,8 +71,39 @@ def test_eight_ended_days_share_one_commit_and_publish_the_same_results(
             results.append(_save_reset(story, tmp_path, batch))
             with psycopg.connect(info) as connection:
                 commits.append(connection.execute(
-                    "SELECT count(*), count(DISTINCT xmin) FROM ranked_day_versions"
+                    "SELECT count(*), count(DISTINCT xmin::text) FROM ranked_day_versions"
                     " WHERE ranked_day_start = %s", (day(3),)).fetchone())
 
     assert results[0] == results[1]
     assert commits == [(8, 8), (8, 1)]
+
+
+def test_a_failed_day_group_publishes_each_result_once(
+    database_url, archive_server, monkeypatch, tmp_path,
+):
+    """A failed grouped write must not leave partial results or spend another try."""
+    written = []
+    finish = claimed_jobs.finish_claims
+
+    def fail_after_save(connection, claims, outcomes):
+        finish(connection, claims, outcomes)
+        if claims and claims[0].work_type == "reconcile_ranked_day":
+            written.extend(connection.execute(
+                "SELECT player_id FROM ranked_day_versions WHERE xmin = pg_current_xact_id()::xid"
+            ).fetchall())
+            connection.execute("SELECT 1 / 0")
+
+    monkeypatch.setattr(claimed_jobs, "finish_claims", fail_after_save)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, "#2PP", "#8PP", "#9PP")
+        _save_reset(story, tmp_path, 8)
+        with psycopg.connect(info) as connection:
+            saved = connection.execute(
+                "SELECT player_id FROM ranked_day_versions WHERE ranked_day_start = %s",
+                (day(3),)).fetchall()
+            attempts = connection.execute(
+                "SELECT attempt_count FROM python_processing_jobs WHERE work_type = 'reconcile_ranked_day'"
+                " AND input_json ? 'reset_baseline_id' AND input_json ->> 'ranked_day_start' = %s",
+                (day(3).strftime("%Y-%m-%dT%H:%M:%SZ"),)).fetchall()
+    assert len(written) == 3 and sorted(saved) == sorted(written)
+    assert attempts == [(1,)] * 3
