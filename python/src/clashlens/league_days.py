@@ -23,6 +23,7 @@ from typing import Any
 
 from . import domain, league_week, missing_profiles
 from .domain import RankedDay
+from .in_step import Ask, Steps, stepped
 from .job_contracts import PYTHON_BACKFILL_PRIORITY
 from .league_week import (
     WEEK,
@@ -82,8 +83,9 @@ class DayLeague:
         return self.following is League.BELOW
 
 
-def day_league(connection: Any, player_id: int, day: RankedDay, *, lock: bool = True) -> DayLeague:
-    """The record's answer for ``day``. With ``lock``, as the day's
+@stepped
+def day_league(connection: Any, player_id: int, day: RankedDay, *, lock: bool = True) -> Steps:
+    """The record's ``DayLeague`` for ``day``. With ``lock``, as the day's
     calculation asks, its week's row stays as read until the day's
     transaction ends: a decision taking the week out of Legend I waits for
     it, then deletes the day it saved (``save_season``). The re-check asks
@@ -92,17 +94,15 @@ def day_league(connection: Any, player_id: int, day: RankedDay, *, lock: bool = 
     ends_week = day.end.weekday() == 0
     weeks = [start for start in ([week, week + WEEK] if ends_week else [week])
              if start >= league_week.RECORDED_FROM]
-    rows = {
-        row[0]: (League(row[1]), Entry(row[2]) if row[2] else None)
-        for row in connection.execute(
-            f"""
-            SELECT week_start, league, entry FROM player_league_weeks
-            WHERE player_id = %s AND week_start = ANY(%s)
-            {"FOR KEY SHARE" if lock else ""}
-            """,
-            (player_id, weeks),
-        ).fetchall()
-    } if weeks else {}
+    [found] = yield [Ask(
+        f"""
+        SELECT week_start, league, entry FROM player_league_weeks
+        WHERE player_id = %s AND week_start = ANY(%s::timestamptz[])
+        {"FOR KEY SHARE" if lock else ""}
+        """,
+        "bigint, timestamptz[]", (player_id, weeks),
+    ) if weeks else None]
+    rows = {row[0]: (League(row[1]), Entry(row[2]) if row[2] else None) for row in found}
     unknown = (League.UNKNOWN, None)
     before_record = (League.LEGEND_I, None)
     league, entry = rows.get(week, unknown) if week >= league_week.RECORDED_FROM else before_record

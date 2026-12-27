@@ -93,11 +93,19 @@ class ClaimLedger:
         lease_seconds: int,
         fill: Callable[[], list[Claim]],
         renew: Callable[[Claim], Any],
+        group: list[Claim] | None = None,
+        alike: Callable[[list[Claim]], bool] | None = None,
     ) -> Claim | None:
-        """The oldest ``BUFFERED`` claim, now ``RUNNING``; None if none."""
+        """Take the oldest buffered claim, plus a compatible prefix if requested.
+
+        Keep the batch lock through selection so a group never reaches into
+        another turn or skips a waiting job. Each claim still uses one slot.
+        """
         with self._locks[kind]:
             batch = self._buffered[kind]
             if not batch:
+                if group is not None and self.lanes[kind] and self.free_lanes(kind) <= 0:
+                    return None
                 claimed_at = monotonic()
                 batch.extend((claimed_at, claim) for claim in fill())
             while batch:
@@ -111,13 +119,20 @@ class ClaimLedger:
                     except LeaseLost:
                         batch.popleft()
                         continue
-                batch.popleft()
-                self._count(kind, 1)
+                if group is not None and alike is not None:
+                    for at, candidate in list(batch)[1:]:
+                        if monotonic() - at >= lease_seconds / 2 or not alike([claim, *group, candidate]):
+                            break
+                        group.append(candidate)
+                count = 1 + len(group or ())
+                for _ in range(count):
+                    batch.popleft()
+                self._count(kind, count)
                 return claim
             return None
 
-    def finish(self, kind: Kind) -> None:
-        self._count(kind, -1)
+    def finish(self, kind: Kind, count: int = 1) -> None:
+        self._count(kind, -count)
 
     def release(self) -> list[Claim]:
         """Every ``BUFFERED`` claim, no longer held, to give back."""

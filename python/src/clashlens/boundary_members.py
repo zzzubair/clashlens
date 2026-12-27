@@ -41,6 +41,7 @@ from .boundary_battles import moved_sides
 from .db import Database
 from .db_rows import text_value
 from .domain import RANKED_DAY_DURATION
+from .in_step import Ask, Save, Steps, stepped, steps_of
 from .job_contracts import ANALYTICS_RULE_VERSION, ARMY_ANALYTICS_RULE_VERSION
 from .league_week import week_start
 from .publication_states import CorrectionState, day_snapshot_status, move_correction
@@ -58,13 +59,11 @@ _RANKS_LATE = """({ranked}.state = 'Complete' OR (
 
 
 def board_members(
-    connection: Any, boundary_at: datetime, swept: list[int], only: int | None = None
+    connection: Any, boundary_at: datetime, swept: list[int], only: list[int] | None = None
 ) -> list[int]:
-    """The board's members now, or with ``only`` whether that player is one:
-    see the module notes."""
+    """The board's members now, or with ``only`` which of those players are,
+    ``swept`` then naming the swept ones among them: see the module notes."""
     day = boundary_at - RANKED_DAY_DURATION
-    if only is not None:
-        swept = [only] if only in swept else []
     if day < league_week.RECORDED_FROM:
         return sorted(set(swept))
     # A swept Legend I player is a member by the first half, so the second
@@ -103,7 +102,7 @@ def board_members(
                   ORDER BY day.version DESC LIMIT 1)
                 AND {late}))
         ORDER BY 1
-        """.format(only="" if only is None else "AND week.player_id = %(only)s",
+        """.format(only="" if only is None else "AND week.player_id = ANY(%(only)s::bigint[])",
                    late=_RANKS_LATE.format(ranked="ranked", tag="player.normalized_tag")),
         {"week": week_start(day), "swept": swept, "day": day, "reset": boundary_at,
          "only": only},
@@ -380,21 +379,38 @@ def leagues(connection: Any, boundary_at: datetime, player_ids: list[int]) -> di
     return {player_id: text_value(found.get(player_id, "unknown")) for player_id in player_ids}
 
 
+@stepped
+def swept_among(connection: Any, boundary_at: datetime, player_ids: list[int]) -> Steps:
+    """The Reset's sweep and which of these players it swept, if saved. The
+    sweep lists every tracked player, about 14,000: reading the whole list to
+    look for one took longer than the rest of recording their result."""
+    [rows] = yield [Ask(
+        """
+        SELECT id, ARRAY(SELECT player.id FROM unnest(%s::bigint[]) AS player (id)
+                         WHERE player.id = ANY(member_ids))
+        FROM collector_reset_sweeps WHERE boundary_at = %s
+        """,
+        "bigint[], timestamptz", (player_ids, boundary_at),
+    )]
+    return (int(rows[0][0]), [int(value) for value in rows[0][1]]) if rows else None
+
+
+@stepped
 def snapshot_status(
     connection: Any,
     *,
     player_id: int,
     ranked_day_version_id: int,
     boundary_at: datetime,
-) -> str:
-    ranked = connection.execute(
+) -> Steps:
+    [states] = yield [Ask(
         "SELECT state FROM ranked_day_versions WHERE id = %s AND player_id = %s",
-        (ranked_day_version_id, player_id),
-    ).fetchone()
-    status = day_snapshot_status(text_value(ranked[0]) if ranked else "")
+        "bigint, bigint", (ranked_day_version_id, player_id),
+    )]
+    status = day_snapshot_status(text_value(states[0][0]) if states else "")
     if status != "complete":
         return status
-    profile = connection.execute(
+    [[(profile,)]] = yield [Ask(
         """
         SELECT EXISTS (
             SELECT 1
@@ -405,14 +421,15 @@ def snapshot_status(
               AND profile.source_contract_state = 'accepted'
               AND COALESCE(effect.observed_at, profile.observed_at) <= %s)
         """,
-        (player_id, boundary_at),
-    ).fetchone()[0]
+        "bigint, timestamptz", (player_id, boundary_at),
+    )]
     return "complete" if profile or (
         first_readings(
             connection, boundary_at, {player_id: ranked_day_version_id})
     ) else "missing"
 
 
+@stepped
 def army_status(
     database: Database,
     connection: Any,
@@ -420,24 +437,25 @@ def army_status(
     player_id: int,
     ranked_day_version_id: int,
     snapshot_status: str,
-) -> str:
+) -> Steps:
     if snapshot_status in {"pending", "unavailable", "missing", "failed"}:
         return (
             "unavailable"
             if snapshot_status in {"unavailable", "missing", "failed"}
             else "pending"
         )
-    daily_log = connection.execute(
+    [daily_logs] = yield [Ask(
         """
         SELECT battles, state, coverage
         FROM api_player_daily_logs
         WHERE player_id = %s AND ranked_day_version_id = %s
         ORDER BY version DESC LIMIT 1
         """,
-        (player_id, ranked_day_version_id),
-    ).fetchone()
-    if daily_log is None:
+        "bigint, bigint", (player_id, ranked_day_version_id),
+    )]
+    if not daily_logs:
         return "pending"
+    [daily_log] = daily_logs
     daily_state = text_value(daily_log[1])
     daily_coverage = text_value(daily_log[2])
     if daily_state == "Partial":
@@ -451,49 +469,49 @@ def army_status(
     ]
     if not sides:
         return "complete"
-    moved = moved_sides(connection, sides)
+    moved = yield from steps_of(moved_sides, connection, sides)
     battle_ids = [moved.get(side, side[0]) for side in sides]
-    decoded = connection.execute(
+    [[(decoded,)]] = yield [Ask(
         """
         SELECT count(DISTINCT battle_id)
         FROM battle_army_decodes
         WHERE battle_id = ANY(%s::bigint[]) AND is_active AND decoder_version = %s
         """,
-        (battle_ids, DECODER_VERSION),
-    ).fetchone()
-    return (
-        snapshot_status
-        if decoded is not None and int(decoded[0]) == len(set(battle_ids))
-        else "pending"
-    )
+        "bigint[], text", (battle_ids, DECODER_VERSION),
+    )]
+    return snapshot_status if int(decoded) == len(set(battle_ids)) else "pending"
 
 
+@stepped
 def record_day(
     database: Database, connection: Any, *, generation_id: int,
     boundary_at: datetime, player_id: int, ranked_day_version_id: int,
     input_hash: str | None, settled: bool = False, insert_missing: bool = False,
-) -> None:
+) -> Steps:
     """Apply a saved day and its readiness to a generation member.
 
     Pending correction inputs are already settled before activation. An
     arriving day may create a late member; captured correction inputs and
     saved-day checks only update members already selected for that generation.
     """
-    snapshot = snapshot_status(connection, player_id=player_id,
-                               ranked_day_version_id=ranked_day_version_id,
-                               boundary_at=boundary_at)
-    army = army_status(database, connection, player_id=player_id,
-                       ranked_day_version_id=ranked_day_version_id, snapshot_status=snapshot)
-    write_member_result(connection, generation_id, player_id, snapshot, army,
-                        day=(ranked_day_version_id, input_hash),
-                        status="terminal" if settled else None, insert_missing=insert_missing)
+    snapshot = yield from steps_of(
+        snapshot_status, connection, player_id=player_id, ranked_day_version_id=ranked_day_version_id,
+        boundary_at=boundary_at)
+    army = yield from steps_of(
+        army_status, database, connection, player_id=player_id, ranked_day_version_id=ranked_day_version_id,
+        snapshot_status=snapshot)
+    yield from steps_of(
+        write_member_result, connection, generation_id, player_id, snapshot, army,
+        day=(ranked_day_version_id, input_hash),
+        status="terminal" if settled else None, insert_missing=insert_missing)
 
 
+@stepped
 def write_member_result(
     connection: Any, generation_id: int, player_id: int, snapshot: str, army: str,
     *, day: tuple[int, str | None] | None = None, status: str | None = None,
     insert_missing: bool = False,
-) -> None:
+) -> Steps:
     """Write member readiness, optionally replacing its saved-day identity."""
     status = status or ("terminal" if snapshot != "pending" else "pending")
     assignments = "status = %s, snapshot_status = %s, army_status = %s"
@@ -501,14 +519,15 @@ def write_member_result(
     if day is not None:
         assignments = "ranked_day_version_id = %s, ranked_day_input_hash = %s, " + assignments
         values = [*day, *values]
-    updated = connection.execute(
+    [updated] = yield [Save(
         f"""
         UPDATE boundary_publication_generation_members
         SET {assignments}, updated_at = clock_timestamp()
         WHERE generation_id = %s AND player_id = %s
-        """, (*values, generation_id, player_id),
-    )
-    if insert_missing and updated.rowcount == 0:
+        RETURNING player_id
+        """, (*values, generation_id, player_id), returns=True,
+    )]
+    if insert_missing and not updated:
         assert day is not None
         connection.execute(
             """
