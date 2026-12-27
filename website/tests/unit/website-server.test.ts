@@ -34,6 +34,7 @@ let directory: string;
 let build: ServerBuild;
 let server: Server;
 let port: number;
+let sendMiddleChunk: () => void;
 let releaseStream: () => void;
 const pageText = "Player page content. ".repeat(200);
 const routeData = "Player route data. ".repeat(200);
@@ -79,6 +80,9 @@ beforeEach(async () => {
   await writeFile(join(directory, ".secret"), "must not be served");
   for (const icon of Object.keys(icons))
     await copyFile(join("public", icon), join(directory, icon));
+  const firstReceived = new Promise<void>((resolve) => {
+    sendMiddleChunk = resolve;
+  });
   const streamFinished = new Promise<void>((resolve) => {
     releaseStream = resolve;
   });
@@ -127,6 +131,8 @@ beforeEach(async () => {
                 new ReadableStream({
                   async start(controller) {
                     controller.enqueue(new TextEncoder().encode("first chunk"));
+                    await firstReceived;
+                    controller.enqueue(new TextEncoder().encode("middle chunk"));
                     await streamFinished;
                     controller.enqueue(new TextEncoder().encode("last chunk"));
                     controller.close();
@@ -229,6 +235,7 @@ async function startServer(publicOrigin: string | undefined) {
 }
 
 afterEach(async () => {
+  sendMiddleChunk?.();
   releaseStream?.();
   if (server)
     await new Promise<void>((resolve, reject) =>
@@ -319,7 +326,7 @@ it.each(Object.entries(icons))(
 );
 
 it.each(["gzip", "deflate", "br"])(
-  "delivers %s stream chunks before the response finishes",
+  "streams the first and later %s page pieces before a slow final piece",
   async (encoding) => {
     const response = await fetch(`http://127.0.0.1:${port}/responses/stream`, {
       headers: { "Accept-Encoding": encoding },
@@ -329,6 +336,9 @@ it.each(["gzip", "deflate", "br"])(
       const reader = response.body!.getReader();
       const first = await reader.read();
       expect(new TextDecoder().decode(first.value)).toBe("first chunk");
+      sendMiddleChunk();
+      const middle = await reader.read();
+      expect(new TextDecoder().decode(middle.value)).toBe("middle chunk");
       releaseStream();
       let rest = "";
       for (;;) {
@@ -338,6 +348,7 @@ it.each(["gzip", "deflate", "br"])(
       }
       expect(rest).toBe("last chunk");
     } finally {
+      sendMiddleChunk();
       releaseStream();
     }
   },
