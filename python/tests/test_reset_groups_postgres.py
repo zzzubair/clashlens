@@ -63,7 +63,7 @@ def _save_reset(story, tmp_path, batch):
     assert all(row["confidence"] == "confirmed" for row in board["entries"])
     story.run_worker()
     assert not story.unfinished_jobs()
-    return [story.saved_day(tag, day(3)) for tag in starts]
+    return [story.saved_day(tag, day(3)) for tag in expected]
 
 
 def _day_writes(connection):
