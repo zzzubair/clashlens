@@ -12,21 +12,13 @@
  * up.
  */
 import type {
-  CaptureResult,
-  PostHog,
-  Properties,
-} from "posthog-js/dist/module.slim.no-external";
-
-import type {
   ArmyAnalytics,
   PlayerLookup,
   PlayerPage,
   TrackedLeaderboard,
 } from "./contracts";
 import { normalizePlayerTag } from "./player-tag";
-
-/** PostHog Cloud EU, in Frankfurt; the only place counts are sent. */
-const POSTHOG_HOST = "https://eu.i.posthog.com";
+import type { PostHog } from "./posthog";
 
 export interface AnalyticsSettings {
   token: string;
@@ -57,26 +49,6 @@ const EVENTS: Record<string, readonly string[]> = {
   page_performance: ["route", "response", "load"],
   ui_error: ["route", "kind"],
 };
-
-// What PostHog itself needs to count an event: the project, the browser ID,
-// the visit, and the page with its IDs replaced.
-const POSTHOG_PROPERTIES = [
-  "token",
-  "distinct_id",
-  "$device_id",
-  "$session_id",
-  "$window_id",
-  "$lib",
-  "$lib_version",
-  "$insert_id",
-  "$time",
-  "$host",
-  "$current_url",
-  "$pathname",
-  "$referrer",
-  "$referring_domain",
-  "$process_person_profile",
-];
 
 const ROUTES: ReadonlyArray<readonly [string, string]> = [
   ["home", "/"],
@@ -128,52 +100,6 @@ export function routeOf(
     }
   }
   return { route: "other", path: "/other" };
-}
-
-function safeUrl(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    return `${url.origin}${routeOf(url.pathname).path}`;
-  } catch {
-    return undefined;
-  }
-}
-
-function safeReferrer(value: string, host: unknown): string | undefined {
-  if (value === "$direct") return value;
-  try {
-    const url = new URL(value);
-    return url.host === host ? safeUrl(value) : url.origin;
-  } catch {
-    return undefined;
-  }
-}
-
-export function sanitizeEvent(event: CaptureResult | null): CaptureResult | null {
-  const labels = event ? EVENTS[event.event] : undefined;
-  if (!event || !labels) return null;
-  const source = event.properties;
-  const properties: Properties = {};
-  for (const key of [...POSTHOG_PROPERTIES, ...labels]) {
-    if (source[key] !== undefined) properties[key] = source[key];
-  }
-  const rewrite = (key: string, clean: (value: string) => string | undefined) => {
-    const value = properties[key];
-    if (value === undefined) return;
-    const safe = typeof value === "string" ? clean(value) : undefined;
-    if (safe === undefined) delete properties[key];
-    else properties[key] = safe;
-  };
-  rewrite("$current_url", safeUrl);
-  rewrite("$pathname", (value) => routeOf(value).path);
-  rewrite("$referrer", (value) => safeReferrer(value, source.$host));
-  properties.$geoip_disable = true;
-  return {
-    uuid: event.uuid,
-    event: event.event,
-    properties,
-    timestamp: event.timestamp,
-  };
 }
 
 export function searchInput(value: string): string {
@@ -397,14 +323,13 @@ export function pagePerformance(
 type ClientLoad =
   | {
       kind: "notLoaded" | "loading";
-      queue: Array<{ event: string; properties: Properties }>;
+      queue: Array<{ event: string; properties: EventProperties }>;
     }
   | { kind: "ready"; posthog: PostHog }
   | { kind: "failed" };
 
 let load: ClientLoad = { kind: "notLoaded", queue: [] };
 const readyClient = (): PostHog | null => (load.kind === "ready" ? load.posthog : null);
-let clientCounting = false;
 let unsavedChoice: AnalyticsChoice | undefined;
 let reopened = false;
 let watchingTabs = false;
@@ -461,15 +386,11 @@ function applyChoice(
   posthog: PostHog,
   accepted = analyticsChoice() === "accepted",
 ): boolean {
-  if (accepted && !clientCounting) {
-    posthog.opt_in_capturing({ captureEventName: false });
-  } else if (!accepted && clientCounting) {
-    posthog.opt_out_capturing();
-    // A new ID in memory, so accepting again never brings the old one back.
-    posthog.reset(true);
+  if (!accepted) {
+    // A new ID next time, so accepting again never brings the old one back.
+    posthog.forget();
+    forgetPostHog();
   }
-  clientCounting = accepted;
-  if (!accepted) forgetPostHog();
   return accepted;
 }
 
@@ -507,6 +428,10 @@ export function reopenAnalyticsChoice(): void {
 export function onAnalyticsChoiceChange(listener: () => void): () => void {
   if (!watchingTabs) {
     watchingTabs = true;
+    if (analyticsChoice() !== "accepted") forgetPostHog();
+    window.addEventListener("pageshow", ({ persisted }) => {
+      if (persisted && analyticsChoice() !== "accepted") notifyChoice(true);
+    });
     window.addEventListener("storage", (event) => {
       if (event.key === ANALYTICS_CHOICE_KEY || event.key === null) {
         unsavedChoice = undefined;
@@ -518,8 +443,10 @@ export function onAnalyticsChoiceChange(listener: () => void): () => void {
   return () => choiceListeners.delete(listener);
 }
 
-function send(posthog: PostHog, event: string, properties: Properties): void {
-  if (applyChoice(posthog)) posthog.capture(event, properties, { send_instantly: true });
+function send(posthog: PostHog, event: string, properties: EventProperties): void {
+  try {
+    if (applyChoice(posthog)) posthog.capture(event, properties);
+  } catch {}
 }
 
 export function setDashboardShown(shown: boolean): void {
@@ -530,34 +457,9 @@ export function startAnalytics(settings: AnalyticsSettings): void {
   if (load.kind !== "notLoaded") return;
   const { queue } = load;
   load = { kind: "loading", queue };
-  void import("posthog-js/dist/module.slim.no-external")
-    .then(({ default: posthog }) => {
-      posthog.init(settings.token, {
-        api_host: POSTHOG_HOST,
-        opt_out_capturing_by_default: true,
-        opt_out_persistence_by_default: true,
-        persistence: "localStorage",
-        person_profiles: "never",
-        autocapture: false,
-        capture_pageview: false,
-        capture_pageleave: false,
-        capture_dead_clicks: false,
-        capture_exceptions: false,
-        capture_performance: false,
-        capture_heatmaps: false,
-        rageclick: false,
-        disable_session_recording: true,
-        disable_surveys: true,
-        disable_conversations: true,
-        disable_product_tours: true,
-        disable_web_experiments: true,
-        disable_external_dependency_loading: true,
-        advanced_disable_flags: true,
-        save_referrer: false,
-        save_campaign_params: false,
-        before_send: sanitizeEvent,
-      });
-      posthog._retryQueue = undefined;
+  void import("./posthog")
+    .then(({ startPostHog }) => {
+      const posthog = startPostHog(settings.token);
       load = { kind: "ready", posthog };
       for (const { event, properties } of queue) send(posthog, event, properties);
       applyChoice(posthog);
@@ -575,7 +477,7 @@ export function track(
   const allowed = EVENTS[event];
   if (!allowed || analyticsChoice() !== "accepted") return;
   const { route, path } = routeOf(pathname, dashboardShown);
-  const properties: Properties = {
+  const properties: EventProperties = {
     route,
     $current_url: `${window.location.origin}${path}`,
     $pathname: path,
