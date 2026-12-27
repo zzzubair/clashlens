@@ -47,7 +47,7 @@
   display: none;
 }
 @media (max-width: 47.99rem) {
-  :root:has(.player-jumps) {
+  :root:has(> body > main > .player-jumps) {
     --jump-h: 3.25rem;
   }
   .player-page .player-jumps {
@@ -78,7 +78,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   @media (pointer: coarse) {
-    :root:has(.player-jumps) {
+    :root:has(> body > main > .player-jumps) {
       --jump-h: 3.5rem;
     }
     .player-page .player-jumps .button {
@@ -659,7 +659,7 @@
 /* A jump, or a day opened from a link, lands just clear of what sticks at
    the top here: the site header and, on a phone, the jump links. This is
    the site's allowance (appearance.css) plus the jump links' row. */
-:root:has(.player-page) {
+:root:has(> body > main.player-page) {
   scroll-padding-top: calc(var(--cl-header-h) + var(--jump-h, 0px) + 1rem);
 }
 .player-page .player-actions :is(button, .button) {

@@ -14,9 +14,14 @@ import {
   refreshSettled,
   reloadedHere,
   shownRefreshStatus,
+  spendRefreshKey,
+  unspentRefreshKey,
   type PlayerRefresh,
   type PlayerRefreshEvent,
 } from "../../app/lib/player-refresh";
+import { isCanonicalUuid } from "../../app/lib/validation";
+import { shouldRevalidate as rootReadsAgain } from "../../app/root";
+import { shouldRevalidate as playerReadsAgain } from "../../app/routes/player";
 
 const TAG = "#2PP";
 const work = (state: RefreshWork["state"], workId = "work_1"): RefreshWork => ({
@@ -55,6 +60,7 @@ describe("player Refresh", () => {
 
     const running = run([{ type: "polled", status: status("running") }], polling);
     expect(running.phase).toBe("polling");
+    expect(run([{ type: "polled", status: status("running") }], running)).toBe(running);
     const finished = run([{ type: "polled", status: status("complete") }], running);
     expect(finished).toMatchObject({ phase: "finished", status: { state: "complete" } });
     expect(refreshSettled(finished, true)).toBe(true);
@@ -171,6 +177,54 @@ describe("player Refresh", () => {
     expect(pollThrew(new TypeError("offline"))).toMatchObject({
       failure: { error: { code: "unavailable" } },
     });
+  });
+});
+
+describe("the page read after a Refresh is sent", () => {
+  const readsAgain = (
+    form: Record<string, string>,
+    next = "/players/%232PP",
+    actionResult: RefreshWork | null = work("queued"),
+  ) => {
+    const formData = new FormData();
+    for (const [name, value] of Object.entries(form)) formData.set(name, value);
+    const sent = {
+      currentUrl: new URL("https://clashlens.example/players/%232PP"),
+      nextUrl: new URL(next, "https://clashlens.example"),
+      formMethod: "POST",
+      formAction: "/resources/players/%232PP/refresh",
+      formData,
+      actionResult,
+      defaultShouldRevalidate: true,
+    } as unknown as Parameters<typeof playerReadsAgain>[0];
+    return [rootReadsAgain(sent), playerReadsAgain(sent)];
+  };
+
+  it("happens for the button and a reload, not for the automatic one", () => {
+    expect(readsAgain({ idempotencyKey: "key" })).toEqual([true, true]);
+    expect(readsAgain({ idempotencyKey: "key", trigger: "automatic" })).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it("still happens when the visitor is moving to another page or Season", () => {
+    for (const next of ["/players/%239GJ", "/players/%232PP?season=2026-09", "/crews"]) {
+      expect(readsAgain({ trigger: "automatic" }, next)).toEqual([true, true]);
+    }
+  });
+
+  it("still happens when the automatic Refresh was turned away without work", () => {
+    expect(readsAgain({ trigger: "automatic" }, undefined, null)).toEqual([true, true]);
+  });
+
+  it("sends a new key once the page's own is spent, on browsers without randomUUID too", () => {
+    const key = "7f0c0f6e-3b7a-4c5d-9e21-0a1b2c3d4e5f";
+    expect(unspentRefreshKey(key)).toBe(key);
+    spendRefreshKey(key);
+    const fresh = Array.from({ length: 50 }, () => unspentRefreshKey(key));
+    expect(new Set([key, ...fresh]).size).toBe(51);
+    expect(fresh.every(isCanonicalUuid)).toBe(true);
   });
 });
 
