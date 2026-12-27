@@ -140,29 +140,28 @@ def get_group_comparison(
             for start in day_starts
             if any(low <= start < high for low, high in ranges)
         }
-        left = left_legend_i(connection, ids, now)
-        inactive_tags = [
-            player["tag"]
+        inactive = {
+            player_id: player["tag"]
             for player_id, player in players.items()
-            if not ((profile := profiles.get(player_id)) is not None and bool(profile[1]))
+            if player_id not in profiles or not profiles[player_id][1]
+        }
+        lookups = api_player_lookup.read_lookups(connection, list(inactive.values()), now)
+        outside = [
+            player_id for player_id, tag in inactive.items()
+            if lookups[tag]["state"] == "not_in_legend"
         ]
-        inactive_lookups = api_player_lookup.read_lookups(connection, inactive_tags, now)
+        left = left_legend_i(connection, outside, now)
         results = []
         for player_id, player in players.items():
             profile = profiles.get(player_id)
-            active = profile is not None and bool(profile[1])
-            status = (
-                "tracking"
-                if active
-                else inactive_lookups[player["tag"]]["state"]
-            )
+            status = lookups[player["tag"]]["state"] if player_id in inactive else "tracking"
             results.append(
                 {
                     "tag": player["tag"],
                     "you": player_id in own_ids,
                     "in_group": player["in_group"],
                     "status": status,
-                    "left_legend_i": left.get(player_id) if status == "not_in_legend" else None,
+                    "left_legend_i": left.get(player_id),
                     **_current(profile, now, freshness_seconds),
                     **_window(player_id, logs, day_starts, today_start, retired),
                 }

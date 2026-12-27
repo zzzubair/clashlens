@@ -74,8 +74,16 @@ def test_optional_history_can_time_out_without_losing_the_page_or_official_seaso
         seed_league_history(setup, tag, str(int(ranked_day_for(NOW).season_start.timestamp())))
         with psycopg.connect(info) as connection:
             connection.execute(
-                "INSERT INTO clashking_season_finishes SELECT id, '2025-09', NULL, NULL, "
-                "'2025-09', 6232, 399 FROM players WHERE normalized_tag = %s", (tag,)
+                """
+                WITH saved AS (
+                    INSERT INTO clashking_history_fetches (player_id, attempted_at, fetched_at)
+                    SELECT id, %s, %s FROM players WHERE normalized_tag = %s
+                    RETURNING player_id
+                )
+                INSERT INTO clashking_season_finishes
+                SELECT player_id, '2025-09', NULL, NULL, '2025-09', 6232, 399 FROM saved
+                """,
+                (NOW, NOW, tag),
             )
         with closing(ApiDatabase(as_api_role(info))) as api, _client(api, NOW) as client:
             whole = _read(client, tag)
