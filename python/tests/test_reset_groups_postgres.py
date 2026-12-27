@@ -222,6 +222,48 @@ def test_a_failed_day_group_publishes_each_result_once(
     assert [attempts for _, _, attempts in saved] == [1, 1, 1]
 
 
+def test_running_worker_saves_eight_reset_answers_at_a_time(
+    database_url, archive_server, monkeypatch, tmp_path,
+):
+    """The normal claim limit, not the number of response lanes, caps an available group."""
+    tags = ["#" + _tag(5000 + index) for index in range(8)]
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, *tags)
+        _, processor, expected = _prepare_reset(story, tmp_path)
+        writes = []
+        for endpoint in ("profile", "battle_log"):
+            with psycopg.connect(info) as connection:
+                connection.execute(
+                    "UPDATE python_processing_jobs SET due_at = now() + interval '1 hour' WHERE status = 'pending'"
+                )
+                pending = {row[0] for row in connection.execute(
+                    "UPDATE python_processing_jobs SET due_at = now() WHERE status = 'pending'"
+                    " AND endpoint = %s RETURNING id", (endpoint,),
+                )}
+            assert len(pending) == len(tags)
+            stop = Event()
+
+            def finished(result):
+                pending.discard(result.job_id)
+                if not pending:
+                    stop.set()
+
+            _continuous(processor, stop, finished)
+            with psycopg.connect(info) as connection:
+                writes.append(connection.execute(
+                    """
+                    SELECT count(*), count(DISTINCT saved.xmin::text)
+                    FROM observation_processing_outcomes AS saved
+                    JOIN collector_observations AS response ON response.id = saved.observation_id
+                    WHERE response.endpoint = %s AND response.response_observed_at = %s
+                    """, (endpoint, day(4) + READ_AFTER),
+                ).fetchone())
+        story.run_worker()
+        board = story.served_board(day(4))
+    assert writes == [(8, 1), (8, 1)]
+    assert _ranked(board) == expected
+
+
 def test_sixteen_reset_profiles_and_logs_each_share_a_commit(
     database_url, archive_server, monkeypatch, tmp_path,
 ):
