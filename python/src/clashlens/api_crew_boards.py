@@ -112,11 +112,15 @@ class KeptMembers:
     def candidates(
         self, tags: list[str], period: str, today: datetime, now: datetime
     ) -> dict[str, tuple[str, Totals]]:
+        candidates = {}
         with self._lock:
-            return {
-                tag: (entry[1], entry[2]) for tag in tags
-                if (entry := self._members.get((tag, period))) and today <= entry[0] <= now
-            }
+            for tag in tags:
+                key = tag, period
+                entry = self._members.get(key)
+                if entry and today <= entry[0] <= now:
+                    candidates[tag] = (entry[1], entry[2])
+                    self._members.move_to_end(key)
+        return candidates
 
     def keep(self, tag: str, period: str, now: datetime, source: str, totals: Totals) -> None:
         key = tag, period
@@ -236,6 +240,9 @@ def get_crew_boards(
             """,
             {"tags": tags, **season_params(now)},
         ).fetchall()
+        # One day's battles are cheap to read and would displace week and Season totals.
+        if period == "today":
+            kept = None
         known = kept.candidates(tags, period, today, now) if kept else {}
         totals: dict[str, Totals] = {}
         changes = {}

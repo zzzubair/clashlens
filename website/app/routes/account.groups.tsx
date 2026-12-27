@@ -99,7 +99,7 @@ export async function loader({ request }: Route.LoaderArgs): Promise<GroupsLoade
         );
       }
     } else {
-      // An older service, or one failed preview, must not hide the other lists.
+      // A failed preview must not hide the other lists.
       const { getGroupComparison } = await import("../services/group-comparison.server");
       await Promise.all(
         groups.map(async (group) => {
