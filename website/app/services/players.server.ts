@@ -43,7 +43,9 @@ export async function searchPlayers(query: string, limit = 50): Promise<SearchRe
   return mapSearch(payload, query);
 }
 
-export async function getPlayerView(tag: string): Promise<Record<string, unknown> | null> {
+export async function getPlayerView(
+  tag: string,
+): Promise<Record<string, unknown> | null> {
   try {
     const payload = await requestJson<unknown>(
       `/v1/players/${encodeURIComponent(tag)}/view`,
@@ -53,7 +55,6 @@ export async function getPlayerView(tag: string): Promise<Record<string, unknown
       throw new PythonApiError(502, { error: "malformed" });
     return payload;
   } catch (cause) {
-    // Only an older service lacks this route. A busy one should not get four more calls.
     if (cause instanceof PythonApiError && cause.status === 404) return null;
     throw cause;
   }

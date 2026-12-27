@@ -6,6 +6,7 @@ vi.mock("../../app/services/python-transport.server", () => ({
   requestJson: mocks.requestJson,
 }));
 
+import { loader } from "../../app/routes/player";
 import { readPlayerView } from "../../app/services/player-view.server";
 import { getPlayer } from "../../app/services/players.server";
 import { PythonApiError } from "../../app/services/python-response.server";
@@ -89,6 +90,22 @@ describe("the player page's one read", () => {
     });
   });
 
+  it("loads a named player and past Seasons with a single player request", async () => {
+    mocks.requestJson.mockResolvedValue({ ...VIEW, player: PLAYER });
+    const data = await loader({
+      request: new Request("http://localhost/players/%232PP"),
+      params: { tag: TAG },
+    } as never);
+    expect(data.player?.profile.name).toBe("Nova");
+    expect(data.lookup?.state).toBe("checking");
+    expect(data.seasons).toEqual([]);
+    expect(await data.pastSeasons).toMatchObject([
+      { seasonId: "2024-07", trophies: 5011 },
+    ]);
+    const targets = mocks.requestJson.mock.calls.map(([target]) => target);
+    expect(targets.filter((path) => path !== `${PATH}/crews`)).toEqual([`${PATH}/view`]);
+  });
+
   it("asks once and shows what the separate reads show", async () => {
     const once = await settled();
     expect(mocks.requestJson).toHaveBeenCalledExactlyOnceWith(`${PATH}/view`, {
@@ -98,7 +115,7 @@ describe("the player page's one read", () => {
 
     const separate = mocks.requestJson.getMockImplementation()!;
     mocks.requestJson.mockImplementation(async (target: string) => {
-      if (target.endsWith("/view")) throw new PythonApiError(404, { detail: "Not Found" });
+      if (target.endsWith("/view")) throw new PythonApiError(404, {});
       return separate(target);
     });
     expect(await settled()).toEqual(once);
