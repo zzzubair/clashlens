@@ -15,7 +15,7 @@ import time
 from datetime import timedelta
 
 import psycopg
-from domain_test_support import domain_database, text
+from domain_test_support import close_kept_databases, domain_database, text
 from reset_scenarios_postgres_support import (
     SEASON,
     _even,
@@ -80,6 +80,7 @@ def test_a_repeated_battle_log_looks_up_only_its_new_reports(
         unfinished = story.unfinished_jobs()
         days = {tag: story.saved_day(tag, wednesday) for tag in story.players}
         board = _ranked(story.served_board())
+        close_kept_databases(connection_info)
         lookups = _fingerprint_lookups(connection_info)
         with psycopg.connect(connection_info) as connection:
             logs = connection.execute(
