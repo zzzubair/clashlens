@@ -49,7 +49,8 @@ def test_a_day_saved_again_rebuilds_only_what_its_row_changes(
       Reset reading still decides its day, so no result is saved again.
     - SAVED_AGAIN's attack for 30 at 04:58 first shows in its battle log at
       13:01: its Reset total moves to 5,030, and the board and its army
-      records are rebuilt exactly once more."""
+      records are rebuilt exactly once more. The next view of that board
+      reads none of its rows: it answers while they are locked."""
     start, end = day(2), day(3)
     tags = (SAVED_AGAIN, CONTRADICTED, UNPROVEN)
     with domain_database(database_url) as connection_info:
@@ -77,6 +78,9 @@ def test_a_day_saved_again_rebuilds_only_what_its_row_changes(
         story.reads(_at(13, 0), {SAVED_AGAIN: 5030})
         story.wait(timedelta(hours=1))
         late = (_entries(story.served_board(end)), _versions(connection_info, end))
+        with psycopg.connect(connection_info) as holder:
+            holder.execute("LOCK TABLE leaderboard_snapshot_entries")
+            seen_before = _entries(story.served_board(end))
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []
@@ -90,10 +94,11 @@ def test_a_day_saved_again_rebuilds_only_what_its_row_changes(
     # did not, so a new board and the same armies. The days saved again
     # change nothing. A late battle changes both.
     assert {"first": first, "proven": proven, "saved again": (entries, versions),
-            "late battle": late} == {
+            "late battle": late, "seen before": seen_before} == {
         "first": (first_board, (1, 1)), "proven": (board, (2, 1)),
         "saved again": (board, (2, 1)),
-        "late battle": ({**board, SAVED_AGAIN: (5030, "confirmed")}, (3, 2))}
+        "late battle": ({**board, SAVED_AGAIN: (5030, "confirmed")}, (3, 2)),
+        "seen before": {**board, SAVED_AGAIN: (5030, "confirmed")}}
 
 
 def _entries(board: dict[str, object] | None) -> dict[str, tuple[int, str]]:
