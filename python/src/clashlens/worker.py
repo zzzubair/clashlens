@@ -542,7 +542,9 @@ def process_until_stopped(
     derived_turns = Semaphore(max(1, concurrency - responses))
     batch_lanes = getattr(processor, "batch_lanes", None)
     if isinstance(batch_lanes, dict) and responses:
-        # Less the derived lane's turn the maintenance timer may hold.
+        # Reserve one turn from batches, not from individual claims: when
+        # maintenance is idle that lane can still start a job immediately.
+        processor.claims.extra_single_lane = DERIVED_WITHOUT_BUILDS
         batch_lanes.update({RESPONSE_WORK_TYPES: responses,
                             DERIVED_WITHOUT_BUILDS: concurrency - responses - 1})
 
@@ -657,11 +659,10 @@ class ObservationProcessor:
         self._plan_refreshing = False
         self._claim_count = 0
         self._lane_claims: dict[str, int] = {}
-        # Response lanes, and derived lanes outside builds, share one batch of
-        # claims per kind: one transaction leases up to ``claim_batch`` jobs,
-        # no more than that kind's ``batch_lanes`` not running a job, and
-        # whichever lane frees up first takes the next. A build is never
-        # batched. ``claims`` owns whether each claim is buffered or running.
+        # The next free lane takes a job or a compatible group from its
+        # kind's shared batch. Each grouped job counts against the next
+        # batch's limit so none waits for a busy lane with its lease running.
+        # A board build always runs alone.
         self.claim_batch = claim_batch
         self.claims = ClaimLedger((RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS))
         self._batch_turns = dict.fromkeys((RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS), 0)

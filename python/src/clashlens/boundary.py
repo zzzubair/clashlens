@@ -107,8 +107,9 @@ def lock_boundary_publication_once_swept(connection: Any, boundary_at: datetime)
 
 # The last members an open generation waits for take the full lock, so the
 # result that leaves none waiting sees every other one committed and starts
-# the build. Groups still count each job against the available lanes,
-# so the bound on uncommitted results does not change.
+# the build. The tail must exceed the number of uncommitted results: at
+# most 32 lanes per process in two processes, plus their maintenance and
+# late-battle sweeps. A group still counts one lane per player.
 OPEN_GENERATION_TAIL = 100
 TAIL_LOCK_WAIT = "5s"
 
@@ -543,7 +544,8 @@ def _newest_generation(connection: Any, boundary_at: datetime, shared: bool) -> 
     return connection.execute(
         """
         SELECT id, generation, snapshot_state, army_state,
-               correction_state, snapshot_manifest_id, army_manifest_id
+               correction_state, snapshot_manifest_id, army_manifest_id,
+               affected_artifacts
         FROM boundary_publication_generations
         WHERE boundary_at = %s
           AND snapshot_state <> 'superseded'

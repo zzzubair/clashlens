@@ -27,7 +27,8 @@ class ClaimStage(StrEnum):
 
     - ``fill``: a lane finds its kind's batch empty and leases a new one,
       every claim ``BUFFERED``.
-    - ``take``: a lane takes the oldest ``BUFFERED`` claim, now ``RUNNING``.
+    - ``take``: the oldest ``BUFFERED`` claim and any consecutive claims
+      processed with it become ``RUNNING`` together, never skipping a job.
       One that waited half its lease is renewed first; if the lease was lost
       meanwhile it is dropped, as another worker or queue maintenance owns
       the job. A failed renewal for any other reason leaves it ``BUFFERED``.
@@ -54,8 +55,8 @@ Kind = tuple[str, ...]
 class ClaimLedger:
     """Each kind's ``BUFFERED`` claims, oldest first, and ``RUNNING`` count.
 
-    ``lanes`` is how many lanes of each kind may run a job; a batch never
-    leases more than those not ``RUNNING`` one.
+    ``lanes`` limits a batch. Maintenance can borrow a calculation lane,
+    so that last lane can start one job but never fill a batch for others.
     """
 
     def __init__(self, kinds: Collection[Kind]) -> None:
@@ -66,6 +67,7 @@ class ClaimLedger:
         self._running = dict.fromkeys(kinds, 0)
         self._count_lock = Lock()
         self.lanes = dict.fromkeys(kinds, 1)
+        self.extra_single_lane: Kind | None = None
 
     def __contains__(self, kind: object) -> bool:
         return kind in self._buffered
@@ -78,10 +80,14 @@ class ClaimLedger:
     def free_lanes(self, kind: Kind) -> int:
         return self.lanes[kind] - self.held(kind)[ClaimStage.RUNNING]
 
+    def _full(self, kind: Kind) -> bool:
+        return self.free_lanes(kind) + int(kind == self.extra_single_lane) <= 0
+
     def start_alone(self, kind: Kind) -> bool:
-        """Count an unbatched claim ``RUNNING``, unless buffered ones wait."""
+        """A build cannot jump ahead of a buffered job or take a grouped job's slot."""
         with self._locks[kind]:
-            if self.held(kind)[ClaimStage.BUFFERED]:
+            if self.held(kind)[ClaimStage.BUFFERED] or (
+                    kind == self.extra_single_lane and self._full(kind)):
                 return False
             self._count(kind, 1)
             return True
@@ -104,7 +110,7 @@ class ClaimLedger:
         with self._locks[kind]:
             batch = self._buffered[kind]
             if not batch:
-                if group is not None and self.lanes[kind] and self.free_lanes(kind) <= 0:
+                if group is not None and self._full(kind):
                     return None
                 claimed_at = monotonic()
                 batch.extend((claimed_at, claim) for claim in fill())
