@@ -17,7 +17,14 @@ from reset_scenarios_postgres_support import (
     defenses,
 )
 
-from clashlens import boundary_publication, claimed_jobs, cli, db, reconciliation_db, worker
+from clashlens import (
+    boundary_publication,
+    claimed_jobs,
+    cli,
+    db,
+    reconciliation_db,
+    worker,
+)
 from clashlens.archive import SpoolFirstReader
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
 from clashlens.worker import DERIVED_WITHOUT_BUILDS
