@@ -30,8 +30,9 @@ A later changed response is NEW again. A response whose occurrence key the
 row already applied was saved before a crash or retry; ``_record_response``
 returns that earlier result before classifying. Nothing here is stored
 besides the row, so a restart classifies the same way. The collector also
-remembers the fingerprint it last committed per endpoint
-(``Collector._committed``) only to decide whether to try skipping the spool.
+remembers the fingerprint and bytes' hash it last committed per endpoint
+(``SavedResponses._committed``), only to decide whether to try skipping the
+spool and to name an identical battle log without reading it again.
 """
 
 from __future__ import annotations

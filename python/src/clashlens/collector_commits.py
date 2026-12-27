@@ -143,7 +143,7 @@ class SavedResponses:
         self._unchanged = UnchangedAnswers(database, count)
         self._later: dict[asyncio.Task[None], int | None] = {}
         self._unrecovered: list[tuple[str, ResponseHandoff, bool]] = []
-        self._committed: dict[Identity, tuple[datetime, str]] = {}
+        self._committed: dict[Identity, tuple[datetime, str, str]] = {}
         self._stopping = asyncio.Event()
 
     def _with_details(self, handoff: ResponseHandoff, body: bytes) -> ResponseHandoff:
@@ -156,6 +156,13 @@ class SavedResponses:
             self._count("profile_extras_rejected")
             return handoff
         return replace(handoff, profile_extras=details)
+
+    def committed_fingerprint(self, identity: Identity, response_hash: str) -> str | None:
+        """The last committed answer's fingerprint, if it had these same bytes.
+        Only for a good battle log: a profile's also depends on the known tier
+        names, an error's on its status."""
+        _at, fingerprint, committed_hash = self._committed.get(identity, (None, None, None))
+        return fingerprint if committed_hash == response_hash else None
 
     def held_work(self) -> list[int]:
         return [work for work in self._later.values() if work is not None]
@@ -177,7 +184,6 @@ class SavedResponses:
         *,
         allow_compaction: bool,
     ) -> bool:
-        name, payload = serialize_handoff(handoff)
         handoff = self._with_details(handoff, body)
         # Only a known-unchanged sighting may skip the spool: an
         # ordinary, work-free response whose history fields match the ones
@@ -215,10 +221,11 @@ class SavedResponses:
                 and check.exception() is None
                 and check.result() is True
             )
-        seen = (handoff.response_completed_at, handoff.content_fingerprint)
+        seen = (handoff.response_completed_at, handoff.content_fingerprint, handoff.response_hash)
         if compacted:
             self._committed[identity] = max(seen, self._committed.get(identity) or seen)
         else:
+            name, payload = serialize_handoff(handoff)
             published = False
             later: asyncio.Task[None] | None = None
             turn = asyncio.get_running_loop().create_future()
@@ -286,7 +293,7 @@ class SavedResponses:
         )
         await drain_awaitable(self.database_call(record, handoff))
         identity = (handoff.scope, handoff.identity_key, handoff.endpoint)
-        seen = (handoff.response_completed_at, handoff.content_fingerprint)
+        seen = (handoff.response_completed_at, handoff.content_fingerprint, handoff.response_hash)
         self._committed[identity] = max(seen, self._committed.get(identity) or seen)
         await drain_to_thread(self.spool.remove_handoff, name)
 

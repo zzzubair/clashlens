@@ -465,6 +465,7 @@ class Collector:
                         response.body,
                         started_at=response.request_started_at,
                         completed_at=response.response_completed_at,
+                        digest=digest,
                     )
                 )
                 if usable is not None:
@@ -517,6 +518,11 @@ class Collector:
         digest: str,
     ) -> ResponseHandoff:
         global_scope = response.endpoint == "global_player_rankings"
+        repeated = (
+            self.commits.committed_fingerprint(("player", work.normalized_tag, "battle_log"), digest)
+            if response.endpoint == "battle_log" and 200 <= response.http_status < 300
+            else None
+        )
         return ResponseHandoff(
             occurrence_key=str(uuid4()),
             scope="global" if global_scope else "player",
@@ -528,7 +534,7 @@ class Collector:
             response_completed_at=response.response_completed_at,
             http_status=response.http_status,
             response_hash=digest,
-            content_fingerprint=content_fingerprint(
+            content_fingerprint=repeated or content_fingerprint(
                 response.endpoint,
                 response.body,
                 http_status=response.http_status,
