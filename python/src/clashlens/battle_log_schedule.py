@@ -242,6 +242,7 @@ class _Player:
     battles: bytes = b""
     # Digests of the malformed rows of the last log, each of its own content.
     malformed: bytes = b""
+    log_digest: str | None = None
     # The Legend day on which the last log showed exactly 8 valid attacks and
     # 8 valid defenses, with no malformed rows.
     finished_day: datetime | None = None
@@ -261,8 +262,10 @@ class BattleLogSchedule:
         *,
         started_at: datetime,
         completed_at: datetime,
+        digest: str | None = None,
     ) -> bool:
-        """Record one saved successful response; False when it is unusable."""
+        """Record one saved successful response; False when it is unusable.
+        ``digest`` names the body, so a repeat of the last log is not read again."""
         if endpoint == "profile":
             signals = _profile_signals(body)
             if signals is None:
@@ -284,6 +287,10 @@ class BattleLogSchedule:
             _note_profile(player, signals, completed_at)
             return True
         if endpoint == "battle_log":
+            player = self._players.get(normalized_tag)
+            if digest is not None and player is not None and player.log_digest == digest:
+                _note_complete_log(player, started_at, completed_at)
+                return True
             read = _battles(body, normalized_tag)
             if read is None:
                 return False
@@ -293,11 +300,10 @@ class BattleLogSchedule:
             # a corrected copy. Live logs keep rows with no opponent for days.
             complete = _row_digests(malformed) <= _row_digests(player.malformed)
             player.malformed = malformed
+            player.log_digest = digest
             player.finished_day = None if malformed else _finished_day(battles)
             if complete:
-                if player.battle_log_at is None or completed_at > player.battle_log_at:
-                    player.battle_log_at = completed_at
-                player.debt = log_debt_after(player.debt, "log_saved", started_at)
+                _note_complete_log(player, started_at, completed_at)
             else:
                 player.debt = log_debt_after(
                     player.debt, "follow_up", started_at + FOLLOW_UP_GAP
@@ -458,6 +464,12 @@ def _record(battle_at: datetime, opponent_tag: str, attack: bool) -> tuple[int, 
         int(battle_at.timestamp()) & 0xFFFFFFFF,
         hashlib.blake2b(side, digest_size=4).digest(),
     )
+
+
+def _note_complete_log(player: _Player, started_at: datetime, completed_at: datetime) -> None:
+    if player.battle_log_at is None or completed_at > player.battle_log_at:
+        player.battle_log_at = completed_at
+    player.debt = log_debt_after(player.debt, "log_saved", started_at)
 
 
 def _note_profile(
