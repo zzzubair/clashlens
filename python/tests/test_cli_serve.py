@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import subprocess
 import sys
 import threading
@@ -13,6 +14,14 @@ import pytest
 import uvicorn
 
 from clashlens import api_verification, cli
+
+
+@pytest.fixture(autouse=True)
+def _own_memory_clean_ups():
+    thresholds = gc.get_threshold()
+    yield
+    gc.unfreeze()
+    gc.set_threshold(*thresholds)
 
 
 def _secret_text(value: bytes) -> str:
@@ -248,6 +257,51 @@ def test_serve_never_writes_request_lines_to_the_log(tmp_path: Path, monkeypatch
 
     assert cli.main([*_serve_argv(tmp_path), "--log-level", "info"]) == 0
     assert started and started[0]["access_log"] is False
+
+
+def test_requests_rarely_wait_for_a_memory_clean_up(tmp_path: Path, monkeypatch) -> None:
+    """Each full look through start-up's memory held up every request for about
+    60 ms, and the usual setting starts a clean-up every 700 new objects."""
+    app = [object()]
+    passed_by: list[bool] = []
+    clean_ups: list[int] = []
+
+    def serve(served, **_options) -> None:
+        looked_through = {id(held) for held in gc.get_objects()}
+        passed_by.extend(id(held) not in looked_through for held in (served, cli.__dict__))
+        clean_ups.append(_clean_ups_during(5_000, kind=0))
+
+    monkeypatch.setattr(cli, "_serve_app", lambda arguments: (app, None))
+    monkeypatch.setattr(uvicorn, "run", serve)
+
+    assert cli.main(_serve_argv(tmp_path)) == 0
+    assert passed_by == [True, True]
+    assert clean_ups == [0]
+
+
+def test_start_up_memory_does_not_put_off_the_first_full_clean_up(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Counting it let unused memory pile up, to 231 MB instead of 154."""
+    full_clean_ups: list[int] = []
+
+    def serve(_app, **_options) -> None:
+        gc.set_threshold(1, 1, 1)
+        full_clean_ups.append(_clean_ups_during(100, kind=2))
+
+    monkeypatch.setattr(cli, "_serve_app", lambda arguments: (object(), None))
+    monkeypatch.setattr(uvicorn, "run", serve)
+
+    assert cli.main(_serve_argv(tmp_path)) == 0
+    assert full_clean_ups and full_clean_ups[0] > 0
+
+
+def _clean_ups_during(new_objects: int, *, kind: int) -> int:
+    before = gc.get_stats()[kind]["collections"]
+    held = [[] for _ in range(new_objects)]
+    after = gc.get_stats()[kind]["collections"]
+    del held
+    return after - before
 
 
 def _serve_argv(tmp_path: Path) -> list[str]:
