@@ -110,7 +110,7 @@ def test_initial_collection_uses_interactive_key_for_profile_battles_and_history
 
 def test_lookup_read_is_public_but_requires_signed_website_request(monkeypatch):
     monkeypatch.setattr(
-        api_player_lookup, "get_lookup", lambda _db, tag: {"tag": tag, "state": "checking"}
+        api_player_lookup, "get_lookup", lambda _db, tag, _now: {"tag": tag, "state": "checking"}
     )
     target = "/v1/players/%232PP/lookup"
     with TestClient(_app(FakeDatabase())) as client:

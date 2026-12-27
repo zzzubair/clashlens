@@ -46,6 +46,7 @@ from clashlens.api_db import ApiDatabase
 from clashlens.api_players import (
     get_player_season_summary,
     left_legend_i,
+    player_cards,
     read_player_page,
 )
 from clashlens.boundary import queue_board_rebuilds
@@ -249,6 +250,9 @@ def test_a_mid_season_monday_moves_players_between_leagues(
                 ([DROPPED, PROMOTED, STEADY_1],)).fetchall())
             left = left_legend_i(connection, list(ids.values()),
                                  tuesday + timedelta(hours=14))
+            cards = {card["tag"]: card for card in player_cards(
+                connection, [(ids[tag], tag, tag, None, None) for tag in ids],
+                now=tuesday + timedelta(hours=14))}
         api = ApiDatabase(connection_info)
         try:
             with api.pool.connection() as page_connection:
@@ -362,6 +366,8 @@ def test_a_mid_season_monday_moves_players_between_leagues(
     # Only DROPPED left Legend I: at the Monday Reset, on its Sunday's total.
     assert left == {ids[DROPPED]: {"left_at": monday.isoformat(), "last_day_number": 7,
                                    "trophies": 4940}}
+    assert {tag: card.get("left_legend_i") for tag, card in cards.items()} == {
+        DROPPED: left[ids[DROPPED]], PROMOTED: None, STEADY_1: None}
 
 
 KEPT = "#VPP"

@@ -71,14 +71,21 @@ def official_history_rows(
 
 
 def page_history_rows(
-    connection: Any, normalized_tag: str, *, season_id: str | None = None
+    connection: Any,
+    normalized_tag: str,
+    *,
+    season_id: str | None = None,
+    official: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Only player pages can fill gaps from a list. Never use it as a Season anchor.
 
     The sweep still decides conflicts. A list includes players we don't track,
     so it must not by itself make an unknown player's history addressable.
+    ``official`` is the swept history when the caller has read it already.
     """
-    rows = official_history_rows(connection, normalized_tag, season_id=season_id)
+    rows = [dict(row) for row in official] if official is not None else (
+        official_history_rows(connection, normalized_tag, season_id=season_id)
+    )
     if not season_lists.enabled():
         return rows
     swept = {row["official_season_id"]: row for row in rows}

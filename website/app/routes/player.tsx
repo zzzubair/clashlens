@@ -12,12 +12,11 @@ import {
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
 import {
-  getPlayer,
   getPlayerDay,
   getPlayerSeason,
-  getPlayerSeasons,
   getRefreshStatus,
 } from "../services/players.server";
+import { readPlayerView } from "../services/player-view.server";
 
 import { usePlayerLookupEvent } from "../components/Analytics";
 import { BattleStatistics } from "../components/BattleStatistics";
@@ -169,9 +168,8 @@ export async function loader({
   const workId = url.searchParams.get("refresh");
   const validWorkId = workId && /^[A-Za-z0-9_-]{1,128}$/.test(workId);
   const lookupClient = import("../services/player-lookup.server");
-  const pastSeasons = import("../services/past-seasons.server")
-    .then((api) => api.getPastSeasons(normalizedTag))
-    .catch(() => null);
+  const view = readPlayerView(normalizedTag);
+  const pastSeasons = view.pastSeasons().catch(() => null);
   const crews = import("../services/crews.server")
     .then((api) => api.getPlayerCrews(normalizedTag))
     .catch(() => null);
@@ -180,14 +178,14 @@ export async function loader({
   );
   const [playerResult, seasonsResult, historicalResult, refreshResult, lookupResult] =
     await Promise.allSettled([
-      getPlayer(normalizedTag),
-      getPlayerSeasons(normalizedTag),
+      view.player(),
+      view.seasons(),
       selectedSeason === null
         ? Promise.resolve(null)
         : getPlayerSeason(normalizedTag, selectedSeason),
       validWorkId ? getRefreshStatus(workId, normalizedTag) : Promise.resolve(null),
       lookupClient.then(async (api) => {
-        let lookup = await api.getPlayerLookup(normalizedTag);
+        let lookup = await view.lookup();
         let error: WebsiteErrorResponse | null = null;
         if (
           lookup?.state === "unknown" ||

@@ -52,6 +52,7 @@ from .api_http import (
     safe_uuid,
 )
 from .api_player_presentation import calendar_payload, season_bounds_payload
+from .api_player_view import get_player_view
 from .army_analytics import (
     ArmyAnalyticsSelection,
     ArmyAnalyticsUnavailable,
@@ -408,6 +409,19 @@ def create_app(
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))
 
+    @app.get("/v1/players/{tag}/view")
+    def player_view(tag: str, request: Request) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        try:
+            view = get_player_view(
+                production_database, safe_tag(tag), arrived=request.state.arrived,
+                now=current_time(), freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
+                battle_details=profile_extras.enabled(),
+            )
+        except (QueryCanceled, TransactionTimeout, PoolTimeout, TimeoutError) as timeout:
+            raise ApiError(503, "timeout") from timeout
+        return JSONResponse(content=json_safe(view))
+
     @app.get("/v1/players/{tag}/today")
     def player_today(
         tag: str, request: Request, wait_for_board: bool = Query(default=False)
@@ -579,7 +593,7 @@ def create_app(
     def player_lookup(tag: str, request: Request) -> JSONResponse:
         authorize(request, "player.read", production_database)
         return JSONResponse(content=api_player_lookup.get_lookup(
-            production_database, safe_tag(tag)
+            production_database, safe_tag(tag), current_time()
         ))
 
     @app.post("/v1/players/{tag}/lookup")

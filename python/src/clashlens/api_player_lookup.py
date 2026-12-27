@@ -471,9 +471,11 @@ def _why_no_results(row: Any, battles: bool, unplayed: bool) -> dict[str, Any]:
     return {"reason": "pending"}
 
 
-def get_lookup(database: ApiDatabase, tag: str) -> dict[str, Any]:
+def get_lookup(
+    database: ApiDatabase, tag: str, now: datetime | None = None
+) -> dict[str, Any]:
     with database.pool.connection() as connection:
-        return read_lookup(connection, tag)
+        return read_lookup(connection, tag, now)
 
 
 def lock_tag(connection: Any, normalized_tag: str) -> None:

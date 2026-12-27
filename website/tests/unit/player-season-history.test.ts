@@ -11,6 +11,7 @@ vi.mock("../../app/services/players.server", async (importOriginal) => {
     await importOriginal<typeof import("../../app/services/players.server")>();
   return {
     ...actual,
+    getPlayerView: async () => null,
     getPlayer: async (...args: Parameters<typeof actual.getPlayer>) =>
       mocks.createPythonClient().getPlayer(...args),
     getPlayerSeasons: async (...args: Parameters<typeof actual.getPlayerSeasons>) =>

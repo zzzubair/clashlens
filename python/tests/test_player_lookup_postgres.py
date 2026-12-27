@@ -8,6 +8,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from api_db_organization_support import create_owner
 from api_db_public_ops_support import (
     NOW,
     anonymous_binding,
@@ -24,6 +25,7 @@ from domain_test_support import (
     store_observation,
 )
 from fastapi.testclient import TestClient
+from group_comparison_postgres_support import link_player
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from psycopg.conninfo import make_conninfo
 
@@ -1094,8 +1096,9 @@ def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_
         def reading(key: str, at: datetime, trophies: int) -> int:
             _, job = store_observation(
                 info, archive_server, occurrence_key=key, endpoint="profile",
-                body=json.dumps({**body, "trophies": trophies}).encode(), observed_at=at,
-                normalized_tag="#8PY", parser_version=PROFILE_PARSER_VERSION,
+                body=json.dumps({**body, "trophies": trophies,
+                                 "name": "Raised" if key == "raised" else body["name"]}).encode(),
+                observed_at=at, normalized_tag="#8PY", parser_version=PROFILE_PARSER_VERSION,
             )
             return job
 
@@ -1131,8 +1134,11 @@ def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_
                     """,
                     (player_id,),
                 ).fetchone()
+            account = create_owner(database)
+            link_player(database, account, "#8PY")
             api = ApiDatabase(as_api_role(info))
             with api.pool.connection() as connection:
+                [linked] = api_players.linked_players(connection, account)
                 one = api_player_lookup.read_lookup(connection, "#8PY", NOW)
                 many = api_player_lookup.read_lookups(connection, ["#8PY"], NOW)
             api.close()
@@ -1142,11 +1148,12 @@ def test_a_reading_processed_late_stays_newest_after_a_check_confirms_the_older_
             database.close()
 
     assert current == (4890, back)
+    assert linked[1:] == ("#8PY", "Raised", "Synthetic Clan", "Legend II")
     assert one == many["#8PY"] == {
         "tag": "#8PY",
         "state": "not_in_legend",
         "profile": {
-            "name": "Synthetic Legend I", "clan": "Synthetic Clan",
+            "name": "Raised", "clan": "Synthetic Clan",
             "clan_tag": "#2CLAN", "trophies": 4922, "league": "Legend II",
         },
     }
