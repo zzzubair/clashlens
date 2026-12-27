@@ -336,7 +336,8 @@ def test_today_starts_from_the_days_settled_start_as_on_the_dashboard(
     """A controlled Legend day. LOSER leaves 6 defense slots
     open yesterday: its automatic loss of 180 lands after today's Reset
     reading, so that Reset's board ranks it at 5,300 while today starts at
-    5,120. STEADY plays all 16 battles a day for 80."""
+    5,120. STEADY plays all 16 battles a day for 80. The Crew must reuse
+    unchanged totals but pick up the worker's next save on the next visit."""
     with domain_database(database_url, clock=fixed_clock) as connection_info:
         with psycopg.connect(connection_info) as connection:
             now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
@@ -379,14 +380,37 @@ def test_today_starts_from_the_days_settled_start_as_on_the_dashboard(
             site.account("owner")
             site.link("owner", LOSER)
             site.link("owner", STEADY)
-            crew = api_crew_boards.get_crew_boards(
-                site.api, site.ids["owner"], site.make("owner", [LOSER, STEADY]),
-                period="today", now=settled_at)
+            crew_id = site.make("owner", [LOSER, STEADY])
+            kept = api_crew_boards.KeptMembers()
+
+            def visit(at, period="season"):
+                return api_crew_boards.get_crew_boards(
+                    site.api, site.ids["owner"], crew_id,
+                    period=period, now=at, kept=kept)
+
+            crew = visit(settled_at, "today")
+            season_board = visit(settled_at)
+            decoded = []
+            screen_events = api_crew_boards.screen_events
+
+            def count_battles(battles):
+                decoded.extend(battles)
+                return screen_events(battles)
+
+            monkeypatch.setattr(api_crew_boards, "screen_events", count_battles)
+            assert visit(settled_at) == season_board
+            assert not decoded
+            story.reads(start + 5 * HOUR + 55 * MINUTE, {LOSER: 5020, STEADY: 5580}, season)
+            story.run_worker()
+            midday = _live(story, start + 6 * HOUR)
+            updated = visit(start + 6 * HOUR)["boards"]
+            assert decoded
+            assert {row["tag"]: row["attacks"] for row in updated["streaks"]["rows"]} == {
+                STEADY: 21, LOSER: 7}
+            assert {row["tag"]: row["today_change"] for row in updated["live"]["rows"]} == {
+                STEADY: 20, LOSER: -100}
         finally:
             site.close()
-        story.reads(start + 5 * HOUR + 55 * MINUTE, {LOSER: 5020, STEADY: 5580}, season)
-        story.run_worker()
-        midday = _live(story, start + 6 * HOUR)
         unfinished = story.unfinished_jobs()
 
     assert unfinished == []

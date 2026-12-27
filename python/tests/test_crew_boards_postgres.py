@@ -10,7 +10,7 @@ import pytest
 from crews_postgres_support import Site
 from psycopg.types.json import Jsonb
 
-from clashlens import api_crew_boards, live_board
+from clashlens import api_crew_boards, api_crews, live_board
 from clashlens.domain import ranked_day_for
 
 # The same saved days and hand-worked totals the website's Season summary
@@ -226,6 +226,49 @@ def test_today_and_streaks(site: Site) -> None:
         "week": [("#2PP", 2, True, 4), ("#8PY", 2, False, 3)],
         "today": [("#2PP", 1, True, 1)],
     }
+
+
+def test_crew_reuse_follows_corrections_viewer_reset_and_removal(site: Site) -> None:
+    """A kept total must not freeze a repair, a viewer's marks or a roster."""
+    crew_id = crew_of_four(site)
+    seed_parity(site)
+    kept = api_crew_boards.KeptMembers()
+
+    def visit(who="akira", now=NOW, period="season"):
+        return api_crew_boards.get_crew_boards(
+            site.api, site.ids[who], crew_id, period=period, now=now, kept=kept
+        )["boards"]
+
+    def attacks(**options):
+        return rows(visit(**options)["attackers"], "total", "you")
+
+    assert attacks() == [("#2PP", 240, True), ("#8PY", 105, False)]
+    assert attacks(who="bea") == [("#2PP", 240, False), ("#8PY", 105, True)]
+    assert attacks(period="week") == [("#8PY", 105, False), ("#2PP", 130, True)]
+    seed_day(site, "#8PY", TODAY - DAY, [battle("offense", "b3", NOW - DAY, 2, 35)])
+    assert attacks()[1] == ("#8PY", 115, False)
+    target = """
+        WHERE ranked_day_start = %s AND version = 2
+          AND player_id = (SELECT id FROM players WHERE normalized_tag = '#8PY')
+    """
+    site.sql(
+        "UPDATE api_player_daily_logs SET battles = %s " + target,
+        (Jsonb([battle("offense", "b3", NOW - DAY, 3, 40)]), TODAY - DAY),
+    )
+    assert attacks()[1] == ("#8PY", 120, False)
+    site.sql("DELETE FROM api_player_daily_logs " + target, (TODAY - DAY,))
+    assert attacks()[1] == ("#8PY", 105, False)
+    hour = timedelta(hours=1)
+    seed_day(site, "#8PY", TODAY, [battle("offense", "late", NOW + hour, 3, 40)])
+    assert attacks(period="today") == [("#2PP", 40, True)]
+    assert len(attacks(now=NOW + hour, period="today")) == 2
+    assert attacks(period="today") == [("#2PP", 40, True)]
+    assert attacks()[1] == ("#8PY", 105, False)
+    assert attacks(now=NOW + DAY) == [("#2PP", 280, True), ("#8PY", 145, False)]
+    assert attacks(now=NOW + 28 * DAY) == []
+    assert site.call("akira", api_crews.remove_player, crew_id=crew_id, tag="#8PY").status_code == 200
+    for board in visit().values():
+        assert "#8PY" not in {row["tag"] for row in board["rows"] + board["missing"]}
 
 
 def test_live_and_top_players(site: Site) -> None:

@@ -407,6 +407,49 @@ def test_group_comparison_counts_samples_and_keeps_missing_days_empty(
             database.close()
 
 
+def test_watchlist_previews_follow_saved_days_and_membership(database_url: str) -> None:
+    """One preview per player across lists, including the owner's linked
+    player. A partial day has a bar but does not count towards the total."""
+    with migrated_production_database(database_url, include_compact_collector=True) as info:
+        database = ApiDatabase(info)
+        try:
+            for tag in ("#2PP", "#8PY", "#9PY"):
+                seed_profile(database, tag, 5300)
+            owner = create_owner(database)
+            link_player(database, owner, "#9PY")
+            rivals = create_group(database, owner, ["#2PP", "#8PY"]).payload["group_id"]
+            create_group(database, owner, ["#2PP", "#9PY"], name="Friends")
+            create_group(database, owner, [], name="Empty")
+            seed_day(database, "#2PP", 2, net=10, state="Partial")
+            seed_day(database, "#2PP", 1, net=40)
+            seed_day(database, "#2PP", 0, net=None, state="Live", gained=40, lost=0,
+                     attacks=1, defenses=0, battles=[battle("offense", 3, 100, 40)])
+
+            def preview():
+                result = api_groups.groups_with_previews(
+                    database, owner, now=NOW, freshness_seconds=900
+                )
+                return {row["tag"]: row for row in result["previews"]["players"]}
+
+            players = preview()
+            assert [tag for tag, player in players.items() if player["you"]] == ["#9PY"]
+            assert players["#2PP"]["days"] == [None] * 5 + [10, 40]
+            assert (players["#2PP"]["today"], players["#2PP"]["net"]) == (40, 40)
+            assert players["#8PY"]["net"] is None
+            seed_day(database, "#2PP", 1, net=24)
+            removed = api_groups.remove_group_player(
+                database, account_binding(owner, "groups.remove_player",
+                    f"/v1/account/groups/{rivals}/players/%238PY", {"tag": "#8PY"}, method="DELETE"),
+                group_id=rivals, normalized_tag="#8PY",
+            )
+            assert removed.payload["removed"]
+            players = preview()
+            assert set(players) == {"#2PP", "#9PY"}
+            assert players["#2PP"]["net"] == 24
+        finally:
+            database.close()
+
+
 def test_profiles_from_before_a_season_reset_show_no_current_trophies(
     database_url: str,
 ) -> None:

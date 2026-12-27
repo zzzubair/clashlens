@@ -1000,18 +1000,24 @@ def create_app(
         return operation_response(result)
 
     @app.get("/v1/account/groups")
-    def groups(request: Request) -> JSONResponse:
+    def groups(request: Request, previews: bool = False) -> JSONResponse:
         context = authorize(request, "groups.read", production_database)
         assert production_database is not None and context.account is not None
         now = current_time()
+        account_id = context.account.internal_id
+        listing = (
+            api_groups.groups_with_previews(
+                production_database, account_id, now=now,
+                freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
+            ) if previews else {
+                "groups": api_groups.list_groups(production_database, account_id, now=now)
+            }
+        )
         return JSONResponse(
-            status_code=200,
             content={
                 "calendar": calendar_payload(now),
                 "limits": api_groups.group_limits(),
-                "groups": api_groups.list_groups(
-                    production_database, context.account.internal_id, now=now
-                ),
+                **listing,
                 "season": ranked_day_for(now).official_season_id,
             },
         )

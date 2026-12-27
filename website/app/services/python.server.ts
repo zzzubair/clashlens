@@ -41,7 +41,7 @@ export interface PythonClient {
     input: AccountNameInput & { preferences: Record<string, unknown> },
     idempotencyKey: string,
   ): Promise<ClashLensAccount>;
-  listGroups(): Promise<GroupList>;
+  listGroups(previews?: boolean): Promise<GroupList>;
   createGroup(input: GroupInput, idempotencyKey: string): Promise<PrivateGroup>;
   updateGroup(
     groupId: string,
@@ -107,7 +107,7 @@ export function createPythonClient(
     getAccount: () => getAccount(identity, accountReadTimeoutMs),
     updateAccount: (input, idempotencyKey) =>
       updateAccount(input, idempotencyKey, identity),
-    listGroups: () => listGroups(identity),
+    listGroups: (previews) => listGroups(identity, previews),
     createGroup: (input, idempotencyKey) => createGroup(input, idempotencyKey, identity),
     updateGroup: (groupId, input, idempotencyKey) =>
       updateGroup(groupId, input, idempotencyKey, identity),
@@ -227,13 +227,19 @@ async function updateAccount(
   return mappedOrMalformed(mapAccount(payload));
 }
 
-async function listGroups(identity: LoginIdentity | undefined): Promise<GroupList> {
+async function listGroups(
+  identity: LoginIdentity | undefined,
+  previews = false,
+): Promise<GroupList> {
   requireIdentity(identity);
-  const payload = await requestJson<unknown>("/v1/account/groups", {
-    method: "GET",
-    identity: identity,
-  });
-  return mappedOrMalformed(mapGroups(payload));
+  const target = previews ? "/v1/account/groups?previews=true" : "/v1/account/groups";
+  try {
+    const payload = await requestJson<unknown>(target, { method: "GET", identity });
+    return mappedOrMalformed(mapGroups(payload));
+  } catch (error) {
+    if (!previews || !(error instanceof PythonApiError) || error.status < 500) throw error;
+    return listGroups(identity);
+  }
 }
 
 async function createGroup(

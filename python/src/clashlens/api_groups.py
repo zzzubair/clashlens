@@ -1,4 +1,4 @@
-"""Side-by-side comparison of one private group's players.
+"""Private Watchlists and their player comparisons.
 
 One read serves the whole group: the group's members plus the signed-in
 account's own verified players, over the same ended Legend days for
@@ -81,86 +81,10 @@ def get_group_comparison(
         members = [(int(row[1]), text_value(row[2])) for row in rows if row[1] is not None]
         if len(members) > MAX_COMPARED_MEMBERS:
             raise GroupTooLarge(len(members))
-        own = connection.execute(
-            """
-            SELECT player.id, player.normalized_tag
-            FROM verified_player_links AS link
-            JOIN players AS player ON player.id = link.player_id
-            WHERE link.account_id = %s
-            ORDER BY player.normalized_tag
-            """,
-            (account_id,),
-        ).fetchall()
-        own_ids = {int(row[0]) for row in own}
-        players: dict[int, dict[str, Any]] = {}
-        for player_id, tag in [*members, *((int(r[0]), text_value(r[1])) for r in own)]:
-            players.setdefault(player_id, {"tag": tag, "in_group": False})
-        for player_id, _tag in members:
-            players[player_id]["in_group"] = True
-        ids = list(players)
-        profiles = {
-            int(row[0]): row
-            for row in connection.execute(
-                f"""
-                SELECT player.id, player.active, profile.name, profile.trophies,
-                       player.current_observed_at, player.current_profile_confirmed_at,
-                       profile.current_league_season_id,
-                       {frozen_trophies_sql("player.id", "%s")},
-                       {opening_day_battles_sql("player.id", "%s")}
-                FROM players AS player
-                LEFT JOIN player_profile_versions AS profile
-                    ON profile.id = player.current_profile_version_id
-                   AND profile.source_contract_state = 'accepted'
-                WHERE player.id = ANY(%s)
-                """,
-                (season_opening_reset(now), season_opening_reset(now), ids),
-            ).fetchall()
-        }
-        logs: dict[tuple[int, datetime], Any] = {}
-        for row in connection.execute(
-            """
-            SELECT DISTINCT ON (player_id, ranked_day_start)
-                   player_id, ranked_day_start, state, coverage, confidence,
-                   partial_reasons, net_trophy_change, attack_count,
-                   defense_count, battles, attack_gain, defense_loss
-            FROM api_player_daily_logs
-            WHERE player_id = ANY(%s)
-              AND ranked_day_start >= %s AND ranked_day_start <= %s
-            ORDER BY player_id, ranked_day_start, version DESC
-            """,
-            (ids, day_starts[0], today_start),
-        ).fetchall():
-            logs[(int(row[0]), row[1].astimezone(UTC))] = row
-        # Completed seasons lose their daily detail after cleanup, in batches,
-        # so a player's day reads as history no longer kept only when its row
-        # is already gone; a row still present is shown as recorded.
-        ranges = retired_day_ranges(connection)
-        retired = {
-            start
-            for start in day_starts
-            if any(low <= start < high for low, high in ranges)
-        }
-        left = left_legend_i(connection, ids, now)
-        results = []
-        for player_id, player in players.items():
-            profile = profiles.get(player_id)
-            active = profile is not None and bool(profile[1])
-            status = (
-                "tracking"
-                if active
-                else api_player_lookup.read_lookup(connection, player["tag"])["state"]
-            )
-            results.append(
-                {
-                    "tag": player["tag"],
-                    "you": player_id in own_ids,
-                    "in_group": player["in_group"],
-                    "status": status,
-                    "left_legend_i": left.get(player_id) if status == "not_in_legend" else None,
-                    **_current(profile, now, freshness_seconds),
-                    **_window(player_id, logs, day_starts, today_start, retired),
-                }
-            )
+        results = _comparison_players(
+            connection, account_id, members, day_starts, today_start, now,
+            freshness_seconds=freshness_seconds,
+        )
     _add_group_difference(results)
     return {
         "kind": "group-comparison",
@@ -175,6 +99,104 @@ def get_group_comparison(
         "season": today.official_season_id,
         "players": results,
     }
+
+
+def _comparison_players(
+    connection: Any,
+    account_id: int,
+    members: list[tuple[int, str]],
+    day_starts: list[datetime],
+    today_start: datetime,
+    now: datetime,
+    *,
+    freshness_seconds: int,
+    preview: bool = False,
+) -> list[dict[str, Any]]:
+    """Previews use saved net changes, not finished battles. Only today's
+    net needs its battles to show that the count is complete."""
+    own = connection.execute(
+        """
+        SELECT player.id, player.normalized_tag
+        FROM verified_player_links AS link
+        JOIN players AS player ON player.id = link.player_id
+        WHERE link.account_id = %s
+        ORDER BY player.normalized_tag
+        """,
+        (account_id,),
+    ).fetchall()
+    own_ids = {int(row[0]) for row in own}
+    players: dict[int, dict[str, Any]] = {}
+    for player_id, tag in [*members, *((int(r[0]), text_value(r[1])) for r in own)]:
+        players.setdefault(player_id, {"tag": tag, "in_group": False})
+    for player_id, _tag in members:
+        players[player_id]["in_group"] = True
+    ids = list(players)
+    profiles = {
+        int(row[0]): row
+        for row in connection.execute(
+            f"""
+            SELECT player.id, player.active, profile.name, profile.trophies,
+                   player.current_observed_at, player.current_profile_confirmed_at,
+                   profile.current_league_season_id,
+                   {frozen_trophies_sql("player.id", "%s")},
+                   {opening_day_battles_sql("player.id", "%s")}
+            FROM players AS player
+            LEFT JOIN player_profile_versions AS profile
+                ON profile.id = player.current_profile_version_id
+               AND profile.source_contract_state = 'accepted'
+            WHERE player.id = ANY(%s)
+            """,
+            (season_opening_reset(now), season_opening_reset(now), ids),
+        ).fetchall()
+    }
+    logs: dict[tuple[int, datetime], Any] = {}
+    for row in connection.execute(
+        """
+        SELECT DISTINCT ON (player_id, ranked_day_start)
+               player_id, ranked_day_start, state, coverage, confidence,
+               partial_reasons, net_trophy_change, attack_count,
+               defense_count,
+               CASE WHEN %s OR ranked_day_start = %s THEN battles END,
+               attack_gain, defense_loss
+        FROM api_player_daily_logs
+        WHERE player_id = ANY(%s)
+          AND ranked_day_start >= %s AND ranked_day_start <= %s
+        ORDER BY player_id, ranked_day_start, version DESC
+        """,
+        (not preview, today_start, ids, day_starts[0], today_start),
+    ).fetchall():
+        logs[(int(row[0]), row[1].astimezone(UTC))] = row
+    # Completed seasons lose their daily detail after cleanup, in batches,
+    # so a player's day reads as history no longer kept only when its row
+    # is already gone; a row still present is shown as recorded.
+    ranges = [] if preview else retired_day_ranges(connection)
+    retired = {
+        start
+        for start in day_starts
+        if any(low <= start < high for low, high in ranges)
+    }
+    left = {} if preview else left_legend_i(connection, ids, now)
+    results = []
+    for player_id, player in players.items():
+        profile = profiles.get(player_id)
+        active = profile is not None and bool(profile[1])
+        status = (
+            "tracking"
+            if active
+            else api_player_lookup.read_lookup(connection, player["tag"])["state"]
+        )
+        results.append(
+            {
+                "tag": player["tag"],
+                "you": player_id in own_ids,
+                "in_group": player["in_group"],
+                "status": status,
+                "left_legend_i": left.get(player_id) if status == "not_in_legend" else None,
+                **_current(profile, now, freshness_seconds),
+                **_window(player_id, logs, day_starts, today_start, retired),
+            }
+        )
+    return results
 
 
 def _current(profile: Any, now: datetime, freshness_seconds: int) -> dict[str, Any]:
@@ -586,44 +608,90 @@ def remove_group_player(
 def list_groups(
     database: ApiDatabase, account_id: int, *, now: datetime | None = None
 ) -> list[dict[str, Any]]:
-    now = now or datetime.now(UTC)
     with database.pool.connection() as connection:
-        rows = connection.execute(
-            f"""
-            SELECT group_row.public_id, group_row.name, player.normalized_tag,
-                   player.active, COALESCE(accepted.name, latest.name),
-                   accepted.trophies, accepted.current_league_season_id,
-                   {frozen_trophies_sql("player.id", "%s")},
-                   {opening_day_battles_sql("player.id", "%s")},
-                   group_row.created_at
-            FROM account_groups AS group_row
-            LEFT JOIN account_group_players AS member ON member.group_id = group_row.id
-            {MEMBER_JOINS}
-            WHERE group_row.account_id = %s
-            ORDER BY group_row.normalized_name, group_row.public_id, player.normalized_tag
-            LIMIT 10000
-            """,
-            (season_opening_reset(now), season_opening_reset(now), account_id),
-        ).fetchall()
-        groups: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            public_id = str(row[0])
-            # The dashboard shows the first group made, so each says when.
-            group = groups.setdefault(
-                public_id,
+        groups, _ = _groups(connection, account_id, now or datetime.now(UTC))
+        return groups
+
+
+def groups_with_previews(
+    database: ApiDatabase, account_id: int, *, now: datetime, freshness_seconds: int
+) -> dict[str, Any]:
+    """Read memberships and verified players from one snapshot. A player
+    shared by several lists needs one preview, not one per membership."""
+    today = ranked_day_for(now).start
+    starts = [today - timedelta(days=offset) for offset in range(7, 0, -1)]
+    with database.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        groups, ids = _groups(connection, account_id, now)
+        tags = {tag for group in groups if len(group["tags"]) <= MAX_COMPARED_MEMBERS
+                for tag in group["tags"]}
+        players = _comparison_players(
+            connection, account_id, [(ids[tag], tag) for tag in sorted(tags)],
+            starts, today, now, freshness_seconds=freshness_seconds, preview=True,
+        ) if tags else []
+    return {
+        "groups": groups,
+        "previews": {
+            "day_starts": [start.isoformat() for start in starts],
+            "players": [
                 {
-                    "group_id": public_id,
-                    "name": text_value(row[1]),
-                    "created_at": row[-1].astimezone(UTC).isoformat(),
-                    "tags": [],
-                    "players": [],
-                },
-            )
-            if row[2] is not None:
-                player = group_player(connection, row[2:-1], now)
-                group["tags"].append(player["tag"])
-                group["players"].append(player)
-        return list(groups.values())
+                    "tag": player["tag"],
+                    "you": player["you"],
+                    "name": player["name"],
+                    "trophies": player["trophies"],
+                    "season_reset_pending": player["season_reset_pending"],
+                    "state": player["status"],
+                    "today": player["today"]["net"] if player["today"] else None,
+                    "net": player["net"],
+                    "days": [day["net"] for day in player["day_results"]],
+                }
+                for player in players
+            ],
+        },
+    }
+
+
+def _groups(
+    connection: Any, account_id: int, now: datetime
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    ids: dict[str, int] = {}
+    rows = connection.execute(
+        f"""
+        SELECT group_row.public_id, group_row.name, player.normalized_tag,
+               player.active, COALESCE(accepted.name, latest.name),
+               accepted.trophies, accepted.current_league_season_id,
+               {frozen_trophies_sql("player.id", "%s")},
+               {opening_day_battles_sql("player.id", "%s")},
+               player.id, group_row.created_at
+        FROM account_groups AS group_row
+        LEFT JOIN account_group_players AS member ON member.group_id = group_row.id
+        {MEMBER_JOINS}
+        WHERE group_row.account_id = %s
+        ORDER BY group_row.normalized_name, group_row.public_id, player.normalized_tag
+        LIMIT 10000
+        """,
+        (season_opening_reset(now), season_opening_reset(now), account_id),
+    ).fetchall()
+    groups: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        public_id = str(row[0])
+        # The dashboard shows the first group made, so each says when.
+        group = groups.setdefault(
+            public_id,
+            {
+                "group_id": public_id,
+                "name": text_value(row[1]),
+                "created_at": row[-1].astimezone(UTC).isoformat(),
+                "tags": [],
+                "players": [],
+            },
+        )
+        if row[2] is not None:
+            player = group_player(connection, row[2:-2], now)
+            ids[player["tag"]] = int(row[-2])
+            group["tags"].append(player["tag"])
+            group["players"].append(player)
+    return list(groups.values()), ids
 
 
 def _replace_group_players(

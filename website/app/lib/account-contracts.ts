@@ -89,7 +89,15 @@ export function parseGroupLimits(value: unknown): GroupLimits | null {
     comparison_days: value.comparison_days,
   };
 }
+export interface PreviewPlayer extends GroupPlayer {
+  you: boolean;
+  today: number | null;
+  net: number | null;
+  days: (number | null)[];
+}
+
 export interface GroupList {
+  previews?: { dayStarts: string[]; players: PreviewPlayer[] };
   limits: GroupLimits;
   calendar: Calendar;
   groups: ListedGroup[];
@@ -369,7 +377,38 @@ export function mapGroups(value: unknown): GroupList | null {
   const calendar = parseCalendar(value.calendar);
   if (calendar === null) return null;
   const limits = parseGroupLimits(value.limits);
-  return limits ? { groups, season: value.season, calendar, limits } : null;
+  if (!limits) return null;
+  const result: GroupList = { groups, season: value.season, calendar, limits };
+  const previews = value.previews;
+  if (previews === undefined) return result;
+  if (
+    !isRecord(previews) ||
+    !Array.isArray(previews.day_starts) ||
+    previews.day_starts.length !== 7 ||
+    !previews.day_starts.every((day) => isString(day) && Number.isFinite(Date.parse(day))) ||
+    !Array.isArray(previews.players)
+  ) {
+    return null;
+  }
+  const players: PreviewPlayer[] = [];
+  for (const row of previews.players) {
+    const player = mapGroupPlayer(row);
+    if (
+      !player ||
+      !isRecord(row) ||
+      typeof row.you !== "boolean" ||
+      !isNullableInteger(row.today) ||
+      !isNullableInteger(row.net) ||
+      !Array.isArray(row.days) ||
+      row.days.length !== 7 ||
+      !row.days.every(isNullableInteger)
+    ) {
+      return null;
+    }
+    players.push({ ...player, you: row.you, today: row.today, net: row.net, days: row.days });
+  }
+  result.previews = { dayStarts: previews.day_starts, players };
+  return result;
 }
 
 export function mapGroupResult(value: unknown): PrivateGroup | null {
