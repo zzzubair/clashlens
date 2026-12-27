@@ -29,7 +29,7 @@ import {
 } from "../lib/account-validation";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import type { GroupComparison } from "../lib/group-comparison";
-import { packForPage, useUnpacked, type Packed } from "../lib/packed";
+import { pack, useUnpacked, type Packed } from "../lib/packed";
 import { canonicalPlayerPath, MAX_PLAYER_TAG_INPUT_LENGTH } from "../lib/player-tag";
 import { expireSeasonTrophies, useSeasonEnded } from "../lib/season-end";
 import { isCanonicalUuid } from "../lib/validation";
@@ -130,7 +130,7 @@ export async function loader({
         group.players.map((player) => [player.tag, freshIdempotencyKey()]),
       );
     }
-    return packForPage(request, loaded);
+    return pack(loaded);
   } catch (cause) {
     const { isAccountNotFoundError } = await import("../server/actions.server");
     if (isAccountNotFoundError(cause)) {

@@ -26,7 +26,7 @@ import {
   type MemberStatus,
 } from "../lib/group-comparison";
 import { leftLine } from "../lib/left-legend";
-import { packForPage, useUnpacked, type Packed } from "../lib/packed";
+import { pack, useUnpacked, type Packed } from "../lib/packed";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import { expireSeasonTrophies, useSeasonEnded } from "../lib/season-end";
 import { isCanonicalUuid } from "../lib/validation";
@@ -88,7 +88,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     const { getGroupComparison } = await import("../services/group-comparison.server");
     const comparison = await getGroupComparison(identity, groupId, days);
     return data<GroupCompareLoaderData>(
-      { ...empty, comparison: packForPage(request, comparison), days },
+      { ...empty, comparison: pack(comparison), days },
       { headers: NO_STORE },
     );
   } catch (cause) {

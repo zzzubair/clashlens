@@ -40,7 +40,7 @@ import {
 } from "../lib/army-stats";
 import { publicPageMeta } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
-import { packForPage, useUnpacked } from "../lib/packed";
+import { pack, useUnpacked } from "../lib/packed";
 import { seasonDates, unavailableSeasonDates } from "../lib/season-end";
 import type { Route } from "./+types/army-analytics";
 
@@ -170,7 +170,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       }
       return {
         recentAvailable,
-        analytics: packForPage(request, analytics),
+        analytics: pack(analytics),
         error: null,
         seasonEmpty: null,
         historicalSummary: true,
@@ -186,7 +186,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     });
     return {
       recentAvailable,
-      analytics: packForPage(request, await getArmyAnalytics(query)),
+      analytics: pack(await getArmyAnalytics(query)),
       error: null,
       seasonEmpty: null,
       historicalSummary: false,
