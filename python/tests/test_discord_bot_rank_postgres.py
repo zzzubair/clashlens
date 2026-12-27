@@ -98,7 +98,7 @@ def test_a_slow_live_board_leaves_out_ranks_but_never_holds_back_a_dm(
         drawn: list[dict] = []
         draw = picture.draw
         monkeypatch.setattr(
-            "bot.picture.draw", lambda day, dark: drawn.append(day) or draw(day, dark)
+            "bot.picture.draw", lambda day, *look: drawn.append(day) or draw(day, *look)
         )
         try:
             mine = _account(owner, "discord", DISCORD_ID, "drift")
