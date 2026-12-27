@@ -397,7 +397,9 @@ def decide(
     Once the first run of readings that proves the day's end has
     (``first_proof``), a reading taken after it and from ``SETTLE_WINDOW``
     after the Reset can still confirm the day, or show a loss landed, but
-    neither contradicts it nor leaves it unverified.
+    neither contradicts it nor leaves it unverified; unless such readings
+    agree on another start (``Verdict.confirmed``), which only a
+    contradiction carries to the next day.
     """
     readings = tuple(readings)
     ledger = {"end_before_loss": end_before_loss, "loss_candidates": loss_candidates,

@@ -119,6 +119,54 @@ def test_the_next_days_mismatch_leaves_a_proven_day_complete(
     assert finished == proven[0][SETTLED]
 
 
+def test_two_late_readings_that_agree_still_set_the_next_start(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """The Reset fix of 26 December 2026 starts the next day from the total
+    two readings agree on when the finished day cannot explain it, however
+    late they are. SETTLED ends at 5,000, proven by its 05:04 Reset reading,
+    then reads 4,960 at 07:00 and 08:00 with no battle since: the game took
+    40 off. It attacks for 30 at 09:30 and reads 4,990 at 09:50. The
+    opponent's report of that attack at 10:00 recalculates the finished day,
+    whose end stays 5,000 while the next day starts from 4,960, not 40 too
+    high. After 8 defenses for 10 each the next day ends at 4,910, as its
+    Reset reading says."""
+    before, start, end = day(1), day(2), day(3)
+    attacked_at, defended_at = _at(9, 30), _at(9, 27, 34)
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch)
+        story.players[SETTLED] = Opposed(SETTLED, [
+            *attacks(before, 40, 40), *defenses(before, *[10] * 8),
+            *attacks(start, 40, 40), *defenses(start, *[10] * 8)],
+            against={attacked_at: OPPONENT})
+        story.players[OPPONENT] = Opposed(OPPONENT, [Battle(defended_at, -30, False)],
+                                          against={defended_at: SETTLED})
+        for boundary in (before, start, end):
+            story.reset(boundary, {SETTLED: (5000, SEASON)})
+        proven = story.saved_day(SETTLED, start)
+        for hour in (7, 8):
+            story.reads(_at(hour, 0), {SETTLED: 4960})
+        story.run_worker()
+        story.players[SETTLED].battles.append(Battle(attacked_at, 30, True))
+        story.reads(_at(9, 50), {SETTLED: 4990})
+        story.run_worker()
+        story.read(OPPONENT, _at(10, 0))
+        story.wait(timedelta(hours=1))
+        finished, board = story.saved_day(SETTLED, start), _entries(story.served_board(end))
+
+        story.players[SETTLED].battles += defenses(end + timedelta(hours=6), *[10] * 8)
+        story.reset(day(4), {SETTLED: (4910, SEASON)})
+        next_day = story.saved_day(SETTLED, end)
+        unfinished = story.unfinished_jobs()
+
+    assert unfinished == []
+    assert (proven["state"], proven["end"], proven["next_start"]) == ("Complete", 5000, 5000)
+    assert (finished["state"], finished["end"], finished["next_start"]) == (
+        "Inconsistent", 5000, 4960)
+    assert (next_day["state"], next_day["start"], next_day["end"]) == ("Complete", 4960, 4910)
+    assert board == {SETTLED: (5000, "confirmed")}
+
+
 AGREES, DISAGREES = "#2PP", "#QPP"
 
 
