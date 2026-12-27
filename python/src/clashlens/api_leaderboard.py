@@ -728,11 +728,8 @@ def _reset_entries(
 
 
 class DailyBoardPages:
-    """The published Daily board pages read last, at most ``PAGES`` of them.
-
-    The database refuses any change to a published board, so its pages stay
-    true, except for a player saved without a profile of their own: a later
-    profile may rename them, so a page showing one is not kept."""
+    """The database freezes published rows. A correction gets a new board
+    number, so every request must look up that number before reusing a page."""
 
     PAGES = 200
 
@@ -744,8 +741,6 @@ class DailyBoardPages:
         return self._pages.get(page)
 
     def keep(self, page: tuple[int, int, int], snapshot: Any, rows: list[Any]) -> None:
-        if any(row[10] is None for row in rows):
-            return
         with self._lock:
             self._pages[page] = (snapshot, rows)
             if len(self._pages) > self.PAGES:
@@ -932,8 +927,7 @@ def get_frozen_leaderboard(
                          AND other.position IN (entry.position - 1,
                                                 entry.position + 1)
                          AND other.trophies = entry.trophies
-                   ),
-                   entry.profile_version_id
+                   )
             FROM leaderboard_snapshot_entries AS entry
             JOIN players AS player ON player.id = entry.player_id
             LEFT JOIN LATERAL (
@@ -973,7 +967,7 @@ def _daily_board_entries(rows: list[Any], now: datetime, *, legacy: bool = False
         # The retained older board table orders clan before trophies.
         position, tag, name, trophies, observed_at, freshness, confidence, official_rank, clan, tied = (
             (row[0], row[1], row[2], row[4], row[5], row[6], row[7], row[8], row[3], row[9])
-            if legacy else row[:10]
+            if legacy else row
         )
         clan = None if clan is None else text_value(clan)
         entries.append({
