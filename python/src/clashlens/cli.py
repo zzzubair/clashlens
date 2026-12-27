@@ -9,6 +9,7 @@ if __name__ == "__main__" and sys.argv[1:] == ["ready", "--expected-contract-ver
 
 import argparse
 import asyncio
+import gc
 import getpass
 import hashlib
 import json
@@ -698,6 +699,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             except ModuleNotFoundError as error:
                 print(f"service command failed: cannot load {error.name}", file=sys.stderr)
                 return 1
+            _shorten_memory_clean_ups()
             uvicorn.run(
                 app,
                 host=arguments.host,
@@ -1241,6 +1243,18 @@ def _load_hmac_keys(arguments: argparse.Namespace) -> dict[tuple[str, str], byte
             arguments.previous_secret_file
         )
     return keys
+
+
+def _shorten_memory_clean_ups() -> None:
+    """A full memory clean-up stops every request while Python looks through all
+    it holds, about 60 ms each time. What start-up loaded is never freed, so
+    clean-ups pass it by, and they start after ten times as many new objects.
+    The second collection makes Python forget how much it held before, or the
+    first full clean-up would wait for a quarter as much again."""
+    gc.collect()
+    gc.freeze()
+    gc.collect()
+    gc.set_threshold(7_000, 10, 10)
 
 
 def _serve_app(arguments: argparse.Namespace) -> tuple[Any, ApiDatabase]:
