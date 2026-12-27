@@ -162,7 +162,6 @@ def test_three_days_together_leave_the_fourth_lane_working(
         process = processor.process_once
 
         def start_with_days(**options):
-            # A probe for a board build also takes one lane until it returns.
             if options["work_types"] == POPULATION_BUILD_WORK_TYPES:
                 started.wait(10)
             return process(**options)

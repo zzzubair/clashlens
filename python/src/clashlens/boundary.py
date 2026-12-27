@@ -105,11 +105,10 @@ def lock_boundary_publication_once_swept(connection: Any, boundary_at: datetime)
     return True
 
 
-# The last members an open generation waits for take the full lock, so the
-# result that leaves none waiting sees every other one committed and starts
-# the build. The tail must exceed the number of uncommitted results: at
-# most 32 lanes per process in two processes, plus their maintenance and
-# late-battle sweeps. A group still counts one lane per player.
+# The last members take the full lock so the final one sees every other
+# result committed and starts the build. The tail exceeds all uncommitted
+# results: two processes of at most 32 lanes plus maintenance and late-battle
+# sweeps. Even in a group each player still counts against one lane.
 OPEN_GENERATION_TAIL = 100
 TAIL_LOCK_WAIT = "5s"
 
