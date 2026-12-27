@@ -315,7 +315,12 @@ describe("adding and removing one group player", () => {
 
   it("loads overlapping Watchlists once and shows linked players only once per list", async () => {
     const other = "2f721944-b910-4d0c-8bb2-2d0f89b47c30";
-    const player = (tag: string) => ({ tag, name: null, state: "tracking", trophies: 5200 });
+    const player = (tag: string) => ({
+      tag,
+      name: null,
+      state: "tracking",
+      trophies: 5200,
+    });
     const group = (group_id: string, name: string, tags: string[]) => ({
       group_id,
       name,
@@ -347,9 +352,17 @@ describe("adding and removing one group player", () => {
     } as never);
     expect(mocks.listGroups).toHaveBeenCalledExactlyOnceWith(true);
     expect(mocks.getGroupComparison).not.toHaveBeenCalled();
-    expect(loaded.previews?.[GROUP_ID]?.map((p) => p.tag)).toEqual(["#2PP", "#8PY", "#9PY"]);
+    expect(loaded.previews?.[GROUP_ID]?.map((p) => p.tag)).toEqual([
+      "#2PP",
+      "#8PY",
+      "#9PY",
+    ]);
     expect(loaded.previews?.[other]?.map((p) => p.tag)).toEqual(["#2PP", "#9PY"]);
-    expect(loaded.previews?.[other]?.[1]).toMatchObject({ you: true, today: -16, net: 40 });
+    expect(loaded.previews?.[other]?.[1]).toMatchObject({
+      you: true,
+      today: -16,
+      net: 40,
+    });
     expect(loaded.previewDays).toBe("30 Jul – 5 Aug");
   });
 

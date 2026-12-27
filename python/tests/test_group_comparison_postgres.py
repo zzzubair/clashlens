@@ -422,8 +422,12 @@ def test_watchlist_previews_follow_saved_days_and_membership(database_url: str) 
             create_group(database, owner, [], name="Empty")
             seed_day(database, "#2PP", 2, net=10, state="Partial")
             seed_day(database, "#2PP", 1, net=40)
-            seed_day(database, "#2PP", 0, net=None, state="Live", gained=40, lost=0,
-                     attacks=1, defenses=0, battles=[battle("offense", 3, 100, 40)])
+            attack = battle("offense", 3, 100, 40)
+            attack["battle_timestamp"] = (TODAY + timedelta(hours=1)).isoformat()
+            seed_day(
+                database, "#2PP", 0, net=None, state="Live", gained=40, lost=0,
+                attacks=1, defenses=0, battles=[attack], reasons=[],
+            )
 
             def preview():
                 result = api_groups.groups_with_previews(
@@ -438,8 +442,11 @@ def test_watchlist_previews_follow_saved_days_and_membership(database_url: str) 
             assert players["#8PY"]["net"] is None
             seed_day(database, "#2PP", 1, net=24)
             removed = api_groups.remove_group_player(
-                database, account_binding(owner, "groups.remove_player",
-                    f"/v1/account/groups/{rivals}/players/%238PY", {"tag": "#8PY"}, method="DELETE"),
+                database,
+                account_binding(
+                    owner, "groups.remove_player", f"/v1/account/groups/{rivals}/players/%238PY",
+                    {"tag": "#8PY"}, method="DELETE",
+                ),
                 group_id=rivals, normalized_tag="#8PY",
             )
             assert removed.payload["removed"]

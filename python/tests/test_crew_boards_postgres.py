@@ -264,11 +264,13 @@ def test_crew_reuse_follows_corrections_viewer_reset_and_removal(site: Site) -> 
     assert len(attacks(now=NOW + hour, period="today")) == 2
     assert attacks(period="today") == [("#2PP", 40, True)]
     assert attacks()[1] == ("#8PY", 105, False)
-    assert attacks(now=NOW + DAY) == [("#2PP", 280, True), ("#8PY", 145, False)]
-    assert attacks(now=NOW + 28 * DAY) == []
-    assert site.call("akira", api_crews.remove_player, crew_id=crew_id, tag="#8PY").status_code == 200
-    for board in visit().values():
+    tomorrow = NOW + DAY
+    assert attacks(now=tomorrow) == [("#2PP", 280, True), ("#8PY", 145, False)]
+    removed = site.call("akira", api_crews.remove_player, crew_id=crew_id, tag="#8PY")
+    assert removed.status_code == 200
+    for board in visit(now=tomorrow).values():
         assert "#8PY" not in {row["tag"] for row in board["rows"] + board["missing"]}
+    assert attacks(now=NOW + 28 * DAY) == []
 
 
 def test_live_and_top_players(site: Site) -> None:

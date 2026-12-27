@@ -237,7 +237,8 @@ async function listGroups(
     const payload = await requestJson<unknown>(target, { method: "GET", identity });
     return mappedOrMalformed(mapGroups(payload));
   } catch (error) {
-    if (!previews || !(error instanceof PythonApiError) || error.status < 500) throw error;
+    if (!previews || !(error instanceof PythonApiError) || error.status < 500)
+      throw error;
     return listGroups(identity);
   }
 }

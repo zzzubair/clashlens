@@ -385,7 +385,9 @@ export function mapGroups(value: unknown): GroupList | null {
     !isRecord(previews) ||
     !Array.isArray(previews.day_starts) ||
     previews.day_starts.length !== 7 ||
-    !previews.day_starts.every((day) => isString(day) && Number.isFinite(Date.parse(day))) ||
+    !previews.day_starts.every(
+      (day) => isString(day) && Number.isFinite(Date.parse(day)),
+    ) ||
     !Array.isArray(previews.players)
   ) {
     return null;
@@ -405,7 +407,13 @@ export function mapGroups(value: unknown): GroupList | null {
     ) {
       return null;
     }
-    players.push({ ...player, you: row.you, today: row.today, net: row.net, days: row.days });
+    players.push({
+      ...player,
+      you: row.you,
+      today: row.today,
+      net: row.net,
+      days: row.days,
+    });
   }
   result.previews = { dayStarts: previews.day_starts, players };
   return result;
