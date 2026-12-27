@@ -243,7 +243,7 @@ def test_running_worker_saves_eight_reset_answers_at_a_time(
             assert len(pending) == len(tags)
             stop = Event()
 
-            def finished(result):
+            def finished(result, pending=pending, stop=stop):
                 pending.discard(result.job_id)
                 if not pending:
                     stop.set()
