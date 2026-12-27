@@ -6,6 +6,7 @@ from threading import Event
 import psycopg
 from domain_test_support import domain_database
 from reset_scenarios_postgres_support import (
+    READ_AFTER,
     SEASON,
     Battle,
     _even,
@@ -22,6 +23,7 @@ from clashlens import (
     claimed_jobs,
     cli,
     db,
+    ingestion,
     reconciliation_db,
     worker,
 )
@@ -218,3 +220,111 @@ def test_a_failed_day_group_publishes_each_result_once(
             saved = _day_writes(connection)
     assert len(written) == 3 and sorted(player for player, _, _ in saved) == sorted(written)
     assert [attempts for _, _, attempts in saved] == [1, 1, 1]
+
+
+def test_running_worker_saves_eight_reset_answers_at_a_time(
+    database_url, archive_server, monkeypatch, tmp_path,
+):
+    """The normal claim limit, not the number of response lanes, caps an available group."""
+    tags = ["#" + _tag(5000 + index) for index in range(8)]
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, *tags)
+        _, processor, expected = _prepare_reset(story, tmp_path)
+        writes = []
+        for endpoint in ("profile", "battle_log"):
+            with psycopg.connect(info) as connection:
+                connection.execute(
+                    "UPDATE python_processing_jobs SET due_at = now() + interval '1 hour' WHERE status = 'pending'"
+                )
+                pending = {row[0] for row in connection.execute(
+                    "UPDATE python_processing_jobs SET due_at = now() WHERE status = 'pending'"
+                    " AND endpoint = %s RETURNING id", (endpoint,),
+                )}
+            assert len(pending) == len(tags)
+            stop = Event()
+
+            def finished(result, pending=pending, stop=stop):
+                pending.discard(result.job_id)
+                if not pending:
+                    stop.set()
+
+            _continuous(processor, stop, finished)
+            with psycopg.connect(info) as connection:
+                writes.append(connection.execute(
+                    """
+                    SELECT count(*), count(DISTINCT saved.xmin::text)
+                    FROM observation_processing_outcomes AS saved
+                    JOIN collector_observations AS response ON response.id = saved.observation_id
+                    WHERE response.endpoint = %s AND response.response_observed_at = %s
+                    """, (endpoint, day(4) + READ_AFTER),
+                ).fetchone())
+        story.run_worker()
+        board = story.served_board(day(4))
+    assert writes == [(8, 1), (8, 1)]
+    assert _ranked(board) == expected
+
+
+def test_sixteen_reset_profiles_and_logs_each_share_a_commit(
+    database_url, archive_server, monkeypatch, tmp_path,
+):
+    """Grouping Reset answers must not mix up evidence or expand the eight-day limit."""
+    tags = ["#" + _tag(4000 + index) for index in range(16)]
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, *tags)
+        days = _save_reset(story, tmp_path, 16)
+        with psycopg.connect(info) as connection:
+            commits = [connection.execute(
+                f"SELECT count(*), count(DISTINCT xmin::text) FROM {table} WHERE observed_at = %s",
+                (day(4) + READ_AFTER,)).fetchone()
+                for table in ("player_profile_effects", "battle_log_observations")]
+            transactions = [transaction for _, transaction, _ in _day_writes(connection)]
+    assert commits == [(16, 1), (16, 1)]
+    assert sorted(transactions.count(key) for key in set(transactions)) == [8, 8]
+    assert [(result["attacks"], result["defenses"]) for result in days] == [(1, 1)] * 16
+
+
+def test_reclaimed_profile_and_rolled_back_logs_finish_once(
+    database_url, archive_server, monkeypatch, tmp_path,
+):
+    """A stale response must not overwrite its new owner, even if its paired log needs recovery."""
+    profiles = ingestion.complete_profiles
+    finish = claimed_jobs.finish_claims
+    released = []
+    interrupted = []
+
+    def take_first_profile(database, answers):
+        claim, _ = answers[0]
+        database.release_claims([claim])
+        _, other = story._worker()
+        other.process_job(claim.job_id, owner="replacement")
+        released.append(claim.attempt_id)
+        return profiles(database, answers)
+
+    def interrupt_logs(connection, claims, outcomes):
+        finish(connection, claims, outcomes)
+        if claims and claims[0].endpoint == "battle_log":
+            interrupted.extend(connection.execute(
+                "SELECT observation_id FROM battle_log_observations WHERE xmin = pg_current_xact_id()::xid"
+            ).fetchall())
+            connection.execute("SELECT 1 / 0")
+
+    monkeypatch.setattr(ingestion, "complete_profiles", take_first_profile)
+    monkeypatch.setattr(claimed_jobs, "finish_claims", interrupt_logs)
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, "#2PP", "#8PP", "#9PP")
+        _save_reset(story, tmp_path, 8)
+        with psycopg.connect(info) as connection:
+            taken = connection.execute(
+                """
+                SELECT old.id FROM python_processing_attempts AS old
+                JOIN python_processing_attempts AS new ON new.job_id = old.job_id
+                JOIN observation_processing_outcomes AS saved ON saved.attempt_id = new.id
+                WHERE old.state = 'stale' AND new.lease_owner = 'replacement' AND new.state = 'complete'
+                """
+            ).fetchall()
+            logs = connection.execute(
+                "SELECT observation_id FROM battle_log_observations WHERE observed_at = %s",
+                (day(4) + READ_AFTER,),
+            ).fetchall()
+    assert len(released) == 1 and taken == [(released[0],)]
+    assert len(interrupted) == 3 and sorted(interrupted) == sorted(logs)
