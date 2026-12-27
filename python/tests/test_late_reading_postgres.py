@@ -1,5 +1,6 @@
-"""End-to-end: a reading long after the Reset can confirm a finished day but
-not contradict it.
+"""End-to-end: a reading long after the Reset can confirm a proven finished
+day but not contradict it, unless readings agree on another start for the
+next day.
 
 From 24 to 28 November 2026, 560 finished days whose Reset total was proven
 turned Inconsistent for a reading taken over an hour after the Reset. 40

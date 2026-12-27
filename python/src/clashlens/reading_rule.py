@@ -23,9 +23,11 @@ opponent has reported so far. Nor can a reading taken from
 ``SETTLE_WINDOW`` after the end Reset contradict a day whose end a run of
 readings had already proven (``first_proof``): the automatic loss (as late
 as 05:29 in lab data) and the weekly raise (from about 05:20 on 12 October
-2026) land within that hour, so a later misfit says nothing of it. On 6
-November 2026 #LGRUVPGGC's day, proven at 4,900 by its 05:23:22 reading,
-was made Inconsistent by a 13:58:13 one 27 off.
+2026) land within that hour, so a later misfit says nothing of it, unless
+readings agree on another start for the next day (``Verdict.confirmed``):
+the day is then Uncertain. On 6 November 2026 #LGRUVPGGC's day, proven at
+4,900 by its 05:23:22 reading, was made Inconsistent by a 13:58:13 one 27
+off.
 
 This one rule replaces four: a Reset reading taken before the automatic
 loss landed, a later reading settling a Reset reading taken too early, a
