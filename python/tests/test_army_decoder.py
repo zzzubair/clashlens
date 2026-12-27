@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from clashlens import catalog
+from clashlens import army_decoder, catalog
 from clashlens.api_players import army_units
 from clashlens.army_decoder import DECODER_VERSION, decode_army_share_code
 from clashlens.battle import SOURCE_PARSER_VERSION, parse_battle_log
@@ -99,11 +99,18 @@ def test_unnamed_id_is_saved_and_identified_like_any_other() -> None:
     assert decode_army_share_code("u1x58z9").category == "unknown_token"
 
 
+def _decode_after_catalog_change(code: str):
+    """A fresh worker must derive the same ids without reusing the old ones."""
+    army_decoder._parse_entry.cache_clear()
+    army_decoder._parse_hero.cache_clear()
+    return decode_army_share_code(code)
+
+
 def test_adding_a_name_to_the_unit_list_changes_no_saved_army(monkeypatch) -> None:
     code = "h6p17e61_49u5x177s1x2"
     named = decode_army_share_code(code)
     monkeypatch.delitem(catalog._CATALOG_ENTRIES, "equipment:61")
-    unnamed = decode_army_share_code(code)
+    unnamed = _decode_after_catalog_change(code)
     assert unnamed == named
     assert unnamed.heroes[0].equipment_typed_ids == ("equipment:49", "equipment:61")
 
@@ -133,7 +140,7 @@ def test_each_section_names_its_ids_kind() -> None:
 def test_catalog_display_name_does_not_change_identity(monkeypatch) -> None:
     before = decode_army_share_code("u2x58")
     monkeypatch.setitem(catalog._CATALOG_ENTRIES["troop:58"], "name", "Renamed")
-    after = decode_army_share_code("u2x58")
+    after = _decode_after_catalog_change("u2x58")
     assert before.identity_hash == after.identity_hash
 
 
