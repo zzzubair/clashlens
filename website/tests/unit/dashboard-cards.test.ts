@@ -506,6 +506,36 @@ function answer(url: URL): [status: number, body: unknown] {
       },
     ];
   if (path === `/v1/players/${MAIN}/today`) return [200, TODAY];
+  if (path === `/v1/players/${MAIN}/incoming-armies`)
+    return [
+      200,
+      {
+        tag: MAIN,
+        calendar: TODAY.calendar,
+        target_rank: 240,
+        rank_source: "projected",
+        window: { min: 40, max: 440 },
+        day_start: iso(dayStart(8)),
+        day_number: 8,
+        window_defenses: 3120,
+        rows: [
+          {
+            type_id: 3,
+            name: "Thrower",
+            share_percent: 42,
+            league_percent: 28,
+            defenses: 1310,
+          },
+          {
+            type_id: 4,
+            name: "Hydra",
+            share_percent: 25,
+            league_percent: 21,
+            defenses: 780,
+          },
+        ],
+      },
+    ];
   if (path === `/v1/players/${MAIN}/armies`)
     return [
       200,
@@ -682,12 +712,12 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     vi.unstubAllGlobals();
   });
 
-  it("draws all 13 cards with the numbers worked out from the saved days", async () => {
+  it("draws all 14 cards with the numbers worked out from the saved days", async () => {
     const data = await load();
     const html = await render(data);
     const cards = cardsIn(html);
     expect(Object.keys(cards)).toEqual(ALL_CARDS);
-    expect(ALL_CARDS).toHaveLength(13);
+    expect(ALL_CARDS).toHaveLength(14);
     for (const card of ALL_CARDS)
       expect(cards[card]).not.toContain("could not be loaded");
 
@@ -1054,6 +1084,12 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     expect(armiesOffense).not.toContain("Custom");
     expect(armiesOffense).toContain("Thrower Your hit rate 75% Legends 50%");
     expect(armiesOffense).not.toContain("Tripled");
+
+    const incoming = text(cards["incoming-armies"]!);
+    expect(incoming).toContain("Tomorrow's incoming armies");
+    expect(incoming).toContain("Around #240 (places #40 to #440)");
+    expect(incoming).toContain("Thrower 42% 28%");
+    expect(incoming).toContain("Hydra 25% 21%");
 
     // One read of today serves both cards; each army card starts at 7 days.
     const reads = python.requests.filter(({ path }) =>

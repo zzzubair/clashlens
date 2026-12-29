@@ -38,6 +38,7 @@ import {
   RivalsCard,
 } from "./BoardCards";
 import { ArmiesOnDefenseCard, ArmiesOnOffenseCard } from "./ArmyCards";
+import { IncomingArmiesCard } from "./IncomingArmiesCard";
 import { DashboardIcon } from "./DashboardIcon";
 import {
   CARDS_FROM_LOAD,
@@ -91,6 +92,7 @@ const CARD_VIEWS: {
   ),
   "armies-defense": (data) => <ArmiesOnDefenseCard data={data} />,
   "armies-offense": (data) => <ArmiesOnOffenseCard data={data} />,
+  "incoming-armies": (data) => <IncomingArmiesCard data={data} />,
   "legend-clock": (data, context) => (
     <ClockCard data={data} nowMs={context.nowMs} timeZone={context.timeZone} />
   ),

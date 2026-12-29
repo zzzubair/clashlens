@@ -26,6 +26,7 @@ const ALL_CARDS = [
   "Offense consistency",
   "Watchlist",
   "Armies on offense",
+  "Tomorrow's incoming armies",
 ];
 const DEFAULT_CARDS = ALL_CARDS.slice(0, 7);
 

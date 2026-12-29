@@ -30,6 +30,8 @@ import {
   type GoalData,
   type GroupRow,
   type GroupWatchData,
+  type IncomingArmiesData,
+  type IncomingArmyRow,
   type PastBases,
   type RivalRow,
   type RivalsData,
@@ -752,6 +754,7 @@ export function readCards(
     },
     "armies-defense": () => armies("defense"),
     "armies-offense": () => armies("offense"),
+    "incoming-armies": () => getPlayerIncomingArmies(ctx.selected.tag),
     "legend-clock": async () => {
       const page = await pages(ctx.selected.tag);
       return page === null ? null : clockData(page);
@@ -881,5 +884,55 @@ export async function getPlayerArmies(
       lens === "defense" && payload.legends_total !== null
         ? outcome(payload.legends_total)
         : null,
+  };
+}
+
+function incomingRankSource(value: unknown): "projected" | "live" | "reset" {
+  if (value !== "projected" && value !== "live" && value !== "reset") malformed();
+  return value;
+}
+
+function incomingWindow(value: unknown): { min: number; max: number } {
+  if (!isRecord(value)) malformed();
+  const min = count(value.min);
+  const max = count(value.max);
+  if (min < 1 || max < min) malformed();
+  return { min, max };
+}
+
+function incomingRow(value: unknown): IncomingArmyRow {
+  if (!isRecord(value) || !isInteger(value.type_id) || !isString(value.name)) malformed();
+  return {
+    typeId: value.type_id,
+    name: value.name,
+    sharePercent: count(value.share_percent, 100),
+    leaguePercent: count(value.league_percent, 100),
+    defenses: count(value.defenses),
+  };
+}
+
+export async function getPlayerIncomingArmies(tag: string): Promise<IncomingArmiesData> {
+  if (!isCanonicalPlayerTag(tag)) throw new PythonApiError(422, { error: "invalid_tag" });
+  const payload = await requestJson<unknown>(
+    `/v1/players/${encodeURIComponent(tag)}/incoming-armies`,
+    { method: "GET" },
+  );
+  if (!isRecord(payload) || payload.tag !== tag || !Array.isArray(payload.rows))
+    malformed();
+  const calendar = parseCalendar(payload.calendar);
+  if (calendar === null) malformed();
+  return {
+    calendar,
+    targetRank: nullable(payload.target_rank, (item) => {
+      const rank = count(item);
+      if (rank < 1) malformed();
+      return rank;
+    }),
+    rankSource: nullable(payload.rank_source, incomingRankSource),
+    window: nullable(payload.window, incomingWindow),
+    dayStartMs: nullable(payload.day_start, time),
+    dayNumber: nullable(payload.day_number, dayNumber),
+    windowDefenses: count(payload.window_defenses),
+    rows: payload.rows.slice(0, 8).map(incomingRow),
   };
 }

@@ -104,6 +104,13 @@ const CARD_LIST = {
     description: "Your hit rate with each army, next to everyone else's.",
     icon: "target",
   },
+  "incoming-armies": {
+    title: "Tomorrow's incoming armies",
+    size: "s",
+    description:
+      "Armies hitting players near your projected Reset rank, to help pick your base.",
+    icon: "shield",
+  },
 } satisfies Record<string, CardDefinition>;
 
 export type CardId = keyof typeof CARD_LIST;

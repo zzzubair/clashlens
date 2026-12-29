@@ -102,7 +102,10 @@ import DashboardRoute, {
   loader,
   shouldRevalidate,
 } from "../../app/routes/dashboard";
-import { getPlayerToday } from "../../app/services/dashboard.server";
+import {
+  getPlayerIncomingArmies,
+  getPlayerToday,
+} from "../../app/services/dashboard.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const ORIGIN = "https://clashlens.example";
@@ -195,6 +198,7 @@ describe("dashboard settings", () => {
       "offense-consistency",
       "group-watch",
       "armies-offense",
+      "incoming-armies",
     ]);
   });
 
@@ -659,6 +663,65 @@ describe("today read for the Legend day and Bases cards", () => {
       board_computed_at: null,
     });
     await expect(getPlayerToday(MAIN)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("reads Tomorrow's incoming armies and rejects malformed payloads", async () => {
+    const incoming = {
+      tag: MAIN,
+      calendar: CALENDAR,
+      target_rank: 240,
+      rank_source: "projected",
+      window: { min: 40, max: 440 },
+      day_start: "2026-10-06T05:00:00Z",
+      day_number: 8,
+      window_defenses: 3120,
+      rows: [
+        {
+          type_id: 3,
+          name: "Thrower",
+          share_percent: 42,
+          league_percent: 28,
+          defenses: 1310,
+        },
+      ],
+    };
+    mocks.requestJson.mockResolvedValue(incoming);
+    expect(await getPlayerIncomingArmies(MAIN)).toEqual({
+      calendar: CALENDAR,
+      targetRank: 240,
+      rankSource: "projected",
+      window: { min: 40, max: 440 },
+      dayStartMs: Date.UTC(2026, 9, 6, 5),
+      dayNumber: 8,
+      windowDefenses: 3120,
+      rows: [
+        {
+          typeId: 3,
+          name: "Thrower",
+          sharePercent: 42,
+          leaguePercent: 28,
+          defenses: 1310,
+        },
+      ],
+    });
+    for (const bad of [
+      { rank_source: "guess" },
+      { window: { min: 400, max: 200 } },
+      {
+        rows: [
+          {
+            type_id: 3,
+            name: "Thrower",
+            share_percent: 101,
+            league_percent: 20,
+            defenses: 1,
+          },
+        ],
+      },
+    ]) {
+      mocks.requestJson.mockResolvedValue({ ...incoming, ...bad });
+      await expect(getPlayerIncomingArmies(MAIN)).rejects.toMatchObject({ status: 502 });
+    }
   });
 });
 
