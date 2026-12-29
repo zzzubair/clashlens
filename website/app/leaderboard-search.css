@@ -1,6 +1,6 @@
 /* Rankings: the heading, one row of controls (the search, which also takes
    a rank, and Jump to me; At Reset's other days and Go to rank), then the
-   board: Live, At Reset and Finals, its range and a small pager over 50
+   board: Live, At Reset and End of Season, its range and a small pager over 50
    rows, and the same pager with the range at its foot. */
 
 /* The title block is the shared .page-hero; this keeps its one line close. */
@@ -233,7 +233,7 @@
   overflow: clip;
 }
 
-/* Live, At Reset or Finals, "Ranks 1–50 of 9,000", then ‹ › for the pages either
+/* Live, At Reset or End of Season, "Ranks 1–50 of 9,000", then ‹ › for the pages either
    side. Its figures stay proportional, so the dash sits tight. */
 .standings-toolbar {
   display: flex;
@@ -361,7 +361,7 @@
 }
 
 /* Phones: one row of controls, the search (with Jump to me where signed in),
-   and the board's head holding Live, At Reset and Finals beside its pager,
+   and the board's head holding Live, At Reset and End of Season beside its pager,
    over its range, each as short as a touch allows, so the board starts on
    the first screen. */
 @media (max-width: 40rem) {
@@ -508,6 +508,13 @@
   .rank-jump input {
     width: 6.5rem;
     font-size: 1rem;
+  }
+}
+
+/* The narrowest phones still fit all three views beside the page arrows. */
+@media (max-width: 23.5rem) {
+  .standings-toolbar .leaderboard-view-switch .button {
+    padding-inline: 0.35rem;
   }
 }
 

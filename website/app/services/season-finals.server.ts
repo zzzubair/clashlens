@@ -1,5 +1,10 @@
 import type { LoginIdentity } from "../server/auth.server";
-import type { MyFinish, SeasonFinals, SeasonFinalsRef } from "../lib/season-finals";
+import type {
+  MyFinish,
+  SeasonFinals,
+  SeasonFinalsRef,
+  SeasonFinalsSearch,
+} from "../lib/season-finals";
 import {
   PythonApiError,
   isCanonicalPlayerTag,
@@ -20,9 +25,11 @@ export async function getSeasonFinals(
   season: string | null,
   page: number,
   pageSize: number,
+  search: string,
 ): Promise<SeasonFinals> {
   const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (season !== null) query.set("season", season);
+  if (search) query.set("q", search);
   const payload = await requestJson<unknown>(
     `/v1/leaderboards/finals?${query.toString()}`,
     { method: "GET" },
@@ -43,24 +50,38 @@ export async function getSeasonFinals(
     page,
     pageCount: payload.page_count,
     entries: payload.entries.map((entry) => {
-      if (
-        !isRecord(entry) ||
-        !isCount(entry.rank, 1) ||
-        !isCanonicalPlayerTag(entry.tag) ||
-        !isNullableString(entry.name) ||
-        !isCount(entry.trophies, 0) ||
-        typeof entry.has_page !== "boolean"
-      )
-        throw malformed();
-      return {
-        rank: entry.rank,
-        tag: entry.tag,
-        name: entry.name,
-        trophies: entry.trophies,
-        hasPage: entry.has_page,
-      };
+      if (!isRecord(entry) || typeof entry.has_page !== "boolean") throw malformed();
+      return { ...mapFinisher(entry), hasPage: entry.has_page };
     }),
+    search: payload.search === null ? null : mapSearch(payload.search),
   };
+}
+
+function mapFinisher(value: unknown) {
+  if (
+    !isRecord(value) ||
+    !isCount(value.rank, 1) ||
+    !isCanonicalPlayerTag(value.tag) ||
+    !isNullableString(value.name) ||
+    !isCount(value.trophies, 0)
+  )
+    throw malformed();
+  return {
+    rank: value.rank,
+    tag: value.tag,
+    name: value.name,
+    trophies: value.trophies,
+  };
+}
+
+function mapSearch(value: unknown): SeasonFinalsSearch {
+  if (
+    !isRecord(value) ||
+    typeof value.has_more !== "boolean" ||
+    !Array.isArray(value.results)
+  )
+    throw malformed();
+  return { hasMore: value.has_more, results: value.results.map(mapFinisher) };
 }
 
 function mapSeason(value: unknown): SeasonFinalsRef {

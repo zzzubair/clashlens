@@ -8,7 +8,6 @@ import {
   useLoaderData,
   useLocation,
   useNavigate,
-  useNavigation,
   type LoaderFunctionArgs,
 } from "react-router";
 import { searchLeaderboard } from "../services/leaderboard-search.server";
@@ -19,8 +18,11 @@ import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { useBackState } from "../components/BackLink";
 import { DashboardIcon } from "../components/DashboardIcon";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { RANKINGS_PAGE_SIZE, RankingsViews } from "../components/LeaderboardShared";
-import { SearchIcon } from "../components/PlayerSearch";
+import {
+  LeaderboardSearch,
+  RANKINGS_PAGE_SIZE,
+  RankingsViews,
+} from "../components/LeaderboardShared";
 import {
   formatTimestamp,
   LocalTimestamp,
@@ -281,11 +283,8 @@ export default function TrackedLeaderboardRoute() {
   const leaderboard = seasonExpired ? null : savedLeaderboard;
   const search = seasonExpired ? null : savedSearch;
   const unlistedTag = search?.results.length === 0 ? normalizePlayerTag(query) : null;
-  const navigation = useNavigation();
-  const searching = navigation.state !== "idle" && !!navigation.formData?.has("q");
   const backState = useBackState("Rankings");
   const selectedRow = useRef<HTMLTableRowElement>(null);
-  const rankInput = useRef<HTMLInputElement>(null);
   const board = useRef<HTMLElement>(null);
   useEffect(() => {
     if ((focusTag || focusRank) && selectedRow.current) {
@@ -461,78 +460,25 @@ export default function TrackedLeaderboardRoute() {
           </nav>
         ) : null}
         {view === "live" ? (
-          <section
-            className="leaderboard-search"
-            aria-label="Find your rank"
-            data-page-search
-            onKeyDown={(event) =>
-              moveFocusWithArrows(event, ".rank-search-results a", rankInput.current)
+          <LeaderboardSearch
+            title="Find your rank"
+            formLabel="Find your leaderboard rank"
+            hidden={{ view: "live", page: "1" }}
+            placeholder="Name, #tag or rank"
+            query={query}
+            search={search}
+            resultUrl={(entry) => playerRankUrl(entry.tag, entry.rank)}
+            noMatch={
+              unlistedTag ? (
+                <>
+                  {unlistedTag} isn't on this board.{" "}
+                  <a href={canonicalPlayerPath(unlistedTag)}>Open their player page</a>
+                </>
+              ) : (
+                `No players on this board match “${query}”. ${noMatchHint(query)}`
+              )
             }
-          >
-            <Form method="get" role="search" aria-label="Find your leaderboard rank">
-              <input type="hidden" name="view" value="live" />
-              <input type="hidden" name="page" value="1" />
-              <label htmlFor="rank-query" className="sr-only">
-                Find your rank
-              </label>
-              <div className="search-controls rank-search-controls">
-                <SearchIcon className="search-field-icon" />
-                <input
-                  ref={rankInput}
-                  id="rank-query"
-                  type="search"
-                  name="q"
-                  defaultValue={query}
-                  key={query}
-                  placeholder="Name, #tag or rank"
-                  maxLength={MAX_SEARCH_QUERY_LENGTH}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="search"
-                />
-                <button type="submit" disabled={searching}>
-                  {searching ? "Searching…" : "Search"}
-                </button>
-              </div>
-            </Form>
-            {search ? (
-              <div aria-live="polite" aria-busy={searching}>
-                {search.results.length ? null : (
-                  <p>
-                    {unlistedTag ? (
-                      <>
-                        {unlistedTag} isn't on this board.{" "}
-                        <a href={canonicalPlayerPath(unlistedTag)}>
-                          Open their player page
-                        </a>
-                      </>
-                    ) : (
-                      `No players on this board match “${query}”. ${noMatchHint(query)}`
-                    )}
-                  </p>
-                )}
-                <ul className="rank-search-results">
-                  {search.results.map((entry) => (
-                    <li key={entry.tag}>
-                      <Link to={playerRankUrl(entry.tag, entry.rank)}>
-                        <span>
-                          <strong>
-                            <bdi>{entry.name}</bdi>
-                          </strong>
-                          <small>{entry.tag}</small>
-                        </span>
-                        <span>
-                          <strong>Rank {entry.rank.toLocaleString()}</strong>
-                          <small>{entry.trophies.toLocaleString()} trophies</small>
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-                {search.hasMore ? <p>First 20 matches shown.</p> : null}
-              </div>
-            ) : null}
-          </section>
+          />
         ) : null}
         {rankJump}
         {me && view === "live" ? (

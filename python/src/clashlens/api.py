@@ -748,11 +748,12 @@ def create_app(
         season: str | None = Query(default=None, pattern=r"^[0-9]{1,11}$"),
         page: int = Query(default=1, ge=1, le=1_000_000),
         page_size: int = Query(default=50, ge=1, le=200),
+        q: str | None = Query(default=None, pattern=r"^[^\x00]*[^\x00\s][^\x00]*$", max_length=80),
     ) -> JSONResponse:
         authorize(request, "leaderboards.read", production_database)
         result = api_season_finals.get_season_finals(
             production_database, season_id=season, page=page, page_size=page_size,
-            now=current_time(),
+            query=q, now=current_time(),
         )
         if result is None:
             raise ApiError(404, "leaderboard_not_found")

@@ -46,8 +46,38 @@ def _season(end: datetime, published: set[datetime]) -> dict[str, Any]:
     }
 
 
+def _search(connection: Any, end: datetime, query: str) -> dict[str, Any]:
+    """Finishers anywhere in the Season's list whose name contains the query,
+    or whose tag it is. Exact names come first: a short name sits inside
+    hundreds of longer ones, and only 20 are shown."""
+    query = query.strip()
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    rows = connection.execute(
+        """
+        SELECT placement, normalized_tag, name, trophies FROM season_list_finishes
+        WHERE season_end = %(end)s
+          AND (name ILIKE %(pattern)s ESCAPE '\\' OR normalized_tag = %(tag)s)
+        ORDER BY normalized_tag = %(tag)s DESC,
+                 lower(name) = lower(%(query)s) DESC, placement
+        LIMIT 21
+        """,
+        {
+            "end": end, "query": query, "pattern": f"%{escaped}%",
+            "tag": "#" + query.removeprefix("#").upper(),
+        },
+    ).fetchall()
+    return {
+        "has_more": len(rows) > 20,
+        "results": [
+            {"rank": rank, "tag": tag, "name": name, "trophies": trophies}
+            for rank, tag, name, trophies in rows[:20]
+        ],
+    }
+
+
 def get_season_finals(
-    database: ApiDatabase, *, season_id: str | None, page: int, page_size: int, now: datetime
+    database: ApiDatabase, *, season_id: str | None, page: int, page_size: int,
+    now: datetime, query: str | None = None,
 ) -> dict[str, Any] | None:
     """One page of a finished Season's final standings, or None when that
     Season has not finished, the lists cannot cover it, or it has no such page.
@@ -68,8 +98,10 @@ def get_season_finals(
             selected = next((end for end in ends if _identifier(end) == season_id), None)
             if selected is None:
                 return None
-        last_rank, rows = 0, []
+        last_rank, rows, search = 0, [], None
         if selected in published:
+            if query is not None:
+                search = _search(connection, selected, query)
             last_rank = connection.execute(
                 "SELECT max(placement) FROM season_list_finishes WHERE season_end = %s",
                 (selected,),
@@ -102,6 +134,7 @@ def get_season_finals(
             {"rank": rank, "tag": tag, "name": name, "trophies": trophies, "has_page": has_page}
             for rank, tag, name, trophies, has_page in rows
         ],
+        "search": search,
     }
 
 

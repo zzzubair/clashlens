@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlencode
 
 import psycopg
 import pytest
@@ -657,6 +658,23 @@ def test_rankings_show_the_published_finals_and_say_which_are_missing(
         assert [row["rank"] for row in oldest["entries"]] == list(range(51, 62))
         renamed = next(row for row in oldest["entries"] if row["tag"] == "#2PP")
         assert (renamed["rank"], renamed["name"], renamed["trophies"]) == (57, "Clasher Before Rename", 5778)
+
+        def search(end, query):
+            path = f"{board}?{urlencode({'season': _id(end), 'q': query})}"
+            found = read(path)["search"]
+            return found["has_more"], [(row["rank"], row["tag"], row["name"]) for row in found["results"]]
+
+        # Requested: find a player by name anywhere in the chosen Season's list.
+        assert oldest["search"] is None
+        assert search(FIRST, " finalist 061 ") == (False, [(61, "#Y00PY", "Finalist 061")])
+        assert search(SEASON, "finalist") == (
+            False, [(3, "#9PP", "Finalist Nine"), (4, "#PPP", "Finalist Ten")],
+        )
+        crowded, first_twenty = search(FIRST, "FINALIST")
+        assert (crowded, len(first_twenty), first_twenty[0][0]) == (True, 20, 1)
+        assert search(FIRST, "y00py")[1] == [(61, "#Y00PY", "Finalist 061")]
+        assert search(FIRST, "%") == search(FIRST, "_") == search(SEASON, "061") == (False, [])
+        read(f"{board}?q=%20", 422)
 
         skipped = read(f"{board}?season={_id(FEBRUARY)}&page=81")
         assert [(row["rank"], row["trophies"]) for row in skipped["entries"]] == [(4002, 5555), (4004, 5554)]

@@ -56,6 +56,7 @@ const NOVEMBER_BOARD = {
     { rank: 3, tag: "#Y0009", name: "Nova", trophies: 6025, has_page: false },
     { rank: 12, tag: "#Q0002", name: "Old Nova", trophies: 5924, has_page: true },
   ],
+  search: null,
 };
 const NOT_FOUND = new PythonApiError(404, { error: "not_found" });
 
@@ -132,12 +133,29 @@ it("shows the tags of linked players who share a name, and only theirs", async (
   expect(shown.map((match) => match[1])).toEqual(["#Q0002", "#8PP"]);
 });
 
-it("says when the game's list skips the rank asked for, and still shows the ranks around it", async () => {
-  const gap = await render("?season=1759726800&rank=7");
-  expect(gap.status).toBe(200);
-  expect(gap.html).toContain("The game’s list has no rank 7.");
-  expect(gap.html).toContain("6,025");
-  expect((await render("?season=1759726800&rank=12")).html).not.toContain("has no rank");
+it("is named End of Season Leaderboard, and offers a player search in place of a rank box", async () => {
+  const { html } = await render();
+  expect(html).toContain('<h1 id="leaderboard-title">End of Season Leaderboard</h1>');
+  expect(html).toMatch(/aria-current="page"[^>]*>End of Season</);
+  expect(html).toContain('type="search"');
+  expect(html).not.toContain('type="number"');
+  expect(html).toContain('<input type="hidden" name="season" value="1759726800"/>');
+});
+
+it("lists matches from the whole Season, each opening its own row, and says when there are none", async () => {
+  const found = { rank: 90321, tag: "#Y0082", name: "Far Nova", trophies: 4911 };
+  board = (path: string) => {
+    expect(path).toContain("q=far+nova");
+    return { ...NOVEMBER_BOARD, search: { has_more: false, results: [found] } };
+  };
+  const { html } = await render("?season=1759726800&q=+far+nova+");
+  expect(html).toMatch(
+    /href="[^"]*season=1759726800&amp;rank=90321".*Far Nova.*#Y0082.*Rank 90,321.*4,911 trophies/,
+  );
+  board = { ...NOVEMBER_BOARD, search: { has_more: false, results: [] } };
+  expect((await render("?q=nobody")).html).toContain(
+    "No players in this Season’s list match “nobody”.",
+  );
 });
 
 it("opens a player's page only when Clash Lens already has them, so reading a list never starts tracking", async () => {
@@ -200,11 +218,11 @@ it("keeps the board, and calls nobody absent, when the Clasher's finishes fail t
   expect(html).toContain("5,924");
 });
 
-it("answers a rank past the end with the last rank, and an unknown Season with not found", async () => {
+it("answers a page past the end with the last rank, and an unknown Season with not found", async () => {
   board = (path: string) => (path.includes("page=1&") ? NOVEMBER_BOARD : NOT_FOUND);
-  const past = await render("?season=1759726800&rank=900");
+  const past = await render("?season=1759726800&page=9");
   expect(past.status).toBe(404);
-  expect(past.html).toContain("No rank 900 in this list");
+  expect(past.html).toContain("This list has no such page");
   expect(past.html).toContain("Its last rank is 61.");
   board = NOT_FOUND;
   expect((await render("?season=1")).status).toBe(404);

@@ -25,7 +25,7 @@ async function link(page: Page, tag: string) {
   await linkPlayer(page, tag);
 }
 
-test("each Clasher sees only their own finishes over the public Season finals", async ({
+test("each Clasher sees only their own finishes over the public End of Season Leaderboard", async ({
   browser,
 }) => {
   test.setTimeout(240_000);
@@ -51,7 +51,7 @@ test("each Clasher sees only their own finishes over the public Season finals", 
 
     const errors = trackPageErrors(page);
     await page.goto("/leaderboards/tracked?view=live&page=1");
-    await page.getByRole("link", { name: "Finals", exact: true }).click();
+    await page.getByRole("link", { name: "End of Season", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${FINALS}$`));
     await pick(page, OLDEST);
     const mine = page.getByRole("region", { name: "My finishes" });
@@ -62,7 +62,7 @@ test("each Clasher sees only their own finishes over the public Season finals", 
     ]);
     await expectNoSeriousAccessibilityViolations(page);
 
-    const table = page.getByRole("table", { name: "Season finals" });
+    const table = page.getByRole("table", { name: "End of Season Leaderboard" });
     await expect(table.getByText("You", { exact: true })).toHaveCount(1);
     await expect(table.getByRole("row").filter({ hasText: "#Y0009" })).not.toContainText(
       "You",
@@ -91,14 +91,14 @@ test("each Clasher sees only their own finishes over the public Season finals", 
       otherPage.getByRole("region", { name: "My finishes" }).getByRole("listitem"),
     ).toHaveText([/Rank #5.*5,980 trophies/]);
     await visitor.goto(OLDEST_FINALS);
-    await expect(visitor.getByRole("table", { name: "Season finals" })).toContainText(
-      "5,924",
-    );
+    await expect(
+      visitor.getByRole("table", { name: "End of Season Leaderboard" }),
+    ).toContainText("5,924");
     await expect(visitor.getByRole("region", { name: "My finishes" })).toHaveCount(0);
 
     const visitorErrors = trackPageErrors(visitor);
     await visitor.goto(`${OLDEST_FINALS}&rank=2`);
-    const finals = visitor.getByRole("table", { name: "Season finals" });
+    const finals = visitor.getByRole("table", { name: "End of Season Leaderboard" });
     const focusedRank = () =>
       visitor.evaluate(
         () => document.activeElement?.closest("tr")?.querySelector("td")?.textContent,
@@ -108,6 +108,13 @@ test("each Clasher sees only their own finishes over the public Season finals", 
       await visitor.keyboard.press("ArrowDown");
       expect(await focusedRank()).toBe(rank);
     }
+    await visitor.getByRole("searchbox", { name: "Find a player" }).fill("finalist 061");
+    await visitor.keyboard.press("Enter");
+    await expect(finals.getByText("Finalist 061", { exact: true })).toHaveCount(0);
+    await visitor.getByRole("link", { name: /Finalist 061.*Rank 61.*5,774/ }).click();
+    const beyondPageOne = finals.getByRole("row").filter({ hasText: "#Y00PY" });
+    await expect(beyondPageOne).toBeFocused();
+    await expect(beyondPageOne).toBeInViewport();
     await visitor.goto(`${OLDEST_FINALS}&rank=12`);
     const jumped = finals.getByRole("row").filter({ hasText: "#Q0002" });
     await expect(jumped).toBeFocused();

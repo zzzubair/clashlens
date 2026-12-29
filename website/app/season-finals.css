@@ -44,10 +44,15 @@ a.my-finish:hover {
 
 .my-finish-result {
   display: flex;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0 0.4rem;
   align-items: baseline;
   justify-content: space-between;
   font-variant-numeric: tabular-nums;
+}
+
+.my-finish-result > * {
+  white-space: nowrap;
 }
 
 .my-finish-result .trophy-mark {
@@ -59,32 +64,25 @@ a.my-finish:hover {
 
 .my-finish-tag,
 .my-finish-absent,
-.my-finishes > p,
-.rankings-page .rank-gap {
+.my-finishes > p {
   margin: 0;
   color: var(--cl-muted);
   font-size: 0.875rem;
 }
 
-.rankings-page .rank-gap {
-  margin-bottom: 0.85rem;
+/* The Season menu stays level with the search when matches open under it. */
+.rankings-controls:has(.season-menu) {
+  align-items: flex-start;
 }
 
 @media (max-width: 40rem) {
-  /* The Season and the rank to go to share one row. */
   .rankings-controls .season-menu {
-    flex: 1 1 0;
+    flex: 1 1 100%;
   }
 
-  .rankings-page .season-menu select {
+  .rankings-page .rankings-controls .season-menu select {
     width: 100%;
     text-overflow: ellipsis;
-  }
-
-  /* Room for six digits: a list runs past rank 100,000. */
-  .season-menu + .rank-jump input {
-    width: 4.75rem;
-    padding-inline: 0.5rem;
   }
 
   .my-finishes {

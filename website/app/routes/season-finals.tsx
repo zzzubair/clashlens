@@ -11,6 +11,7 @@ import {
 import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { useBackState } from "../components/BackLink";
 import {
+  LeaderboardSearch,
   RANKINGS_PAGE_SIZE,
   RankingsViews,
   TrophyMark,
@@ -21,6 +22,7 @@ import { formatCount } from "../lib/number-format";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import type { MyFinish, SeasonFinals, SeasonFinalsRef } from "../lib/season-finals";
 import { seasonDates } from "../lib/season-end";
+import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import { getMyFinishes, getSeasonFinals } from "../services/season-finals.server";
 import "../leaderboard-search.css";
 import "../season-summary.css";
@@ -29,17 +31,18 @@ import type { Route } from "./+types/season-finals";
 
 const PATH = "/leaderboards/tracked/finals";
 
-function finalsUrl(season: string, at: { page: number } | { rank: number }) {
+function finalsUrl(season: string, at: { page: number; q?: string } | { rank: number }) {
   const query = new URLSearchParams({ season });
   if ("rank" in at) query.set("rank", String(at.rank));
   else query.set("page", String(at.page));
+  if ("q" in at && at.q) query.set("q", at.q);
   return `${PATH}?${query.toString()}`;
 }
 
 export function meta({ matches }: Route.MetaArgs) {
   return publicPageMeta(matches, {
     path: PATH,
-    title: "Season finals",
+    title: "End of Season Leaderboard",
     description:
       "The game's official global Legend League final standings, Season by Season.",
   });
@@ -70,6 +73,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const season = query.get("season");
   if (season !== null && !/^[0-9]{1,11}$/.test(season))
     throw new Response(null, { status: 422 });
+  const search = (query.get("q") ?? "").trim();
+  if (search.length > MAX_SEARCH_QUERY_LENGTH || search.includes("\0"))
+    throw new Response(null, { status: 422 });
   const rank = positive(query.get("rank"));
   const page = rank
     ? Math.ceil(rank / RANKINGS_PAGE_SIZE)
@@ -80,19 +86,24 @@ export async function loader({ request }: LoaderFunctionArgs) {
   let finals: SeasonFinals;
   let pastEnd = false;
   try {
-    finals = await getSeasonFinals(season, page, RANKINGS_PAGE_SIZE).catch((cause) => {
-      if (!missing(cause) || page === 1) throw cause;
-      pastEnd = true;
-      return getSeasonFinals(season, 1, RANKINGS_PAGE_SIZE);
-    });
+    finals = await getSeasonFinals(season, page, RANKINGS_PAGE_SIZE, search).catch(
+      (cause) => {
+        if (!missing(cause) || page === 1) throw cause;
+        pastEnd = true;
+        return getSeasonFinals(season, 1, RANKINGS_PAGE_SIZE, search);
+      },
+    );
   } catch (cause) {
     if (missing(cause)) throw new Response(null, { status: 404 });
-    return { finals: null, mine: null, rank, pastEnd: false };
+    return { finals: null, mine: null, rank, query: search, pastEnd: false };
   }
   const shown = finals.season;
   const mine = shown?.published ? await viewerFinishes(request, shown.seasonId) : null;
-  pastEnd = !!shown?.published && (pastEnd || (rank !== null && rank > finals.lastRank));
-  return data({ finals, mine, rank, pastEnd }, { status: pastEnd ? 404 : 200 });
+  pastEnd &&= !!shown?.published;
+  return data(
+    { finals, mine, rank, query: search, pastEnd },
+    { status: pastEnd ? 404 : 200 },
+  );
 }
 
 export function headers() {
@@ -102,9 +113,11 @@ export function headers() {
 function FinalsMenu({
   seasons,
   season,
+  query,
 }: {
   seasons: SeasonFinalsRef[];
   season: SeasonFinalsRef;
+  query: string;
 }) {
   const navigate = useNavigate();
   const listed = seasons.some(({ seasonId }) => seasonId === season.seasonId)
@@ -118,7 +131,7 @@ function FinalsMenu({
           name="season"
           value={season.seasonId}
           onChange={(event) => {
-            void navigate(finalsUrl(event.currentTarget.value, { page: 1 }));
+            void navigate(finalsUrl(event.currentTarget.value, { page: 1, q: query }));
           }}
         >
           {listed.map((one) => (
@@ -196,9 +209,9 @@ function MyFinishes({
 }
 
 export default function SeasonFinalsRoute() {
-  const { finals, mine, rank, pastEnd } = useLoaderData<typeof loader>();
+  const { finals, mine, rank, query, pastEnd } = useLoaderData<typeof loader>();
   const location = useLocation();
-  const backState = useBackState("Season finals");
+  const backState = useBackState("End of Season Leaderboard");
   const picked = useRef<HTMLTableRowElement>(null);
   const board = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -219,8 +232,6 @@ export default function SeasonFinalsRoute() {
   const total = (
     <span className="standings-total"> of {formatCount(listed?.lastRank ?? null)}</span>
   );
-  const skipped =
-    listed && rank !== null && !listed.entries.some((entry) => entry.rank === rank);
   const pageStep = (step: "prev" | "next") => {
     const arrow = step === "prev" ? "‹" : "›";
     const label = step === "prev" ? "Previous page" : "Next page";
@@ -245,7 +256,7 @@ export default function SeasonFinalsRoute() {
   return (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">
       <header className="page-hero rankings-header">
-        <h1 id="leaderboard-title">Season finals</h1>
+        <h1 id="leaderboard-title">End of Season Leaderboard</h1>
         {season ? (
           <p className="rankings-date">
             Official global standings, ended <LocalTimestamp value={season.seasonEnd} />
@@ -255,34 +266,21 @@ export default function SeasonFinalsRoute() {
       <div className="rankings-controls">
         {listed ? null : <RankingsViews view="finals" />}
         {finals && season ? (
-          <FinalsMenu seasons={finals.seasons} season={season} />
+          <FinalsMenu seasons={finals.seasons} season={season} query={query} />
         ) : null}
-        {listed && listed.pageCount > 1 ? (
-          <Form method="get" className="rank-jump" aria-label="Go to rank">
-            <input type="hidden" name="season" value={listed.season.seasonId} />
-            <label htmlFor="rank-jump-input" className="sr-only">
-              Rank to go to
-            </label>
-            <input
-              id="rank-jump-input"
-              type="number"
-              name="rank"
-              min={1}
-              max={listed.lastRank}
-              required
-              inputMode="numeric"
-              placeholder="Rank"
-              key={location.key}
-            />
-            <button type="submit">Go</button>
-          </Form>
+        {listed ? (
+          <LeaderboardSearch
+            title="Find a player"
+            formLabel="Find a player in this Season"
+            hidden={{ season: listed.season.seasonId }}
+            placeholder="Name or #tag"
+            query={query}
+            search={listed.search}
+            resultUrl={({ rank }) => finalsUrl(listed.season.seasonId, { rank })}
+            noMatch={`No players in this Season’s list match “${query}”.`}
+          />
         ) : null}
       </div>
-      {skipped ? (
-        <p role="status" className="rank-gap">
-          The game’s list has no rank {formatCount(rank)}.
-        </p>
-      ) : null}
       {mine && season ? <MyFinishes mine={mine} season={season} /> : null}
 
       {listed ? (
@@ -310,13 +308,16 @@ export default function SeasonFinalsRoute() {
             ) : null}
           </div>
           <div
-            aria-label="Season finals table"
+            aria-label="End of Season Leaderboard table"
             className="table-wrap tracked-leaderboard-viewport"
             role="region"
             tabIndex={0}
             onKeyDown={(event) => moveFocusWithArrows(event, ".leaderboard-row")}
           >
-            <table aria-label="Season finals" className="data-table leaderboard-table">
+            <table
+              aria-label="End of Season Leaderboard"
+              className="data-table leaderboard-table"
+            >
               <thead>
                 <tr>
                   <th scope="col" className="rank-cell">
@@ -396,7 +397,7 @@ export default function SeasonFinalsRoute() {
         <div className="empty-state" role={finals ? undefined : "alert"}>
           {!finals ? (
             <>
-              <h2>Season finals unavailable</h2>
+              <h2>End of Season Leaderboard unavailable</h2>
               <p>We couldn’t load the final standings. Try again in a moment.</p>
               <Link
                 className="button secondary"
@@ -410,11 +411,7 @@ export default function SeasonFinalsRoute() {
             <h2>No final standings saved yet</h2>
           ) : pastEnd ? (
             <>
-              <h2>
-                {rank
-                  ? `No rank ${formatCount(rank)} in this list`
-                  : "This list has no such page"}
-              </h2>
+              <h2>This list has no such page</h2>
               <p>Its last rank is {formatCount(finals.lastRank)}.</p>
               <Link
                 className="button secondary"

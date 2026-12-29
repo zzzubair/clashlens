@@ -5,6 +5,11 @@ export interface SeasonFinalsRef {
   published: boolean;
 }
 
+export interface SeasonFinalsSearch {
+  hasMore: boolean;
+  results: { rank: number; tag: string; name: string | null; trophies: number }[];
+}
+
 export interface SeasonFinals {
   seasons: SeasonFinalsRef[];
   season: SeasonFinalsRef | null;
@@ -18,6 +23,7 @@ export interface SeasonFinals {
     trophies: number;
     hasPage: boolean;
   }[];
+  search: SeasonFinalsSearch | null;
 }
 
 export interface MyFinish {
