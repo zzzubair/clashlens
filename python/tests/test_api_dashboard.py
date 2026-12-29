@@ -733,16 +733,20 @@ def test_only_a_follow_up_waits_for_its_players_projected_place(monkeypatch) -> 
         def fetchone(self) -> tuple[int]:
             return (1,)
 
-    def compute(_function: Any, tags: list[str], **_kwargs: Any) -> list[int]:
+    def compute(_function: Any, trophies: list[int], *_args: Any, **_kwargs: Any) -> list[int]:
         go.wait(10)
         # The second player is projected first; the first's 3rd place is
         # kept inside their outer range while two are on the board.
-        return [3, 1, 2][: len(tags)]
+        return [3, 1, 2][: len(trophies)]
 
     # Examples are saved; what the calculation is given is the method's own test.
     monkeypatch.setattr(
         api_dashboard, "_projection_inputs",
-        lambda _connection, _now, board, reports: ((list(board.slots_left),), reports),
+        lambda _connection, _now, board, reports: (api_dashboard._ProjectionInputs(
+            list(board.players),
+            [api_dashboard._Known(player, 0, None) for player in board.players.values()],
+            [None] * len(board.players), [], None,
+        ), reports),
     )
     database = SimpleNamespace(
         pool=SimpleNamespace(connection=lambda: nullcontext(NoLogs()))

@@ -121,11 +121,13 @@ def situations(
     open_attacks: Sequence[int],
     open_defenses: Sequence[int],
     activities: Sequence[int],
+    board: Sequence[int] | None = None,
 ) -> list[int]:
     """Each player's situation as one number: open attacks, open defenses,
     activity and level. ``situation // LEVELS`` drops the level and
-    ``situation // (LEVELS * ACTIVITIES)`` the activity too."""
-    ordered = sorted(trophies)
+    ``situation // (LEVELS * ACTIVITIES)`` the activity too. ``board`` is
+    everyone's trophies, sorted, when the players are only some of them."""
+    ordered = sorted(trophies) if board is None else board
     n = len(ordered)
     out = []
     for points, attacks, defenses, act in zip(
@@ -289,25 +291,7 @@ def build_day(
     final = [int(row[1]) for row in players]
     activities = [activity(int(row[2]), int(row[3])) for row in players]
     events: list[tuple[datetime, int, bool, int]] = []
-    for attacker, defender, saved_at, gain, loss in connection.execute(
-        """
-        SELECT battle.attacker_player_id, battle.defender_player_id,
-               battle.created_at,
-               COALESCE(attacker.attacker_gain, defender.attacker_gain, 0),
-               COALESCE(defender.defender_loss, attacker.defender_loss, 0)
-        FROM legend_battles AS battle
-        LEFT JOIN battle_perspectives AS attacker_side
-          ON attacker_side.battle_id = battle.id AND attacker_side.perspective = 'attacker'
-        LEFT JOIN battle_evidence AS attacker ON attacker.id = attacker_side.evidence_id
-        LEFT JOIN battle_perspectives AS defender_side
-          ON defender_side.battle_id = battle.id AND defender_side.perspective = 'defender'
-        LEFT JOIN battle_evidence AS defender ON defender.id = defender_side.evidence_id
-        WHERE battle.ranked_day_start = %(day_start)s
-          AND (attacker.battle_timestamp IS NULL
-               OR attacker.battle_timestamp < %(day_end)s)
-        """,
-        {"day_start": day_start, "day_end": day_start + timedelta(days=1)},
-    ):
+    for attacker, defender, saved_at, gain, loss in read_battles(connection, day_start):
         known = saved_at + GUARD
         if (player := index.get(int(attacker))) is not None:
             events.append((known, player, True, int(gain)))
@@ -353,6 +337,30 @@ def build_day(
             [moved for _, _, moved in triples],
         ))
     return rows
+
+
+def read_battles(connection: Any, day_start: datetime) -> Any:
+    """The day's battles: attacker, defender, when each was first saved, the
+    attacker's gain and the defender's loss."""
+    return connection.execute(
+        """
+        SELECT battle.attacker_player_id, battle.defender_player_id,
+               battle.created_at,
+               COALESCE(attacker.attacker_gain, defender.attacker_gain, 0),
+               COALESCE(defender.defender_loss, attacker.defender_loss, 0)
+        FROM legend_battles AS battle
+        LEFT JOIN battle_perspectives AS attacker_side
+          ON attacker_side.battle_id = battle.id AND attacker_side.perspective = 'attacker'
+        LEFT JOIN battle_evidence AS attacker ON attacker.id = attacker_side.evidence_id
+        LEFT JOIN battle_perspectives AS defender_side
+          ON defender_side.battle_id = battle.id AND defender_side.perspective = 'defender'
+        LEFT JOIN battle_evidence AS defender ON defender.id = defender_side.evidence_id
+        WHERE battle.ranked_day_start = %(day_start)s
+          AND (attacker.battle_timestamp IS NULL
+               OR attacker.battle_timestamp < %(day_end)s)
+        """,
+        {"day_start": day_start, "day_end": day_start + timedelta(days=1)},
+    )
 
 
 def read_examples(

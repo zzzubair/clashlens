@@ -43,6 +43,7 @@ from . import (
     live_board,
     projected_place,
     queue_refresh,
+    rank_history,
     rank_predictor,
     reconciliation_db,
     snapshots,
@@ -231,8 +232,8 @@ class TimedMaintenance:
     """Reset publication checks and queue maintenance, each every 10 seconds.
 
     The publication checks also count the newest leaderboard's army rank-band
-    totals, army types and the dashboard's projected-place examples once
-    missing or stale, and every five minutes recount the Season's attacks the
+    totals, army types and the dashboard's projected-place examples and
+    rank-predictor history once missing or stale, and every five minutes recount the Season's attacks the
     Live Leaderboard orders equal trophies by. They run only in the worker
     process holding the maintenance permit.
 
@@ -300,7 +301,8 @@ class TimedMaintenance:
                     ("army_rank_bands", lambda: army_rank_bands.refresh_rank_band_totals(self.database)),
                     ("army_types", lambda: army_types.refresh_army_types(self.database)),
                     ("projected_place", lambda: projected_place.refresh_remaining_changes(self.database)),
-                    ("rank_predictor", lambda: rank_predictor.refresh_player_features(self.database)),
+                    ("rank_history", lambda: rank_history.refresh(self.database)),
+                    ("rank_accuracy", lambda: rank_predictor.refresh_accuracy(self.database)),
                     ("live_attacks", lambda: analytics.refresh_live_attack_tallies(self.database)),
                     ("live_unplayed", lambda: live_board.refresh_live_unplayed(self.database)),
                 )

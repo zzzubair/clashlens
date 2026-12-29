@@ -1,125 +1,178 @@
-"""Unit tests for the bundled 90-day rank predictor (rank_predictor.py)."""
+"""The 90-day rank predictor's own promises (rank_predictor.py,
+rank_history.py), on a made-up board big enough to have rivals.
+
+Zubair asked for a range that changes through the day as attacks and
+defenses happen and is tighter near the top, and for a visitor to be worked
+out again alone. The rest guards bugs found while reviewing the predictor.
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from time import perf_counter
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
+import pytest
 
-from clashlens import projected_place, rank_predictor
+from clashlens import projected_place, rank_history, rank_predictor
+from clashlens.rank_predictor import LivePlayer
 
-NOW = datetime(2026, 12, 20, 13, 0, tzinfo=UTC)
-
-
-def _sample_meta() -> rank_predictor.PredictorMeta:
-    pace = tuple(v for _ in rank_predictor.REF_SLOTS for v in (30.0, 30.0, 4.0))
-    return rank_predictor.PredictorMeta(
-        field_slot_pace=pace,
-        global_att_avg=30.0,
-        global_def_avg=30.0,
-        tier_averages={5200: (31.0, 30.0), 5400: (34.0, 32.0)},
-    )
+START = datetime(2026, 12, 16, 5, tzinfo=UTC)
+TAG = "0289PYLQGRJCUV"
+SIZE = 400
 
 
-def _history(att_avg: float, def_avg: float, *, rate: float = 8.0) -> rank_predictor.PlayerHistoryRow:
-    feats = (
-        att_avg, 7.0, 0.55 if att_avg > 34 else 0.20, 0.05, att_avg, att_avg,
-        def_avg, 7.0, 0.35, def_avg, def_avg,
-        rate, rate, 0.8 if rate >= 7.5 else 0.2, 0.02,
-        rate, rate * 2.0, 8.0,
-        0.1, 0.1, 0.1,
-        8.0 * (att_avg - def_avg), 8.0 * (att_avg - def_avg),
-        rate, rate, 18.0, 3.0, 0.0,
-        0.0, 3.0, 1.0,
-    )
-    exp = tuple(rate * (1.0 - s / 96.0) for s in rank_predictor.REF_SLOTS)
-    frac = tuple(1.0 - s / 96.0 for s in rank_predictor.REF_SLOTS)
-    return rank_predictor.PlayerHistoryRow(features=feats, exp_after=exp, frac_after=frac)
+def _tag(index: int) -> str:
+    return "#PP" + TAG[index // 196] + TAG[index // 14 % 14] + TAG[index % 14]
 
 
-def test_bundled_weights_load_and_predict_valid_ranges() -> None:
-    weights = rank_predictor.load_weights()
-    assert "__mean__" in weights and "head_z.weight" in weights and "head_b.weight" in weights
-    assert weights["__mean__"].shape == (71,)
+def _history() -> rank_history.History:
+    """Three earlier days of ``SIZE`` players, 5 trophies apart, each with 8
+    attacks and 8 defenses against the players around them, an attack every
+    2 hours, worth more the higher the attacker."""
+    days = []
+    for back in (3, 2, 1):
+        board = [(player, 5000 + 5 * (SIZE - player)) for player in range(SIZE)]
+        battles = [
+            (attacker, (attacker + turn + 1) % SIZE, 7200 * (turn + 1),
+             40 - 24 * attacker // SIZE, 40 - 24 * attacker // SIZE)
+            for attacker in range(SIZE) for turn in range(8)
+        ]
+        days.append(rank_history.count_day(START - timedelta(days=back), board, battles))
+    return rank_history.history(days, [])
 
-    alpha = "0289PYLQGRJCUV"
-    tags = [f"#2P{alpha[i // 14]}{alpha[i % 14]}P" for i in range(30)]
-    stats = [
-        rank_predictor.LivePlayerStats(
-            start_trophies=5300,
-            cur_trophies=5300,
-            done_attacks=2,
-            done_defenses=2,
-            done_attack_gain=60,
-            done_defense_loss=60,
-            done_attack_triples=1,
-            done_defense_triples=1,
-            open_attacks=6,
-            open_defenses=6,
-            mins_since_attack=30.0,
-            attacks_last_2h=2,
-            latest_change=NOW,
+
+@pytest.fixture(scope="module")
+def known() -> rank_history.History:
+    return _history()
+
+
+def _day(played: int) -> list[LivePlayer]:
+    """Everyone ``played`` battles of each kind in, winning what they lose."""
+    return [
+        LivePlayer(
+            start=5000 + 5 * (SIZE - player), trophies=5000 + 5 * (SIZE - player),
+            attacks=played, defenses=played, gain=30 * played, loss=30 * played,
+            triples=0, lost_triples=0, open_attacks=8 - played, open_defenses=8 - played,
+            minutes_since_attack=60.0 if played else 1440.0, attacks_2h=min(1, played),
         )
-        for _ in tags
+        for player in range(SIZE)
     ]
-    histories = [
-        _history(39.0, 26.0) if i == 0 else _history(20.0, 36.0) if i == 29 else _history(30.0, 30.0)
-        for i in range(30)
+
+
+def _predict(
+    known: rank_history.History, players: list[LivePlayer], hours: float,
+) -> rank_predictor.BoardPrediction:
+    ids = list(range(len(players)))
+    keys = projected_place.situations(
+        [player.trophies for player in players], [player.open_attacks for player in players],
+        [player.open_defenses for player in players], [3] * len(players),
+    )
+    changes = [
+        10 * (index % 5 - 2) if player.open_attacks else 0
+        for index, player in enumerate(players)
     ]
-    key = projected_place.situations([5300], [6], [6], [2])[0]
-    examples = [([key] * 25, [10] * 25, [True] * 25)]
-
-    pred = rank_predictor.predict_board(
-        NOW, tags, stats, [2] * 30, examples, histories, _sample_meta(), seed=42
+    return rank_predictor.predict_board(
+        START + timedelta(hours=hours), [_tag(index) for index in ids], players,
+        [3] * len(players), [START + timedelta(minutes=index) for index in ids], ids,
+        [(keys, changes, [change != 0 for change in changes])], known, seed=7,
     )
-    assert pred.model_version == rank_predictor.MODEL_VERSION
-    assert pred.sim_sorted is not None
-    assert pred.sim_sorted.shape == (rank_predictor.DRAWS, 30)
-    for tag in tags:
-        p50 = pred.places[tag]
-        lo, hi = pred.likely_ranges[tag]
-        assert 1 <= lo <= p50 <= hi <= 30
-    assert pred.places[tags[0]] < pred.places[tags[29]]
-    for odds in pred.milestone_odds.values():
-        assert len(odds) <= 2
-        for item in odds:
-            assert item["rank"] < 30
-            assert 5 <= item["percent"] <= 95
 
 
-def test_single_player_rescore_is_fast_and_moves_in_expected_direction() -> None:
-    rng = np.random.default_rng(7)
-    base_worlds = np.sort(
-        rng.normal(5350.0, 60.0, size=(rank_predictor.DRAWS, 2000)).astype(np.float32),
-        axis=1,
-    )
-    t0 = perf_counter()
-    before_p50, before_band, _ = rank_predictor.rescore_single_player(
-        base_worlds, 5300, 4, 4, 30.0, 30.0, seed=11
-    )
-    after_p50, after_band, _ = rank_predictor.rescore_single_player(
-        base_worlds, 5340, 3, 4, 30.0, 30.0, seed=11
-    )
-    elapsed_ms = (perf_counter() - t0) * 1000.0
-    assert elapsed_ms < 250.0
-    assert before_band[0] <= before_p50 <= before_band[1]
-    assert after_band[0] <= after_p50 <= after_band[1]
-    assert after_p50 < before_p50
+def test_the_likely_range_narrows_through_the_day_to_the_place_itself(known) -> None:
+    """Once everyone is done it is the board as it stands."""
+    widths = {}
+    for hours, played in ((1, 0), (9, 4), (13, 6), (17, 8)):
+        board = _predict(known, _day(played), hours)
+        widths[played] = np.array([worst - best for best, worst in board.likely.values()])
+        assert all(
+            best <= board.places[tag] <= worst for tag, (best, worst) in board.likely.items()
+        )
+    middles = [np.median(widths[played]) for played in (0, 4, 6)]
+    assert middles[0] > middles[1] > middles[2] > 0
+    assert not widths[8].any()
+    assert [board.places[_tag(player)] for player in range(SIZE)] == list(range(1, SIZE + 1))
 
 
-def test_fallback_without_history_matches_contract() -> None:
-    tags = ["#2PP", "#8PP"]
-    stats = [
-        rank_predictor.LivePlayerStats(5400, 5460, 8, 8, 320, 240, 8, 0, 0, 0, 120.0, 0, NOW),
-        rank_predictor.LivePlayerStats(5400, 5410, 6, 8, 240, 240, 6, 0, 2, 0, 30.0, 2, NOW),
+def test_equal_trophies_do_not_give_away_who_will_finish_higher(known) -> None:
+    """Training listed tied players in the order they later finished, so on
+    a Season's Day 1, when everyone starts on 5,000, the network read the
+    answer from the list. A player's numbers may not depend on it."""
+    level = [player._replace(start=5000, trophies=5000) for player in _day(0)]
+    order = [int(index) for index in np.random.default_rng(3).permutation(SIZE)]
+    columns = [
+        rank_predictor.features(
+            START + timedelta(hours=1),
+            live := LivePlayer(*np.array([level[index] for index in listed], float).T),
+            known, listed, rank_predictor.field(live), (np.zeros(SIZE),) * 3,
+        )
+        for listed in (list(range(SIZE)), order)
     ]
-    key_open = projected_place.situations([5410], [2], [0], [2])[0]
-    key_done = projected_place.situations([5460], [0], [0], [2])[0]
-    examples = [([key_done, key_open], [0, 80], [False, True])]
-    pred = rank_predictor.predict_board(
-        NOW, tags, stats, [2, 2], examples, [None, None], None, seed=5
+    assert np.array_equal(columns[0][order], columns[1])
+
+
+def test_a_visit_with_nothing_new_shows_what_the_board_shows(known) -> None:
+    """Working one player out again drew other random days than the board
+    had, which moved a place by a median 342 although nothing had happened."""
+    players = _day(4)
+    board = _predict(known, players, 9)
+    for player in range(0, SIZE, 40):
+        again = rank_predictor.rescore(
+            board, known, _tag(player), players[player], 3, player, moved=False
+        )
+        tag = _tag(player)
+        assert again == (board.places[tag], board.likely[tag], board.odds[tag])
+
+
+def test_a_visit_after_a_triple_moves_up_and_after_a_loss_moves_down(known) -> None:
+    """The player usually wins about 18 trophies an attack."""
+    players = _day(4)
+    board = _predict(known, players, 9)
+    player = 360
+    before = players[player]
+    won = before._replace(
+        trophies=before.trophies + 40, gain=before.gain + 40, attacks=5, triples=1,
+        open_attacks=3, minutes_since_attack=0.0,
     )
-    assert pred.model_version == "fallback-7d"
-    assert pred.places == {"#2PP": 2, "#8PP": 1}
-    assert pred.likely_ranges["#8PP"][0] <= 1 <= pred.likely_ranges["#8PP"][1]
+    lost = before._replace(
+        trophies=before.trophies - 40, loss=before.loss + 40, defenses=5,
+        lost_triples=1, open_defenses=3,
+    )
+    up, down = (
+        rank_predictor.rescore(board, known, _tag(player), live, 3, player, moved=True)
+        for live in (won, lost)
+    )
+    assert up.place < board.places[_tag(player)] < down.place
+
+
+def test_history_adds_up_battles_and_assumes_the_usual_of_a_new_player(known) -> None:
+    """On each of the 3 days the top player wins 40 an attack and the bottom
+    one 17, and both play all 8, the last 16 hours in; 12 hours in (the 48th
+    step) 2 are left. A new player is assumed to leave half of the usual
+    6.5 attacks then."""
+    form, left, _ = rank_history.form_of(known, [0, SIZE - 1, None], np.array([5000] * 3))
+    assert form.attack_avg[0] > 38
+    assert form.attack_avg[1] < 20
+    assert form.full_run[:2].tolist() == [3, 3] and form.attacks_yesterday[:2].tolist() == [8, 8]
+    assert form.last_place[:2].tolist() == pytest.approx([1 / SIZE, 1])
+    at = rank_history.REF_SLOTS.index(48)
+    assert 2 <= left[0, at] < 2.6
+    assert left[2, at] == pytest.approx(3.25)
+    assert form.full_run[2] == 0
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/task"), reason="needs Linux's /proc")
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core starts one thread anyway")
+def test_numpy_starts_no_thread_per_core() -> None:
+    """The worker, API and collector share 8 cores; NumPy otherwise starts a
+    thread for each core in every one of their processes."""
+    threads = subprocess.run(
+        [sys.executable, "-c",
+         "import os, clashlens.rank_predictor; print(len(os.listdir('/proc/self/task')))"],
+        capture_output=True, text=True, check=True,
+        env={key: value for key, value in os.environ.items() if key != "OPENBLAS_NUM_THREADS"}
+        | {"PYTHONPATH": os.pathsep.join(sys.path)},
+    ).stdout
+    assert int(threads) == 1

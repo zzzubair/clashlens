@@ -1,22 +1,28 @@
-"""End-to-end PostgreSQL proof for the 90-day player-aware rank predictor.
+"""End to end: the 90-day rank predictor, from saved game data through the
+real worker's maintenance to the Legend day card's API response and the
+morning-after comparison with the published Daily board.
 
-Flows from saved multi-day battles through the real worker's daily maintenance
-(``projected_place`` + ``rank_predictor``), to the dashboard API's live board
-prediction (``rank-predictor-v1``), live checkpoint recording at 09:00 UTC
-(slot 16), instant per-visitor re-scoring when a brand-new attack lands, and
-post-Reset checkpoint grading into ``rank_predictor_accuracy``.
+Zubair asked for a place and a range that use everything known about a
+player, recent form most, move with every battle and are checked against
+what really happened, without holding up the Reset's boards.
+
+``FORM`` is what each player's attacks win and their defenses lose, every
+day. ``NOW`` is 09:00 UTC, one of the hours whose predictions are graded.
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Self
 
+import numpy as np
 import psycopg
 from domain_test_support import as_api_role, domain_database
 from reconciliation_postgres_support import _processor
 from reset_scenarios_postgres_support import (
     SEASON,
     Battle,
+    Story,
     _story,
     attacks,
     day,
@@ -27,6 +33,7 @@ from clashlens import (
     api_dashboard,
     projected_place,
     queue_refresh,
+    rank_history,
     rank_predictor,
     worker,
 )
@@ -35,15 +42,41 @@ from clashlens.stage_metrics import StageMetrics
 
 STRONG, WEAK = "#2PP", "#8PP"
 PEERS = ("#9PP", "#QPP", "#CPP", "#UPP", "#VPP", "#YPP")
-ALL_TAGS = (STRONG, WEAK, *PEERS)
+TAGS = (STRONG, WEAK, *PEERS)
+FORM = {tag: (30, 30) for tag in PEERS} | {STRONG: (40, 20), WEAK: (16, 40)}
+TODAY = day(4)
+NOW = TODAY + timedelta(hours=4)
+MORNING_AFTER = day(5) + timedelta(hours=2, minutes=10)
 
-HIST_DAYS = (day(2), day(3), day(4))
-TODAY = day(5)
-NOW_MORNING = TODAY + timedelta(hours=4)
-NEXT_DAY = day(6)
+
+def _finished_days(story: Story) -> None:
+    """Days 2 and 3, on which everyone plays all 16 battles in their form."""
+    trophies = dict.fromkeys(TAGS, 5300)
+    story.reset(day(1), {tag: (5300, SEASON) for tag in TAGS})
+    for start in (day(2), day(3)):
+        story.reset(start, {tag: (trophies[tag], SEASON) for tag in TAGS})
+        for tag, (gain, loss) in FORM.items():
+            story.players[tag].battles += (
+                attacks(start, *[gain] * 8) + defenses(start, *[loss] * 8)
+            )
+            trophies[tag] += 8 * (gain - loss)
+        story.reads(start + timedelta(hours=23, minutes=45), trophies)
+        story.run_worker()
 
 
-def _run_maintenance(connection_info: str, archive_server, monkeypatch, at) -> None:
+def _this_morning(story: Story) -> None:
+    """Everyone starts today on 5,300 and has the same 2 attacks and 2
+    defenses behind them by 09:00."""
+    story.reset(TODAY, {tag: (5300, SEASON) for tag in TAGS})
+    for player in story.players.values():
+        player.battles += attacks(TODAY, 30, 30) + defenses(TODAY, 30, 30)
+    story.reads(NOW - timedelta(minutes=5), dict.fromkeys(TAGS, 5300))
+    story.run_worker()
+
+
+def _battles_known_at_once(connection_info: str) -> None:
+    """Production saves a battle a median 1.3-1.7 minutes after it ends
+    (12 October 2026); this worker ran weeks later."""
     with psycopg.connect(connection_info) as connection:
         connection.execute(
             """
@@ -55,144 +88,231 @@ def _run_maintenance(connection_info: str, archive_server, monkeypatch, at) -> N
             WHERE seen.battle_id = battle.id
             """
         )
-    monkeypatch.setattr(projected_place, "_now", lambda: at)
-    monkeypatch.setattr(projected_place, "_next_refresh_at", float("-inf"))
-    monkeypatch.setattr(rank_predictor, "_now", lambda: at)
-    monkeypatch.setattr(rank_predictor, "_next_refresh_at", float("-inf"))
-    monkeypatch.setattr(queue_refresh, "due_recheck_slot", lambda _connection, _now: None)
-    database, _ = _processor(connection_info, archive_server)
-    maintenance = worker.TimedMaintenance(database, StageMetrics())
-    try:
-        maintenance.run_due()
-    finally:
-        maintenance.close()
-        database.close()
 
 
-def test_rank_predictor_end_to_end_separates_form_logs_checkpoint_and_grades(
+class Maintenance:
+    """The real worker's maintenance timer, one turn at a time at ``at``,
+    without the twice-daily recheck, which follows the real clock."""
+
+    def __init__(self, connection_info: str, archive_server, monkeypatch) -> None:
+        self.database, _ = _processor(connection_info, archive_server)
+        self.timer = worker.TimedMaintenance(self.database, StageMetrics())
+        self.monkeypatch = monkeypatch
+        monkeypatch.setattr(queue_refresh, "due_recheck_slot", lambda _connection, _now: None)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        self.timer.close()
+        self.database.close()
+
+    def turn(self, at: datetime) -> None:
+        for module in (projected_place, rank_history, rank_predictor):
+            self.monkeypatch.setattr(module, "_now", lambda: at)
+        for module in (projected_place, rank_history):
+            self.monkeypatch.setattr(module, "_next_refresh_at", float("-inf"))
+        self.monkeypatch.setattr(rank_predictor, "_next_accuracy_at", float("-inf"))
+        self.timer.next_reevaluation_at = float("-inf")
+        self.timer.run_due()
+
+
+def _rows(connection_info: str, query: str, *params: object) -> list[tuple]:
+    with psycopg.connect(connection_info) as connection:
+        return connection.execute(query, params).fetchall()
+
+
+def _card(api: ApiDatabase, board: api_dashboard.DashboardBoard, tag: str) -> dict:
+    return api_dashboard.get_player_today(
+        api, board, tag, now=NOW, board_wait=api_dashboard.BOARD_WAIT_SECONDS
+    )
+
+
+def _shown(card: dict) -> tuple[int, dict[str, int]]:
+    return card["projected_rank"], card["likely_range"]
+
+
+def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
     database_url: str, archive_server, monkeypatch
 ) -> None:
-    """STRONG (40 trophies/attack every day) and WEAK (16 trophies/attack
-    every day) enter TODAY tied on 5,300 trophies with the exact same 2
-    attacks and 2 defenses done by 09:00 UTC. The old 7-day situation table
-    sees identical today state and identical 3-day attack counts (8/day),
-    while the 90-day player-aware predictor uses STRONG's saved form to
-    project STRONG ahead of WEAK, returns a calibrated likely_range, saves
-    a slot-16 checkpoint, and grades it after TODAY's Reset publishes."""
+    """At 09:00 STRONG, WEAK and six others are level: the same trophies,
+    battles and attacks on the days before. The 7-day method cannot tell
+    STRONG from WEAK; their form can. Then WEAK's three triples arrive after
+    the board was read, and their next visit already counts them while
+    everyone else's card stays as it was. The next Reset's board grades the
+    09:00 predictions. The history is read a day a turn, never while the
+    Reset's boards publish, and until it is built the card keeps the 7-day
+    place, without a Likely range."""
     with domain_database(database_url) as connection_info:
-        story = _story(connection_info, archive_server, monkeypatch, *ALL_TAGS)
-        trophies = {tag: 5300 for tag in ALL_TAGS}
-        story.reset(day(1), {tag: (5300, SEASON) for tag in ALL_TAGS})
-
-        for start in HIST_DAYS:
-            story.reset(start, {tag: (trophies[tag], SEASON) for tag in ALL_TAGS})
-            for tag in ALL_TAGS:
-                if tag == STRONG:
-                    att = [40] * 8
-                    dfn = [20] * 8
-                elif tag == WEAK:
-                    att = [16] * 8
-                    dfn = [40] * 8
-                else:
-                    att = [30] * 8
-                    dfn = [30] * 8
-                story.players[tag].battles += attacks(start, *att) + defenses(start, *dfn)
-                trophies[tag] += sum(att) - sum(dfn)
-            story.reads(start + timedelta(hours=23, minutes=45), dict(trophies))
-            story.run_worker()
-
-        today_start = {tag: 5300 for tag in ALL_TAGS}
-        story.reset(TODAY, {tag: (5300, SEASON) for tag in ALL_TAGS})
-        for tag in ALL_TAGS:
-            story.players[tag].battles += [
-                Battle(TODAY + timedelta(hours=1), 30, True),
-                Battle(TODAY + timedelta(hours=2), 30, True),
-                Battle(TODAY + timedelta(hours=1, minutes=30), -30, False),
-                Battle(TODAY + timedelta(hours=2, minutes=30), -30, False),
-            ]
-        story.reads(NOW_MORNING - timedelta(minutes=5), dict(today_start))
-        story.run_worker()
-
-        _run_maintenance(connection_info, archive_server, monkeypatch, NOW_MORNING)
-
-        with psycopg.connect(connection_info) as connection:
-            feat_count = connection.execute(
-                "SELECT count(*) FROM player_rank_features"
-            ).fetchone()[0]
-            meta_count = connection.execute(
-                "SELECT count(*) FROM rank_predictor_meta"
-            ).fetchone()[0]
-
+        story = _story(connection_info, archive_server, monkeypatch, *TAGS)
+        _finished_days(story)
+        _this_morning(story)
+        _battles_known_at_once(connection_info)
+        finished = [row[0] for row in _rows(
+            connection_info,
+            """
+            SELECT DISTINCT boundary_at - interval '1 day'
+            FROM leaderboard_snapshots AS board
+            JOIN leaderboard_snapshot_entries AS entry ON entry.snapshot_id = board.id
+            WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at <= %s
+            ORDER BY 1 DESC
+            """, TODAY,
+        )]
+        read_days = "SELECT ranked_day_start FROM rank_predictor_days ORDER BY 1 DESC"
+        built = "SELECT as_of_day, cardinality(player_ids) FROM rank_predictor_history"
         api = ApiDatabase(as_api_role(connection_info))
         try:
+            with Maintenance(connection_info, archive_server, monkeypatch) as maintenance:
+                maintenance.turn(TODAY + timedelta(minutes=10))
+                turns = [_rows(connection_info, read_days)]
+                for _ in finished:
+                    maintenance.turn(NOW)
+                    turns.append(_rows(connection_info, read_days))
+                before = _rows(connection_info, built)
+                without = _card(api, api_dashboard.DashboardBoard(), STRONG)
+                maintenance.turn(NOW)
+            history = _rows(connection_info, built)
             board = api_dashboard.DashboardBoard()
-            strong_card = api_dashboard.get_player_today(
-                api, board, STRONG, now=NOW_MORNING, board_wait=api_dashboard.BOARD_WAIT_SECONDS
-            )
-            weak_card = api_dashboard.get_player_today(
-                api, board, WEAK, now=NOW_MORNING, board_wait=api_dashboard.BOARD_WAIT_SECONDS
-            )
-            projection = board.projection(NOW_MORNING, STRONG)
+            morning = {tag: _card(api, board, tag) for tag in TAGS}
+
+            story.players[WEAK].battles += [
+                Battle(NOW - timedelta(minutes=minutes), 40, True) for minutes in (12, 9, 6)
+            ]
+            story.read(WEAK, NOW - timedelta(minutes=1))
+            story.run_worker()
+            visit = {tag: _card(api, board, tag) for tag in TAGS}
         finally:
             api.close()
 
-        with psycopg.connect(connection_info) as connection:
-            checkpoint = connection.execute(
-                """
-                SELECT slot, model_version, cardinality(player_ids)
-                FROM rank_predictor_checkpoints
-                WHERE ranked_day_start = %s
-                """,
-                (TODAY,),
-            ).fetchone()
-
-        end_trophies = dict(today_start)
-        for tag in ALL_TAGS:
-            att = [40] * 6 if tag == STRONG else [16] * 6 if tag == WEAK else [30] * 6
-            dfn = [20] * 6 if tag == STRONG else [40] * 6 if tag == WEAK else [30] * 6
-            for idx, (g, l) in enumerate(zip(att, dfn, strict=True)):
-                story.players[tag].battles.append(
-                    Battle(TODAY + timedelta(hours=6 + idx), g, True)
-                )
-                story.players[tag].battles.append(
-                    Battle(TODAY + timedelta(hours=6 + idx, minutes=30), -l, False)
-                )
-            end_trophies[tag] += sum(att) - sum(dfn)
-        story.reads(TODAY + timedelta(hours=23, minutes=45), end_trophies)
-        story.reset(NEXT_DAY, {tag: (end_trophies[tag], SEASON) for tag in ALL_TAGS})
-        story.run_worker()
-
-        _run_maintenance(
-            connection_info, archive_server, monkeypatch, NEXT_DAY + timedelta(hours=2)
+        for tag, (gain, loss) in FORM.items():
+            left = 3 if tag == WEAK else 6
+            story.players[tag].battles += [
+                Battle(TODAY + timedelta(hours=6 + n), gain, True) for n in range(left)
+            ] + [
+                Battle(TODAY + timedelta(hours=6 + n, minutes=30), -loss, False)
+                for n in range(6)
+            ]
+        final = {
+            tag: 5300 + (3 * 40 + 3 * gain if tag == WEAK else 6 * gain) - 6 * loss
+            for tag, (gain, loss) in FORM.items()
+        }
+        story.reads(TODAY + timedelta(hours=23, minutes=45), final)
+        story.reset(day(5), {tag: (final[tag], SEASON) for tag in TAGS})
+        with Maintenance(connection_info, archive_server, monkeypatch) as maintenance:
+            maintenance.turn(MORNING_AFTER)
+        graded = _rows(
+            connection_info,
+            "SELECT ranked_day_start, slot, model_version, players, median_miss,"
+            " in_likely_range FROM rank_predictor_accuracy",
         )
+        ended = dict(_rows(
+            connection_info,
+            """
+            SELECT player.normalized_tag, entry.position
+            FROM leaderboard_snapshot_entries AS entry
+            JOIN players AS player ON player.id = entry.player_id
+            WHERE snapshot_id = (
+                SELECT id FROM leaderboard_snapshots
+                WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at = %s
+                ORDER BY version DESC LIMIT 1
+            )
+            """, day(5),
+        ))
 
-        with psycopg.connect(connection_info) as connection:
-            accuracy = connection.execute(
-                """
-                SELECT slot, model_version, player_count, median_abs_error, likely_coverage
-                FROM rank_predictor_accuracy
-                WHERE ranked_day_start = %s
-                """,
-                (TODAY,),
-            ).fetchone()
+    assert turns == [
+        [(start,) for start in finished[:count]] for count in range(len(finished) + 1)
+    ]
+    assert finished[:2] == [day(3), day(2)]
+    assert before == []
+    assert history == [(day(3), len(TAGS))]
+    assert without["projected_rank"] is not None
+    assert without["likely_range"] is None and without["milestone_odds"] is None
 
-    assert feat_count == len(ALL_TAGS)
-    assert meta_count == 1
-    assert projection is not None
-    assert projection.model_version == rank_predictor.MODEL_VERSION
-    assert strong_card is not None and weak_card is not None
-    for card in (strong_card, weak_card):
-        outer = card["rank_range"]
-        likely = card["likely_range"]
-        proj = card["projected_rank"]
-        assert outer is not None and likely is not None and proj is not None
-        assert outer["best"] <= likely["best"] <= proj <= likely["worst"] <= outer["worst"]
-        assert isinstance(card["milestone_odds"], list)
-    assert strong_card["projected_rank"] < weak_card["projected_rank"]
-    assert checkpoint == (16, rank_predictor.MODEL_VERSION, len(ALL_TAGS))
-    assert accuracy is not None
-    assert accuracy[0] == 16
-    assert accuracy[1] == rank_predictor.MODEL_VERSION
-    assert accuracy[2] == len(ALL_TAGS)
-    assert accuracy[3] >= 0.0
-    assert 0.0 <= accuracy[4] <= 1.0
+    assert morning[STRONG]["projected_rank"] < min(
+        morning[tag]["projected_rank"] for tag in PEERS
+    )
+    assert morning[WEAK]["projected_rank"] > max(
+        morning[tag]["projected_rank"] for tag in PEERS
+    )
+    for card in (*morning.values(), *visit.values()):
+        outer, likely, place = (
+            card["rank_range"], card["likely_range"], card["projected_rank"]
+        )
+        assert outer["best"] <= likely["best"] <= place <= likely["worst"] <= outer["worst"]
+
+    assert visit[WEAK]["projected_rank"] < morning[WEAK]["projected_rank"]
+    assert {tag: _shown(card) for tag, card in visit.items() if tag != WEAK} == {
+        tag: _shown(card) for tag, card in morning.items() if tag != WEAK
+    }
+
+    assert ended[STRONG] == 1 and ended[WEAK] == len(TAGS)
+    misses = sorted(abs(morning[tag]["projected_rank"] - ended[tag]) for tag in TAGS)
+    inside = [
+        morning[tag]["likely_range"]["best"] <= ended[tag]
+        <= morning[tag]["likely_range"]["worst"] for tag in TAGS
+    ]
+    assert graded == [(
+        TODAY, 16, rank_predictor.MODEL_VERSION, len(TAGS),
+        (misses[3] + misses[4]) / 2, np.float32(sum(inside) / len(TAGS)),
+    )]
+
+
+def test_history_follows_a_corrected_board_and_survives_a_failed_build(
+    database_url: str, archive_server, monkeypatch, capsys
+) -> None:
+    """A day is read again once a newer board replaced the one it was read
+    from over 6 hours ago, and a day 31 days back is dropped. A build that
+    fails leaves the last history in place for the dashboard, and the next
+    turn builds it."""
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *TAGS)
+        _finished_days(story)
+        story.reset(TODAY, {tag: (5300, SEASON) for tag in TAGS})
+        _battles_known_at_once(connection_info)
+
+        def boards() -> list[tuple]:
+            return _rows(
+                connection_info,
+                "SELECT ranked_day_start, snapshot_id FROM rank_predictor_days ORDER BY 1",
+            )
+
+        def built_at() -> datetime:
+            return _rows(connection_info, "SELECT built_at FROM rank_predictor_history")[0][0]
+
+        with Maintenance(connection_info, archive_server, monkeypatch) as maintenance:
+            for _ in range(6):
+                maintenance.turn(NOW)
+            read, first = boards(), built_at()
+            newest = read[-1][1]
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO rank_predictor_days (
+                        ranked_day_start, snapshot_id, player_ids, trophies, counts, pace
+                    ) SELECT %s, snapshot_id, player_ids, trophies, counts, pace
+                    FROM rank_predictor_days WHERE ranked_day_start = %s
+                    """, (TODAY - timedelta(days=31), day(3)),
+                )
+                older = "UPDATE rank_predictor_days SET snapshot_id = %s, built_at = %s" \
+                        " WHERE ranked_day_start = %s"
+                connection.execute(older, (read[0][1], NOW - timedelta(hours=5), day(3)))
+            maintenance.turn(NOW)
+            too_soon = boards()
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(older, (read[0][1], NOW - timedelta(hours=7), day(3)))
+            with monkeypatch.context() as broken:
+                broken.setattr(rank_history, "count_day", lambda *_: 1 / 0)
+                capsys.readouterr()
+                maintenance.turn(NOW)
+                said = capsys.readouterr().out
+                failed = boards(), built_at()
+            maintenance.turn(NOW)
+            corrected = boards()
+            maintenance.turn(NOW)
+            last = built_at()
+
+    assert read[-1][0] == day(3) and too_soon == [*read[:-1], (day(3), read[0][1])]
+    assert failed == (too_soon, first)
+    assert '"task": "rank_history", "error": "ZeroDivisionError"' in said
+    assert corrected == [*read[:-1], (day(3), newest)]
+    assert last > first

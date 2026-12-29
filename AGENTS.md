@@ -41,8 +41,8 @@ Use these exactly.
 - **Crew**: an invite-only group of up to 100 Legend League accounts, owned by Clash Lens accounts, with shared boards. Separate from Watchlists.
 - **Watchlist**: a private list of up to 20 players one Clash Lens account compares side by side; an account has at most 10.
 - **Default player**: the verified player, chosen on the website, that the Discord bot's /stats uses when no player is named.
-- **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, scored from each player's recent form, army switches and the last 7 days' finishes, and always falls inside the Next Reset range.
-- **Likely range**: the 8-of-10 finish band around the Projected place that shrinks as battles finish and always stays inside the Next Reset range.
+- **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, worked out from each player's recent form, today's battles and the last 7 days' finishes, and always falls inside the Next Reset range.
+- **Likely range**: the places around the Projected place that about 8 in 10 players finish inside, which narrows as battles finish and always stays inside the Next Reset range.
 - **Legends-wide average day**: what a finished Legend day this Season came to for an average Legend I player (attack trophies, defense trophies and net), leaving out days without a battle or not saved as Complete.
 - **Field meta movers**: the army types and troops whose share of the Top 10,000's attacks changed most between the newest 3 or 7 counted Legend days and the same number before them.
 - **Rank band**: players grouped by place on one Daily board, such as places 201 to 500, so a player can be compared with the group near them and no single player.
@@ -93,6 +93,7 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **Weekly league record**: one saved answer per player per week, Monday Reset to Monday Reset, saying Legend I, below Legend I or league unknown, with the evidence that decided it; Legend days, Daily board members, tracking and the Live board follow it.
 - **Missing-player pause**: when the latest profile check says "not found" after at least 30 days without a successful profile, one daily check replaces ordinary, Reset, weekly and discovery checks until a profile succeeds, without changing the Weekly league record.
 - **Unnamed army**: the armies in Other that share the same two largest attacking troops, added up so the alert check can say when one is popular enough to need a name.
+- **Rank history**: the worker's daily summary of each player's last 30 Legend days (trophies per attack and defense, attacks used and when, finishes and army switches) that the Projected place and Likely range are worked out from.
 - **Operations runbook**: the private step-by-step guide to running production (deploys, alerts, backups and restores, importing player lists), kept outside this repo and given to agents with their instructions.
 
 If you introduce a new term, add it here in the same PR. One plain sentence.

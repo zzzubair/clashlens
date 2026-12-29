@@ -1,17 +1,71 @@
 {
   "version": "rank-predictor-v1",
-  "trained_days": "2026-10-14 to 2026-12-28 (90-day causal history from 2026-09-30)",
-  "train_rows": 6459860,
-  "val_rows": 586710,
+  "trained_days": "2026-10-14 to 2026-12-22",
+  "history_from": "2026-09-30",
+  "round_chosen_on": "2026-12-23 to 2026-12-28",
+  "round": 8,
+  "loss_on_those_days": 2.2431,
+  "rows": 7051359,
   "features": 71,
   "hidden": 256,
   "bins": 161,
-  "day_shock_sd": 5.0,
-  "likely_quantiles": [
-    0.06,
-    0.94
-  ],
-  "best_epoch": 11,
-  "val_nll": 2.165,
-  "blind_season_c_nll": 2.3467
+  "day_shift": 5.0,
+  "night_shift": 0.8,
+  "likely_range_share": 0.8,
+  "unseen_test": {
+    "trained_days": "2026-10-14 to 2026-11-22",
+    "round_and_shifts_chosen_on": "2026-11-23 to 2026-11-29",
+    "tested_days": "2026-11-30 to 2026-12-28",
+    "tested_day_count": 29,
+    "averages_by_utc_hour": {
+      "09:00": {
+        "median_miss": 655,
+        "median_miss_7_day_method": 682,
+        "median_miss_top_200": 190,
+        "median_miss_top_200_7_day_method": 305,
+        "in_likely_range": 0.811,
+        "worst_day_in_likely_range": 0.79
+      },
+      "13:00": {
+        "median_miss": 503,
+        "median_miss_7_day_method": 524,
+        "median_miss_top_200": 119,
+        "median_miss_top_200_7_day_method": 196,
+        "in_likely_range": 0.815,
+        "worst_day_in_likely_range": 0.8
+      },
+      "17:00": {
+        "median_miss": 356,
+        "median_miss_7_day_method": 376,
+        "median_miss_top_200": 61,
+        "median_miss_top_200_7_day_method": 87,
+        "in_likely_range": 0.828,
+        "worst_day_in_likely_range": 0.81
+      },
+      "21:00": {
+        "median_miss": 219,
+        "median_miss_7_day_method": 226,
+        "median_miss_top_200": 32,
+        "median_miss_top_200_7_day_method": 42,
+        "in_likely_range": 0.847,
+        "worst_day_in_likely_range": 0.83
+      },
+      "01:00": {
+        "median_miss": 66,
+        "median_miss_7_day_method": 72,
+        "median_miss_top_200": 18,
+        "median_miss_top_200_7_day_method": 22,
+        "in_likely_range": 0.839,
+        "worst_day_in_likely_range": 0.81
+      },
+      "03:00": {
+        "median_miss": 38,
+        "median_miss_7_day_method": 41,
+        "median_miss_top_200": 9,
+        "median_miss_top_200_7_day_method": 12,
+        "in_likely_range": 0.806,
+        "worst_day_in_likely_range": 0.72
+      }
+    }
+  }
 }

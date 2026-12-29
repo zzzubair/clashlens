@@ -114,10 +114,9 @@ export function LegendDayCard({
           projected ? (
             <InfoTip label="What Projected place means">
               <p>
-                Projected place estimates your rank at the next Reset from your recent
-                form, army switches, and how players finished this Season. The likely
-                range covers 8 of 10 outcomes and narrows as battles finish; early in the
-                day it can still be hundreds of places out.
+                {likelyRange
+                  ? "Projected place estimates your rank at the next Reset from your recent form, today's battles and how players finished over the last 7 days. About 8 in 10 players finish inside their likely range, which narrows as battles finish."
+                  : "Projected place estimates your rank at the next Reset from how players in your spot finished over the last 7 days. It can be hundreds of places out while battles are left, and gets closer through the day."}
               </p>
             </InfoTip>
           ) : null

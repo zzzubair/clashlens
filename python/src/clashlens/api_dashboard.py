@@ -22,16 +22,21 @@ read, never one from before the Reset; each log's "no opponent, no battle"
 slots sit in a large saved record, so each saved day's are read once, not
 every minute.
 
-The projected place inside the range (projected_place.py) is worked out
-after each board read, from that read's trophies and open slots, each
-player's attacks on the three Legend days before today, when their newest
-battle that moved their trophies ended by the Daily board's rule
+The projected place inside the range, the Likely range and the finish odds
+(rank_predictor.py) are worked out after each board read, from that read's
+trophies and battles, each player's history over the last 30 days
+(rank_history.py) and attacks on the three Legend days before today, when
+their newest battle that moved their trophies ended by the Daily board's rule
 (analytics.latest_trophy_changes, here from each player's newest published
 log of today, each read once as published logs never change) and the saved
-examples of the last 7 days. It takes seconds of calculation, so it runs in
+examples of the last 7 days. While no history is saved, the projected place
+comes from those examples alone (projected_place.py), without a Likely range
+or odds. It takes seconds of calculation, so it runs in
 a separate Python process, one at a time, a board read meanwhile worked out
 right after, and requests look it up: until the first one of a Legend day
-finishes, and once the newest is 10 minutes old, it is left out. The
+finishes, and once the newest is 10 minutes old, it is left out. A player
+whose log has a battle that board read missed is worked out again alone, in
+the request. The
 dashboard asks again while the player's place is still to be worked out,
 not once today's projection found no day's examples saved, each follow-up
 waiting within its 4 seconds while it is worked out.
@@ -64,12 +69,12 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Condition, Lock, Thread
 from typing import Any, Literal, NamedTuple
 
-from . import army_types, projected_place, rank_predictor
+from . import army_types, projected_place, rank_history, rank_predictor
 from .api_db import ApiDatabase
 from .api_leaderboard import LiveBoardCache
 from .api_player_presentation import (
@@ -88,6 +93,7 @@ from .domain import (
     allocate_trophies,
     ranked_day_for,
 )
+from .rank_predictor import LivePlayer
 from .reconciliation import MAX_DAILY_ATTACKS, MAX_DAILY_DEFENSES
 
 BOARD_SECONDS = 60
@@ -197,7 +203,8 @@ SELECT DISTINCT ON (daily.player_id)
        COALESCE((ranked_day.input_evidence ->> 'zero_result_defense_slots')::int, 0),
        daily.state, daily.partial_reasons,
        daily.attack_gain,
-       COALESCE((ranked_day.input_evidence ->> 'zero_result_attack_slots')::int, 0)
+       COALESCE((ranked_day.input_evidence ->> 'zero_result_attack_slots')::int, 0),
+       daily.attack_three_star_count, daily.defense_three_star_count
 FROM api_player_daily_logs AS daily
 JOIN players AS player ON player.id = daily.player_id
 LEFT JOIN ranked_day_versions AS ranked_day
@@ -241,19 +248,6 @@ class _Ends(NamedTuple):
     worst: int
 
 
-class _Slots(NamedTuple):
-    basis: int
-    open_attacks: int
-    open_defenses: int
-    start_trophies: int = 0
-    done_attacks: int = 0
-    done_defenses: int = 0
-    done_attack_gain: int = 0
-    done_defense_loss: int = 0
-    done_attack_triples: int = 0
-    done_defense_triples: int = 0
-
-
 @dataclass(frozen=True)
 class _Board:
     day_start: datetime
@@ -262,22 +256,66 @@ class _Board:
     best_ends: list[int]
     worst_ends: list[int]
     similar: _Similar
-    slots_left: dict[str, _Slots]
+    players: dict[str, LivePlayer]
+
+
+class _Known(NamedTuple):
+    """What a projection knew about one player: their day so far, what
+    projected_place.activity calls them, and their id."""
+
+    live: LivePlayer
+    activity: int
+    player_id: int | None
 
 
 @dataclass(frozen=True)
 class _Projection:
+    """``scored`` is None while no history is saved."""
+
     day_start: datetime
     places: dict[str, int]
-    likely_ranges: dict[str, tuple[int, int]] = field(default_factory=dict)
-    milestone_odds: dict[str, tuple[dict[str, Any], ...]] = field(default_factory=dict)
-    model_version: str = ""
-    sim_sorted: Any = None
-    expected_avgs: dict[str, tuple[float, float]] = field(default_factory=dict)
+    scored: rank_predictor.BoardPrediction | None = None
+    history: rank_history.History | None = None
+    known: dict[str, _Known] | None = None
+
+
+class _ProjectionInputs(NamedTuple):
+    tags: list[str]
+    known: list[_Known]
+    latest: list[datetime | None]
+    examples: list[tuple[list[int], list[int], list[bool]]]
+    history: rank_history.History | None
 
 
 def _open(used: Any, allowed: int) -> int:
     return max(0, allowed - (0 if used is None else int(used)))
+
+
+def _live_player(
+    start: Any, attacks: Any, gained: Any, defended: Any, lost: Any,
+    triples: Any, lost_triples: Any, zero_attacks: int, zero_defenses: int,
+) -> LivePlayer | None:
+    """A published day so far, or None when it misses a count."""
+    if None in (start, attacks, gained, defended, lost):
+        return None
+    return LivePlayer(
+        start=int(start), trophies=int(start) + int(gained) - int(lost),
+        attacks=int(attacks), defenses=int(defended), gain=int(gained), loss=int(lost),
+        triples=int(triples or 0), lost_triples=int(lost_triples or 0),
+        open_attacks=_open(int(attacks) + zero_attacks, MAX_DAILY_ATTACKS),
+        open_defenses=_open(int(defended) + zero_defenses, MAX_DAILY_DEFENSES),
+    )
+
+
+def _attacked_at(player: LivePlayer, attacks: list[datetime], now: datetime) -> LivePlayer:
+    """``player`` with when they last attacked and how often in 2 hours."""
+    if not attacks:
+        return player
+    minutes = (now - max(attacks)).total_seconds() / 60
+    return player._replace(
+        minutes_since_attack=min(float(rank_predictor.NO_ATTACK_MINUTES), max(0.0, minutes)),
+        attacks_2h=sum(at >= now - rank_predictor.RECENT for at in attacks),
+    )
 
 
 def _read_board(
@@ -302,38 +340,22 @@ def _read_board(
         }
     slots = {version: slots[version] for version in versions if version in slots}
     ends: dict[str, _Ends] = {}
-    slots_left: dict[str, _Slots] = {}
+    players: dict[str, LivePlayer] = {}
     by_start: dict[int, _Defenses] = {}
     for row in live:
         tag, trophies = text_value(row[0]), row[2]
-        day_row = days.get(tag)
-        if day_row is None:
-            start = attacks = gained = defended = lost = tripled = version = att_tripled = None
-        else:
-            start, attacks, gained, defended, lost, tripled, version = day_row[:7]
-            att_tripled = day_row[7] if len(day_row) > 7 else None
-        zero_attacks, zero_defenses = slots.get(
-            -1 if version is None else int(version), (0, 0)
+        start, attacks, gained, defended, lost, tripled, version, triples = days.get(
+            tag, (None,) * 8
         )
-        if None in (start, attacks, gained, defended, lost):
-            basis, open_attacks, open_defenses = (
-                int(trophies), MAX_DAILY_ATTACKS, MAX_DAILY_DEFENSES
-            )
-            slot_info = _Slots(basis, open_attacks, open_defenses, basis)
-        else:
-            basis = int(start) + int(gained) - int(lost)
-            open_attacks = _open(int(attacks) + zero_attacks, MAX_DAILY_ATTACKS)
-            open_defenses = _open(int(defended) + zero_defenses, MAX_DAILY_DEFENSES)
-            slot_info = _Slots(
-                basis, open_attacks, open_defenses,
-                int(start), int(attacks), int(defended),
-                int(gained), int(lost), int(att_tripled or 0), int(tripled or 0),
-            )
+        player = _live_player(
+            start, attacks, gained, defended, lost, triples, tripled,
+            *slots.get(-1 if version is None else int(version), (0, 0)),
+        ) or LivePlayer.untouched(int(trophies))
         ends[tag] = _Ends(
-            basis + MAX_BATTLE_TROPHIES * open_attacks,
-            basis - MAX_BATTLE_TROPHIES * open_defenses,
+            player.trophies + MAX_BATTLE_TROPHIES * player.open_attacks,
+            player.trophies - MAX_BATTLE_TROPHIES * player.open_defenses,
         )
-        slots_left[tag] = slot_info
+        players[tag] = player
         if defended and start is not None:
             started = int(start)
             seen = by_start.get(started, _Defenses(0, 0, 0))
@@ -349,7 +371,7 @@ def _read_board(
         best_ends=sorted(end.best for end in ends.values()),
         worst_ends=sorted(end.worst for end in ends.values()),
         similar=_similar(by_start),
-        slots_left=slots_left,
+        players=players,
     ), slots
 
 
@@ -361,16 +383,13 @@ _Reports = tuple[tuple[bool, str, datetime, bool], ...]
 
 
 def _latest_changes(
-    connection: Any,
-    day_start: datetime,
-    reports: dict[int, _Reports],
-    *,
-    now: datetime | None = None,
-) -> tuple[dict[int, datetime], dict[int, float], dict[int, int], dict[int, _Reports]]:
+    connection: Any, day_start: datetime, reports: dict[int, _Reports]
+) -> tuple[dict[int, datetime], dict[int, list[datetime]], dict[int, _Reports]]:
     """When each player's newest battle that moved their trophies today
-    ended, by the Daily board's rule, plus minutes since their last attack
-    and attacks in the last 2 hours. ``reports`` holds the logs already read
-    and comes back with only today's newest."""
+    ended, by the Daily board's rule: at the attacker's report, from the
+    attacker's own log whether or not they are on the board, else 155
+    seconds after the defender's. Then when each attacked today. ``reports``
+    holds the logs already read and comes back with only today's newest."""
     newest = dict(connection.execute(_NEWEST_LOGS_SQL, {"day_start": day_start}).fetchall())
     kept = {log: reports[log] for log in newest.values() if log in reports}
     unread = [log for log in newest.values() if log not in kept]
@@ -387,86 +406,51 @@ def _latest_changes(
         for attack, battle, at, _ in events
         if attack
     }
-    ref_now = now or datetime.now(UTC)
-    two_hours_ago = ref_now - timedelta(hours=2)
     latest: dict[int, datetime] = {}
-    mins_since: dict[int, float] = {}
-    att_2h: dict[int, int] = {}
+    attacked: dict[int, list[datetime]] = {}
     for player, log in newest.items():
-        events = kept[log]
         ends = [
             at if attack else attack_ends.get(battle, at + _DEFENSE_REPORT_TO_END)
-            for attack, battle, at, moved in events
+            for attack, battle, at, moved in kept[log]
             if moved
         ]
         if ends:
             latest[player] = max(ends)
-        att_times = [at for attack, _, at, _ in events if attack]
-        if att_times:
-            mins_since[player] = min(
-                1440.0, max(0.0, (ref_now - max(att_times)).total_seconds() / 60.0)
-            )
-            att_2h[player] = sum(1 for at in att_times if two_hours_ago <= at <= ref_now)
-    return latest, mins_since, att_2h, kept
+        attacked[player] = [at for attack, _, at, _ in kept[log] if attack]
+    return latest, attacked, kept
 
 
 def _projection_inputs(
     connection: Any, now: datetime, board: _Board, reports: dict[int, _Reports]
-) -> tuple[tuple[Any, ...] | None, dict[int, _Reports]]:
-    """rank_predictor.predict_board's inputs for ``board``'s players, or
-    None before any day's examples are saved, and ``_latest_changes``'s
-    logs read."""
+) -> tuple[_ProjectionInputs | None, dict[int, _Reports]]:
+    """What ``board``'s projection is worked out from, or None before any
+    day's examples are saved, and ``_latest_changes``'s logs read."""
     examples = projected_place.read_examples(connection, now)
-    if examples is None or not board.slots_left:
+    if examples is None or not board.players:
         return None, reports
-    tags = list(board.slots_left)
+    tags = list(board.players)
     players = {
         text_value(row[0]): row[1:]
         for row in connection.execute(
             _PROJECTION_PLAYERS_SQL, {"tags": tags, "day_start": board.day_start}
         ).fetchall()
     }
-    latest, mins_since, att_2h, reports = _latest_changes(
-        connection, board.day_start, reports, now=now
-    )
-    found = [players.get(tag, (None, 0, 0)) for tag in tags]
-    player_ids = [int(pid) for pid, _, _ in found if pid is not None]
-    history_map, meta = rank_predictor.read_player_features(connection, player_ids)
-    history_rows = [
-        None if pid is None else history_map.get(int(pid))
-        for pid, _, _ in found
-    ]
-    stats = [
-        rank_predictor.LivePlayerStats(
-            start_trophies=slot.start_trophies or slot.basis,
-            cur_trophies=slot.basis,
-            done_attacks=slot.done_attacks,
-            done_defenses=slot.done_defenses,
-            done_attack_gain=slot.done_attack_gain,
-            done_defense_loss=slot.done_defense_loss,
-            done_attack_triples=slot.done_attack_triples,
-            done_defense_triples=slot.done_defense_triples,
-            open_attacks=slot.open_attacks,
-            open_defenses=slot.open_defenses,
-            mins_since_attack=1440.0 if pid is None else mins_since.get(int(pid), 1440.0),
-            attacks_last_2h=0 if pid is None else att_2h.get(int(pid), 0),
-            latest_change=None if pid is None else latest.get(int(pid)),
-        )
-        for slot, (pid, _, _) in zip(board.slots_left.values(), found, strict=True)
-    ]
-    activities = [
-        projected_place.activity(int(yesterday), int(before))
-        for _, yesterday, before in found
-    ]
-    return (
-        now,
+    latest, attacked, reports = _latest_changes(connection, board.day_start, reports)
+    known = []
+    for tag, live in board.players.items():
+        player_id, yesterday, before = players.get(tag, (None, 0, 0))
+        known.append(_Known(
+            _attacked_at(live, attacked.get(player_id, []), now),
+            projected_place.activity(int(yesterday), int(before)),
+            None if player_id is None else int(player_id),
+        ))
+    return _ProjectionInputs(
         tags,
-        stats,
-        activities,
+        known,
+        [None if player.player_id is None else latest.get(player.player_id)
+         for player in known],
         examples,
-        history_rows,
-        meta,
-        [None if pid is None else int(pid) for pid, _, _ in found],
+        rank_history.read_history(connection, now),
     ), reports
 
 
@@ -531,7 +515,7 @@ class DashboardBoard:
         self._projected_at = float("-inf")
         self._projecting = False
         self._reports: dict[int, _Reports] = {}
-        self._checkpoints: set[tuple[datetime, int, str]] = set()
+        self._checkpoint: tuple[datetime, int] | None = None
         self._past: dict[datetime, tuple[float, _Similar]] = {}
         self._past_read = Lock()
 
@@ -629,40 +613,29 @@ class DashboardBoard:
                 )
             if inputs is None:
                 return _Projection(board.day_start, {})
+            tags, known, latest, examples, history = inputs
+            live = [player.live for player in known]
+            activities = [player.activity for player in known]
+            # Projections from the same minute imagine the same days.
             seed = int(board.computed_at.timestamp()) // 60
-            if len(inputs) == 8:
-                now, tags, stats, activities, examples, history_rows, meta, player_ids = inputs
-                result = self._compute(
-                    rank_predictor.predict_board,
-                    now, tags, stats, activities, examples, history_rows, meta,
-                    seed=seed,
+            if history is None:
+                middles = self._compute(
+                    projected_place.middle_places,
+                    [player.trophies for player in live],
+                    [player.open_attacks for player in live],
+                    [player.open_defenses for player in live],
+                    activities, latest, tags, examples, seed=seed,
                 )
-            else:
-                tags = list(board.slots_left)
-                history_rows = [None] * len(tags)
-                meta = None
-                player_ids = [None] * len(tags)
-                result = self._compute(
-                    projected_place.middle_places, *inputs,
-                    seed=seed,
-                )
-            if isinstance(result, rank_predictor.BoardPrediction):
-                self._checkpoints = rank_predictor.save_checkpoint_if_due(
-                    database, board.day_start, board.computed_at,
-                    result, tags, player_ids, self._checkpoints,
-                )
-                return _Projection(
-                    day_start=board.day_start,
-                    places=result.places,
-                    likely_ranges=result.likely_ranges,
-                    milestone_odds=result.milestone_odds,
-                    model_version=result.model_version,
-                    sim_sorted=result.sim_sorted,
-                    expected_avgs=rank_predictor.expected_avgs(tags, history_rows, meta),
-                )
+                return _Projection(board.day_start, dict(zip(tags, middles, strict=True)))
+            ids = [player.player_id for player in known]
+            scored = self._compute(
+                rank_predictor.predict_board, board.computed_at, tags, live, activities,
+                latest, ids, examples, history, seed=seed,
+            )
+            self._keep_checkpoint(database, board.day_start, scored, ids)
             return _Projection(
-                day_start=board.day_start,
-                places=dict(zip(board.slots_left, result, strict=True)),
+                board.day_start, scored.places, scored, history,
+                dict(zip(tags, known, strict=True)),
             )
         except Exception as error:  # noqa: BLE001 - tried again after the next read
             print(
@@ -676,6 +649,30 @@ class DashboardBoard:
                 flush=True,
             )
             return None
+
+    def _keep_checkpoint(
+        self, database: ApiDatabase, day_start: datetime,
+        scored: rank_predictor.BoardPrediction, ids: list[int | None],
+    ) -> None:
+        """Save the first projection of each checkpoint hour, so the worker
+        can compare it with the finished day. The dashboard never needs it,
+        so a failure is only reported."""
+        slot = rank_predictor.checkpoint_slot(scored.computed_at)
+        if slot is None or self._checkpoint == (day_start, slot):
+            return
+        try:
+            with database.pool.connection() as connection:
+                rank_predictor.save_checkpoint(connection, day_start, slot, scored, ids)
+        except Exception as error:  # noqa: BLE001 - tried again with the next projection
+            print(
+                json.dumps({
+                    "event": "rank_predictor_checkpoint", "status": "failed",
+                    "error": type(error).__name__,
+                }),
+                flush=True,
+            )
+            return
+        self._checkpoint = (day_start, slot)
 
     def past_day(self, database: ApiDatabase, day_start: datetime) -> _Similar:
         """An earlier Legend day's defenses for comparing bases, read once
@@ -927,61 +924,47 @@ def _known(database: ApiDatabase, tag: str) -> bool:
         ).fetchone() is not None
 
 
-def _resolved_projection(
-    board: _Board | None,
-    projection: _Projection | None,
-    tag: str,
+def _shown_projection(
+    board: _Board | None, projection: _Projection | None, tag: str,
     today: tuple[Any, ...] | None,
-    now: datetime,
-) -> tuple[
-    dict[str, int] | None,
-    int | None,
-    dict[str, int] | None,
-    list[dict[str, Any]] | None,
-]:
+) -> dict[str, Any]:
+    """``tag``'s projected place, Likely range and finish odds, inside their
+    rank range, worked out again when ``today``, their newest log, has a
+    battle the projection missed."""
     outer = None if board is None else rank_range(board, tag)
-    if board is None or outer is None or projection is None or tag not in projection.places:
-        return outer, None, None, None
-    raw_p50 = projection.places[tag]
-    raw_likely = projection.likely_ranges.get(tag)
-    raw_odds = projection.milestone_odds.get(tag)
-    slot = board.slots_left.get(tag)
-    if (
-        projection.sim_sorted is not None
-        and slot is not None
-        and today is not None
-        and len(today) >= 13
-        and None not in (today[1], today[2], today[3], today[7], today[11])
-    ):
-        fresh_t = int(today[7]) + int(today[11]) - int(today[3])
-        fresh_oa = _open(int(today[1]) + int(today[12]), MAX_DAILY_ATTACKS)
-        fresh_od = _open(int(today[2]) + int(today[8]), MAX_DAILY_DEFENSES)
-        if (
-            fresh_oa < slot.open_attacks
-            or fresh_od < slot.open_defenses
-            or fresh_t != slot.basis
-        ):
-            att_avg, def_avg = projection.expected_avgs.get(tag, (30.0, 30.0))
-            raw_p50, raw_likely, raw_odds = rank_predictor.rescore_single_player(
-                projection.sim_sorted,
-                fresh_t,
-                fresh_oa,
-                fresh_od,
-                att_avg,
-                def_avg,
-                seed=(int(now.timestamp()) // 60) ^ hash(tag) & 0x7FFFFFFF,
-            )
-    proj = min(outer["worst"], max(outer["best"], raw_p50))
-    likely = (
-        None
-        if raw_likely is None
-        else {
-            "best": min(proj, max(outer["best"], raw_likely[0])),
-            "worst": max(proj, min(outer["worst"], raw_likely[1])),
-        }
+    place = None if board is None else projected_rank(board, projection, tag)
+    shown = {"rank_range": outer, "projected_rank": place, "likely_range": None,
+             "milestone_odds": None}
+    if outer is None or place is None or projection.scored is None:
+        return shown
+    scored = projection.scored
+    live, activity, player_id = projection.known[tag]
+    fresh = None if today is None else _live_player(
+        today[7], today[1], today[11], today[2], today[3], today[13], today[14],
+        int(today[12]), int(today[8]),
     )
-    odds = None if raw_odds is None else list(raw_odds)
-    return outer, proj, likely, odds
+    if fresh is not None and (fresh.trophies, fresh.open_attacks, fresh.open_defenses) != (
+        live.trophies, live.open_attacks, live.open_defenses
+    ):
+        attacks, _ = screen_events(today[5])
+        fresh = _attacked_at(
+            fresh,
+            [datetime.fromisoformat(event["battle_timestamp"]) for event in attacks],
+            scored.computed_at,
+        )
+        place, likely, odds = rank_predictor.rescore(
+            scored, projection.history, tag, fresh, activity, player_id,
+            moved=fresh.trophies != live.trophies,
+        )
+    else:
+        likely, odds = scored.likely[tag], scored.odds[tag]
+    low, high = outer["best"], outer["worst"]
+    place, best, worst = (min(high, max(low, value)) for value in (place, *likely))
+    return shown | {
+        "projected_rank": place,
+        "likely_range": {"best": min(place, best), "worst": max(place, worst)},
+        "milestone_odds": list(odds),
+    }
 
 
 def get_player_today(
@@ -1044,17 +1027,13 @@ def get_player_today(
     open_defenses, auto_each = _automatic_defense(
         today, previous, season_first_day=day.day_number == 1
     )
-    outer, proj, likely, odds = _resolved_projection(board, projection, tag, today, now)
     return {
         "tag": tag,
         "calendar": calendar_payload(now),
         "ranked_day_start": _iso(day.start),
         "season_day_number": day.day_number,
         "board_computed_at": None if board is None else _iso(board.computed_at),
-        "rank_range": outer,
-        "projected_rank": proj,
-        "likely_range": likely,
-        "milestone_odds": odds,
+        **_shown_projection(board, projection, tag, today),
         "projected_rank_pending": pending,
         "open_defenses": open_defenses,
         "automatic_defense_each": auto_each,
