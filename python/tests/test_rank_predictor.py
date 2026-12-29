@@ -1,9 +1,6 @@
-"""The 90-day rank predictor's own promises (rank_predictor.py,
-rank_history.py), on a made-up board big enough to have rivals.
-
-Zubair asked for a range that changes through the day as attacks and
-defenses happen and is tighter near the top, and for a visitor to be worked
-out again alone. The rest guards bugs found while reviewing the predictor.
+"""The rank predictor (rank_predictor.py, rank_history.py) on a made-up board
+big enough to have rivals: a Likely range that narrows as the day's battles
+happen, and one visitor worked out again alone as the whole board would be.
 """
 
 from __future__ import annotations
@@ -64,8 +61,12 @@ def _day(played: int) -> list[LivePlayer]:
 
 def _predict(
     known: rank_history.History, players: list[LivePlayer], hours: float,
+    changed: dict[int, int] | None = None,
 ) -> rank_predictor.BoardPrediction:
+    """``changed`` is the minute some players' trophies last changed, else
+    their own number."""
     ids = list(range(len(players)))
+    minutes = dict(zip(ids, ids, strict=True)) | (changed or {})
     keys = projected_place.situations(
         [player.trophies for player in players], [player.open_attacks for player in players],
         [player.open_defenses for player in players], [3] * len(players),
@@ -76,7 +77,7 @@ def _predict(
     ]
     return rank_predictor.predict_board(
         START + timedelta(hours=hours), [_tag(index) for index in ids], players,
-        [3] * len(players), [START + timedelta(minutes=index) for index in ids], ids,
+        [3] * len(players), [START + timedelta(minutes=minutes[index]) for index in ids], ids,
         [(keys, changes, [change != 0 for change in changes])], known, seed=7,
     )
 
@@ -120,7 +121,8 @@ def test_a_visit_with_nothing_new_shows_what_the_board_shows(known) -> None:
     board = _predict(known, players, 9)
     for player in range(0, SIZE, 40):
         again = rank_predictor.rescore(
-            board, known, _tag(player), players[player], 3, player, moved=False
+            board, known, _tag(player), players[player], 3, player,
+            START + timedelta(minutes=player),
         )
         tag = _tag(player)
         assert again == (board.places[tag], board.likely[tag], board.odds[tag])
@@ -141,10 +143,32 @@ def test_a_visit_after_a_triple_moves_up_and_after_a_loss_moves_down(known) -> N
         lost_triples=1, open_defenses=3,
     )
     up, down = (
-        rank_predictor.rescore(board, known, _tag(player), live, 3, player, moved=True)
+        rank_predictor.rescore(
+            board, known, _tag(player), live, 3, player, START + timedelta(hours=9)
+        )
         for live in (won, lost)
     )
     assert up.place < board.places[_tag(player)] < down.place
+
+
+@pytest.mark.parametrize(("last_battle", "place"), [(605, 11), (601.5, 12), (30, 13)])
+def test_a_visitor_done_level_with_rivals_is_placed_by_when_they_last_changed(
+    known, last_battle: float, place: int
+) -> None:
+    """Players 10, 11 and 12 finish on the same trophies: 11 and 12's last
+    change was 601 and 602 minutes in. A +40 and a -40 finish the visitor,
+    player 10, and arrive after the board was read, in time or late. The
+    Daily board puts the latest change first (analytics.latest_change_order_key)."""
+    players = _day(8)
+    for player in (11, 12):
+        players[player] = players[player]._replace(trophies=players[10].trophies)
+    done = players[10]
+    players[10] = done._replace(attacks=7, defenses=7, open_attacks=1, open_defenses=1)
+    board = _predict(known, players, 11, {11: 601, 12: 602})
+    again = rank_predictor.rescore(
+        board, known, _tag(10), done, 3, 10, START + timedelta(minutes=last_battle)
+    )
+    assert again == (place, (place, place), ())
 
 
 def test_history_adds_up_battles_and_assumes_the_usual_of_a_new_player(known) -> None:

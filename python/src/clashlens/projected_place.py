@@ -1,11 +1,13 @@
-"""The projected place at the next Reset: one estimated place for every
-player, always inside the outer range (api_dashboard.rank_range).
+"""The 7-day method: the projected place at the next Reset that the dashboard
+falls back to while the rank predictor (rank_predictor.py) has no player
+history saved. The predictor also reads this module's examples.
 
-The dashboard imagines the rest of the Legend day 200 times, in a separate
-process after each read of its shared board, so no request waits for it.
-In each, every player's trophy change from now to the Reset is copied from
-a player who, at
-the same 15-minute step of one of the last 7 finished Legend days, was in the
+It gives every player one estimated place, always inside the outer range
+(api_dashboard.rank_range). It imagines the rest of the Legend day 200 times,
+in a separate process after a read of the dashboard's shared board, so no
+request waits for it. In each, every player's trophy change from now to the
+Reset is copied from a player who, at the same 15-minute step of one of the
+last 7 finished Legend days, was in the
 same situation: the same attacks and defenses still open, the same activity
 (all 8 attacks the day before, 1-7, none but some in the two days before, or
 none in three days) and the same level (Top 200, 201-1,000, or below that

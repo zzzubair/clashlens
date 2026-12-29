@@ -1,10 +1,8 @@
-"""End to end: the 90-day rank predictor, from saved game data through the
-real worker's maintenance to the Legend day card's API response and the
-morning-after comparison with the published Daily board.
-
-Zubair asked for a place and a range that use everything known about a
-player, recent form most, move with every battle and are checked against
-what really happened, without holding up the Reset's boards.
+"""End to end: the rank predictor, from saved game data through the real
+worker's maintenance to the Legend day card's API response and the
+morning-after comparison with the published Daily board. The place and range
+follow each player's recent form, move with every battle and are checked
+against what really happened, without holding up the Reset's boards.
 
 ``FORM`` is what each player's attacks win and their defenses lose, every
 day. ``LEVEL`` is the total their form brings all of them to today. ``NOW`` is
@@ -13,6 +11,7 @@ day. ``LEVEL`` is the total their form brings all of them to today. ``NOW`` is
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import Self
 
@@ -32,6 +31,7 @@ from reset_scenarios_postgres_support import (
 
 from clashlens import (
     api_dashboard,
+    boundary,
     projected_place,
     queue_refresh,
     rank_history,
@@ -143,32 +143,46 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
     STRONG from WEAK; their form can. Then WEAK's three triples arrive after
     the board was read, and their next visit already counts them while
     everyone else's card stays as it was. The next Reset's board grades the
-    09:00 predictions. The history is read a day a turn, never while the
-    Reset's boards publish, and until it is built the card keeps the 7-day
-    place, without a Likely range."""
+    09:00 predictions, and a newer version of it grades them again.
+
+    The history is read a day a turn, never in the Reset's quiet hours, and
+    until it is built the card keeps the 7-day place, without a Likely
+    range. The last Reset's board is still waiting when the reading starts:
+    the first turn starts its build while older days are left to read."""
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *TAGS)
         _finished_days(story)
-        _this_morning(story)
+        with monkeypatch.context() as waiting:
+            waiting.setattr(boundary, "past_reset_build_waits", lambda *_: True)
+            _this_morning(story)
         _battles_known_at_once(connection_info)
-        finished = [row[0] for row in _rows(
-            connection_info,
-            """
+        newest_board = """
+            SELECT max(boundary_at) FROM leaderboard_snapshots
+            WHERE snapshot_kind = 'frozen' AND state = 'published'
+        """
+        published = [_rows(connection_info, newest_board)[0][0]]
+        boards = """
             SELECT DISTINCT boundary_at - interval '1 day'
             FROM leaderboard_snapshots AS board
             JOIN leaderboard_snapshot_entries AS entry ON entry.snapshot_id = board.id
             WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at <= %s
             ORDER BY 1 DESC
-            """, TODAY,
-        )]
+        """
         read_days = "SELECT ranked_day_start FROM rank_predictor_days ORDER BY 1 DESC"
         built = "SELECT as_of_day, cardinality(player_ids) FROM rank_predictor_history"
         api = ApiDatabase(as_api_role(connection_info))
         try:
             with Maintenance(connection_info, archive_server, monkeypatch) as maintenance:
-                maintenance.turn(TODAY + timedelta(minutes=10))
+                with monkeypatch.context() as waiting:
+                    waiting.setattr(boundary, "past_reset_build_waits", lambda *_: True)
+                    maintenance.turn(TODAY + timedelta(minutes=10))
                 turns = [_rows(connection_info, read_days)]
-                for _ in finished:
+                maintenance.turn(NOW)
+                turns.append(_rows(connection_info, read_days))
+                story.run_jobs(*story.jobs("build_snapshot"))
+                published.append(_rows(connection_info, newest_board)[0][0])
+                finished = _rows(connection_info, boards, TODAY)
+                for _ in finished[1:]:
                     maintenance.turn(NOW)
                     turns.append(_rows(connection_info, read_days))
                 before = _rows(connection_info, built)
@@ -201,13 +215,20 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
         }
         story.reads(TODAY + timedelta(hours=23, minutes=45), final)
         story.reset(day(5), {tag: (final[tag], SEASON) for tag in TAGS})
+        grades = (
+            "SELECT ranked_day_start, slot, model_version, players, median_miss,"
+            " in_likely_range, snapshot_id FROM rank_predictor_accuracy"
+        )
         with Maintenance(connection_info, archive_server, monkeypatch) as maintenance:
             maintenance.turn(MORNING_AFTER)
-        graded = _rows(
-            connection_info,
-            "SELECT ranked_day_start, slot, model_version, players, median_miss,"
-            " in_likely_range FROM rank_predictor_accuracy",
-        )
+            graded = _rows(connection_info, grades)
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE rank_predictor_accuracy SET median_miss = 99, snapshot_id ="
+                    " (SELECT min(id) FROM leaderboard_snapshots)"
+                )
+            maintenance.turn(MORNING_AFTER)
+            regraded = _rows(connection_info, grades)
         ended = dict(_rows(
             connection_info,
             """
@@ -222,10 +243,11 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
             """, day(5),
         ))
 
+    assert published == [day(3), TODAY]
+    assert finished[:3] == [(day(3),), (day(2),), (day(1),)]
     assert turns == [
-        [(start,) for start in finished[:count]] for count in range(len(finished) + 1)
+        [], [(day(2),)], *(finished[:count] for count in range(2, len(finished) + 1))
     ]
-    assert finished[:2] == [day(3), day(2)]
     assert before == []
     assert history == [(day(3), len(TAGS))]
     assert without["projected_rank"] is not None
@@ -254,10 +276,11 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
         morning[tag]["likely_range"]["best"] <= ended[tag]
         <= morning[tag]["likely_range"]["worst"] for tag in TAGS
     ]
-    assert graded == [(
+    assert [row[:-1] for row in graded] == [(
         TODAY, 16, rank_predictor.MODEL_VERSION, len(TAGS),
         (misses[3] + misses[4]) / 2, np.float32(sum(inside) / len(TAGS)),
     )]
+    assert regraded == graded
 
 
 def test_history_follows_a_corrected_board_and_survives_a_failed_build(
@@ -316,6 +339,9 @@ def test_history_follows_a_corrected_board_and_survives_a_failed_build(
 
     assert read[-1][0] == day(3) and too_soon == [*read[:-1], (day(3), read[0][1])]
     assert failed == (too_soon, first)
-    assert '"task": "rank_history", "error": "ZeroDivisionError"' in said
+    assert {
+        "event": "worker_maintenance", "status": "failed", "task": "rank_history",
+        "error": "ZeroDivisionError",
+    } in [json.loads(line) for line in said.splitlines() if line.startswith("{")]
     assert corrected == [*read[:-1], (day(3), newest)]
     assert last > first

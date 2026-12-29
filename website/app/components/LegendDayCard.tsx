@@ -118,6 +118,12 @@ export function LegendDayCard({
                   ? "Projected place estimates your rank at the next Reset from your recent form, today's battles and how players finished over the last 7 days. About 8 in 10 players finish inside their likely range, which narrows as battles finish."
                   : "Projected place estimates your rank at the next Reset from how players in your spot finished over the last 7 days. It can be hundreds of places out while battles are left, and gets closer through the day."}
               </p>
+              {likelyRange && range ? (
+                <p>
+                  Next Reset range: best {rankText(range.best)}, worst{" "}
+                  {rankText(range.worst)}.
+                </p>
+              ) : null}
             </InfoTip>
           ) : null
         }
@@ -182,8 +188,9 @@ export function LegendDayCard({
       </div>
       {/* Last Reset and Now are seen; the next Reset is a forecast, so it
           is named the projected place, drawn lighter, and its ember diamond
-          sits on the Next Reset range it always falls in, on the line under
-          the three. Before a projection the range is Next Reset's number. */}
+          sits on the line under the three: on the Likely range, or on the
+          Next Reset range, every place still possible, until there is one.
+          Before a projection the Next Reset range is Next Reset's number. */}
       <div className="legend-day-places">
         <dl className="legend-day-ranks">
           <div>
@@ -238,7 +245,7 @@ export function LegendDayCard({
               {likelyRange ? "Likely range" : "Next Reset range"}
             </span>
             <span>
-              <small>best </small>
+              {likelyRange ? null : <small>best </small>}
               {rankText(shownRange.best)}
             </span>
             <span
@@ -251,7 +258,7 @@ export function LegendDayCard({
               aria-hidden="true"
             />
             <span>
-              <small>worst </small>
+              {likelyRange ? <span className="sr-only">to </span> : <small>worst </small>}
               {rankText(shownRange.worst)}
             </span>
           </p>

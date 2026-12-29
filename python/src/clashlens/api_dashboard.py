@@ -930,7 +930,8 @@ def _shown_projection(
 ) -> dict[str, Any]:
     """``tag``'s projected place, Likely range and finish odds, inside their
     rank range, worked out again when ``today``, their newest log, has a
-    battle the projection missed."""
+    battle the projection missed. A finish that range already makes certain
+    or impossible has no odds."""
     outer = None if board is None else rank_range(board, tag)
     place = None if board is None else projected_rank(board, projection, tag)
     shown = {"rank_range": outer, "projected_rank": place, "likely_range": None,
@@ -946,15 +947,18 @@ def _shown_projection(
     if fresh is not None and (fresh.trophies, fresh.open_attacks, fresh.open_defenses) != (
         live.trophies, live.open_attacks, live.open_defenses
     ):
-        attacks, _ = screen_events(today[5])
-        fresh = _attacked_at(
-            fresh,
-            [datetime.fromisoformat(event["battle_timestamp"]) for event in attacks],
-            scored.computed_at,
+        attacked, defended = (
+            [(datetime.fromisoformat(event["battle_timestamp"]), event["trophy_change"])
+             for event in events]
+            for events in screen_events(today[5])
         )
+        fresh = _attacked_at(fresh, [at for at, _ in attacked], scored.computed_at)
+        ended = [at for at, change in attacked if change] + [
+            at + _DEFENSE_REPORT_TO_END for at, change in defended if change
+        ]
         place, likely, odds = rank_predictor.rescore(
             scored, projection.history, tag, fresh, activity, player_id,
-            moved=fresh.trophies != live.trophies,
+            max(ended, default=None),
         )
     else:
         likely, odds = scored.likely[tag], scored.odds[tag]
@@ -963,7 +967,7 @@ def _shown_projection(
     return shown | {
         "projected_rank": place,
         "likely_range": {"best": min(place, best), "worst": max(place, worst)},
-        "milestone_odds": list(odds),
+        "milestone_odds": [odd for odd in odds if low <= odd["rank"] < high],
     }
 
 

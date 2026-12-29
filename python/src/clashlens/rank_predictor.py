@@ -33,6 +33,7 @@ same training, stopped at 22 November, did on 29 days it had not seen.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -142,7 +143,8 @@ class _Correction(NamedTuple):
 @dataclass(frozen=True, slots=True)
 class BoardPrediction:
     """``scores`` is every player's final trophies on each imagined day, in
-    ``columns`` order, with the tie order as the fraction."""
+    ``columns`` order, with the tie order as the fraction, and ``tie_order``
+    everyone's analytics.latest_change_order_key, sorted."""
 
     computed_at: datetime
     places: dict[str, int]
@@ -153,7 +155,7 @@ class BoardPrediction:
     pools: _Pools
     field: _Field
     correction: _Correction
-    ties: np.ndarray
+    tie_order: list[tuple[Any, ...]]
     seed: int
 
 
@@ -454,11 +456,13 @@ def predict_board(
         [player.open_defenses for player in players], activities,
     ))
     correction = _correction(now, answer, live, pools)
-    order = sorted(
-        range(size), key=lambda i: latest_change_order_key(latest_changes[i], tags[i])
-    )
+    keys = [
+        latest_change_order_key(change, tag)
+        for change, tag in zip(latest_changes, tags, strict=True)
+    ]
+    order = sorted(range(size), key=keys.__getitem__)
     still_tie = np.empty(size)
-    still_tie[order] = STILL * np.arange(size - 1, -1, -1) / size
+    still_tie[order] = STILL * np.arange(size, 0, -1) / (size + 1)
     scores = _finishes(seed, 0, live, answer, correction, still_tie)
     places = np.empty((DRAWS, size), dtype=np.int32)
     for day, ranked in enumerate(np.argsort(-scores, axis=1)):
@@ -474,18 +478,18 @@ def predict_board(
         pools=pools,
         field=board,
         correction=correction,
-        ties=still_tie,
+        tie_order=[keys[column] for column in order],
         seed=seed,
     )
 
 
 def rescore(
     board: BoardPrediction, history: rank_history.History, tag: str, player: LivePlayer,
-    activity: int, player_id: int | None, *, moved: bool,
+    activity: int, player_id: int | None, latest_change: datetime | None,
 ) -> Placed:
     """One player of ``board`` whose battle came in after it was scored,
-    against everyone else's saved finishes. If it ``moved`` their trophies,
-    their change is now the newest among equal trophies."""
+    against everyone else's saved finishes, in the board's order for equal
+    trophies: ``latest_change`` is when their trophies last changed."""
     column = board.columns[tag]
     live = LivePlayer(*np.array([player], dtype=np.float64).T)
     answer = _answer(
@@ -495,13 +499,15 @@ def rescore(
             board.field.trophies.tolist(),
         ),
     )
+    size = len(board.columns)
+    ahead = bisect_left(board.tie_order, latest_change_order_key(latest_change, tag))
     finish = _finishes(
         board.seed, column, live, answer, board.correction,
-        np.array([STILL]) if moved else board.ties[column : column + 1],
+        np.array([STILL * (size - ahead + 0.5) / (size + 1)]),
     )
     above = board.scores > finish
     above[:, column] = False
-    return _placed(1 + above.sum(axis=1, keepdims=True), len(board.columns))[0]
+    return _placed(1 + above.sum(axis=1, keepdims=True), size)[0]
 
 
 def checkpoint_slot(now: datetime) -> int | None:
@@ -538,8 +544,8 @@ def _now() -> datetime:
 
 def refresh_accuracy(database: Any) -> None:
     """Once an hour outside the Reset's quiet window, on the worker's
-    maintenance timer: compare finished days' checkpoints with their Daily
-    board, keep how far off they were, and delete old ones."""
+    maintenance timer: compare finished days' checkpoints with their newest
+    Daily board, keep how far off they were, and delete old ones."""
     global _next_accuracy_at
     now = _now()
     if monotonic() < _next_accuracy_at or (
@@ -565,8 +571,9 @@ def _grade_checkpoints(connection: Any, today: datetime) -> None:
         ) AS board
         WHERE kept.ranked_day_start < %s AND NOT EXISTS (
             SELECT 1 FROM rank_predictor_accuracy AS graded
-            WHERE (graded.ranked_day_start, graded.slot, graded.model_version)
-                = (kept.ranked_day_start, kept.slot, kept.model_version)
+            WHERE (graded.ranked_day_start, graded.slot, graded.model_version,
+                   graded.snapshot_id)
+                = (kept.ranked_day_start, kept.slot, kept.model_version, board.id)
         )
         """,
         (today,),
@@ -584,6 +591,11 @@ def _grade_checkpoints(connection: Any, today: datetime) -> None:
             continue
         place, guess, best, worst = rows.T
         missed = np.abs(guess - place)
+        connection.execute(
+            "DELETE FROM rank_predictor_accuracy"
+            " WHERE (ranked_day_start, slot, model_version) = (%s, %s, %s)",
+            (day_start, slot, version),
+        )
         connection.execute(
             """
             INSERT INTO rank_predictor_accuracy (
