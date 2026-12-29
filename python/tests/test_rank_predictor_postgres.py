@@ -212,6 +212,8 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
         }
         story.reads(TODAY + timedelta(hours=23, minutes=45), final)
         story.reset(day(6), {tag: (final[tag], SEASON) for tag in TAGS})
+        story.reads(day(6) + timedelta(minutes=20), final)
+        story.run_worker()
         grades = (
             "SELECT ranked_day_start, slot, model_version, players, median_miss,"
             " in_likely_range, snapshot_id FROM rank_predictor_accuracy"
