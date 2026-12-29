@@ -385,8 +385,10 @@ export function pagePerformance(
  * - `loading`: being fetched and set up.
  *   Until it is `ready`, up to 50 events tracked after Accept wait in
  *   `queue`; later ones are dropped.
- * - `ready`: loaded. The waiting events went first, each under the choice of
- *   that moment, and every later event goes at once.
+ * - `ready`: waiting events go first, each under the choice of that moment.
+ *   A restored page can miss a Decline followed by Accept. While `restorePending`
+ *   is set, drop counts until PostHog can read the saved visitor ID again.
+ *   A failed parse leaves the in-memory ID intact, so clear it before loading.
  * - `failed`: it could not load; events are dropped until the page loads
  *   again, which is the only retry.
  *
@@ -405,6 +407,7 @@ type ClientLoad =
 let load: ClientLoad = { kind: "notLoaded", queue: [] };
 const readyClient = (): PostHog | null => (load.kind === "ready" ? load.posthog : null);
 let clientCounting = false;
+let restorePending = false;
 let unsavedChoice: AnalyticsChoice | undefined;
 let reopened = false;
 let watchingTabs = false;
@@ -430,9 +433,9 @@ export function analyticsWithdrawals(): number {
  * Where the visitor's choice stands in this tab: `undecided` (no choice
  * saved), `accepted`, `declined`, or `reopened` (a choice was made and the
  * question is showing again, the old choice still in force until a new one).
- * Accept or Decline saves it in this browser, or for this page only when the
- * browser refuses to save it; a choice saved in another tab reaches this one
- * at once. A Decline anywhere withdraws counting here too.
+ * If the browser refuses to save a choice, it applies only to this page.
+ * On restore, keep an unsaved Decline but recheck an unsaved Accept against
+ * the saved choice: another tab may have withdrawn consent before the restore.
  */
 export type ConsentStage = "undecided" | "accepted" | "declined" | "reopened";
 
@@ -457,10 +460,23 @@ function forgetPostHog(): void {
   }
 }
 
+function refreshVisitor(posthog: PostHog): boolean {
+  if (!posthog.persistence) return false;
+  const previous = posthog.get_distinct_id();
+  delete posthog.persistence.props.distinct_id;
+  posthog.persistence.load(true);
+  const current = posthog.get_distinct_id();
+  if (!current) return false;
+  if (current !== previous) posthog.sessionManager?.resetSessionId();
+  return true;
+}
+
 function applyChoice(
   posthog: PostHog,
   accepted = analyticsChoice() === "accepted",
 ): boolean {
+  if (accepted && restorePending && !refreshVisitor(posthog)) return false;
+  restorePending = false;
   if (accepted && !clientCounting) {
     posthog.opt_in_capturing({ captureEventName: false });
   } else if (!accepted && clientCounting) {
@@ -507,6 +523,16 @@ export function reopenAnalyticsChoice(): void {
 export function onAnalyticsChoiceChange(listener: () => void): () => void {
   if (!watchingTabs) {
     watchingTabs = true;
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (!event.persisted) return;
+        if (unsavedChoice === "accepted") unsavedChoice = undefined;
+        restorePending = load.kind === "ready";
+        notifyChoice();
+      },
+      true,
+    );
     window.addEventListener("storage", (event) => {
       if (event.key === ANALYTICS_CHOICE_KEY || event.key === null) {
         unsavedChoice = undefined;

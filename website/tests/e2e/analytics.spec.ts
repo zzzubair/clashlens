@@ -425,6 +425,136 @@ test("a Decline another tab made is applied even if it accepted again before thi
   expect(ids()[1]).not.toBe(ids()[0]);
 });
 
+async function saveAcceptedPage(page: Page) {
+  const { events } = await fakePostHog(page);
+  await page.addInitScript(() => {
+    const holdNotices = (event: StorageEvent) => event.stopImmediatePropagation();
+    window.addEventListener("storage", holdNotices, true);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.removeEventListener("storage", holdNotices, true);
+    });
+  });
+  await page.goto(`${analyticsFixtureOrigin}/privacy`);
+  await banner(page).getByRole("button", { name: "Accept" }).click();
+  await expect.poll(() => events[0]?.properties.distinct_id).toEqual(expect.any(String));
+  await page.evaluate(() => {
+    window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+  });
+  return events;
+}
+
+async function restorePage(page: Page, acceptNotice = false) {
+  await page.evaluate(
+    ({ key, acceptNotice }) => {
+      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      if (acceptNotice) {
+        window.dispatchEvent(new StorageEvent("storage", { key, newValue: "accepted" }));
+      }
+    },
+    { key: choiceKey, acceptNotice },
+  );
+}
+
+async function declineInOtherTab(other: Page, id: unknown) {
+  const { events } = await fakePostHog(other);
+  await other.goto(`${analyticsFixtureOrigin}/privacy`);
+  await expect.poll(() => events[0]?.properties.distinct_id).toBe(id);
+  await reopenFromFooter(other);
+  await banner(other).getByRole("button", { name: "Decline" }).click();
+  expect(await storedKeys(other)).toEqual([choiceKey]);
+  return events;
+}
+
+for (const notice of ["neither notice", "only Accept"]) {
+  test(`after Decline and Accept in another tab, a restored page uses the new visitor ID with ${notice}`, async ({
+    page,
+    context,
+  }) => {
+    const events = await saveAcceptedPage(page);
+    const original = events[0].properties;
+    const other = await context.newPage();
+    const second = await declineInOtherTab(other, original.distinct_id);
+    await reopenFromFooter(other);
+    await banner(other).getByRole("button", { name: "Accept" }).click();
+    await expect
+      .poll(() => second[1]?.properties.distinct_id)
+      .toEqual(expect.any(String));
+    const current = second[1].properties.distinct_id;
+    expect(current).not.toBe(original.distinct_id);
+    expect(events).toHaveLength(1);
+
+    await restorePage(page, notice === "only Accept");
+    await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
+    await expect.poll(() => events[1]?.properties.route).toBe("blog");
+    const restored = events[1].properties;
+    expect(restored.distinct_id).toBe(current);
+    const saved = await page.evaluate((key) => localStorage.getItem(key), storedId);
+    expect(JSON.parse(saved!).distinct_id).toBe(current);
+    for (const key of ["$device_id", "$session_id", "$window_id"]) {
+      expect(restored[key]).not.toBe(original[key]);
+    }
+  });
+}
+
+test("a restored page applies a continuing Decline before its storage notice", async ({
+  page,
+  context,
+}) => {
+  const events = await saveAcceptedPage(page);
+  await declineInOtherTab(await context.newPage(), events[0].properties.distinct_id);
+  await expect(page.getByText("You accepted visitor counting")).toBeVisible();
+  await restorePage(page);
+  await expect(page.getByText("You declined visitor counting")).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
+  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  expect(await storedKeys(page)).toEqual([choiceKey]);
+  expect(events).toHaveLength(1);
+  await reopenFromFooter(page);
+  await banner(page).getByRole("button", { name: "Accept" }).click();
+  await expect.poll(() => events[1]?.properties.route).toBe("blog");
+  expect(events[1].properties.distinct_id).not.toBe(events[0].properties.distinct_id);
+});
+
+test("a restored page keeps the same visit when acceptance is uninterrupted", async ({
+  page,
+}) => {
+  const events = await saveAcceptedPage(page);
+  const { distinct_id, $session_id } = events[0].properties;
+  await restorePage(page);
+  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
+  await expect
+    .poll(() => events[1]?.properties)
+    .toMatchObject({
+      route: "blog",
+      distinct_id,
+      $session_id,
+    });
+});
+
+test("a restored page skips counts until it can confirm the saved visitor ID", async ({
+  page,
+}) => {
+  const events = await saveAcceptedPage(page);
+  const saved = await page.evaluate((key) => {
+    const record = localStorage.getItem(key)!;
+    localStorage.removeItem(key);
+    return record;
+  }, storedId);
+  await restorePage(page);
+  await page.getByRole("banner").getByRole("link", { name: "Blog" }).click();
+  await expect(page.getByRole("heading", { name: "Blog", level: 1 })).toBeVisible();
+  expect(await storedKeys(page)).not.toContain(storedId);
+  await page.evaluate(
+    ([key, value]) => localStorage.setItem(key, value),
+    [storedId, saved],
+  );
+  await page.goBack();
+  await expect
+    .poll(() => events.map(({ properties }) => properties.route))
+    .toEqual(["privacy", "privacy"]);
+  expect(events[1].properties.distinct_id).toBe(events[0].properties.distinct_id);
+});
+
 /** This page can never save the choice itself. */
 async function choiceCannotBeSaved(page: Page) {
   await page.addInitScript((key) => {
