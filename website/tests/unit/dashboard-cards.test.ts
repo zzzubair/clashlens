@@ -1088,8 +1088,8 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     const incoming = text(cards["incoming-armies"]!);
     expect(incoming).toContain("Tomorrow's incoming armies");
     expect(incoming).toContain("Around #240 (places #40 to #440)");
-    expect(incoming).toContain("Thrower 42% 28%");
-    expect(incoming).toContain("Hydra 25% 21%");
+    expect(incoming).toContain("Thrower Near you 42% Legends 28%");
+    expect(incoming).toContain("Hydra Near you 25% Legends 21%");
 
     // One read of today serves both cards; each army card starts at 7 days.
     const reads = python.requests.filter(({ path }) =>

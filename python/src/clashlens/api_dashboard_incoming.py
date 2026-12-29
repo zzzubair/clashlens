@@ -2,28 +2,33 @@
 projected Reset rank on the newest counted Legend day.
 
 A player's target rank comes from their live projected place when available,
-else their live leaderboard rank, else their place on the newest Daily board.
+else their live leaderboard rank, else their place on that day's Daily board.
 Around that rank we take a local band (plus or minus 100 places inside the
 Top 200, plus or minus 200 places from rank 201 on) and smooth those counts
 with 40 pseudo-defenses of the league-wide army share for that same day so
 narrow windows stay steady while real rank-band differences show through.
 
-The newest finished Legend day's rank-indexed defense counts are shared by
-every request through SharedCopy, refreshed at most once an hour.
+On a Season's last Legend day every place counts instead, with no target
+rank, because everyone starts the next day on 5,000. For Day 1 of the Seasons
+of 30 November and 28 December 2026 a player's old band foretold the armies
+worse than the league-wide share did, at every rank.
+
+That day's defense counts by place are shared by every request through
+SharedCopy, refreshed at most once every 10 minutes. On 29 December 2026
+production's 93,000 defenses of a day took about a second to read.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 from . import api_dashboard, api_leaderboard, army_types
 from .api_db import ApiDatabase
 from .api_player_presentation import calendar_payload
-from .db_rows import text_value
-from .domain import RANKED_DAY_DURATION, ranked_day_for
+from .domain import RANKED_DAY_DURATION, SEASON_DAY_COUNT, ranked_day_for
 from .shared_copy import CopyBusy, SharedCopy
 
 TOP_WINDOW_CUTOFF = 200
@@ -32,7 +37,7 @@ MAIN_HALF_WINDOW = 200
 SMOOTHING_DEFENSES = 40.0
 MAX_ROWS = 5
 LOOKBACK_DAYS = 7
-REFRESH_SECONDS = 3600
+REFRESH_SECONDS = 600
 _UNNAMED = frozenset({army_types.OTHER, army_types.UNREADABLE})
 
 _LATEST_COUNTED_BOARD_SQL = f"""
@@ -40,8 +45,11 @@ SELECT (publication.boundary_at - interval '1 day') AS day_start,
        publication.id,
        publication.season_day_number
 FROM ({api_leaderboard._frozen_publications()}) AS publication
+JOIN army_analytics_completed_days AS day
+  ON day.ranked_day_start = publication.boundary_at - interval '1 day'
 JOIN army_type_defense_counted_days AS counted
-  ON counted.ranked_day_start = publication.boundary_at - interval '1 day'
+  ON counted.ranked_day_start = day.ranked_day_start
+ AND counted.fact_input_hash = day.fact_input_hash
 WHERE publication.source = 'v2'
   AND publication.boundary_at <= %s
   AND publication.boundary_at > %s
@@ -50,20 +58,15 @@ ORDER BY publication.boundary_at DESC, publication.version DESC,
 LIMIT 1
 """
 
-_RANK_DEFENSES_SQL = """
-SELECT entry.position::integer,
-       entry.player_id,
+_DEFENSES_SQL = """
+SELECT counts.population_player_id,
        COALESCE(label.type_id, %(other)s)::integer,
        SUM(counts.defenses)::integer
-FROM leaderboard_snapshot_entries AS entry
-JOIN army_package_defense_day_counts AS counts
-  ON counts.ranked_day_start = %(day_start)s
- AND counts.population_player_id = entry.player_id
+FROM army_package_defense_day_counts AS counts
 LEFT JOIN army_package_types AS label
   ON label.exact_army_id = counts.exact_army_id
-WHERE entry.snapshot_id = %(snapshot_id)s
-GROUP BY entry.position, entry.player_id, COALESCE(label.type_id, %(other)s)
-ORDER BY entry.position
+WHERE counts.ranked_day_start = %(day_start)s
+GROUP BY 1, 2
 """
 
 _BOARD_RANKS_SQL = """
@@ -78,15 +81,14 @@ class _IncomingSnapshot(NamedTuple):
     day_number: int
     total_players: int
     positions: list[int]
-    counts_by_pos: list[dict[int, int]]
-    league_counts: dict[int, int]
-    league_total: int
+    counts_by_pos: list[Counter[int]]
+    league_counts: Counter[int]
     player_ranks: dict[int, int]
 
 
 class IncomingArmies(SharedCopy[_IncomingSnapshot | None]):
-    """The newest counted Legend day's defense army mix by board rank,
-    shared across dashboard requests and refreshed at most once an hour."""
+    """The newest counted Legend day's defense army mix by board rank, None
+    without one or while the worker still labels the saved armies."""
 
     def __init__(self, **options: Any) -> None:
         super().__init__(
@@ -104,6 +106,8 @@ def _read_incoming(database: ApiDatabase, now: datetime) -> _IncomingSnapshot | 
     today = ranked_day_for(now).start
     with database.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        if not army_types.rules_ready(connection):
+            return None
         board = connection.execute(
             _LATEST_COUNTED_BOARD_SQL,
             (today, today - timedelta(days=LOOKBACK_DAYS)),
@@ -111,45 +115,37 @@ def _read_incoming(database: ApiDatabase, now: datetime) -> _IncomingSnapshot | 
         if board is None:
             return None
         day_start, snapshot_id, day_number = board[0], int(board[1]), int(board[2])
-        player_ranks = {
-            int(pid): int(pos)
-            for pid, pos in connection.execute(
+        ranks = {
+            int(player_id): int(position)
+            for player_id, position in connection.execute(
                 _BOARD_RANKS_SQL, (snapshot_id,)
             ).fetchall()
         }
-        if not player_ranks:
-            return None
-        total_players = max(player_ranks.values())
-        per_pos: dict[int, dict[int, int]] = defaultdict(dict)
-        league_counts: dict[int, int] = defaultdict(int)
-        league_total = 0
-        for pos, _pid, type_id, count in connection.execute(
-            _RANK_DEFENSES_SQL,
-            {"day_start": day_start, "snapshot_id": snapshot_id, "other": army_types.OTHER},
+        by_position: dict[int, Counter[int]] = {}
+        league: Counter[int] = Counter()
+        for player_id, type_id, defenses in connection.execute(
+            _DEFENSES_SQL, {"day_start": day_start, "other": army_types.OTHER}
         ).fetchall():
-            p_int = int(pos)
-            t_int = int(type_id)
-            c_int = int(count)
-            per_pos[p_int][t_int] = per_pos[p_int].get(t_int, 0) + c_int
-            league_counts[t_int] += c_int
-            league_total += c_int
-        if league_total <= 0:
-            return None
-        positions = sorted(per_pos)
-        counts_by_pos = [per_pos[pos] for pos in positions]
+            position = ranks.get(int(player_id))
+            if position is None:
+                continue
+            by_position.setdefault(position, Counter())[int(type_id)] += int(defenses)
+            league[int(type_id)] += int(defenses)
+    if not league:
+        return None
+    positions = sorted(by_position)
     return _IncomingSnapshot(
         day_start=day_start,
         day_number=day_number,
-        total_players=total_players,
+        total_players=max(ranks.values()),
         positions=positions,
-        counts_by_pos=counts_by_pos,
-        league_counts=dict(league_counts),
-        league_total=league_total,
-        player_ranks=player_ranks,
+        counts_by_pos=[by_position[position] for position in positions],
+        league_counts=league,
+        player_ranks=ranks,
     )
 
 
-def _resolve_target_rank(
+def _target_rank(
     database: ApiDatabase,
     board_cache: api_dashboard.DashboardBoard,
     live_board: api_leaderboard.LiveBoardCache,
@@ -158,66 +154,61 @@ def _resolve_target_rank(
     player_id: int,
     now: datetime,
 ) -> tuple[int | None, str | None]:
-    board = board_cache.current(database, now, wait=0)
-    if board is not None and tag in board.ends:
-        projection = board_cache.projection(now, tag, wait=0)
-        projected = api_dashboard.projected_rank(board, projection, tag)
+    board = board_cache.current(database, now)
+    if board is not None:
+        projected = api_dashboard.projected_rank(
+            board, board_cache.projection(now, tag), tag
+        )
         if projected is not None:
             return projected, "projected"
     try:
-        rows = live_board.current(database, now, wait=0).rows
-        for index, row in enumerate(rows, start=1):
-            if text_value(row[0]) == tag:
-                return index, "live"
-    except Exception:  # noqa: BLE001 - fall back to latest frozen board rank
-        reset_rank = snapshot.player_ranks.get(player_id)
-        return (None, None) if reset_rank is None else (reset_rank, "reset")
-    reset_rank = snapshot.player_ranks.get(player_id)
-    if reset_rank is not None:
-        return reset_rank, "reset"
-    return None, None
+        live = live_board.current(database, now, within=0).positions([tag]).get(tag)
+    except CopyBusy:
+        live = None
+    if live is not None:
+        return live, "live"
+    reset = snapshot.player_ranks.get(player_id)
+    return reset, None if reset is None else "reset"
 
 
-def _forecast_for_rank(
-    snapshot: _IncomingSnapshot, target_rank: int
-) -> tuple[dict[str, int], int, list[dict[str, Any]]]:
-    clamped = min(snapshot.total_players, max(1, target_rank))
-    half = TOP_HALF_WINDOW if clamped <= TOP_WINDOW_CUTOFF else MAIN_HALF_WINDOW
-    rank_min = max(1, clamped - half)
-    rank_max = min(snapshot.total_players, clamped + half)
-    lo = bisect_left(snapshot.positions, rank_min)
-    hi = bisect_right(snapshot.positions, rank_max)
+def _window(target_rank: int, players: int) -> dict[str, int]:
+    """The places compared for ``target_rank`` on a board of ``players``."""
+    rank = min(players, max(1, target_rank))
+    half = TOP_HALF_WINDOW if rank <= TOP_WINDOW_CUTOFF else MAIN_HALF_WINDOW
+    return {"min": max(1, rank - half), "max": min(players, rank + half)}
 
-    local_counts: dict[int, int] = defaultdict(int)
-    window_total = 0
-    for idx in range(lo, hi):
-        for type_id, count in snapshot.counts_by_pos[idx].items():
-            local_counts[type_id] += count
-            window_total += count
 
-    denom = float(window_total) + SMOOTHING_DEFENSES
-    scored: list[tuple[float, int, int, int]] = []
+def _forecast(
+    snapshot: _IncomingSnapshot, window: dict[str, int]
+) -> tuple[int, list[dict[str, Any]]]:
+    """The window's defenses, and its most likely named army types."""
+    local: Counter[int] = Counter()
+    first = bisect_left(snapshot.positions, window["min"])
+    last = bisect_right(snapshot.positions, window["max"])
+    for counts in snapshot.counts_by_pos[first:last]:
+        local.update(counts)
+    defenses, league_defenses = local.total(), snapshot.league_counts.total()
+
+    rows = []
     for type_id, league_count in snapshot.league_counts.items():
         if type_id in _UNNAMED:
             continue
-        local_count = local_counts.get(type_id, 0)
-        league_share = league_count / snapshot.league_total
-        smoothed = (local_count + SMOOTHING_DEFENSES * league_share) / denom
-        scored.append((smoothed, local_count, round(100.0 * league_share), type_id))
-
-    scored.sort(key=lambda item: (-item[0], -item[1], item[3]))
-    rows = [
+        league_share = league_count / league_defenses
+        share = (local[type_id] + SMOOTHING_DEFENSES * league_share) / (
+            defenses + SMOOTHING_DEFENSES
+        )
+        rows.append((-share, type_id, league_share))
+    return defenses, [
         {
             "type_id": type_id,
             "name": army_types.TYPE_NAMES.get(type_id, f"Type {type_id}"),
-            "share_percent": round(100.0 * smoothed),
-            "league_percent": league_pct,
-            "defenses": local_count,
+            "share_percent": round(-100 * negative_share),
+            "league_percent": round(100 * league_share),
+            "defenses": local[type_id],
         }
-        for smoothed, local_count, league_pct, type_id in scored[:MAX_ROWS]
-        if round(100.0 * smoothed) > 0
+        for negative_share, type_id, league_share in sorted(rows)[:MAX_ROWS]
+        if round(-100 * negative_share) > 0
     ]
-    return {"min": rank_min, "max": rank_max}, window_total, rows
 
 
 def incoming_payload(
@@ -230,18 +221,14 @@ def incoming_payload(
     now: datetime,
 ) -> dict[str, Any] | None:
     """One player's predicted incoming army mix for tomorrow, or None for an
-    unknown player tag."""
+    unknown player tag. No rows without a counted day, or without a place on
+    any day but a Season's last."""
     with database.pool.connection() as connection:
         row = connection.execute(
             "SELECT id FROM players WHERE normalized_tag = %s", (tag,)
         ).fetchone()
     if row is None:
         return None
-    player_id = int(row[0])
-    try:
-        snapshot = incoming.current(database, now)
-    except CopyBusy:
-        snapshot = None
     base: dict[str, Any] = {
         "tag": tag,
         "calendar": calendar_payload(now),
@@ -253,14 +240,20 @@ def incoming_payload(
         "window_defenses": 0,
         "rows": [],
     }
+    snapshot = incoming.current(database, now)
     if snapshot is None:
         return base
-    target_rank, rank_source = _resolve_target_rank(
-        database, board_cache, live_board, snapshot, tag, player_id, now
-    )
-    if target_rank is None:
-        return base
-    window, window_total, rows = _forecast_for_rank(snapshot, target_rank)
+    target_rank, rank_source = None, None
+    if ranked_day_for(now).day_number == SEASON_DAY_COUNT:
+        window = {"min": 1, "max": snapshot.total_players}
+    else:
+        target_rank, rank_source = _target_rank(
+            database, board_cache, live_board, snapshot, tag, int(row[0]), now
+        )
+        if target_rank is None:
+            return base
+        window = _window(target_rank, snapshot.total_players)
+    window_defenses, rows = _forecast(snapshot, window)
     return {
         **base,
         "target_rank": target_rank,
@@ -268,6 +261,6 @@ def incoming_payload(
         "window": window,
         "day_start": snapshot.day_start.astimezone(UTC).isoformat(),
         "day_number": snapshot.day_number,
-        "window_defenses": window_total,
+        "window_defenses": window_defenses,
         "rows": rows,
     }
