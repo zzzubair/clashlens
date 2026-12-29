@@ -568,16 +568,20 @@ def create_app(
         return JSONResponse(content=json_safe(result))
 
     @app.get("/v1/players/{tag}/incoming-armies")
-    def player_incoming_armies(tag: str, request: Request) -> JSONResponse:
+    def player_incoming_armies(
+        tag: str,
+        request: Request,
+        projected_rank: int | None = Query(default=None, ge=1),
+    ) -> JSONResponse:
         authorize(request, "player.read", production_database)
         if not dashboard_enabled:
             raise ApiError(404, "dashboard_disabled")
         result = api_dashboard_incoming.incoming_payload(
             incoming_armies,
-            dashboard_board,
             live_board,
             production_database,
             safe_tag(tag),
+            projected_rank=projected_rank,
             now=current_time(),
         )
         if result is None:

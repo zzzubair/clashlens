@@ -324,6 +324,7 @@ export interface IncomingArmiesData {
   dayNumber: number | null;
   windowDefenses: number;
   rows: IncomingArmyRow[];
+  boardPending?: true;
 }
 
 export interface CardDataMap {

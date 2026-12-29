@@ -45,6 +45,58 @@ it("serves an army-only layout from its army reply even when Today is down", asy
   expect(reads.requestJson).toHaveBeenCalledTimes(1);
 });
 
+it("reads Tomorrow's incoming armies near the place Legend day shows, and again while that is worked out", async () => {
+  const { client, ctx } = slowPageContext();
+  client.getPlayer.mockResolvedValue(null as never);
+  const read = async (place: number | null) => {
+    reads.requestJson.mockReset().mockImplementation(async (path: string) =>
+      path.includes("/incoming-armies")
+        ? {
+            tag: TAG,
+            calendar: CALENDAR,
+            target_rank: null,
+            rank_source: null,
+            window: null,
+            day_start: null,
+            day_number: null,
+            window_defenses: 0,
+            rows: [],
+          }
+        : {
+            tag: TAG,
+            calendar: CALENDAR,
+            rank_range: { best: 95, worst: 760 },
+            projected_rank: place,
+            projected_rank_pending: place === null,
+            open_defenses: 7,
+            automatic_defense_each: 21,
+            opponents: [],
+            board_computed_at: "2026-10-07T09:05:00+00:00",
+          },
+    );
+    const cards = readCards(["legend-day", "incoming-armies"], ctx, IDENTITY);
+    const legendDay = await cards["legend-day"];
+    const armies = await cards["incoming-armies"];
+    const paths = reads.requestJson.mock.calls.map(([path]) => path as string);
+    return {
+      place: legendDay?.projected,
+      readAgain: [legendDay, armies].map((card) => card?.boardPending ?? false),
+      asked: paths.map((path) => path.split("/").at(-1)),
+    };
+  };
+  expect(await read(null)).toEqual({
+    place: null,
+    readAgain: [true, true],
+    asked: ["today", "incoming-armies"],
+  });
+  for (const place of [240, 212])
+    expect(await read(place)).toEqual({
+      place,
+      readAgain: [false, false],
+      asked: ["today", `incoming-armies?projected_rank=${place}`],
+    });
+});
+
 /**
  * A client whose player page never answers, so any other read seen must have
  * started without waiting for it.

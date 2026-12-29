@@ -9,13 +9,13 @@ function place(rank: number): string {
 
 function sourceNote(source: IncomingArmiesData["rankSource"]): string {
   if (source === "live") return "live rank";
-  if (source === "reset") return "last Reset rank";
+  if (source === "reset") return "Daily board place";
   return "projected place";
 }
 
 export function IncomingArmiesCard({ data }: { data: IncomingArmiesData }) {
-  const { targetRank, window } = data;
-  const nearby = targetRank !== null;
+  const { targetRank, window, windowDefenses } = data;
+  const nearby = targetRank !== null && window !== null && windowDefenses > 0;
   return (
     <div className="army-card">
       <CardHead
@@ -32,14 +32,16 @@ export function IncomingArmiesCard({ data }: { data: IncomingArmiesData }) {
           </InfoTip>
         }
       />
-      {window === null || data.rows.length === 0 ? (
+      {data.rows.length === 0 ? (
         <CardNote>Not enough counted defense data yet for your rank band.</CardNote>
       ) : (
         <>
           <p className="dash-muted dash-card-sub">
             {nearby
               ? `Around ${place(targetRank)} (places ${place(window.min)} to ${place(window.max)})`
-              : "All places: everyone starts at 5,000"}
+              : targetRank === null
+                ? "All places: everyone starts at 5,000"
+                : `All places: no defenses counted near ${place(targetRank)}`}
           </p>
           <div className="army-offense-row army-head" aria-hidden="true">
             <span>Army type</span>

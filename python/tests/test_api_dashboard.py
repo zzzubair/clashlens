@@ -157,7 +157,7 @@ def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     monkeypatch.setattr(
         api_dashboard_incoming,
         "incoming_payload",
-        lambda _inc, _board, _live, _db, tag, **_: {"tag": tag},
+        lambda _inc, _live, _db, tag, **_: {"tag": tag},
     )
     app = create_app(
         FakeDatabase(),

@@ -28,11 +28,10 @@ from reset_scenarios_postgres_support import (
     defenses,
 )
 
-from clashlens import api_dashboard, api_dashboard_incoming, army_types, projected_place
+from clashlens import api_dashboard_incoming, army_types
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.api_leaderboard import LiveBoardCache
-from clashlens.db import Database
 
 HYDRA = "u8x8-6x65"
 FIRST, SECOND, THIRD, FOURTH, FIFTH, LAST = PLAYERS = (
@@ -59,20 +58,38 @@ def _refused(_read) -> None:
     raise RuntimeError("no read may start")
 
 
-def _card(api: ApiDatabase, tag: str, now: datetime, *, boards: bool = True) -> dict:
-    """The card read at ``now`` with nothing cached; without ``boards``,
-    today's shared boards cannot be read."""
-    live = LiveBoardCache(start=_at_once if boards else _refused)
+def _card(api: ApiDatabase, tag: str, now: datetime, *, live: bool = True) -> dict:
+    """The card read at ``now`` with nothing cached and no projected place;
+    without ``live``, the Live board cannot be read."""
     answer = api_dashboard_incoming.incoming_payload(
         api_dashboard_incoming.IncomingArmies(start=_at_once),
-        api_dashboard.DashboardBoard(
-            live, run=_at_once if boards else lambda _read: None,
-            compute=lambda work, *inputs, **options: work(*inputs, **options),
-        ),
-        live, api, tag, now=now,
+        LiveBoardCache(start=_at_once if live else _refused),
+        api, tag, projected_rank=None, now=now,
     )
     assert answer is not None
     return answer
+
+
+def _asked(
+    monkeypatch, api: ApiDatabase, now: datetime, start, *reads: tuple[str, str]
+) -> list[tuple[int, dict]]:
+    """The private API's answers for each (tag, query); ``start`` runs the
+    first read of the day's counts. The API closes ``api`` as it stops."""
+    made = api_dashboard_incoming.IncomingArmies
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            api_dashboard_incoming, "IncomingArmies", lambda: made(start=start))
+        app = create_app(
+            api, keys={("typescript-website", "current"): KEY},
+            clock=lambda: SIGNED_AT, now=lambda: now, dashboard_enabled=True,
+        )
+    answers = []
+    with TestClient(app) as client:
+        for tag, query in reads:
+            target = f"/v1/players/{tag.replace('#', '%23')}/incoming-armies{query}"
+            response = client.get(target, headers=_signed_headers(target))
+            answers.append((response.status_code, response.json()))
+    return answers
 
 
 def _shown(card: dict) -> tuple:
@@ -87,14 +104,17 @@ def _shown(card: dict) -> tuple:
     )
 
 
-@pytest.mark.parametrize(("place", "first", "last"), [
-    (1, 1, 101), (200, 100, 300), (201, 1, 401), (9_900, 9_700, 10_000),
+@pytest.mark.parametrize(("place", "band"), [
+    (1, (1, 101)), (200, (100, 300)), (201, (1, 401)), (9_900, (9_700, 10_000)),
+    (10_100, (9_900, 10_000)), (10_200, (10_000, 10_000)), (10_201, None),
 ])
 def test_band_reaches_100_places_in_the_top_200_and_200_below(
-    place: int, first: int, last: int
+    place: int, band: tuple[int, int] | None
 ) -> None:
-    """The sizes the card's own explanation gives, on a board of 10,000."""
-    assert api_dashboard_incoming._window(place, 10_000) == {"min": first, "max": last}
+    """The sizes the card's own explanation gives, on a board of 10,000 that
+    ends before some of today's places."""
+    window = api_dashboard_incoming._window(place, 10_000)
+    assert (window and (window["min"], window["max"])) == band
 
 
 def test_the_armies_that_hit_players_near_the_place_a_player_heads_for(
@@ -104,7 +124,8 @@ def test_the_armies_that_hit_players_near_the_place_a_player_heads_for(
     the last three. By Day 2 at 15:00 everyone has fought all 16 battles, and
     LAST has climbed from sixth to first. LAST's band is then places 1 and 2:
     16 Throwers and no Hydra, and 40 defenses of the even league mix with
-    them make 36 of 56 and 20 of 56."""
+    them make 36 of 56 and 20 of 56. A projected place sent with the request
+    comes first: second is places 1 to 3, and ninth is past the board's end."""
     today = day(2)
     now = today + TEN_HOURS
     with domain_database(database_url) as info:
@@ -132,33 +153,33 @@ def test_the_armies_that_hit_players_near_the_place_a_player_heads_for(
         board = _ranked(story.served_board(today))
 
         api = ApiDatabase(as_api_role(info))
-        worker = Database(info)
         try:
             live = {tag: _shown(_card(api, tag, now)) for tag in (LAST, FIRST, FIFTH)}
-            only_reset = _shown(_card(api, LAST, now, boards=False))
-            nowhere = _shown(_card(api, OFF_BOARD, now, boards=False))
-
-            monkeypatch.setattr(projected_place, "_now", lambda: now)
-            monkeypatch.setattr(projected_place, "_next_refresh_at", float("-inf"))
-            projected_place.refresh_remaining_changes(worker)
-            projected = _shown(_card(api, LAST, now))
-
-            monkeypatch.setattr(army_types, "RULES_VERSION", "army-types-next")
-            relabelling = _shown(_card(api, LAST, now))
+            only_reset = _shown(_card(api, LAST, now, live=False))
+            nowhere = _shown(_card(api, OFF_BOARD, now, live=False))
+            with monkeypatch.context() as next_rules:
+                next_rules.setattr(army_types, "RULES_VERSION", "army-types-next")
+                relabelling = _shown(_card(api, LAST, now))
+            projected = [_shown(card) for _, card in _asked(
+                monkeypatch, api, now, _at_once,
+                (LAST, "?projected_rank=2"), (LAST, "?projected_rank=9"),
+            )]
         finally:
-            worker.close()
             api.close()
 
     assert list(board) == list(PLAYERS)
-    leaders = [("Thrower", 64, 50, 16), ("Hydra", 36, 50, 0)]
+    leading = [("Thrower", 69, 50, 24), ("Hydra", 31, 50, 0)]
     trailing = [("Hydra", 69, 50, 24), ("Thrower", 31, 50, 0)]
     assert live == {
-        LAST: (1, "live", 1, (1, 2), leaders),
-        FIRST: (1, "live", 2, (1, 3), [("Thrower", 69, 50, 24), ("Hydra", 31, 50, 0)]),
+        LAST: (1, "live", 1, (1, 2), [("Thrower", 64, 50, 16), ("Hydra", 36, 50, 0)]),
+        FIRST: (1, "live", 2, (1, 3), leading),
         FIFTH: (1, "live", 6, (4, 6), trailing),
     }
     assert only_reset == (1, "reset", 6, (4, 6), trailing)
-    assert projected == (1, "projected", 1, (1, 2), leaders)
+    assert projected == [
+        (1, "projected", 2, (1, 3), leading),
+        (1, "projected", 9, None, [("Thrower", 50, 50, 0), ("Hydra", 50, 50, 0)]),
+    ]
     nothing = (None, None, None, None, [])
     assert (nowhere, relabelling) == (nothing, nothing)
 
@@ -202,7 +223,7 @@ def test_every_place_counts_on_a_seasons_last_day(
 
         api = ApiDatabase(as_api_role(info))
         try:
-            day_before = _shown(_card(api, FIRST, noon - timedelta(days=1), boards=False))
+            day_before = _shown(_card(api, FIRST, noon - timedelta(days=1), live=False))
             last_day = {tag: _shown(_card(api, tag, noon)) for tag in (FIRST, LAST)}
 
             story.reads(day_28 + timedelta(minutes=20), {SECOND: ends[SECOND] + 30}, old)
@@ -211,20 +232,8 @@ def test_every_place_counts_on_a_seasons_last_day(
             story.count_armies(noon)
             counted_again = _shown(_card(api, FIRST, noon))
 
-            monkeypatch.setattr(
-                api_dashboard_incoming, "IncomingArmies",
-                lambda ready=api_dashboard_incoming.IncomingArmies: ready(start=_refused),
-            )
-            with TestClient(create_app(
-                api, keys={("typescript-website", "current"): KEY},
-                clock=lambda: SIGNED_AT, now=lambda: noon, dashboard_enabled=True,
-            )) as client:
-                def status(tag: str) -> tuple[int, dict]:
-                    target = f"/v1/players/{tag.replace('#', '%23')}/incoming-armies"
-                    response = client.get(target, headers=_signed_headers(target))
-                    return response.status_code, response.json()
-
-                unread, unknown = status(FIRST), status("#2PY")
+            unread, unknown = _asked(
+                monkeypatch, api, noon, _refused, (FIRST, ""), ("#2PY", ""))
         finally:
             api.close()
 

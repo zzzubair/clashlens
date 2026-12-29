@@ -706,9 +706,9 @@ export function readCards(
     const page = await pages(ctx.selected.tag);
     return page === null ? null : seasonData(page);
   };
-  // Legend day and Bases you attacked share one read of today's numbers.
-  // Read before the shared board, or Legend day while its projected place is
-  // worked out, each says so and the page asks again.
+  // Legend day, Bases you attacked and Tomorrow's incoming armies share one
+  // read of today's numbers. Read before the shared board, or while a
+  // projected place they show is worked out, each asks the page to read again.
   let todayRead: Promise<PlayerToday | null> | undefined;
   const today = () =>
     (todayRead ??= getPlayerToday(ctx.selected.tag, ctx.waitForBoard)
@@ -754,7 +754,13 @@ export function readCards(
     },
     "armies-defense": () => armies("defense"),
     "armies-offense": () => armies("offense"),
-    "incoming-armies": () => getPlayerIncomingArmies(ctx.selected.tag),
+    "incoming-armies": async () => {
+      const read = await today();
+      return {
+        ...(await getPlayerIncomingArmies(ctx.selected.tag, read?.projectedRank)),
+        ...waiting(read, read?.projectedRankPending),
+      };
+    },
     "legend-clock": async () => {
       const page = await pages(ctx.selected.tag);
       return page === null ? null : clockData(page);
@@ -911,10 +917,13 @@ function incomingRow(value: unknown): IncomingArmyRow {
   };
 }
 
-export async function getPlayerIncomingArmies(tag: string): Promise<IncomingArmiesData> {
+export async function getPlayerIncomingArmies(
+  tag: string,
+  projectedRank: number | null = null,
+): Promise<IncomingArmiesData> {
   if (!isCanonicalPlayerTag(tag)) throw new PythonApiError(422, { error: "invalid_tag" });
   const payload = await requestJson<unknown>(
-    `/v1/players/${encodeURIComponent(tag)}/incoming-armies`,
+    `/v1/players/${encodeURIComponent(tag)}/incoming-armies${projectedRank === null ? "" : `?projected_rank=${projectedRank}`}`,
     { method: "GET" },
   );
   if (!isRecord(payload) || payload.tag !== tag || !Array.isArray(payload.rows))

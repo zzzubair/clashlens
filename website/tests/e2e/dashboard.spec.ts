@@ -92,6 +92,7 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
   for (const card of ALL_CARDS) {
     const region = page.getByRole("region", { name: card, exact: true });
     await expect(region).toBeVisible();
+    await expect(region.locator("[aria-busy=true]")).toHaveCount(0);
     await expect(region).not.toContainText("could not be loaded");
   }
 

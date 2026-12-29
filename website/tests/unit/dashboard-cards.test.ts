@@ -1091,7 +1091,7 @@ describe("dashboard cards, from Python's replies through the reads to the page",
     expect(incoming).toContain("Thrower Near you 42% Legends 28%");
     expect(incoming).toContain("Hydra Near you 25% Legends 21%");
 
-    // One read of today serves both cards; each army card starts at 7 days.
+    // One read of today serves every card; Armies on defense and offense start at 7 days.
     const reads = python.requests.filter(({ path }) =>
       path.startsWith(`/v1/players/${MAIN}/`),
     );

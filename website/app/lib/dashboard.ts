@@ -108,7 +108,7 @@ const CARD_LIST = {
     title: "Tomorrow's incoming armies",
     size: "s",
     description:
-      "Armies hitting players near your projected Reset rank, to help pick your base.",
+      "Armies hitting players near your projected place, to help pick your base.",
     icon: "shield",
   },
 } satisfies Record<string, CardDefinition>;

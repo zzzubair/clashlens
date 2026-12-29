@@ -1,17 +1,18 @@
 """Tomorrow's incoming armies: which army types hit players near a player's
-projected Reset rank on the newest counted Legend day.
+projected place on the newest counted Legend day.
 
-A player's target rank comes from their live projected place when available,
-else their live leaderboard rank, else their place on that day's Daily board.
-Around that rank we take a local band (plus or minus 100 places inside the
-Top 200, plus or minus 200 places from rank 201 on) and smooth those counts
-with 40 pseudo-defenses of the league-wide army share for that same day so
-narrow windows stay steady while real rank-band differences show through.
+A player's target rank is the projected place the website's Legend day card
+shows, sent with the request so both cards name one place; else their live
+leaderboard rank, else their place on that day's Daily board. Around that rank
+we take a local band (plus or minus 100 places inside the Top 200, plus or
+minus 200 places from rank 201 on) and smooth those counts with 40
+pseudo-defenses of the league-wide army share for that same day so narrow
+windows stay steady while real rank-band differences show through.
 
 On a Season's last Legend day every place counts instead, with no target
 rank, because everyone starts the next day on 5,000. For Day 1 of the Seasons
 of 30 November and 28 December 2026 a player's old band foretold the armies
-worse than the league-wide share did, at every rank.
+worse than the league-wide share did, in each of the four rank groups compared.
 
 That day's defense counts by place are shared by every request through
 SharedCopy, refreshed at most once every 10 minutes. On 29 December 2026
@@ -25,7 +26,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
-from . import api_dashboard, api_leaderboard, army_types
+from . import api_leaderboard, army_types
 from .api_db import ApiDatabase
 from .api_player_presentation import calendar_payload
 from .domain import RANKED_DAY_DURATION, SEASON_DAY_COUNT, ranked_day_for
@@ -145,22 +146,15 @@ def _read_incoming(database: ApiDatabase, now: datetime) -> _IncomingSnapshot | 
     )
 
 
-def _target_rank(
+def _current_rank(
     database: ApiDatabase,
-    board_cache: api_dashboard.DashboardBoard,
     live_board: api_leaderboard.LiveBoardCache,
     snapshot: _IncomingSnapshot,
     tag: str,
     player_id: int,
     now: datetime,
 ) -> tuple[int | None, str | None]:
-    board = board_cache.current(database, now)
-    if board is not None:
-        projected = api_dashboard.projected_rank(
-            board, board_cache.projection(now, tag), tag
-        )
-        if projected is not None:
-            return projected, "projected"
+    """The player's live rank, else their place on the counted day's board."""
     try:
         live = live_board.current(database, now, within=0).positions([tag]).get(tag)
     except CopyBusy:
@@ -171,22 +165,25 @@ def _target_rank(
     return reset, None if reset is None else "reset"
 
 
-def _window(target_rank: int, players: int) -> dict[str, int]:
-    """The places compared for ``target_rank`` on a board of ``players``."""
-    rank = min(players, max(1, target_rank))
+def _window(rank: int, players: int) -> dict[str, int] | None:
+    """The places compared for ``rank`` on a board of ``players``, None when
+    the board ends before them."""
     half = TOP_HALF_WINDOW if rank <= TOP_WINDOW_CUTOFF else MAIN_HALF_WINDOW
-    return {"min": max(1, rank - half), "max": min(players, rank + half)}
+    first, last = max(1, rank - half), min(players, rank + half)
+    return {"min": first, "max": last} if first <= last else None
 
 
 def _forecast(
-    snapshot: _IncomingSnapshot, window: dict[str, int]
+    snapshot: _IncomingSnapshot, window: dict[str, int] | None
 ) -> tuple[int, list[dict[str, Any]]]:
-    """The window's defenses, and its most likely named army types."""
+    """The window's defenses, and its most likely named army types; with no
+    defenses there, the shares are the league's."""
     local: Counter[int] = Counter()
-    first = bisect_left(snapshot.positions, window["min"])
-    last = bisect_right(snapshot.positions, window["max"])
-    for counts in snapshot.counts_by_pos[first:last]:
-        local.update(counts)
+    if window is not None:
+        first = bisect_left(snapshot.positions, window["min"])
+        last = bisect_right(snapshot.positions, window["max"])
+        for counts in snapshot.counts_by_pos[first:last]:
+            local.update(counts)
     defenses, league_defenses = local.total(), snapshot.league_counts.total()
 
     rows = []
@@ -213,11 +210,11 @@ def _forecast(
 
 def incoming_payload(
     incoming: IncomingArmies,
-    board_cache: api_dashboard.DashboardBoard,
     live_board: api_leaderboard.LiveBoardCache,
     database: ApiDatabase,
     tag: str,
     *,
+    projected_rank: int | None,
     now: datetime,
 ) -> dict[str, Any] | None:
     """One player's predicted incoming army mix for tomorrow, or None for an
@@ -244,12 +241,15 @@ def incoming_payload(
     if snapshot is None:
         return base
     target_rank, rank_source = None, None
+    window: dict[str, int] | None
     if ranked_day_for(now).day_number == SEASON_DAY_COUNT:
         window = {"min": 1, "max": snapshot.total_players}
     else:
-        target_rank, rank_source = _target_rank(
-            database, board_cache, live_board, snapshot, tag, int(row[0]), now
-        )
+        target_rank, rank_source = projected_rank, "projected"
+        if target_rank is None:
+            target_rank, rank_source = _current_rank(
+                database, live_board, snapshot, tag, int(row[0]), now
+            )
         if target_rank is None:
             return base
         window = _window(target_rank, snapshot.total_players)
