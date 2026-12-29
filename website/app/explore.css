@@ -418,16 +418,20 @@
 }
 
 /* Row tints name :root and tbody to outrank the shared rule that clears
-   every other row's fill. After a jump to a row, a pointer left where it
-   pressed tints nothing until it moves, so only the picked row stands out;
-   the board still takes a tap, which on a phone moves nothing first. */
+   every other row's fill. */
 @media (hover: hover) {
-  :root
-    .leaderboard-table
-    tbody
-    .leaderboard-row:hover:not(:where([data-still] .leaderboard-row)) {
+  :root .leaderboard-table tbody .leaderboard-row:hover {
     background: var(--cl-action-soft);
   }
+}
+
+/* After a jump to a row, a pointer left where it pressed tints nothing until
+   it moves, so the picked row is the only one that stands out. The rows still
+   take a tap, which on a phone moves nothing first. */
+:root
+  .standings-board[data-still]
+  .leaderboard-row:hover:not([data-you], [data-selected="true"]) {
+  background: transparent;
 }
 
 .leaderboard-table .player-clan {
