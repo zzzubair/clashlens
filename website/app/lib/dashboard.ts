@@ -400,3 +400,9 @@ export interface RankRange {
   best: number;
   worst: number;
 }
+
+export interface MilestoneOdd {
+  label: string;
+  rank: number;
+  percent: number;
+}

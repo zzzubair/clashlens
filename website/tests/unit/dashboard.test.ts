@@ -574,6 +574,8 @@ describe("today read for the Legend day and Bases cards", () => {
       dayNumber: 9,
       rankRange: { best: 95, worst: 760 },
       projectedRank: null,
+      likelyRange: null,
+      milestoneOdds: null,
       projectedRankPending: false,
       openDefenses: 7,
       automaticDefenseEach: 21,
@@ -607,6 +609,8 @@ describe("today read for the Legend day and Bases cards", () => {
       calendar: CALENDAR,
       rank_range: { best: 95, worst: 760 },
       projected_rank: 240,
+      likely_range: { best: 185, worst: 310 },
+      milestone_odds: [{ label: "Top 200", rank: 200, percent: 34 }],
       projected_rank_pending: false,
       legends_held: null,
       open_defenses: null,
@@ -618,18 +622,30 @@ describe("today read for the Legend day and Bases cards", () => {
     expect(await getPlayerToday(MAIN)).toMatchObject({
       rankRange: { best: 95, worst: 760 },
       projectedRank: 240,
+      likelyRange: { best: 185, worst: 310 },
+      milestoneOdds: [{ label: "Top 200", rank: 200, percent: 34 }],
       projectedRankPending: false,
     });
     mocks.requestJson.mockResolvedValue({
       ...today,
       projected_rank: null,
+      likely_range: null,
+      milestone_odds: null,
       projected_rank_pending: true,
     });
     expect(await getPlayerToday(MAIN)).toMatchObject({
       projectedRank: null,
+      likelyRange: null,
+      milestoneOdds: null,
       projectedRankPending: true,
     });
-    for (const bad of [{ projected_rank: 0 }, { projected_rank_pending: "yes" }]) {
+    for (const bad of [
+      { projected_rank: 0 },
+      { projected_rank_pending: "yes" },
+      { likely_range: { best: 300, worst: 200 } },
+      { milestone_odds: [{ label: "", rank: 200, percent: 50 }] },
+      { milestone_odds: [{ label: "Top 200", rank: 200, percent: 101 }] },
+    ]) {
       mocks.requestJson.mockResolvedValue({ ...today, ...bad });
       await expect(getPlayerToday(MAIN)).rejects.toMatchObject({ status: 502 });
     }
