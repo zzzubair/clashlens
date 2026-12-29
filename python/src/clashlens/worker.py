@@ -43,6 +43,7 @@ from . import (
     live_board,
     projected_place,
     queue_refresh,
+    rank_predictor,
     reconciliation_db,
     snapshots,
 )
@@ -299,6 +300,7 @@ class TimedMaintenance:
                     ("army_rank_bands", lambda: army_rank_bands.refresh_rank_band_totals(self.database)),
                     ("army_types", lambda: army_types.refresh_army_types(self.database)),
                     ("projected_place", lambda: projected_place.refresh_remaining_changes(self.database)),
+                    ("rank_predictor", lambda: rank_predictor.refresh_player_features(self.database)),
                     ("live_attacks", lambda: analytics.refresh_live_attack_tallies(self.database)),
                     ("live_unplayed", lambda: live_board.refresh_live_unplayed(self.database)),
                 )

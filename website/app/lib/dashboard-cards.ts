@@ -5,7 +5,13 @@
  */
 
 import type { LinkedPlayerCard } from "./account-contracts";
-import type { ClockBattle, OpponentRow, PlayerDay, RankRange } from "./dashboard";
+import type {
+  ClockBattle,
+  MilestoneOdd,
+  OpponentRow,
+  PlayerDay,
+  RankRange,
+} from "./dashboard";
 import type { PlayerArmies } from "./dashboard-armies";
 
 /** One finished Legend day of this Season for the selected account. */
@@ -281,6 +287,8 @@ export interface LegendDayData {
   boardPending?: true;
   /** The projected place at the next Reset, inside `range`; null until it can be worked out. */
   projected: number | null;
+  likelyRange?: RankRange | null;
+  milestoneOdds?: MilestoneOdd[] | null;
 }
 
 export interface BasesData {

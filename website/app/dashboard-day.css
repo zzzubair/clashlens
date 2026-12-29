@@ -241,6 +241,30 @@
   color: var(--cl-faint);
 }
 
+.legend-day-odds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--cl-muted);
+  font-size: 0.8125rem;
+}
+
+.legend-day-odd {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.legend-day-odd b {
+  color: var(--cl-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A narrow card (a phone) keeps three columns, packed tighter. */
 @container (max-width: 30rem) {
   .legend-day-ranks > div {

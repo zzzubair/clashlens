@@ -1,0 +1,17 @@
+{
+  "version": "rank-predictor-v1",
+  "trained_days": "2026-10-14 to 2026-12-28 (90-day causal history from 2026-09-30)",
+  "train_rows": 6459860,
+  "val_rows": 586710,
+  "features": 71,
+  "hidden": 256,
+  "bins": 161,
+  "day_shock_sd": 5.0,
+  "likely_quantiles": [
+    0.06,
+    0.94
+  ],
+  "best_epoch": 11,
+  "val_nll": 2.165,
+  "blind_season_c_nll": 2.3467
+}

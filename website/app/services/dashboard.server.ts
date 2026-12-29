@@ -10,6 +10,7 @@ import type {
   CardId,
   DashboardSettings,
   LegendsHeld,
+  MilestoneOdd,
   OpponentRow,
   PlayerDay,
   RankRange,
@@ -57,6 +58,8 @@ export interface PlayerToday {
   dayNumber: number | null;
   rankRange: RankRange | null;
   projectedRank: number | null;
+  likelyRange: RankRange | null;
+  milestoneOdds: MilestoneOdd[] | null;
   projectedRankPending: boolean;
   openDefenses: number | null;
   automaticDefenseEach: number | null;
@@ -145,6 +148,24 @@ function opponents(value: unknown): OpponentRow[] {
   return value.slice(0, 8).map(opponent);
 }
 
+function rankBounds(value: unknown): RankRange {
+  if (!isRecord(value)) malformed();
+  const best = count(value.best);
+  const worst = count(value.worst);
+  if (best < 1 || worst < best) malformed();
+  return { best, worst };
+}
+
+function milestoneOdds(value: unknown): MilestoneOdd[] {
+  if (!Array.isArray(value)) malformed();
+  return value.slice(0, 4).map((item) => {
+    if (!isRecord(item) || !isString(item.label) || item.label.length === 0) malformed();
+    const rank = count(item.rank);
+    if (rank < 1) malformed();
+    return { label: item.label, rank, percent: count(item.percent, 100) };
+  });
+}
+
 export async function getPlayerToday(
   tag: string,
   waitForBoard = false,
@@ -156,24 +177,20 @@ export async function getPlayerToday(
   );
   if (!isRecord(payload) || payload.tag !== tag) malformed();
   const range = payload.rank_range;
-  // A data service older than the projected place leaves both out.
+  // A data service older than the projected place leaves these out.
   const pending = payload.projected_rank_pending ?? false;
   if (typeof pending !== "boolean") malformed();
   return {
     calendar: parseCalendar(payload.calendar) ?? malformed(),
     dayNumber: nullable(payload.season_day_number ?? null, dayNumber),
-    rankRange: nullable(range, (item) => {
-      if (!isRecord(item)) malformed();
-      const best = count(item.best);
-      const worst = count(item.worst);
-      if (best < 1 || worst < best) malformed();
-      return { best, worst };
-    }),
+    rankRange: nullable(range, rankBounds),
     projectedRank: nullable(payload.projected_rank ?? null, (item) => {
       const rank = count(item);
       if (rank < 1) malformed();
       return rank;
     }),
+    likelyRange: nullable(payload.likely_range ?? null, rankBounds),
+    milestoneOdds: nullable(payload.milestone_odds ?? null, milestoneOdds),
     projectedRankPending: pending,
     openDefenses: nullable(payload.open_defenses, (item) => count(item, 8)),
     automaticDefenseEach: nullable(payload.automatic_defense_each, (item) => count(item)),
@@ -738,6 +755,8 @@ export function readCards(
         rangeAtMs: read?.rankRange ? read.boardComputedAtMs : null,
         ...waiting(read, read?.projectedRankPending),
         projected: read?.projectedRank ?? null,
+        ...(read?.likelyRange ? { likelyRange: read.likelyRange } : {}),
+        ...(read?.milestoneOdds ? { milestoneOdds: read.milestoneOdds } : {}),
       };
     },
     bases: async () => {

@@ -1,5 +1,5 @@
 import type { LinkedPlayerCard } from "../lib/account-contracts";
-import type { ClockBattle, PlayerDay, RankRange } from "../lib/dashboard";
+import type { ClockBattle, MilestoneOdd, PlayerDay, RankRange } from "../lib/dashboard";
 import { CardHead, InfoTip } from "./DashboardParts";
 import { updatedAgo } from "../lib/age-format";
 import { ShieldIcon, Stars, SwordIcon } from "./GameIcons";
@@ -81,6 +81,8 @@ export function LegendDayCard({
   range,
   rangeAtMs = null,
   projected = null,
+  likelyRange = null,
+  milestoneOdds = null,
   nowMs = null,
 }: {
   player: LinkedPlayerCard;
@@ -88,8 +90,12 @@ export function LegendDayCard({
   range: RankRange | null;
   rangeAtMs?: number | null;
   projected?: number | null;
+  likelyRange?: RankRange | null;
+  milestoneOdds?: MilestoneOdd[] | null;
   nowMs?: number | null;
 }) {
+  const shownRange = likelyRange ?? range;
+  const shownOdds = projected && milestoneOdds ? milestoneOdds.slice(0, 2) : [];
   const battles = [...(day?.battles ?? [])].sort((a, b) => a.at - b.at);
   const attacks = battles.filter((battle) => battle.kind === "attack");
   const defenses = battles.filter((battle) => battle.kind === "defense");
@@ -108,9 +114,10 @@ export function LegendDayCard({
           projected ? (
             <InfoTip label="What Projected place means">
               <p>
-                Projected place estimates your rank at the next Reset from how players in
-                your spot finished over the last 7 days. It can be hundreds of places out
-                while battles are left, and gets closer through the day.
+                Projected place estimates your rank at the next Reset from your recent
+                form, army switches, and how players finished this Season. The likely
+                range covers 8 of 10 outcomes and narrows as battles finish; early in the
+                day it can still be hundreds of places out.
               </p>
             </InfoTip>
           ) : null
@@ -226,27 +233,39 @@ export function LegendDayCard({
             </dd>
           </div>
         </dl>
-        {projected && range ? (
+        {projected && shownRange ? (
           <p className="legend-day-range legend-day-range-line">
-            <span className="legend-day-range-name">Next Reset range</span>
+            <span className="legend-day-range-name">
+              {likelyRange ? "Likely range" : "Next Reset range"}
+            </span>
             <span>
               <small>best </small>
-              {rankText(range.best)}
+              {rankText(shownRange.best)}
             </span>
             <span
               className="legend-day-range-bar"
               style={
                 {
-                  "--at": `${(100 * (projected - range.best)) / Math.max(1, range.worst - range.best)}%`,
+                  "--at": `${(100 * (projected - shownRange.best)) / Math.max(1, shownRange.worst - shownRange.best)}%`,
                 } as React.CSSProperties
               }
               aria-hidden="true"
             />
             <span>
               <small>worst </small>
-              {rankText(range.worst)}
+              {rankText(shownRange.worst)}
             </span>
           </p>
+        ) : null}
+        {shownOdds.length > 0 ? (
+          <ul className="legend-day-odds" aria-label="Finish odds">
+            {shownOdds.map((odd) => (
+              <li key={odd.rank} className="legend-day-odd">
+                <span>{odd.label}</span>
+                <b>{odd.percent}%</b>
+              </li>
+            ))}
+          </ul>
         ) : null}
       </div>
       <div className="legend-day-slots">
