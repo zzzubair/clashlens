@@ -26,7 +26,7 @@ vi.mock("../../app/server/actions.server", async (importOriginal) => ({
 import SeasonFinals, { loader } from "../../app/routes/season-finals";
 import { PythonApiError } from "../../app/services/python-response.server";
 
-const IDENTITY = { provider: "google", subject: "nova" };
+const IDENTITY = { provider: "google", providerSubject: "nova" };
 const NOVEMBER = {
   official_season_id: "1759726800",
   season_start: "2025-10-06T05:00:00+00:00",
