@@ -51,12 +51,17 @@ test("each Clasher sees only their own finishes over the public End of Season Le
 
     const errors = trackPageErrors(page);
     await page.goto("/leaderboards/tracked?view=live&page=1");
-    await page.getByRole("link", { name: "End of Season", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`${FINALS}$`));
+    const menu = page.getByRole("combobox", { name: "Season", exact: true });
+    await expect(menu.locator("option:checked")).toHaveText("Current season");
+    await expect(page.getByRole("link", { name: "End of Season" })).toHaveCount(0);
+    await pick(page, OLDEST);
+    await expect(page).toHaveURL(new RegExp(`${FINALS}\\?season=1759726800`));
     const search = page.getByRole("searchbox", { name: "Find a player" });
     const matches = page.locator(".rank-search-results li");
     await search.fill("finalist");
     await search.press("Enter");
+    await expect(page).toHaveURL(/q=finalist/);
+    await pick(page, "13 Jul – 9 Aug 2026");
     await expect(page).toHaveURL(/q=finalist/);
     await pick(page, OLDEST);
     await expect(matches).toHaveCount(20);
@@ -95,6 +100,11 @@ test("each Clasher sees only their own finishes over the public End of Season Le
       page.getByRole("heading", { name: "Final standings not available" }),
     ).toBeVisible();
     await expect(mine).toHaveCount(0);
+    await pick(page, "Current season");
+    await expect(page.getByRole("heading", { name: "Live Leaderboard" })).toBeVisible();
+    await page.goBack();
+    await page.getByRole("link", { name: "Back to Current season" }).click();
+    await expect(page.getByRole("heading", { name: "Live Leaderboard" })).toBeVisible();
     expectNoPageErrors(errors);
 
     await otherPage.goto(`${OLDEST_FINALS}&username=finalsowner&player=%23Q00U0`);
@@ -107,14 +117,21 @@ test("each Clasher sees only their own finishes over the public End of Season Le
     ).toContainText("5,924");
     await expect(visitor.getByRole("region", { name: "My finishes" })).toHaveCount(0);
 
-    const views = visitor.getByRole("navigation", { name: "Leaderboard views" });
-    for (const path of [OLDEST_FINALS, "/leaderboards/tracked?view=live&page=1"]) {
-      await visitor.setViewportSize({ width: 360, height: 740 });
-      await visitor.goto(path);
-      const live = (await views.getByRole("link", { name: "Live" }).boundingBox())!;
-      const arrows = (await visitor.locator(".standings-steps").first().boundingBox())!;
-      expect(live.width).toBeGreaterThanOrEqual(44);
-      expect(Math.abs(arrows.y - live.y)).toBeLessThan(10);
+    for (const width of [320, 390]) {
+      await visitor.setViewportSize({ width, height: 740 });
+      for (const path of [OLDEST_FINALS, "/leaderboards/tracked?view=live&page=1"]) {
+        await visitor.goto(path);
+        const search = (await visitor.locator(".rank-search-controls").boundingBox())!;
+        const menu = (await visitor.locator(".season-menu select").boundingBox())!;
+        expect(menu.x).toBeGreaterThanOrEqual(search.x + search.width);
+        expect(Math.abs(menu.y - search.y)).toBeLessThan(10);
+        expect(menu.height).toBeGreaterThanOrEqual(44);
+        expect(
+          await visitor.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        ).toBeLessThanOrEqual(0);
+      }
     }
     await visitor.setViewportSize(phone.viewport);
 

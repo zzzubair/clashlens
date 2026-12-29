@@ -44,6 +44,13 @@ const mocks = vi.hoisted(() => ({
   getAccount: vi.fn(),
   getPublicUser: vi.fn(),
   readLoginIdentity: vi.fn(),
+  requestJson: vi.fn(),
+}));
+vi.mock("../../app/services/python-transport.server", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../app/services/python-transport.server")
+  >()),
+  requestJson: mocks.requestJson,
 }));
 vi.mock("../../app/services/python.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../app/services/python.server")>()),
@@ -136,6 +143,7 @@ beforeEach(() => {
   mocks.readLoginIdentity.mockReset().mockResolvedValue(null);
   mocks.getAccount.mockReset().mockResolvedValue({ username: "nova" });
   mocks.getPublicUser.mockReset();
+  mocks.requestJson.mockReset().mockRejectedValue(new Error("no Season list"));
 });
 
 // A linked player's card as the account's public page reads it.
@@ -1016,4 +1024,54 @@ it("shows no Jump to me when signed out, or when their player is off the board",
   const failed = await render();
   expect(failed.status).toBe(200);
   expect(failed.html).not.toContain("Jump to me");
+});
+
+it("offers past Seasons beside Live's search and At Reset's rank box, on Current season, and opens without them when they fail", async () => {
+  const past = {
+    official_season_id: "1759726800",
+    season_start: "2025-10-06T05:00:00+00:00",
+    season_end: "2025-11-03T05:00:00+00:00",
+    published: true,
+  };
+  const daily: TrackedLeaderboard = {
+    ...structuredClone(board),
+    view: "daily",
+    page: 1,
+    pageCount: 3,
+    daily: {
+      officialSeasonId: "1788757200",
+      dayNumber: 5,
+      seasonEndAt: "2026-10-05T05:00:00Z",
+      resetAt: "2026-09-12T05:00:00Z",
+      previousSnapshot: null,
+      nextSnapshot: null,
+    } as TrackedLeaderboard["daily"],
+  };
+  const options = (html: string) =>
+    [...html.matchAll(/<option[^>]*>[^<]*</g)].map(([option]) => option);
+  for (const [query, shown, before] of [
+    ["view=live&page=3", board, /Search<\/span><\/button><\/div><\/form>$/],
+    ["view=daily&page=1", daily, /Go<\/button><\/form>$/],
+  ] as const) {
+    mocks.getTrackedLeaderboard.mockResolvedValue(structuredClone(shown));
+    mocks.requestJson.mockResolvedValueOnce({
+      seasons: [past],
+      season: past,
+      last_rank: 61,
+      page: 1,
+      page_count: 61,
+      entries: [],
+      search: null,
+    });
+    const { html } = await render(query);
+    expect(options(html)).toEqual([
+      '<option value="" selected="">Current season<',
+      '<option value="1759726800">6 Oct – 2 Nov 2025<',
+    ]);
+    expect(html.split(/<form[^>]*class="season-menu"/)[0]).toMatch(before);
+    const failed = await render(query);
+    expect(failed.status).toBe(200);
+    expect(options(failed.html)).toEqual([]);
+    expect(failed.html).toContain('class="leaderboard-row"');
+  }
 });

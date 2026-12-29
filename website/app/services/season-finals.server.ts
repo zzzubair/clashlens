@@ -26,13 +26,14 @@ export async function getSeasonFinals(
   page: number,
   pageSize: number,
   search: string,
+  timeoutMs?: number,
 ): Promise<SeasonFinals> {
   const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (season !== null) query.set("season", season);
   if (search) query.set("q", search);
   const payload = await requestJson<unknown>(
     `/v1/leaderboards/finals?${query.toString()}`,
-    { method: "GET" },
+    { method: "GET", timeoutMs },
   );
   if (
     !isRecord(payload) ||
@@ -55,6 +56,14 @@ export async function getSeasonFinals(
     }),
     search: payload.search === null ? null : mapSearch(payload.search),
   };
+}
+
+export async function getFinishedSeasons(): Promise<SeasonFinalsRef[]> {
+  try {
+    return (await getSeasonFinals(null, 1, 1, "", 1_000)).seasons;
+  } catch {
+    return [];
+  }
 }
 
 function mapFinisher(value: unknown) {

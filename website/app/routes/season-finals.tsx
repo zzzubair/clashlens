@@ -1,19 +1,20 @@
 import { useEffect, useRef } from "react";
 import {
   data,
-  Form,
   Link,
+  redirect,
   useLoaderData,
   useLocation,
-  useNavigate,
   type LoaderFunctionArgs,
 } from "react-router";
 import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { useBackState } from "../components/BackLink";
 import {
+  backToCurrentSeason,
+  FINALS_PATH,
   LeaderboardSearch,
   RANKINGS_PAGE_SIZE,
-  RankingsViews,
+  RankingsSeasonMenu,
   TrophyMark,
 } from "../components/LeaderboardShared";
 import { LocalTimestamp } from "../components/Provenance";
@@ -21,7 +22,6 @@ import { publicPageMeta } from "../lib/blog";
 import { formatCount } from "../lib/number-format";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import type { MyFinish, SeasonFinals, SeasonFinalsRef } from "../lib/season-finals";
-import { seasonDates } from "../lib/season-end";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import { getMyFinishes, getSeasonFinals } from "../services/season-finals.server";
 import "../leaderboard-search.css";
@@ -29,19 +29,18 @@ import "../season-summary.css";
 import "../season-finals.css";
 import type { Route } from "./+types/season-finals";
 
-const PATH = "/leaderboards/tracked/finals";
+export const handle = backToCurrentSeason;
 
-function finalsUrl(season: string, at: { page: number; q?: string } | { rank: number }) {
+function finalsUrl(season: string, at: { page: number } | { rank: number }) {
   const query = new URLSearchParams({ season });
   if ("rank" in at) query.set("rank", String(at.rank));
   else query.set("page", String(at.page));
-  if ("q" in at && at.q) query.set("q", at.q);
-  return `${PATH}?${query.toString()}`;
+  return `${FINALS_PATH}?${query.toString()}`;
 }
 
 export function meta({ matches }: Route.MetaArgs) {
   return publicPageMeta(matches, {
-    path: PATH,
+    path: FINALS_PATH,
     title: "End of Season Leaderboard",
     description:
       "The game's official global Legend League final standings, Season by Season.",
@@ -71,6 +70,7 @@ function positive(value: string | null): number | null {
 export async function loader({ request }: LoaderFunctionArgs) {
   const query = new URL(request.url).searchParams;
   const season = query.get("season");
+  if (season === "") throw redirect("/leaderboards/tracked?view=live&page=1");
   if (season !== null && !/^[0-9]{1,11}$/.test(season))
     throw new Response(null, { status: 422 });
   const search = (query.get("q") ?? "").trim();
@@ -108,47 +108,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 export function headers() {
   return { "Cache-Control": "private, no-store" };
-}
-
-function FinalsMenu({
-  seasons,
-  season,
-  typedSearch,
-}: {
-  seasons: SeasonFinalsRef[];
-  season: SeasonFinalsRef;
-  typedSearch: () => string;
-}) {
-  const navigate = useNavigate();
-  const listed = seasons.some(({ seasonId }) => seasonId === season.seasonId)
-    ? seasons
-    : [season, ...seasons];
-  return (
-    <Form method="get" action={PATH} className="season-menu">
-      <label className="filter-field">
-        <span className="sr-only">Season</span>
-        <select
-          name="season"
-          value={season.seasonId}
-          onChange={(event) => {
-            void navigate(
-              finalsUrl(event.currentTarget.value, { page: 1, q: typedSearch() }),
-            );
-          }}
-        >
-          {listed.map((one) => (
-            <option key={one.seasonId} value={one.seasonId}>
-              {seasonDates(one)}
-              {one.published ? "" : " (not available)"}
-            </option>
-          ))}
-        </select>
-      </label>
-      <noscript>
-        <button type="submit">Show Season</button>
-      </noscript>
-    </Form>
-  );
 }
 
 function MyFinishes({
@@ -256,6 +215,16 @@ export default function SeasonFinalsRoute() {
     );
   };
 
+  const seasonMenu =
+    finals && season ? (
+      <RankingsSeasonMenu
+        seasons={finals.seasons}
+        season={season}
+        typedSearch={() => searchField.current?.value ?? query}
+      />
+    ) : null;
+  const myFinishes = mine && season ? <MyFinishes mine={mine} season={season} /> : null;
+
   return (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">
       <header className="page-hero rankings-header">
@@ -267,15 +236,6 @@ export default function SeasonFinalsRoute() {
         ) : null}
       </header>
       <div className="rankings-controls">
-        {listed ? null : <RankingsViews view="finals" />}
-        {finals && season ? (
-          <FinalsMenu
-            seasons={finals.seasons}
-            season={season}
-            typedSearch={() => searchField.current?.value ?? query}
-          />
-        ) : null}
-        {mine && season ? <MyFinishes mine={mine} season={season} /> : null}
         {listed ? (
           <LeaderboardSearch
             title="Find a player"
@@ -287,8 +247,16 @@ export default function SeasonFinalsRoute() {
             search={listed.search}
             resultUrl={({ rank }) => finalsUrl(listed.season.seasonId, { rank })}
             noMatch={`No players in this Season’s list match “${query}”.`}
-          />
-        ) : null}
+            menu={seasonMenu}
+          >
+            {myFinishes}
+          </LeaderboardSearch>
+        ) : (
+          <>
+            {seasonMenu}
+            {myFinishes}
+          </>
+        )}
       </div>
 
       {listed ? (
@@ -302,7 +270,6 @@ export default function SeasonFinalsRoute() {
           }}
         >
           <div className="standings-toolbar">
-            <RankingsViews view="finals" />
             <h2 id="standings-table-title">
               <span className="standings-word">Ranks </span>
               {range}

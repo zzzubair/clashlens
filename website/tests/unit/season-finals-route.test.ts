@@ -98,9 +98,10 @@ async function render(query = "") {
   return { html, section, status: context.statusCode };
 }
 
-it("lists Seasons newest first and marks the one whose list is missing", async () => {
+it("lists Current season, then Seasons newest first, and marks the one whose list is missing", async () => {
   const { html } = await render();
   expect([...html.matchAll(/<option[^>]*>([^<]*)</g)].map((match) => match[1])).toEqual([
+    "Current season",
     "1 Dec – 28 Dec 2025",
     "3 Nov – 30 Nov 2025 (not available)",
     "6 Oct – 2 Nov 2025",
@@ -133,10 +134,11 @@ it("shows the tags of linked players who share a name, and only theirs", async (
   expect(shown.map((match) => match[1])).toEqual(["#Q0002", "#8PP"]);
 });
 
-it("is named End of Season Leaderboard, and offers a player search in place of a rank box", async () => {
+it("is named End of Season Leaderboard with no tab beside Live and At Reset, and offers a player search in place of a rank box", async () => {
   const { html } = await render();
   expect(html).toContain('<h1 id="leaderboard-title">End of Season Leaderboard</h1>');
-  expect(html).toMatch(/aria-current="page"[^>]*>End of Season</);
+  expect(html).toMatch(/<option[^>]* selected="">6 Oct – 2 Nov 2025</);
+  expect(html).not.toMatch(/>(Live|At Reset|End of Season)<\/a>/);
   expect(html).toContain('type="search"');
   expect(html).not.toContain('type="number"');
   expect(html).toContain('<input type="hidden" name="season" value="1759726800"/>');

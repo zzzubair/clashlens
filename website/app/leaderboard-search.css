@@ -1,8 +1,8 @@
-/* Rankings: the heading, the controls (on Live the search, which also takes
-   a rank, and Jump to me; At Reset's other days and Go to rank; on End of
-   Season the Season menu, My finishes and a name or tag search), then the
-   board: Live, At Reset and End of Season, its range and a small pager over 50
-   rows, and the same pager with the range at its foot. */
+/* Rankings: the heading, one row of controls (the search, which on Live also
+   takes a rank, the Season menu at its right, and Jump to me; At Reset's other
+   days and Go to rank; My finishes for a past Season), then the
+   board: Live and At Reset, its range and a small pager over 50 rows, and
+   the same pager with the range at its foot. */
 
 /* The title block is the shared .page-hero; this keeps its one line close. */
 .rankings-header {
@@ -57,12 +57,57 @@
   flex: none;
 }
 
-/* The search fills the row up to a readable width. */
+/* The search with the Season menu, Jump to me or My finishes, then its matches
+   under them all, so opening matches moves no control. */
 .rankings-controls .leaderboard-search {
-  flex: 1 1 14rem;
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: inherit;
   min-width: 0;
-  max-width: 36rem;
   margin: 0;
+}
+
+/* The search, or Go to rank, keeps the Season menu at its right at any width:
+   the menu gives way first, down to an ellipsis. */
+.rankings-find {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.leaderboard-search .rankings-find {
+  flex: 1 1 14rem;
+  max-width: 48rem;
+}
+
+.rankings-find > [role="search"] {
+  flex: 1 1 8rem;
+  min-width: 8rem;
+  max-width: 36rem;
+}
+
+.rankings-find > .season-menu {
+  flex: 0 1 auto;
+}
+
+.rankings-page .rankings-find .season-menu select {
+  text-overflow: ellipsis;
+}
+
+.rank-search-matches {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.rank-search-results {
+  max-width: 36rem;
+}
+
+.search-go-icon {
+  display: none;
 }
 
 /* Every control in the row as tall as the switch, 2.75rem; a touch screen
@@ -144,15 +189,15 @@
 
 /* ---------- Find your rank ---------- */
 
-.leaderboard-search [aria-live] > p {
-  margin: 0.75rem 0 0;
+.rank-search-matches > p {
+  margin: 0;
   color: var(--cl-muted);
   font-size: 0.9rem;
 }
 
 /* Matches sit open under the search, a hairline over each. */
 .rank-search-results {
-  margin: 0.5rem 0 0;
+  margin: 0;
   padding: 0;
   border-block: 1px solid var(--cl-card-line);
   list-style: none;
@@ -234,7 +279,7 @@
   overflow: clip;
 }
 
-/* Live, At Reset or End of Season, "Ranks 1–50 of 9,000", then ‹ › for the pages either
+/* Live or At Reset, "Ranks 1–50 of 9,000", then ‹ › for the pages either
    side. Its figures stay proportional, so the dash sits tight. */
 .standings-toolbar {
   display: flex;
@@ -361,11 +406,9 @@
   font-weight: 700;
 }
 
-/* Phones: one row of controls on Live, the search (with Jump to me where
-   signed in); on End of Season the menu, My finishes and the search stack;
-   and the board's head holding Live, At Reset and End of Season beside its pager,
-   over its range, each as short as a touch allows, so the board starts on
-   the first screen. */
+/* Phones: the search and the Season menu share a row (Jump to me under them),
+   and the board's head row holding Live or At Reset, its range and pager,
+   each as short as a touch allows, so the board starts on the first screen. */
 @media (max-width: 40rem) {
   .rankings-header h1 {
     font-size: 2.35rem;
@@ -376,9 +419,32 @@
     margin-block: 0.85rem;
   }
 
-  .rankings-controls .leaderboard-search {
+  .leaderboard-search .rankings-find {
     flex-basis: 10rem;
+  }
+
+  .leaderboard-search .rankings-find:has(.season-menu) {
+    flex-basis: 100%;
+  }
+
+  .rank-search-results {
     max-width: none;
+  }
+
+  /* Tighter padding gives the search the room; the menu's text stays 16px. */
+  .rankings-page .rankings-find .season-menu select {
+    padding-inline: 0.7rem 1.75rem;
+    background-position: right 0.55rem center;
+  }
+
+  .rankings-find > [role="search"] {
+    min-width: 9.5rem;
+  }
+
+  /* As wide as "Current season", not the longest dates behind it, so the
+     search's whole hint shows. */
+  .rankings-find > .season-menu:has(option[value=""]:checked) {
+    flex-basis: 9.75rem;
   }
 
   .rankings-controls .rank-jump {
@@ -386,21 +452,20 @@
     margin-left: auto;
   }
 
-  /* The views, small, beside the page arrows. */
+  /* Live and At Reset, small, beside the board's range. */
   .standings-toolbar .leaderboard-view-switch {
     width: auto;
   }
 
   .standings-toolbar .leaderboard-view-switch .button {
     flex: none;
-    min-width: 2.75rem;
     min-height: 2.75rem;
     padding: 0.35rem 0.5rem;
     font-size: 0.8125rem;
     white-space: nowrap;
   }
 
-  /* "1–50 of 9,000": the word Ranks is read out, not shown. */
+  /* "1 – 50 of 9,000": the word Ranks is read out, not shown. */
   .standings-word {
     position: absolute;
     width: 1px;
@@ -425,39 +490,52 @@
     display: inline;
   }
 
-  /* Beside "You #130", the search gives its hint the icon's room and a
-     smaller face (typed text stays 16px, so the phone doesn't zoom in). */
-  .rankings-controls:has(.jump-to-me) .search-field-icon {
+  /* Sharing its row, the search gives its hint the icon's room and a smaller
+     face (typed text stays 16px, so the phone doesn't zoom in). */
+  .leaderboard-search:has(.jump-to-me, .season-menu) .search-field-icon {
     display: none;
   }
 
-  /* The search's matches take the whole row, under it and "You #130". */
-  .rankings-controls:has(.jump-to-me) .leaderboard-search {
-    display: contents;
-  }
-
-  .rankings-controls:has(.jump-to-me) .leaderboard-search > form {
-    flex: 1 1 10rem;
-    min-width: 0;
-  }
-
-  .rankings-controls:has(.jump-to-me) .leaderboard-search > [aria-live] {
-    flex: 1 0 100%;
-    order: 1;
-    margin-top: -0.5rem;
-  }
-
-  .rankings-controls:has(.jump-to-me) .search-controls {
+  .leaderboard-search:has(.jump-to-me, .season-menu) .search-controls {
     padding-left: 0.7rem;
   }
 
-  .rankings-controls:has(.jump-to-me) input::placeholder {
+  .leaderboard-search:has(.jump-to-me, .season-menu) input::placeholder {
     font-size: 0.875rem;
   }
 
-  :root .rankings-controls:has(.jump-to-me) .search-controls input + button {
-    min-width: 0;
+  :root
+    .leaderboard-search:has(.jump-to-me, .season-menu)
+    .search-controls
+    input
+    + button {
+    min-width: 2.75rem;
     padding-inline: 0.65rem;
+  }
+
+  /* Beside the Season menu, the search's button shows its icon; its word is
+     read out. */
+  .rankings-find:has(.season-menu) .search-go-icon {
+    display: block;
+    margin-inline: auto;
+  }
+
+  .rankings-find:has(.season-menu) .search-go-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .rankings-find .search-controls input {
+    text-overflow: ellipsis;
+  }
+
+  /* The browser's own clear button would take the hint's last letters. */
+  .rankings-find:has(.season-menu) input::-webkit-search-cancel-button {
+    display: none;
   }
 
   .snapshot-pagination {
@@ -491,20 +569,13 @@
     padding: 0.25rem 0.4rem;
   }
 
-  /* Three views and the page arrows fill the row, so the range takes its own
-     line under them, whole at any size. */
   .standings-toolbar h2 {
-    flex: 1 0 100%;
-    order: 1;
-    padding-inline: 0.5rem;
-    font-size: 0.95rem;
-    line-height: 1.3;
+    font-size: 1.05rem;
     white-space: nowrap;
   }
 
   .standings-steps {
     gap: 0.25rem;
-    margin-left: auto;
   }
 
   /* 16px text stops the phone zooming in on Go to rank. */
@@ -514,10 +585,19 @@
   }
 }
 
-/* The narrowest phones still fit all three views beside the page arrows. */
+/* A 320px phone keeps a few letters of the search in view. */
 @media (max-width: 23.5rem) {
-  .standings-toolbar .leaderboard-view-switch .button {
-    padding-inline: 0.35rem;
+  .rankings-find > [role="search"] {
+    min-width: 8rem;
+  }
+
+  .rankings-page .rankings-find .season-menu select {
+    padding-inline: 0.5rem 1.4rem;
+    background-position: right 0.35rem center;
+  }
+
+  .rankings-find > .season-menu:has(option[value=""]:checked) {
+    flex-basis: 9.4rem;
   }
 }
 

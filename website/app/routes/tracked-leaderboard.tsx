@@ -12,6 +12,7 @@ import {
 } from "react-router";
 import { searchLeaderboard } from "../services/leaderboard-search.server";
 import { getTrackedLeaderboard } from "../services/leaderboard.server";
+import { getFinishedSeasons } from "../services/season-finals.server";
 import { getPublicUser } from "../services/public-user.server";
 
 import { moveFocusWithArrows } from "../components/ArrowKeys";
@@ -21,7 +22,7 @@ import { ErrorNotice } from "../components/ErrorNotice";
 import {
   LeaderboardSearch,
   RANKINGS_PAGE_SIZE,
-  RankingsViews,
+  RankingsSeasonMenu,
 } from "../components/LeaderboardShared";
 import {
   formatTimestamp,
@@ -39,6 +40,7 @@ import {
 import { shortAge } from "../lib/age-format";
 import { useSeasonReread } from "../components/SeasonReread";
 import "../leaderboard-search.css";
+import "../season-summary.css";
 import { publicPageMeta } from "../lib/blog";
 import type { SnapshotSelector, WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, noMatchHint, normalizePlayerTag } from "../lib/player-tag";
@@ -159,6 +161,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   )
     throw new Response(null, { status: 422 });
   const me = viewValue === "live" ? myPlace(request) : Promise.resolve(null);
+  const seasonsRead = getFinishedSeasons();
   try {
     const boardRead = getTrackedLeaderboard(
       PAGE_SIZE,
@@ -180,6 +183,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         viewValue === "daily" && !selector && leaderboard.daily
           ? leaderboardUrl("daily", page, leaderboard.daily)
           : null,
+      seasons: await seasonsRead,
       view: viewValue,
       query,
       search,
@@ -202,6 +206,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         error: missing,
         pageUnavailableUrl: null,
         latestDailyUrl: null,
+        seasons: await seasonsRead,
         view: viewValue,
         query,
         search: null,
@@ -217,6 +222,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
           error: null,
           pageUnavailableUrl: leaderboardUrl(viewValue, 1, selector),
           latestDailyUrl: null,
+          seasons: await seasonsRead,
           view: viewValue,
           query,
           search: null,
@@ -235,6 +241,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       error: safeWebsiteError(cause),
       pageUnavailableUrl: null,
       latestDailyUrl: null,
+      seasons: await seasonsRead,
       view: viewValue,
       query,
       search: null,
@@ -255,6 +262,7 @@ export default function TrackedLeaderboardRoute() {
     error,
     pageUnavailableUrl,
     latestDailyUrl,
+    seasons,
     view,
     query,
     search: savedSearch,
@@ -380,7 +388,25 @@ export default function TrackedLeaderboardRoute() {
       </Form>
     ) : null;
   const boardShown = !pageUnavailableUrl && !seasonExpired && !!leaderboard;
-  const viewSwitch = <RankingsViews view={view} />;
+  const viewSwitch = (
+    <nav aria-label="Leaderboard views" className="leaderboard-view-switch">
+      <Link
+        className="button secondary"
+        aria-current={view === "live" ? "page" : undefined}
+        to={leaderboardUrl("live", 1)}
+      >
+        Live
+      </Link>
+      <Link
+        className="button secondary"
+        aria-current={view === "daily" ? "page" : undefined}
+        to="/leaderboards/tracked?view=daily&page=1"
+      >
+        At Reset
+      </Link>
+    </nav>
+  );
+  const seasonMenu = seasons.length ? <RankingsSeasonMenu seasons={seasons} /> : null;
 
   return (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">
@@ -478,20 +504,27 @@ export default function TrackedLeaderboardRoute() {
                 `No players on this board match “${query}”. ${noMatchHint(query)}`
               )
             }
-          />
-        ) : null}
-        {rankJump}
-        {me && view === "live" ? (
-          <Link
-            className="button secondary jump-to-me"
-            to={playerRankUrl(me.tag, me.rank)}
-            aria-label={`Jump to me, rank ${me.rank.toLocaleString()}`}
+            menu={seasonMenu}
           >
-            <DashboardIcon name="target" />
-            <span className="jump-words">Jump to me</span>
-            <span className="jump-you">You</span>
-            <span className="jump-rank">#{me.rank.toLocaleString()}</span>
-          </Link>
+            {me ? (
+              <Link
+                className="button secondary jump-to-me"
+                to={playerRankUrl(me.tag, me.rank)}
+                aria-label={`Jump to me, rank ${me.rank.toLocaleString()}`}
+              >
+                <DashboardIcon name="target" />
+                <span className="jump-words">Jump to me</span>
+                <span className="jump-you">You</span>
+                <span className="jump-rank">#{me.rank.toLocaleString()}</span>
+              </Link>
+            ) : null}
+          </LeaderboardSearch>
+        ) : null}
+        {view === "daily" && (rankJump || seasonMenu) ? (
+          <div className="rankings-find">
+            {rankJump}
+            {seasonMenu}
+          </div>
         ) : null}
       </div>
 
