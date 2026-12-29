@@ -7,7 +7,8 @@ player, recent form most, move with every battle and are checked against
 what really happened, without holding up the Reset's boards.
 
 ``FORM`` is what each player's attacks win and their defenses lose, every
-day. ``NOW`` is 09:00 UTC, one of the hours whose predictions are graded.
+day. ``LEVEL`` is the total their form brings all of them to today. ``NOW`` is
+09:00 UTC, one of the hours whose predictions are graded.
 """
 
 from __future__ import annotations
@@ -44,15 +45,17 @@ STRONG, WEAK = "#2PP", "#8PP"
 PEERS = ("#9PP", "#QPP", "#CPP", "#UPP", "#VPP", "#YPP")
 TAGS = (STRONG, WEAK, *PEERS)
 FORM = {tag: (30, 30) for tag in PEERS} | {STRONG: (40, 20), WEAK: (16, 40)}
+LEVEL = 5600
 TODAY = day(4)
 NOW = TODAY + timedelta(hours=4)
 MORNING_AFTER = day(5) + timedelta(hours=2, minutes=10)
 
 
 def _finished_days(story: Story) -> None:
-    """Days 2 and 3, on which everyone plays all 16 battles in their form."""
-    trophies = dict.fromkeys(TAGS, 5300)
-    story.reset(day(1), {tag: (5300, SEASON) for tag in TAGS})
+    """Days 2 and 3, on which everyone plays all 16 battles in their form and
+    climbs or falls to ``LEVEL``."""
+    trophies = {tag: LEVEL - 16 * (gain - loss) for tag, (gain, loss) in FORM.items()}
+    story.reset(day(1), {tag: (trophies[tag], SEASON) for tag in TAGS})
     for start in (day(2), day(3)):
         story.reset(start, {tag: (trophies[tag], SEASON) for tag in TAGS})
         for tag, (gain, loss) in FORM.items():
@@ -65,12 +68,12 @@ def _finished_days(story: Story) -> None:
 
 
 def _this_morning(story: Story) -> None:
-    """Everyone starts today on 5,300 and has the same 2 attacks and 2
+    """Everyone starts today on ``LEVEL`` and has the same 2 attacks and 2
     defenses behind them by 09:00."""
-    story.reset(TODAY, {tag: (5300, SEASON) for tag in TAGS})
+    story.reset(TODAY, {tag: (LEVEL, SEASON) for tag in TAGS})
     for player in story.players.values():
         player.battles += attacks(TODAY, 30, 30) + defenses(TODAY, 30, 30)
-    story.reads(NOW - timedelta(minutes=5), dict.fromkeys(TAGS, 5300))
+    story.reads(NOW - timedelta(minutes=5), dict.fromkeys(TAGS, LEVEL))
     story.run_worker()
 
 
@@ -193,7 +196,7 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
                 for n in range(6)
             ]
         final = {
-            tag: 5300 + (3 * 40 + 3 * gain if tag == WEAK else 6 * gain) - 6 * loss
+            tag: LEVEL + (3 * 40 + 3 * gain if tag == WEAK else 6 * gain) - 6 * loss
             for tag, (gain, loss) in FORM.items()
         }
         story.reads(TODAY + timedelta(hours=23, minutes=45), final)
@@ -267,7 +270,7 @@ def test_history_follows_a_corrected_board_and_survives_a_failed_build(
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *TAGS)
         _finished_days(story)
-        story.reset(TODAY, {tag: (5300, SEASON) for tag in TAGS})
+        story.reset(TODAY, {tag: (LEVEL, SEASON) for tag in TAGS})
         _battles_known_at_once(connection_info)
 
         def boards() -> list[tuple]:
