@@ -623,7 +623,7 @@ def test_rankings_show_the_published_finals_and_say_which_are_missing(
     with (
         domain_database(database_url) as info,
         _reader(info, tmp_path) as (reader, _),
-        _finals(info, monkeypatch, november + timedelta(hours=1)) as (read, database),
+        _finals(info, monkeypatch, november + timedelta(hours=1)) as (read, _),
     ):
         nothing = read(board)
         assert (nothing["season"], nothing["seasons"], nothing["entries"]) == (None, [], [])
@@ -631,7 +631,9 @@ def test_rankings_show_the_published_finals_and_say_which_are_missing(
         with asyncio.Runner() as loop:
             for end in (FIRST, FEBRUARY, SEASON):
                 loop.run(season_lists.collect(reader, end))
-        seed_profile(database, "#2PP", 5000)
+        owner = ApiDatabase(info)
+        seed_profile(owner, "#2PP", 5000)
+        owner.close()
         newest = read(board)
         assert [row["tag"] for row in newest["entries"] if row["has_page"]] == ["#2PP"]
         assert newest["season"]["season_end"] == "2026-10-05T05:00:00+00:00"
