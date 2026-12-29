@@ -396,8 +396,9 @@
     white-space: nowrap;
   }
 
-  /* "1 – 50 of 9,000": the word Ranks is read out, not shown. */
-  .standings-word {
+  /* "1–50": the rest of "Ranks 1–50 of 9,000" is read out, not shown. */
+  .standings-word,
+  .standings-toolbar .standings-total {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -487,18 +488,13 @@
     padding: 0.25rem 0.4rem;
   }
 
-  /* A long range breaks after its dash, so the page arrows keep to one row;
-     the total is at the board's foot. */
+  /* A long range breaks after its dash, so the page arrows keep to one row. */
   .standings-toolbar h2 {
     flex: 1 1 0;
     min-width: 0;
     font-size: 0.95rem;
     line-height: 1.15;
     overflow-wrap: normal;
-  }
-
-  .standings-toolbar .standings-total {
-    display: none;
   }
 
   .standings-steps {
