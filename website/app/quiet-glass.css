@@ -757,7 +757,7 @@
    section's title, the size of the site's other segmented controls; a
    phone keeps 16px so the page doesn't zoom. */
 @media (min-width: 48rem) {
-  :root .player-page .season-menu select {
+  :root :is(.player-page, .rankings-page) .season-menu select {
     min-height: 2.25rem;
     font-size: 0.875rem;
   }

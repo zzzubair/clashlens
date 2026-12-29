@@ -2,15 +2,15 @@
   "v2-2026-09-28T05:00:00Z": {
     "": {
       "items": [
-        {"tag":"#2PP","rank":1,"trophies":5912},
-        {"tag":"#8PP","rank":2,"trophies":5792}
+        {"tag":"#2PP","name":"Synthetic Clasher 001","rank":1,"trophies":5912},
+        {"tag":"#8PP","name":"☆★☆★☆★☆","rank":2,"trophies":5792}
       ],
       "paging": {"cursors":{"after":"YWI+Lw=="}}
     },
     "YWI+Lw==": {
       "items": [
-        {"tag":"#9PP","rank":3,"trophies":5786},
-        {"tag":"#PPP","rank":4,"trophies":5786}
+        {"tag":"#9PP","name":"Finalist Nine","rank":3,"trophies":5786},
+        {"tag":"#PPP","name":"Finalist Ten","rank":4,"trophies":5786}
       ],
       "paging": {"cursors":{}}
     }
@@ -18,8 +18,8 @@
   "v2-2026-08-03T05:00:00Z": {
     "": {
       "items": [
-        {"tag":"#2PP","rank":1,"trophies":5856},
-        {"tag":"#Q0002","rank":2,"trophies":5830}
+        {"tag":"#2PP","name":"Synthetic Clasher 001","rank":1,"trophies":5856},
+        {"tag":"#Q0002","name":"Synthetic Clasher 002","rank":2,"trophies":5830}
       ],
       "paging": {"cursors":{}}
     }
@@ -27,9 +27,76 @@
   "2026-02-23": {
     "": {
       "items": [
-        {"tag":"#8PP","rank":1,"trophies":6378},
-        {"tag":"#9PP","rank":4002,"trophies":5555},
-        {"tag":"#2PP","rank":4004,"trophies":5554}
+        {"tag":"#8PP","name":"☆★☆★☆★☆","rank":1,"trophies":6378},
+        {"tag":"#9PP","name":"Finalist Nine","rank":4002,"trophies":5555},
+        {"tag":"#2PP","name":"Synthetic Clasher 001","rank":4004,"trophies":5554}
+      ],
+      "paging": {"cursors":{}}
+    }
+  },
+  "2025-11-03": {
+    "": {
+      "items": [
+        {"tag":"#Y0002","name":"Finalist 001","rank":1,"trophies":6101},
+        {"tag":"#Y0008","name":"Finalist 002","rank":2,"trophies":6056},
+        {"tag":"#Y0009","name":"Synthetic Clasher 002","rank":3,"trophies":6025},
+        {"tag":"#Y000P","name":"Finalist 004","rank":4,"trophies":6003},
+        {"tag":"#Q00U2","name":"Finalist 005","rank":5,"trophies":5980},
+        {"tag":"#Y000L","name":"Finalist 006","rank":6,"trophies":5973},
+        {"tag":"#Y000Q","name":"Finalist 007","rank":7,"trophies":5972},
+        {"tag":"#Y000G","name":"Finalist 008","rank":8,"trophies":5946},
+        {"tag":"#Y000R","name":"Finalist 009","rank":9,"trophies":5945},
+        {"tag":"#Y000J","name":"Finalist 010","rank":10,"trophies":5935},
+        {"tag":"#Y000C","name":"Finalist 011","rank":11,"trophies":5932},
+        {"tag":"#Q0002","name":"Second Clasher Before Rename","rank":12,"trophies":5924},
+        {"tag":"#Y000V","name":"Finalist 013","rank":13,"trophies":5924},
+        {"tag":"#Y0020","name":"Finalist 014","rank":14,"trophies":5921},
+        {"tag":"#Y0022","name":"Finalist 015","rank":15,"trophies":5913},
+        {"tag":"#Y0028","name":"Finalist 016","rank":16,"trophies":5912},
+        {"tag":"#Y0029","name":"Finalist 017","rank":17,"trophies":5910},
+        {"tag":"#Y002P","name":"Finalist 018","rank":18,"trophies":5909},
+        {"tag":"#Y002Y","name":"Finalist 019","rank":19,"trophies":5902},
+        {"tag":"#Y002L","name":"Finalist 020","rank":20,"trophies":5891},
+        {"tag":"#Y002Q","name":"Finalist 021","rank":21,"trophies":5879},
+        {"tag":"#Y002G","name":"Finalist 022","rank":22,"trophies":5874},
+        {"tag":"#Y002R","name":"Finalist 023","rank":23,"trophies":5873},
+        {"tag":"#Y002J","name":"Finalist 024","rank":24,"trophies":5868},
+        {"tag":"#Y002C","name":"Finalist 025","rank":25,"trophies":5868},
+        {"tag":"#Y002U","name":"Finalist 026","rank":26,"trophies":5868},
+        {"tag":"#Y002V","name":"Finalist 027","rank":27,"trophies":5858},
+        {"tag":"#Y0080","name":"Finalist 028","rank":28,"trophies":5853},
+        {"tag":"#Y0082","name":"Finalist 029","rank":29,"trophies":5850},
+        {"tag":"#Y0088","name":"Finalist 030","rank":30,"trophies":5845},
+        {"tag":"#Y0089","name":"Finalist 031","rank":31,"trophies":5845},
+        {"tag":"#Y008P","name":"Finalist 032","rank":32,"trophies":5842},
+        {"tag":"#Y008Y","name":"Finalist 033","rank":33,"trophies":5833},
+        {"tag":"#Y008L","name":"Finalist 034","rank":34,"trophies":5831},
+        {"tag":"#Y008Q","name":"Finalist 035","rank":35,"trophies":5830},
+        {"tag":"#Y008G","name":"Finalist 036","rank":36,"trophies":5829},
+        {"tag":"#Y008R","name":"Finalist 037","rank":37,"trophies":5825},
+        {"tag":"#Y008J","name":"Finalist 038","rank":38,"trophies":5821},
+        {"tag":"#Y008C","name":"Finalist 039","rank":39,"trophies":5820},
+        {"tag":"#Y008U","name":"Finalist 040","rank":40,"trophies":5816},
+        {"tag":"#Y008V","name":"Finalist 041","rank":41,"trophies":5814},
+        {"tag":"#Y0090","name":"Finalist 042","rank":42,"trophies":5813},
+        {"tag":"#Y0092","name":"Finalist 043","rank":43,"trophies":5813},
+        {"tag":"#Y0098","name":"Finalist 044","rank":44,"trophies":5807},
+        {"tag":"#Y009P","name":"Finalist 046","rank":46,"trophies":5800},
+        {"tag":"#Y009Y","name":"Finalist 047","rank":47,"trophies":5799},
+        {"tag":"#Y009L","name":"Finalist 048","rank":48,"trophies":5797},
+        {"tag":"#Y009Q","name":"Finalist 049","rank":49,"trophies":5796},
+        {"tag":"#Y009G","name":"Finalist 050","rank":50,"trophies":5792},
+        {"tag":"#Y009R","name":"Finalist 051","rank":51,"trophies":5788},
+        {"tag":"#Q00U0","name":"Finalist 052","rank":52,"trophies":5788},
+        {"tag":"#Y009C","name":"Finalist 053","rank":53,"trophies":5787},
+        {"tag":"#Y009U","name":"Finalist 054","rank":54,"trophies":5785},
+        {"tag":"#Y009V","name":"Finalist 055","rank":55,"trophies":5781},
+        {"tag":"#Y00P0","name":"Finalist 056","rank":56,"trophies":5781},
+        {"tag":"#2PP","name":"Clasher Before Rename","rank":57,"trophies":5778},
+        {"tag":"#Y00P8","name":"Finalist 058","rank":58,"trophies":5777},
+        {"tag":"#Y00P9","name":"Finalist 059","rank":59,"trophies":5777},
+        {"tag":"#Y00PP","name":"Finalist 060","rank":60,"trophies":5775},
+        {"tag":"#Y00PY","name":"Finalist 061","rank":61,"trophies":5774}
       ],
       "paging": {"cursors":{}}
     }

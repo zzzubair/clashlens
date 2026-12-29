@@ -14,6 +14,7 @@ export default [
   route("resources/players/:tag/days/:day", "routes/player-day.ts"),
   route("resources/players/:tag/day-image", "routes/player-day-image.ts"),
   route("leaderboards/tracked", "routes/tracked-leaderboard.tsx"),
+  route("leaderboards/tracked/finals", "routes/season-finals.tsx"),
   route("analytics/armies", "routes/army-analytics.tsx"),
   route("resources/analytics/armies/examples", "routes/army-variant-examples.ts"),
   route("blog", "routes/blog.tsx"),

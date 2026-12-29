@@ -196,6 +196,8 @@ def api_route(path: str) -> str:
         return "leaderboard_live"
     if path.startswith("/v1/leaderboards/frozen"):
         return "leaderboard_frozen"
+    if path == "/v1/leaderboards/finals":
+        return "leaderboard_finals"
     if path == "/v1/analytics/armies" or path.startswith("/v1/analytics/armies/"):
         return "army_analytics"
     if path.startswith("/v1/users/"):

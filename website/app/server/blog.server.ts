@@ -391,6 +391,7 @@ export function blogFeed(posts: BlogPostSummary[], origin: string): string {
 const PUBLIC_PAGES = [
   "/",
   "/leaderboards/tracked?view=live&page=1",
+  "/leaderboards/tracked/finals",
   "/analytics/armies",
   "/blog",
   "/privacy",

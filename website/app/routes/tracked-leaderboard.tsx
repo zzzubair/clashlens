@@ -19,7 +19,7 @@ import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { useBackState } from "../components/BackLink";
 import { DashboardIcon } from "../components/DashboardIcon";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { RANKINGS_PAGE_SIZE } from "../components/LeaderboardShared";
+import { RANKINGS_PAGE_SIZE, RankingsViews } from "../components/LeaderboardShared";
 import { SearchIcon } from "../components/PlayerSearch";
 import {
   formatTimestamp,
@@ -381,24 +381,7 @@ export default function TrackedLeaderboardRoute() {
       </Form>
     ) : null;
   const boardShown = !pageUnavailableUrl && !seasonExpired && !!leaderboard;
-  const viewSwitch = (
-    <nav aria-label="Leaderboard views" className="leaderboard-view-switch">
-      <Link
-        className="button secondary"
-        aria-current={view === "live" ? "page" : undefined}
-        to={leaderboardUrl("live", 1)}
-      >
-        Live
-      </Link>
-      <Link
-        className="button secondary"
-        aria-current={view === "daily" ? "page" : undefined}
-        to="/leaderboards/tracked?view=daily&page=1"
-      >
-        At Reset
-      </Link>
-    </nav>
-  );
+  const viewSwitch = <RankingsViews view={view} />;
 
   return (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">
