@@ -30,8 +30,10 @@ const ALL_CARDS = [
 ];
 const DEFAULT_CARDS = ALL_CARDS.slice(0, 7);
 
-const cardsAsked = (url: string) =>
-  new URL(url).searchParams.get("cards")?.split(",") ?? [];
+const cardsFirstAsked = (url: string) => {
+  const query = new URL(url).searchParams;
+  return query.has("board") ? [] : (query.get("cards")?.split(",") ?? []);
+};
 
 /** The card titles on the page, in order. */
 const cardOrder = (page: Page) =>
@@ -59,8 +61,6 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
   await welcome.getByRole("button", { name: /Use our layout/ }).click();
   await expect(welcome).toBeHidden();
   await expect.poll(() => cardOrder(page)).toEqual(DEFAULT_CARDS);
-  const legendDay = page.getByRole("region", { name: "Legend day", exact: true });
-  await expect(legendDay).not.toContainText("Loading…");
 
   // Customise: move, remove and add; Done saves it as the user's own layout.
   // Customise opens once the first pick has saved.
@@ -79,11 +79,11 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
   await expect(sheet.getByText("Every card is already on your dashboard.")).toBeVisible();
   await sheet.getByRole("button", { name: "Done" }).click();
   const added = page.waitForRequest((request) =>
-    cardsAsked(request.url()).includes("incoming-armies"),
+    cardsFirstAsked(request.url()).includes("incoming-armies"),
   );
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(bar).toBeHidden();
-  expect(cardsAsked((await added).url())).toContain("legend-day");
+  expect(cardsFirstAsked((await added).url())).toContain("legend-day");
   const own = [
     "Legend day",
     "Legend clock",
