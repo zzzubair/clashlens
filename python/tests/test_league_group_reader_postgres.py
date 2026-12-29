@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import runpy
 import threading
 import time
+from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
@@ -38,7 +40,7 @@ from clashlens import (
     league_group_store,
 )
 from clashlens.archive import immutable_reference
-from clashlens.collector import Collector
+from clashlens.collector import _CLEANUP_BATCH_SIZE, Collector
 from clashlens.collector_db import CollectorDatabase
 from clashlens.collector_http import (
     GROUP_CONNECTIONS,
@@ -247,6 +249,19 @@ async def _reading(collector: Collector, clock: _Clock) -> AsyncIterator[None]:
         await task
 
 
+def _held_saving(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Holds every answer's save, up to 30 seconds, until the event is set."""
+    saving = threading.Event()
+    keep_answers = league_group_store.keep_answers
+
+    def held(*args: Any) -> list[str]:
+        assert saving.wait(30)
+        return keep_answers(*args)
+
+    monkeypatch.setattr(league_group_store, "keep_answers", held)
+    return saving
+
+
 async def _until(done: Callable[[], bool], seconds: float = 30) -> None:
     deadline = time.monotonic() + seconds
     while not await asyncio.to_thread(done):
@@ -288,6 +303,73 @@ def _everything_else(connection_info: str) -> dict[str, str]:
             ).fetchone()[0]
             for table in tables
         }
+
+
+def _slow_disk(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[int]:
+    """Makes each file flush take ``seconds`` longer; counts those running
+    now and the most at once."""
+    flush, lock, running = os.fsync, threading.Lock(), [0, 0]
+
+    def slow_flush(descriptor: int) -> None:
+        with lock:
+            running[0] += 1
+            running[1] = max(running)
+        try:
+            flush(descriptor)
+            time.sleep(seconds)
+        finally:
+            with lock:
+                running[0] -= 1
+
+    monkeypatch.setattr(os, "fsync", slow_flush)
+    return running
+
+
+def _reported(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    """The reader's report lines printed since the last call, as one: each
+    count summed, each kept answer's hash by its failure."""
+    counts: Counter[str] = Counter()
+    kept: dict[str, str] = {}
+    for line in capsys.readouterr().out.splitlines():
+        report = json.loads(line) if line.startswith("{") else {}
+        if report.get("event") == "league_group_reader":
+            kept |= report.pop("kept", {})
+            counts.update({k: v for k, v in report.items() if isinstance(v, int)})
+    return defaultdict(int, {**counts, "kept": kept})
+
+
+def _archived_answers(connection_info: str, spool: Spool, count: int) -> int:
+    """Answers archived and processed a day ago, whose spool copies cleanup
+    may delete."""
+    answers = {hashlib.sha256(body).hexdigest(): body
+               for body in (b"an archived answer, %d" % n for n in range(count))}
+    for digest, body in answers.items():
+        with spool.reserve(len(body)) as reservation:
+            spool.publish(body, digest, reservation)
+    with psycopg.connect(connection_info) as connection:
+        rows = (list(answers), [len(body) for body in answers.values()])
+        connection.execute(
+            """
+            INSERT INTO archive_catalogue (
+                response_hash, archive_reference, byte_size, archive_instance_id
+            ) SELECT h, 's3://evidence/' || h, b, 'fixture-instance'
+            FROM unnest(%s::text[], %s::bigint[]) AS a(h, b)
+            """,
+            rows,
+        )
+        connection.execute(
+            """
+            INSERT INTO collector_response_uploads (
+                response_hash, spool_key, byte_size, state, archive_reference,
+                archive_instance_id, completed_at, latest_sighting_at
+            ) SELECT h, 'sha256/' || left(h, 2) || '/' || h, b, 'complete',
+                     's3://evidence/' || h, 'fixture-instance',
+                     now() - interval '1 day', now() - interval '1 day'
+            FROM unnest(%s::text[], %s::bigint[]) AS a(h, b)
+            """,
+            rows,
+        )
+    return count
 
 
 def _answer(body: bytes) -> list[tuple[Any, ...]]:
@@ -1041,18 +1123,19 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
     """Group requests start at most 10 a second (measured as each starts, since
     a busy machine delivers some late), none reaches the game before it starts,
     and at most 4 are open there; while saving is held up, the reader stops
-    asking once it holds 50 answers, and goes on when saving does."""
+    asking once it holds as many answers as it may, here 50, and goes on when
+    saving does, at most 40 in one save, so each has its own disk thread: timed
+    on 29 December 2026, larger saves made the slowest Legend I saves, which
+    wait for them, 5 seconds slower."""
+    monkeypatch.setattr(league_group_reader, "MAX_HELD", 50)
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         _groups(connection_info, WEEK, *range(701, 761))
-        saving = threading.Event()
-        save_read = league_group_store.save_read
-
-        def held_save(*args: Any) -> str:
-            assert saving.wait(30)
-            return save_read(*args)
-
-        monkeypatch.setattr(league_group_store, "save_read", held_save)
+        saving = _held_saving(monkeypatch)
+        keep_answers, saves = league_group_store.keep_answers, []
+        monkeypatch.setattr(
+            league_group_store, "keep_answers",
+            lambda *args: (saves.append(len(args[2])), keep_answers(*args))[1])
         starts: list[float] = []
         (key,) = collector.group_keys._states
         started = key.limiter.started
@@ -1073,6 +1156,7 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
         assert min(later - earlier for earlier, later in zip(starts, starts[10:])) >= 0.99
         assert all(start <= arrival for start, arrival in zip(starts, arrivals))
         assert _Game.open_requests[1] <= GROUP_CONNECTIONS
+        assert max(saves) <= 40
 
 
 def test_stopping_saves_the_answers_already_asked_for(
@@ -1084,14 +1168,7 @@ def test_stopping_saves_the_answers_already_asked_for(
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         _groups(connection_info, WEEK, *range(801, 861))
-        saving = threading.Event()
-        save_read = league_group_store.save_read
-
-        def held_save(*args: Any) -> str:
-            assert saving.wait(30)
-            return save_read(*args)
-
-        monkeypatch.setattr(league_group_store, "save_read", held_save)
+        saving = _held_saving(monkeypatch)
 
         async def scenario() -> None:
             stop = asyncio.Event()
@@ -1122,14 +1199,7 @@ def test_no_waiting_group_request_starts_while_the_spool_is_closed(
         database_url, tmp_path, monkeypatch, clock, spool_objects=60
     ) as (connection_info, collector):
         _groups(connection_info, WEEK, *range(901, 961))
-        saving = threading.Event()
-        save_read = league_group_store.save_read
-
-        def held_save(*args: Any) -> str:
-            assert saving.wait(30)
-            return save_read(*args)
-
-        monkeypatch.setattr(league_group_store, "save_read", held_save)
+        saving = _held_saving(monkeypatch)
         fillers = [f"an answer the uploader has not archived yet, {n}".encode() for n in range(60)]
 
         async def scenario() -> None:
@@ -1171,10 +1241,10 @@ def test_a_failing_final_counts_each_try_once_and_is_forgotten_when_too_old(
         (failing, group_id), = _groups(connection_info, WEEK - timedelta(days=14), 305).items()
         (_Game.failing if failure == "answer_503" else _Game.dropping).add(failing)
 
-        def database_gone(*_args: Any) -> str:
+        def database_gone(*_args: Any) -> list[str]:
             raise psycopg.OperationalError("the database closed the connection")
 
-        monkeypatch.setattr(league_group_store, "keep_answer", database_gone)
+        monkeypatch.setattr(league_group_store, "keep_answers", database_gone)
         passed_over: list[tuple[datetime, list[int]]] = []
         due_groups = league_group_store.due_groups
 
@@ -1243,8 +1313,8 @@ def test_saving_the_same_read_again_adds_nothing(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A database call is tried again when its reply is lost after the commit,
-    so the same read saved twice leaves one read, and its changed standings
-    and battles once."""
+    so the same read saved twice leaves one read, one upload, and its changed
+    standings and battles once."""
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         (tag, group_id), = _groups(connection_info, WEEK, 1001).items()
@@ -1258,18 +1328,21 @@ def test_saving_the_same_read_again_adds_nothing(
             )
 
         earlier = read(members[5], WEDNESDAY)
-        league_group_store.save_read(collector.database, collector.spool, earlier, None)
+        league_group_store.keep_answers(collector.database, collector.spool, [earlier])
+        league_group_store.save_read(collector.database, earlier, None)
         assert earlier.answer is not None
         seen = league_group_store.standings_seen(earlier.answer)
         later = read(members[6], WEDNESDAY + timedelta(minutes=31))
         for _attempt in range(2):
-            league_group_store.save_read(collector.database, collector.spool, later, seen)
+            league_group_store.keep_answers(collector.database, collector.spool, [later])
+            league_group_store.save_read(collector.database, later, seen)
 
         reads = _reads(connection_info, group_id)
         assert [row[2] for row in reads] == [members[5], members[6]]
         changed = [row for row in _answer(later.body) if row not in _answer(earlier.body)]
         assert 0 < len(changed) < 100
         assert _standings(connection_info, reads[1][0]) == changed
+        assert _count(connection_info, "collector_response_uploads") == 2
         logs = json.loads(later.body)
         assert _count(connection_info, "league_group_battles") == 2 + len(
             logs["attackLogs"] + logs["defenseLogs"]
@@ -1310,9 +1383,78 @@ def test_answers_that_save_no_read_keep_their_bytes(
         for reason, body in bodies.items():
             digest = hashes[reason]
             assert (tmp_path / "spool" / "sha256" / digest[:2] / digest).read_bytes() == body
-        kept: dict[str, str] = {}
-        for line in capsys.readouterr().out.splitlines():
-            report = json.loads(line) if line.startswith("{") else {}
-            if report.get("event") == "league_group_reader":
-                kept |= report.get("kept", {})
-        assert kept == hashes
+        assert _reported(capsys)["kept"] == hashes
+
+
+def test_answers_that_wait_for_spool_cleanup_are_saved_together(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2,800 groups are read every 30 minutes while spool cleanup deletes
+    without a break: 30 answers arrive and are saved within eight of its
+    turns. On 29 December 2026 one was saved a turn, 57 in 18 minutes. File
+    flushes take 0.2 seconds here, as a busy disk's take longer than the
+    0.1 seconds between two turns; cleanup and saves together flush at most
+    40 files at once, the room Legend I's threads leave in the collector."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        _groups(connection_info, WEEK, *range(1201, 1231))
+        archived = _archived_answers(connection_info, collector.spool, 8 * _CLEANUP_BATCH_SIZE)
+        flushes = _slow_disk(monkeypatch, 0.2)
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                assert await asyncio.to_thread(collector.cleanup_uploaded) == (archived, archived)
+                assert _count(connection_info, "league_group_reads") == 30
+
+        asyncio.run(scenario())
+        assert flushes[1] <= 40
+
+
+def test_a_read_the_database_refuses_leaves_the_others_saved(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Of answers saved together, one whose group is gone by then fails
+    alone, and its bytes are kept: bytes are saved before the reads that
+    name them."""
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        groups = _groups(connection_info, WEEK, *range(1301, 1306))
+        gone = list(groups)[2]
+        saving = _held_saving(monkeypatch)
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: len(_Game.sent) == 5 and not _Game.open_requests[0])
+                with psycopg.connect(connection_info) as connection:
+                    connection.execute("DELETE FROM league_groups WHERE id = %s", (groups[gone],))
+                saving.set()
+
+        asyncio.run(scenario())
+        assert {row[0] for row in _rows(
+            connection_info, "SELECT group_id FROM league_group_reads"
+        )} == set(groups.values()) - {groups[gone]}
+        assert {row[0] for row in _rows(
+            connection_info, "SELECT response_hash FROM collector_response_uploads"
+        )} == {hashlib.sha256(body).hexdigest() for body in _Game.sent.values()}
+        assert _reported(capsys)["failed_ForeignKeyViolation"] == 1
+
+
+def test_a_busy_reader_reports_its_failures(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failed read shows in the log while more groups wait than the reader
+    may hold, not only once it has caught up, which on 29 December 2026 it
+    never did."""
+    monkeypatch.setattr(league_group_reader, "REPORT_SECONDS", 0.5)
+    clock = _Clock(WEDNESDAY)
+    with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
+        _Game.failing.add(next(iter(_groups(connection_info, WEEK, *range(1401, 1521)))))
+
+        async def scenario() -> None:
+            async with _reading(collector, clock):
+                await _until(lambda: _reported(capsys)["failed_http_503"] == 1)
+                assert len(_Game.asked) < 60
+
+        asyncio.run(scenario())

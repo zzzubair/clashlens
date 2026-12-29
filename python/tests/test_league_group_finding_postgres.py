@@ -777,11 +777,13 @@ def _save_captured(collector, connection_info: str, tmp_path: Path, name: str,
             (datetime.fromtimestamp(int(week), UTC), LEGEND_II, group, asked),
         ).fetchone()[0]
     spool = Spool(tmp_path / "group-spool", max_body_bytes=1 << 20)
-    league_group_store.save_read(collector.database, spool, GroupRead(
+    read = GroupRead(
         group_id, asked,
         datetime.strptime(captured["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
         body, hashlib.sha256(body).hexdigest(), league_group_api.parse_group(body), final,
-    ), None)
+    )
+    league_group_store.keep_answers(collector.database, spool, [read])
+    league_group_store.save_read(collector.database, read, None)
     return [member["playerTag"] for member in captured["body"]["members"]]
 
 
