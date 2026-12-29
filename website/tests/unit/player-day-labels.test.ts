@@ -21,11 +21,11 @@ describe("Python's day labels", () => {
       );
     });
   }
+  const base = cases.find((c) => c.rule === "day_presentation")!.expected as Record<
+    string,
+    unknown
+  >;
   it("gives every cause of an end reading that could not be judged, not one guess", () => {
-    const base = cases.find((c) => c.rule === "day_presentation")!.expected as Record<
-      string,
-      unknown
-    >;
     const presentation = mapPresentation({
       ...base,
       status: "calculated",
@@ -39,7 +39,9 @@ describe("Python's day labels", () => {
     ]);
   });
   it("rejects missing status and unknown statuses", () => {
-    for (const value of [null, {}, { status: "Complete" }])
+    const missing = { ...base };
+    delete missing.status;
+    for (const value of [null, missing, { ...base, status: "Complete" }])
       expect(() => mapPresentation(value)).toThrow();
   });
 });

@@ -14,6 +14,7 @@ from collector_uploads_postgres_support import _archive_instance
 from domain_test_support import domain_database
 from spool_full_recovery_postgres_support import (
     TAGS,
+    _profile,
     _save,
 )
 from worker_lifecycle_support import _worker_namespace
@@ -158,20 +159,39 @@ def test_cleanup_deletes_the_same_responses_with_few_lookups(
         _archive_instance(connection_info)
         database = CollectorDatabase(connection_info)
         spool = Spool(tmp_path / "spool", max_body_bytes=64 << 10)
-        digests = {
-            _save(connection_info, database, spool, f"#{index:04d}")
-            for index in range(_CLEANUP_LOOKUP_SIZE + 4)
-        }
-        while (claim := claim_upload(database, owner="uploader")) is not None:
-            complete_upload(
-                database,
-                claim,
-                archive_reference=f"s3://evidence/{claim.response_hash}",
-                archive_instance_id="fixture-instance",
-            )
+        archived = _save(connection_info, database, spool, TAGS[0])
+        claim = claim_upload(database, owner="uploader")
+        assert claim is not None
+        complete_upload(
+            database,
+            claim,
+            archive_reference=f"s3://evidence/{archived}",
+            archive_instance_id="fixture-instance",
+        )
+        digests = {archived}
+        uploads = []
+        for index in range(1, _CLEANUP_LOOKUP_SIZE + 4):
+            body = _profile(f"#{index:04d}")
+            digest = hashlib.sha256(body).hexdigest()
+            with spool.reservation() as reservation:
+                reservation.publish(body, digest)
+            uploads.append((digest, f"sha256/{digest[:2]}/{digest}", len(body), digest, index))
+            digests.add(digest)
         with psycopg.connect(connection_info) as connection:
-            # The worker has read every response and its finished jobs are gone.
-            connection.execute("DELETE FROM python_processing_jobs")
+            removed = connection.execute("DELETE FROM python_processing_jobs")
+            assert removed.rowcount == 1
+            connection.cursor().executemany(
+                """
+                INSERT INTO collector_response_uploads (
+                    response_hash, spool_key, byte_size, state, archive_reference,
+                    archive_instance_id, completed_at, local_deleted_at,
+                    latest_sighting_at
+                ) VALUES (%s, %s, %s, 'complete', 's3://evidence/' || %s,
+                          'fixture-instance', now(), NULL,
+                          now() - %s * interval '1 second')
+                """,
+                uploads,
+            )
         assert set(database.deletable_hashes(limit=2000)) == digests
 
         lookups = []

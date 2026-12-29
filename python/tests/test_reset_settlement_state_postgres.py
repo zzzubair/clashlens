@@ -607,9 +607,9 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
         jobs += _reset_work(connection_info, archive_server, boundary,
                             profile=_dropped_profile(final), log=_log(*battles))
         # Its evidence is saved; its calculation has not run yet.
-        monkeypatch.setattr(reconciliation_db, "recalculate_ranked_day", lambda *_, **__: False)
-        _process(connection_info, archive_server, jobs)
-        monkeypatch.undo()
+        with monkeypatch.context() as paused:
+            paused.setattr(reconciliation_db, "recalculate_ranked_day", lambda *_, **__: False)
+            _process(connection_info, archive_server, jobs)
         history_job = store_observation(
             connection_info, archive_server, occurrence_key="league-history",
             endpoint="league_history", normalized_tag=TAG,
@@ -646,6 +646,11 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
                     domain_rule_version=DOMAIN_RULE_VERSION,
                     analytics_rule_version=ANALYTICS_RULE_VERSION,
                 )
+                assert calculation.execute(
+                    "SELECT week_start, league FROM api_player_daily_logs"
+                    " WHERE player_id = %s AND ranked_day_start = %s",
+                    (player_id, last_day),
+                ).fetchall() == [(BOUNDARIES["monday"], "legend_i")]
                 waiting = threading.Thread(target=history)
                 waiting.start()
                 deadline = time.monotonic() + 30
@@ -670,6 +675,7 @@ def test_official_total_saved_while_the_last_day_is_calculated_is_not_missed(
     assert failures == []
     assert queued == 1
     assert after[:2] == (last_day, "Inconsistent")
+    assert after[4] == final - 30
 
 
 def test_official_total_saved_days_after_a_finished_repair_ends_the_last_day(

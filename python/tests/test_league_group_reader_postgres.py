@@ -908,20 +908,34 @@ def test_no_group_request_while_quiet(
                 collector.spool.reserve(1)
             collector.spool_health.record_failure(refused.value)
 
+        async def check_quiet() -> None:
+            """Wait for a decision and a recheck with the same reader before stopping it."""
+            pauses = asyncio.Semaphore(0)
+            wait = league_group_reader.wait_or_stop
+
+            async def pause(stop: asyncio.Event, seconds: float) -> None:
+                pauses.release()
+                await wait(stop, seconds)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(league_group_reader, "wait_or_stop", pause)
+                async with _reading(collector, clock), asyncio.timeout(30):
+                    await pauses.acquire()
+                    await pauses.acquire()
+            assert _Game.asked == []
+
         async def still_quiet(later: datetime) -> None:
             """Quiet at ``later``, and after a restart there, which forgets
             what the collector remembered."""
             clock.now = later
-            await _read_for(collector, clock, 1)
+            await check_quiet()
             collector.group_settled.clear()
-            await _read_for(collector, clock, 1)
-            assert _Game.asked == []
+            await check_quiet()
 
         next_day = reset + timedelta(days=1)
 
         async def scenario() -> None:
-            await _read_for(collector, clock, 2)
-            assert _Game.asked == []
+            await check_quiet()
             if name == "daily":
                 clock.now = WEDNESDAY.replace(hour=7, minute=30)
             elif name == "monday_scan":
@@ -936,18 +950,15 @@ def test_no_group_request_while_quiet(
                         "INSERT INTO collector_reset_sweeps (boundary_at) VALUES (%s)", (reset,)
                     )
                     await still_quiet(next_day.replace(hour=0, minute=30))
-                await _read_for(collector, clock, 1)
-                assert _Game.asked == []
+                await check_quiet()
                 with psycopg.connect(connection_info) as connection:
                     _published_board(connection, reset)
-                await _read_for(collector, clock, 1)
-                assert _Game.asked == []
+                await check_quiet()
                 with psycopg.connect(connection_info) as connection:
                     connection.execute(
                         "UPDATE collector_work SET status = 'complete', completed_at = clock_timestamp()"
                     )
-                await _read_for(collector, clock, 1)
-                assert _Game.asked == []
+                await check_quiet()
                 with psycopg.connect(connection_info) as connection:
                     connection.execute(
                         """
@@ -963,8 +974,7 @@ def test_no_group_request_while_quiet(
                         FROM boundary_publication_generations
                         """
                     )
-                await _read_for(collector, clock, 1)
-                assert _Game.asked == []
+                await check_quiet()
                 await still_quiet(next_day.replace(hour=0, minute=30))
                 await still_quiet(next_day.replace(hour=7, minute=30))
                 with psycopg.connect(connection_info) as connection:

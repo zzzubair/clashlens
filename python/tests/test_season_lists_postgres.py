@@ -35,7 +35,7 @@ from reset_scenarios_postgres_support import (
 )
 from reset_settlement_collection_postgres_support import _collector
 
-from clashlens import api_db, api_leaderboard, season_lists
+from clashlens import api_db, api_leaderboard, async_runtime, season_lists
 from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.api_players import get_player_season_summary
@@ -49,11 +49,20 @@ AUGUST = datetime(2026, 8, 10, 5, tzinfo=UTC)
 SWITCH = "CLASHLENS_SEASON_LISTS_ENABLED"
 
 
+@pytest.fixture
+def short_gaps(monkeypatch):
+    monkeypatch.setattr(
+        season_lists,
+        "wait_or_stop",
+        lambda stop, _seconds: async_runtime.wait_or_stop(stop, 0.001),
+    )
+
+
 @contextmanager
 def _reader(info, tmp_path):
     game = type("Seasons", (GAME,), {"season_lists": deepcopy(GAME.season_lists)})
     with ThreadingHTTPServer(("127.0.0.1", 0), game) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         database = CollectorDatabase(_as_role(info, "clashlens_collector"))
         try:
@@ -66,7 +75,7 @@ def _reader(info, tmp_path):
 
 
 def test_off_sends_nothing_and_restart_only_retries_unpublished_seasons(
-    database_url, tmp_path, monkeypatch
+    database_url, tmp_path, monkeypatch, short_gaps
 ):
     class October(datetime):
         @classmethod
@@ -225,7 +234,7 @@ def test_one_rate_limit_stops_lists_but_leaves_a_key_for_the_sweep(
 
 @pytest.mark.parametrize("failure", ["timeout", "malformed"])
 def test_unreadable_catalogue_still_polls_the_newest_finished_season(
-    database_url, tmp_path, monkeypatch, failure
+    database_url, tmp_path, monkeypatch, short_gaps, failure
 ):
     monkeypatch.setattr(season_lists, "FIRST_END", SEASON)
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
@@ -246,7 +255,7 @@ def test_unreadable_catalogue_still_polls_the_newest_finished_season(
 
 @pytest.mark.parametrize("limit", ["MAX_PAGES", "MAX_LIST_BYTES"])
 def test_excess_pages_or_bytes_leave_no_partial_result_and_do_not_block_august(
-    database_url, tmp_path, monkeypatch, limit
+    database_url, tmp_path, monkeypatch, short_gaps, limit
 ):
     monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, answers):
@@ -314,7 +323,7 @@ def test_large_plain_and_gzip_pages_preserve_exact_bytes_and_report_gaps(
 
 
 def test_unexpected_error_retries_only_the_failed_season_on_its_schedule(
-    database_url, tmp_path, monkeypatch
+    database_url, tmp_path, monkeypatch, short_gaps
 ):
     monkeypatch.setattr(season_lists, "FIRST_END", AUGUST)
     with domain_database(database_url) as info, _reader(info, tmp_path) as (reader, _):
@@ -339,7 +348,7 @@ def test_unexpected_error_retries_only_the_failed_season_on_its_schedule(
 
 
 def test_repeated_cursor_player_or_bad_modern_rank_never_publishes(
-    database_url, tmp_path, monkeypatch
+    database_url, tmp_path, monkeypatch, short_gaps
 ):
     with (
         domain_database(database_url) as info,
