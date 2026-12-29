@@ -366,7 +366,12 @@ def test_a_full_crew_season_board_reads_quickly(site: Site) -> None:
     """100 accounts on Day 28, each with 28 saved days of 8 attacks and 7
     defenses: about 3 KB of battles per day, as production stored on 8 Oct.
     Measured on 10 Oct at about 0.55 s, mostly decoding and checking 42,000
-    battles; the owner accepted that for the largest crews late in a Season."""
+    battles; the owner accepted that for the largest crews late in a Season.
+    One test machine can be three times slower than another, so the limits are
+    not in seconds: parsing the same battles eight times in plain Python takes
+    about as long as the accepted read. The read may use 1.5 times that
+    processor time, which other tests on the machine barely change, and take
+    twice that long, which also counts waiting for the database."""
     now = datetime(2026, 8, 9, 20, tzinfo=UTC)
     season_start = ranked_day_for(now).season_start
     site.account("akira")
@@ -420,11 +425,20 @@ def test_a_full_crew_season_board_reads_quickly(site: Site) -> None:
                 logs,
             )
         connection.execute("ANALYZE api_player_daily_logs")
-    timings = []
+    saved = [json.dumps(log[3].obj) for log in logs]
+    rounds = []
     for _ in range(3):
-        started = time.perf_counter()
+        started = time.thread_time(), time.perf_counter()
         result = boards(site, crew_id, "season", now)
-        timings.append(time.perf_counter() - started)
+        read = time.thread_time(), time.perf_counter()
+        for battles in saved * 8:
+            for item in json.loads(battles):
+                datetime.fromisoformat(item["battle_timestamp"])
+        parsed = time.thread_time(), time.perf_counter()
+        rounds.append((started, read, parsed))
     assert len(result["boards"]["attackers"]["rows"]) == 100
     assert result["boards"]["attackers"]["rows"][0]["days"] == 27
-    assert min(timings) < 1, timings
+    for clock, name, limit in ((0, "processor", 1.5), (1, "elapsed", 2)):
+        reading = min(read[clock] - started[clock] for started, read, _ in rounds)
+        parsing = min(parsed[clock] - read[clock] for _, read, parsed in rounds)
+        assert reading < limit * parsing, f"{name} seconds: {reading=:.2f} {parsing=:.2f}"
