@@ -233,9 +233,10 @@ class TimedMaintenance:
 
     The publication checks also count the newest leaderboard's army rank-band
     totals, army types and the dashboard's projected-place examples and
-    rank-predictor history once missing or stale, and every five minutes recount the Season's attacks the
-    Live Leaderboard orders equal trophies by. They run only in the worker
-    process holding the maintenance permit.
+    rank-predictor history once missing or stale, compare finished days with
+    what the rank predictor said, and every five minutes recount the Season's
+    attacks the Live Leaderboard orders equal trophies by. They run only in
+    the worker process holding the maintenance permit.
 
     Given ``derived_turns``, the publication checks and correction sweep run
     only after taking a derived lane's turn, and stay due without one; queue

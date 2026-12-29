@@ -417,7 +417,7 @@ def _placed(places: np.ndarray, size: int) -> list[Placed]:
     cutoffs = [cutoff for cutoff in MILESTONES if cutoff < size]
     percents = np.array([
         np.round(100 * (places <= cutoff).mean(axis=0)) for cutoff in cutoffs
-    ]).reshape(len(cutoffs), -1).T.astype(int).tolist()
+    ]).reshape(len(cutoffs), places.shape[1]).T.astype(int).tolist()
     out = []
     for mid, low, high, percent in zip(
         middle.tolist(), best.tolist(), worst.tolist(), percents, strict=True

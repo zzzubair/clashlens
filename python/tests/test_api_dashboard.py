@@ -593,7 +593,7 @@ def test_bases_compare_only_with_players_at_similar_trophies() -> None:
     def player(tag: str, start: int | None, defended: int, tripled: int) -> tuple[Any, ...]:
         # A held defense loses 20 trophies and a tripled one 40.
         lost = 20 * (defended - tripled) + 40 * tripled
-        return (tag, start, 0, 0, defended, lost, tripled, None)
+        return (tag, start, 0, 0, defended, lost, tripled, None, 0)
 
     def board_of(rows: list[tuple[Any, ...]]) -> Any:
         # Every player is on the Live Leaderboard at 5,000.
