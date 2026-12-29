@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import socket
 import threading
 import time
@@ -12,6 +13,7 @@ from collector_support import _Client, _collector, _Spool, _Store
 from psycopg_pool import PoolTimeout
 
 from clashlens import collector_liveness
+from clashlens.collector import _CLEANUP_BATCH_SIZE
 from clashlens.collector_liveness import LOOPS, STUCK_SECONDS
 
 LIVE = (200, "text/plain", b"live\n")
@@ -52,8 +54,8 @@ def test_a_loop_that_stops_coming_round_fails_after_twenty_minutes(loop) -> None
 
 
 def test_slow_cleanup_batches_do_not_fail_the_container_check(monkeypatch) -> None:
-    # 1,024 kept copies in 16 batches of 90 s each keep the uploads loop from
-    # coming round for 24 minutes while the database is slow.
+    # 1,024 kept copies at 1.4 s each keep the uploads loop from coming round for
+    # 24 minutes while the database is slow, however many one batch deletes.
     collector = _running_collector()
     now = [time.monotonic()]
     answers: list[bytes] = []
@@ -64,7 +66,7 @@ def test_slow_cleanup_batches_do_not_fail_the_container_check(monkeypatch) -> No
         answers.append(asyncio.run(collector.health_response("/livez"))[2])
 
     def slow_delete(digests: list[str], _delete: object) -> int:
-        advance(90.0)
+        advance(1.4 * len(digests))
         return len(digests)
 
     monkeypatch.setattr(
@@ -76,7 +78,7 @@ def test_slow_cleanup_batches_do_not_fail_the_container_check(monkeypatch) -> No
 
     assert collector.cleanup_uploaded() == (1024, 1024)
     assert now[0] - collector.loop_passes["start"] > STUCK_SECONDS
-    assert len(answers) == 31
+    assert len(answers) == 2 * math.ceil(1024 / _CLEANUP_BATCH_SIZE) - 1
     assert set(answers) == {b"live\n"}
 
     advance(STUCK_SECONDS)
