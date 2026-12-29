@@ -113,11 +113,11 @@ export function headers() {
 function FinalsMenu({
   seasons,
   season,
-  query,
+  typedSearch,
 }: {
   seasons: SeasonFinalsRef[];
   season: SeasonFinalsRef;
-  query: string;
+  typedSearch: () => string;
 }) {
   const navigate = useNavigate();
   const listed = seasons.some(({ seasonId }) => seasonId === season.seasonId)
@@ -131,7 +131,9 @@ function FinalsMenu({
           name="season"
           value={season.seasonId}
           onChange={(event) => {
-            void navigate(finalsUrl(event.currentTarget.value, { page: 1, q: query }));
+            void navigate(
+              finalsUrl(event.currentTarget.value, { page: 1, q: typedSearch() }),
+            );
           }}
         >
           {listed.map((one) => (
@@ -214,6 +216,7 @@ export default function SeasonFinalsRoute() {
   const backState = useBackState("End of Season Leaderboard");
   const picked = useRef<HTMLTableRowElement>(null);
   const board = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (rank === null || !picked.current) return;
     picked.current.focus({ preventScroll: true });
@@ -266,8 +269,13 @@ export default function SeasonFinalsRoute() {
       <div className="rankings-controls">
         {listed ? null : <RankingsViews view="finals" />}
         {finals && season ? (
-          <FinalsMenu seasons={finals.seasons} season={season} query={query} />
+          <FinalsMenu
+            seasons={finals.seasons}
+            season={season}
+            typedSearch={() => searchField.current?.value ?? query}
+          />
         ) : null}
+        {mine && season ? <MyFinishes mine={mine} season={season} /> : null}
         {listed ? (
           <LeaderboardSearch
             title="Find a player"
@@ -275,13 +283,13 @@ export default function SeasonFinalsRoute() {
             hidden={{ season: listed.season.seasonId }}
             placeholder="Name or #tag"
             query={query}
+            field={searchField}
             search={listed.search}
             resultUrl={({ rank }) => finalsUrl(listed.season.seasonId, { rank })}
             noMatch={`No players in this Season’s list match “${query}”.`}
           />
         ) : null}
       </div>
-      {mine && season ? <MyFinishes mine={mine} season={season} /> : null}
 
       {listed ? (
         <section

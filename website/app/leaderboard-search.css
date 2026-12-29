@@ -1,5 +1,6 @@
-/* Rankings: the heading, one row of controls (the search, which also takes
-   a rank, and Jump to me; At Reset's other days and Go to rank), then the
+/* Rankings: the heading, the controls (on Live the search, which also takes
+   a rank, and Jump to me; At Reset's other days and Go to rank; on End of
+   Season the Season menu, My finishes and a name or tag search), then the
    board: Live, At Reset and End of Season, its range and a small pager over 50
    rows, and the same pager with the range at its foot. */
 
@@ -360,7 +361,8 @@
   font-weight: 700;
 }
 
-/* Phones: one row of controls, the search (with Jump to me where signed in),
+/* Phones: one row of controls on Live, the search (with Jump to me where
+   signed in); on End of Season the menu, My finishes and the search stack;
    and the board's head holding Live, At Reset and End of Season beside its pager,
    over its range, each as short as a touch allows, so the board starts on
    the first screen. */
@@ -391,6 +393,7 @@
 
   .standings-toolbar .leaderboard-view-switch .button {
     flex: none;
+    min-width: 2.75rem;
     min-height: 2.75rem;
     padding: 0.35rem 0.5rem;
     font-size: 0.8125rem;

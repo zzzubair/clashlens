@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { Form, Link, useNavigation } from "react-router";
 import type { TrackedPlayerEntry } from "../lib/contracts";
 import { formatCount } from "../lib/number-format";
@@ -45,6 +45,7 @@ export function LeaderboardSearch({
   search,
   resultUrl,
   noMatch,
+  field,
 }: {
   title: string;
   formLabel: string;
@@ -54,8 +55,10 @@ export function LeaderboardSearch({
   search: { hasMore: boolean; results: SearchMatch[] } | null;
   resultUrl: (match: SearchMatch) => string;
   noMatch: ReactNode;
+  field?: RefObject<HTMLInputElement | null>;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const ownField = useRef<HTMLInputElement>(null);
+  const input = field ?? ownField;
   const navigation = useNavigation();
   const searching = navigation.state !== "idle" && !!navigation.formData?.has("q");
   return (

@@ -1,7 +1,9 @@
 /* My finishes: the signed-in Clasher's linked players in the chosen Season,
-   two to a row on a phone, over the board. */
-.my-finishes {
-  margin-bottom: 1.25rem;
+   two to a row on a phone, on a row between the Season menu and the search,
+   so the search's matches never push them down. */
+.rankings-controls .my-finishes {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
 .my-finishes h2 {
@@ -83,9 +85,5 @@ a.my-finish:hover {
   .rankings-page .rankings-controls .season-menu select {
     width: 100%;
     text-overflow: ellipsis;
-  }
-
-  .my-finishes {
-    margin-bottom: 0.85rem;
   }
 }
