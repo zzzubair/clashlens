@@ -33,9 +33,10 @@ test("each Clasher sees only their own finishes over the public Season finals", 
     baseURL: websiteOrigin,
     viewport: { width: 390, height: 844 },
     hasTouch: true,
-    locale: "de-DE",
   };
-  const contexts = await Promise.all([1, 2, 3].map(() => browser.newContext(phone)));
+  const contexts = await Promise.all(
+    ["en-GB", "en-GB", "de-DE"].map((locale) => browser.newContext({ ...phone, locale })),
+  );
   try {
     const [page, otherPage, visitor] = await Promise.all(
       contexts.map((context) => context.newPage()),
