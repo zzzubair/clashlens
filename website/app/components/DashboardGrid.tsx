@@ -47,6 +47,7 @@ import {
   cardRefreshStep,
   dashboardEditStep,
   outdatedCards,
+  readTogether,
   stalledCards,
   type DashboardEditEvent,
 } from "./DashboardState";
@@ -63,6 +64,7 @@ import {
 
 interface ViewContext {
   tag: string;
+  layout: CardId[];
   viewAs: string | null;
   dayOver: boolean;
   nowMs: number | null;
@@ -116,21 +118,29 @@ const BOARD_TRIES = 3;
 
 function ReadAgain<Data>({
   card,
+  cards,
+  tries,
+  pending,
   tag,
   viewAs,
   shown,
   children,
 }: {
   card: keyof CardReads;
+  cards: string;
+  tries: number;
+  pending: Data;
   tag: string;
   viewAs: string | null;
   shown: ReactNode;
   children: (data: Data) => ReactNode;
 }) {
-  const { load, data } = useFetcher<DashboardLoaderData>();
+  const { load, data } = useFetcher<DashboardLoaderData>({
+    key: `read-again ${tag} ${cards} ${tries}`,
+  });
   useEffect(() => {
-    void load(dashboardQuery({ player: tag, cards: card, board: "wait" }, viewAs));
-  }, [load, tag, viewAs, card]);
+    void load(dashboardQuery({ player: tag, cards, board: "wait" }, viewAs));
+  }, [load, tag, viewAs, cards, pending]);
   const read = (
     data?.kind === "signed-in" && data.selectedTag === tag ? data.cards[card] : null
   ) as Data | null | Promise<Data | null> | undefined;
@@ -188,6 +198,9 @@ function cardBody(
     "boardPending" in loaded && tries < BOARD_TRIES ? (
       <ReadAgain
         card={card}
+        cards={readTogether([card], context.layout).join(",")}
+        tries={tries}
+        pending={loaded}
         tag={context.tag}
         viewAs={context.viewAs}
         shown={view(loaded, context)}
@@ -730,16 +743,18 @@ export function Dashboard({
   }, [data, settings, reads, viewAs]);
   const { load } = refresher;
   const loading = data === null;
+  const shown = shownCards(settings.layout);
+  const asked = readTogether(stale, shown).join(",");
   useEffect(() => {
     if (stale.length === 0 || loading) return;
-    dispatchCards({ type: "requested", cards: stale });
-    void load(dashboardQuery({ player: tag, cards: stale.join(",") }, viewAs));
+    dispatchCards({ type: "requested", cards: asked.split(",") as CardId[] });
+    void load(dashboardQuery({ player: tag, cards: asked }, viewAs));
     const timer = window.setTimeout(
       () => dispatchCards({ type: "answered", answer: stalledCards(), tag }),
       RETRY_DEADLINE_MS,
     );
     return () => window.clearTimeout(timer);
-  }, [stale, tag, viewAs, loading, load]);
+  }, [stale, asked, tag, viewAs, loading, load]);
   useEffect(() => {
     const answer = refresher.data;
     if (refresher.state === "idle" && answer)
@@ -755,7 +770,7 @@ export function Dashboard({
   const save = (next: DashboardSettings) =>
     saveSettings(fetcher, viewAs, idempotencyKey, next);
 
-  const cards = shownCards(editing ? draft : settings.layout);
+  const cards = editing ? shownCards(draft) : shown;
   const wide = cardPlaces(cards, 3, !editing);
   const medium = cardPlaces(cards, 2, !editing);
   const change = (next: CardId[], message: string) =>
@@ -803,6 +818,7 @@ export function Dashboard({
 
   const context: ViewContext = {
     tag,
+    layout: shown,
     viewAs,
     dayOver,
     nowMs,

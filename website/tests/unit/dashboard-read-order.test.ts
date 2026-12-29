@@ -17,8 +17,18 @@ vi.mock("../../app/services/leaderboard.server", () => ({
 }));
 import { expect, it, vi } from "vitest";
 
+import {
+  CARDS_FROM_LOAD,
+  cardReads,
+  cardRefreshStep,
+  outdatedCards,
+  readTogether,
+  stalledCards,
+} from "../../app/components/DashboardState";
 import type { LinkedPlayerCard } from "../../app/lib/account-contracts";
-import { defaultSettings } from "../../app/lib/dashboard";
+import { defaultSettings, type CardId } from "../../app/lib/dashboard";
+import type { CardReads } from "../../app/lib/dashboard-cards";
+import type { DashboardLoaderData } from "../../app/lib/dashboard-data";
 import { readCards, type CardContext } from "../../app/services/dashboard.server";
 import type { PythonClient } from "../../app/services/python.server";
 
@@ -45,35 +55,40 @@ it("serves an army-only layout from its army reply even when Today is down", asy
   expect(reads.requestJson).toHaveBeenCalledTimes(1);
 });
 
+function serveProjectedPlace(place: number | null) {
+  reads.requestJson.mockReset().mockImplementation(async (path: string) => {
+    const near = new URL(path, "https://api.test").searchParams.get("projected_rank");
+    return path.includes("/incoming-armies")
+      ? {
+          tag: TAG,
+          calendar: CALENDAR,
+          target_rank: near === null ? null : Number(near),
+          rank_source: near === null ? null : "projected",
+          window: null,
+          day_start: null,
+          day_number: null,
+          window_defenses: 0,
+          rows: [],
+        }
+      : {
+          tag: TAG,
+          calendar: CALENDAR,
+          rank_range: { best: 95, worst: 760 },
+          projected_rank: place,
+          projected_rank_pending: place === null,
+          open_defenses: 7,
+          automatic_defense_each: 21,
+          opponents: [],
+          board_computed_at: "2026-10-07T09:05:00+00:00",
+        };
+  });
+}
+
 it("reads Tomorrow's incoming armies near the place Legend day shows, and again while that is worked out", async () => {
   const { client, ctx } = slowPageContext();
   client.getPlayer.mockResolvedValue(null as never);
   const read = async (place: number | null) => {
-    reads.requestJson.mockReset().mockImplementation(async (path: string) =>
-      path.includes("/incoming-armies")
-        ? {
-            tag: TAG,
-            calendar: CALENDAR,
-            target_rank: null,
-            rank_source: null,
-            window: null,
-            day_start: null,
-            day_number: null,
-            window_defenses: 0,
-            rows: [],
-          }
-        : {
-            tag: TAG,
-            calendar: CALENDAR,
-            rank_range: { best: 95, worst: 760 },
-            projected_rank: place,
-            projected_rank_pending: place === null,
-            open_defenses: 7,
-            automatic_defense_each: 21,
-            opponents: [],
-            board_computed_at: "2026-10-07T09:05:00+00:00",
-          },
-    );
+    serveProjectedPlace(place);
     const cards = readCards(["legend-day", "incoming-armies"], ctx, IDENTITY);
     const legendDay = await cards["legend-day"];
     const armies = await cards["incoming-armies"];
@@ -95,6 +110,72 @@ it("reads Tomorrow's incoming armies near the place Legend day shows, and again 
       readAgain: [false, false],
       asked: ["today", `incoming-armies?projected_rank=${place}`],
     });
+});
+
+it("names one place on both cards when either is added or read again after a battle", async () => {
+  const { client, ctx } = slowPageContext();
+  client.getPlayer.mockResolvedValue(null as never);
+  const read = async (cards: CardId[]) => {
+    const answers = readCards(cards, ctx, IDENTITY);
+    return Object.fromEntries(
+      await Promise.all(
+        cards.map(async (card) => [card, await answers[card as keyof CardReads]]),
+      ),
+    ) as CardReads;
+  };
+  const places = async (from: CardReads) => [
+    (await from["legend-day"])?.projected,
+    (await from["incoming-armies"])?.targetRank,
+  ];
+  const before = {
+    ...defaultSettings(),
+    layout: ["legend-day", "armies-defense"] as CardId[],
+  };
+  const after = { ...before, layout: [...before.layout, "incoming-armies"] as CardId[] };
+  const armies = { tag: TAG } as unknown as CardReads["armies-defense"];
+  const hasView = (card: CardId): card is keyof CardReads => card !== "goal";
+
+  serveProjectedPlace(240);
+  const page: CardReads = { ...(await read(["legend-day"])), "armies-defense": armies };
+  expect(await places(page)).toEqual([240, undefined]);
+
+  const added = outdatedCards(before, after, page, hasView);
+  let state = CARDS_FROM_LOAD;
+  for (const [outdated, place] of [
+    [added, 212],
+    [["incoming-armies"], 198],
+    [["legend-day"], 176],
+  ] as const) {
+    serveProjectedPlace(place);
+    state = cardRefreshStep(state, { type: "outdated", cards: [...outdated] });
+    const asked = readTogether(state.stale, after.layout);
+    state = cardRefreshStep(state, { type: "requested", cards: asked });
+    state = cardRefreshStep(state, {
+      type: "answered",
+      answer: {
+        kind: "signed-in",
+        selectedTag: TAG,
+        cards: await read(asked),
+      } as DashboardLoaderData,
+      tag: TAG,
+    });
+    const shown = cardReads(page, state) as CardReads;
+    expect(await places(shown)).toEqual([place, place]);
+    expect(shown["armies-defense"]).toBe(armies);
+  }
+
+  state = cardRefreshStep(state, { type: "outdated", cards: ["incoming-armies"] });
+  const asked = readTogether(state.stale, after.layout);
+  state = cardRefreshStep(state, { type: "requested", cards: asked });
+  state = cardRefreshStep(state, { type: "answered", answer: stalledCards(), tag: TAG });
+  const failed = cardReads(page, state) as CardReads;
+  expect(failed["incoming-armies"]).toBeNull();
+  expect(await places(failed)).toEqual([176, undefined]);
+
+  expect(readTogether(["incoming-armies"], ["incoming-armies", "goal"])).toEqual([
+    "incoming-armies",
+  ]);
+  expect(readTogether(["goal"], after.layout)).toEqual(["goal"]);
 });
 
 /**

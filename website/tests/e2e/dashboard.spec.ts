@@ -30,6 +30,9 @@ const ALL_CARDS = [
 ];
 const DEFAULT_CARDS = ALL_CARDS.slice(0, 7);
 
+const cardsAsked = (url: string) =>
+  new URL(url).searchParams.get("cards")?.split(",") ?? [];
+
 /** The card titles on the page, in order. */
 const cardOrder = (page: Page) =>
   page
@@ -73,8 +76,12 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
     await sheet.getByRole("button", { name: `Add ${card}`, exact: true }).click();
   await expect(sheet.getByText("Every card is already on your dashboard.")).toBeVisible();
   await sheet.getByRole("button", { name: "Done" }).click();
+  const added = page.waitForRequest((request) =>
+    cardsAsked(request.url()).includes("incoming-armies"),
+  );
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(bar).toBeHidden();
+  expect(cardsAsked((await added).url())).toContain("legend-day");
   const own = [
     "Legend day",
     "Legend clock",
