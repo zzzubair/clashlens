@@ -25,19 +25,41 @@ const serverRequire = createRequire(
 const compression = serverRequire("compression") as (options: {
   threshold: number;
   flush?: number;
-  brotli?: { flush: number; params?: Record<number, number> };
+  brotli?: { params?: Record<number, number> };
 }) => (request: IncomingMessage, response: ServerResponse, next: () => void) => void;
 const compressStream = compression({
   threshold: MIN_COMPRESS_BYTES,
   flush: constants.Z_SYNC_FLUSH,
   brotli: {
-    flush: constants.BROTLI_OPERATION_FLUSH,
     params: {
       [constants.BROTLI_PARAM_QUALITY]: 5,
       [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
     },
   },
 });
+
+const SEND_SMALL_WRITES_TOGETHER_WITHIN_MS = 10;
+
+function sendSmallBrotliWritesTogether(
+  response: ServerResponse & { flush?: () => void },
+) {
+  const write = response.write;
+  let headSent = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const send = () => {
+    timer = undefined;
+    response.flush?.();
+  };
+  response.write = function (this: ServerResponse, ...args: unknown[]) {
+    const more = Reflect.apply(write, this, args) as boolean;
+    if (response.getHeader("Content-Encoding") !== "br") return more;
+    if (headSent) timer ??= setTimeout(send, SEND_SMALL_WRITES_TOGETHER_WITHIN_MS);
+    else send();
+    headSent = true;
+    return more;
+  } as typeof response.write;
+  response.once("close", () => clearTimeout(timer));
+}
 
 function relayDrain(response: ServerResponse) {
   const drains = new EventEmitter();
@@ -345,6 +367,7 @@ export async function createWebsiteServer(
     const file = files.get(pathname);
     if (!file || !["GET", "HEAD"].includes(request.method ?? "")) {
       compressStream(request, response, () => {
+        sendSmallBrotliWritesTogether(response);
         relayDrain(response);
         listener(request, response);
       });
