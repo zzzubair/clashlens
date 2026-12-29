@@ -29,7 +29,12 @@ test("each Clasher sees only their own finishes over the public Season finals", 
   browser,
 }) => {
   test.setTimeout(240_000);
-  const phone = { baseURL: websiteOrigin, viewport: { width: 390, height: 844 } };
+  const phone = {
+    baseURL: websiteOrigin,
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    locale: "de-DE",
+  };
   const contexts = await Promise.all([1, 2, 3].map(() => browser.newContext(phone)));
   try {
     const [page, otherPage, visitor] = await Promise.all(
@@ -89,6 +94,26 @@ test("each Clasher sees only their own finishes over the public Season finals", 
       "5,924",
     );
     await expect(visitor.getByRole("region", { name: "My finishes" })).toHaveCount(0);
+
+    const visitorErrors = trackPageErrors(visitor);
+    await visitor.goto(`${OLDEST_FINALS}&rank=2`);
+    const finals = visitor.getByRole("table", { name: "Season finals" });
+    const focusedRank = () =>
+      visitor.evaluate(
+        () => document.activeElement?.closest("tr")?.querySelector("td")?.textContent,
+      );
+    await expect.poll(focusedRank).toBe("2");
+    for (const rank of ["3", "4", "5"]) {
+      await visitor.keyboard.press("ArrowDown");
+      expect(await focusedRank()).toBe(rank);
+    }
+    await visitor.goto(`${OLDEST_FINALS}&rank=12`);
+    const jumped = finals.getByRole("row").filter({ hasText: "#Q0002" });
+    await expect(jumped).toBeFocused();
+    expectNoPageErrors(visitorErrors);
+    const trophies = (await jumped.getByText("5,924").boundingBox())!;
+    await visitor.touchscreen.tap(trophies.x + 5, trophies.y + trophies.height / 2);
+    await expect(visitor).toHaveURL(/\/players\/%23Q0002$/);
 
     for (const [path, own] of [
       [OLDEST_FINALS, 'id="my-finishes-title"'],

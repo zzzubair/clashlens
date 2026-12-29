@@ -119,6 +119,27 @@ it("shows each linked player by tag, and says only that an absent one is not in 
   expect(rows.map((row) => row.includes(">You<"))).toEqual([false, true]);
 });
 
+it("shows the tags of linked players who share a name, and only theirs", async () => {
+  mine = {
+    players: [
+      { tag: "#Q0002", name: "Nova", rank: 12, trophies: 5924 },
+      { tag: "#8PP", name: "Nova", rank: null, trophies: null },
+      { tag: "#2PP", name: "Nova Two", rank: 40, trophies: 5800 },
+    ],
+  };
+  const { section } = await render();
+  const shown = [...section!.matchAll(/>(#[0-9]*[A-Z][0-9A-Z]*)</g)];
+  expect(shown.map((match) => match[1])).toEqual(["#Q0002", "#8PP"]);
+});
+
+it("says when the game's list skips the rank asked for, and still shows the ranks around it", async () => {
+  const gap = await render("?season=1759726800&rank=7");
+  expect(gap.status).toBe(200);
+  expect(gap.html).toContain("The game’s list has no rank 7.");
+  expect(gap.html).toContain("6,025");
+  expect((await render("?season=1759726800&rank=12")).html).not.toContain("has no rank");
+});
+
 it("opens a player's page only when Clash Lens already has them, so reading a list never starts tracking", async () => {
   const { html } = await render();
   expect(html).toContain('href="/players/%23Q0002"');

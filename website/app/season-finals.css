@@ -57,11 +57,17 @@ a.my-finish:hover {
   vertical-align: -0.15rem;
 }
 
+.my-finish-tag,
 .my-finish-absent,
-.my-finishes > p {
+.my-finishes > p,
+.rankings-page .rank-gap {
   margin: 0;
   color: var(--cl-muted);
   font-size: 0.875rem;
+}
+
+.rankings-page .rank-gap {
+  margin-bottom: 0.85rem;
 }
 
 @media (max-width: 40rem) {
@@ -75,8 +81,10 @@ a.my-finish:hover {
     text-overflow: ellipsis;
   }
 
+  /* Room for six digits: a list runs past rank 100,000. */
   .season-menu + .rank-jump input {
-    width: 4.25rem;
+    width: 4.75rem;
+    padding-inline: 0.5rem;
   }
 
   .my-finishes {

@@ -1,7 +1,7 @@
 /* Rankings: the heading, one row of controls (the search, which also takes
    a rank, and Jump to me; At Reset's other days and Go to rank), then the
-   board: Live and At Reset, its range and a small pager over 50 rows, and
-   the same pager with the range at its foot. */
+   board: Live, At Reset and Finals, its range and a small pager over 50
+   rows, and the same pager with the range at its foot. */
 
 /* The title block is the shared .page-hero; this keeps its one line close. */
 .rankings-header {
@@ -361,8 +361,9 @@
 }
 
 /* Phones: one row of controls, the search (with Jump to me where signed in),
-   and the board's head row holding Live or At Reset, its range and pager,
-   each as short as a touch allows, so the board starts on the first screen. */
+   and the board's head holding Live, At Reset and Finals beside its pager,
+   over its range, each as short as a touch allows, so the board starts on
+   the first screen. */
 @media (max-width: 40rem) {
   .rankings-header h1 {
     font-size: 2.35rem;
@@ -383,7 +384,7 @@
     margin-left: auto;
   }
 
-  /* The views, small, beside the board's range. */
+  /* The views, small, beside the page arrows. */
   .standings-toolbar .leaderboard-view-switch {
     width: auto;
   }
@@ -396,9 +397,8 @@
     white-space: nowrap;
   }
 
-  /* "1–50": the rest of "Ranks 1–50 of 9,000" is read out, not shown. */
-  .standings-word,
-  .standings-toolbar .standings-total {
+  /* "1–50 of 9,000": the word Ranks is read out, not shown. */
+  .standings-word {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -488,33 +488,26 @@
     padding: 0.25rem 0.4rem;
   }
 
-  /* A long range breaks after its dash, so the page arrows keep to one row. */
+  /* Three views and the page arrows fill the row, so the range takes its own
+     line under them, whole at any size. */
   .standings-toolbar h2 {
-    flex: 1 1 0;
-    min-width: 0;
+    flex: 1 0 100%;
+    order: 1;
+    padding-inline: 0.5rem;
     font-size: 0.95rem;
-    line-height: 1.15;
-    overflow-wrap: normal;
+    line-height: 1.3;
+    white-space: nowrap;
   }
 
   .standings-steps {
     gap: 0.25rem;
+    margin-left: auto;
   }
 
   /* 16px text stops the phone zooming in on Go to rank. */
   .rank-jump input {
     width: 6.5rem;
     font-size: 1rem;
-  }
-}
-
-/* Narrower phones have no room for the range here; the foot still shows it. */
-@media (max-width: 23.5rem) {
-  .standings-toolbar h2 {
-    overflow: hidden;
-    height: 1.15em;
-    white-space: nowrap;
-    clip-path: inset(50%);
   }
 }
 

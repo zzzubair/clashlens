@@ -19,6 +19,6 @@ export function moveFocusWithArrows(
   }
   const item = items[Math.min(next, items.length - 1)];
   const link = item.matches("a") ? item : item.querySelector("a");
-  link?.focus({ preventScroll: true });
+  (link ?? item).focus({ preventScroll: true });
   item.scrollIntoView({ block: "nearest" });
 }

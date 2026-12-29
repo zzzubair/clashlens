@@ -433,6 +433,11 @@ def test_list_does_not_replace_the_sweep_or_reopen_a_day(
             assert result["official_history"]["eod_trophies"] == 5418
         finally:
             database.close()
+        with _finals(info, monkeypatch, SEASON + timedelta(hours=2)) as (read, _):
+            finals = read("/v1/leaderboards/finals")
+        assert finals["season"]["season_end"] == SEASON.isoformat()
+        assert [(row["rank"], row["trophies"]) for row in finals["entries"] if row["tag"] == "#2PP"] == [(1, 5912)]
+        assert _ranked(story.served_board(SEASON)) == {"#2PP": 5418}
 
 
 def test_page_fills_only_missing_sweep_fields_when_the_other_number_agrees(
@@ -616,7 +621,7 @@ def _id(end):
 def test_rankings_show_the_published_finals_and_say_which_are_missing(
     database_url, tmp_path, monkeypatch
 ):
-    """Zubair, 29 Dec 2026: official finals from the Season ending 3 Nov 2025
+    """Official finals from the Season ending 3 Nov 2025
     to the latest published, newest first, with exact date, rank and trophies."""
     november = datetime(2026, 11, 2, 5, tzinfo=UTC)
     board = "/v1/leaderboards/finals"
@@ -671,7 +676,7 @@ def test_rankings_show_the_published_finals_and_say_which_are_missing(
 def test_each_account_reads_only_its_own_finishes_matched_by_tag(
     database_url, tmp_path, monkeypatch
 ):
-    """Zubair, 29 Dec 2026: linked accounts' finishes by tag, never by name,
+    """Linked accounts' finishes by tag, never by name,
     an absent player never called unranked, and nobody else's players."""
     with (
         domain_database(database_url) as info,

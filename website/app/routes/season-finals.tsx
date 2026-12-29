@@ -17,6 +17,7 @@ import {
 } from "../components/LeaderboardShared";
 import { LocalTimestamp } from "../components/Provenance";
 import { publicPageMeta } from "../lib/blog";
+import { formatCount } from "../lib/number-format";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import type { MyFinish, SeasonFinals, SeasonFinalsRef } from "../lib/season-finals";
 import { seasonDates } from "../lib/season-end";
@@ -143,6 +144,16 @@ function MyFinishes({
   season: SeasonFinalsRef;
 }) {
   if ("players" in mine && mine.players.length === 0) return null;
+  const label = (tag: string, name: string | null) => {
+    const shared =
+      "players" in mine && mine.players.filter((one) => one.name === name).length > 1;
+    return (
+      <>
+        <bdi title={tag}>{name ?? tag}</bdi>
+        {name && shared ? <span className="my-finish-tag">{tag}</span> : null}
+      </>
+    );
+  };
   return (
     <section className="my-finishes" aria-labelledby="my-finishes-title">
       <h2 id="my-finishes-title">My finishes</h2>
@@ -158,22 +169,21 @@ function MyFinishes({
                   to={finalsUrl(season.seasonId, { rank: finish.rank })}
                   preventScrollReset
                 >
-                  <bdi title={tag}>{name ?? tag}</bdi>
+                  {label(tag, name)}
                   <span className="my-finish-result">
                     <strong>
-                      <span className="sr-only">Rank </span>#
-                      {finish.rank.toLocaleString()}
+                      <span className="sr-only">Rank </span>#{formatCount(finish.rank)}
                     </strong>
                     <span>
                       <TrophyMark />
-                      {finish.trophies.toLocaleString()}
+                      {formatCount(finish.trophies)}
                       <span className="sr-only"> trophies</span>
                     </span>
                   </span>
                 </Link>
               ) : (
                 <div className="my-finish">
-                  <bdi title={tag}>{name ?? tag}</bdi>
+                  {label(tag, name)}
                   <span className="my-finish-absent">Not in this list</span>
                 </div>
               )}
@@ -204,11 +214,13 @@ export default function SeasonFinalsRoute() {
   const listed = finals && season?.published && !pastEnd ? { ...finals, season } : null;
   const first = listed ? (listed.page - 1) * RANKINGS_PAGE_SIZE + 1 : 0;
   const range = listed
-    ? `${first.toLocaleString()}–${Math.min(first + RANKINGS_PAGE_SIZE - 1, listed.lastRank).toLocaleString()}`
+    ? `${formatCount(first)}–${formatCount(Math.min(first + RANKINGS_PAGE_SIZE - 1, listed.lastRank))}`
     : null;
   const total = (
-    <span className="standings-total"> of {listed?.lastRank.toLocaleString()}</span>
+    <span className="standings-total"> of {formatCount(listed?.lastRank ?? null)}</span>
   );
+  const skipped =
+    listed && rank !== null && !listed.entries.some((entry) => entry.rank === rank);
   const pageStep = (step: "prev" | "next") => {
     const arrow = step === "prev" ? "‹" : "›";
     const label = step === "prev" ? "Previous page" : "Next page";
@@ -266,6 +278,11 @@ export default function SeasonFinalsRoute() {
           </Form>
         ) : null}
       </div>
+      {skipped ? (
+        <p role="status" className="rank-gap">
+          The game’s list has no rank {formatCount(rank)}.
+        </p>
+      ) : null}
       {mine && season ? <MyFinishes mine={mine} season={season} /> : null}
 
       {listed ? (
@@ -329,10 +346,10 @@ export default function SeasonFinalsRoute() {
                       data-selected={isPicked ? "true" : undefined}
                       data-podium-rank={entry.rank <= 3 ? entry.rank : undefined}
                       ref={isPicked ? picked : undefined}
-                      tabIndex={isPicked ? -1 : undefined}
+                      tabIndex={isPicked || !entry.hasPage ? -1 : undefined}
                     >
                       <td className="rank-cell">
-                        <span className="rank-mark">{entry.rank.toLocaleString()}</span>
+                        <span className="rank-mark">{formatCount(entry.rank)}</span>
                       </td>
                       <th scope="row" className="player-cell">
                         <span className="player-id">
@@ -356,7 +373,7 @@ export default function SeasonFinalsRoute() {
                       <td className="clan-cell">{entry.tag}</td>
                       <td className="trophy-cell">
                         <TrophyMark />
-                        <strong>{entry.trophies.toLocaleString()}</strong>
+                        <strong>{formatCount(entry.trophies)}</strong>
                       </td>
                     </tr>
                   );
@@ -395,10 +412,10 @@ export default function SeasonFinalsRoute() {
             <>
               <h2>
                 {rank
-                  ? `No rank ${rank.toLocaleString()} in this list`
+                  ? `No rank ${formatCount(rank)} in this list`
                   : "This list has no such page"}
               </h2>
-              <p>Its last rank is {finals.lastRank.toLocaleString()}.</p>
+              <p>Its last rank is {formatCount(finals.lastRank)}.</p>
               <Link
                 className="button secondary"
                 to={finalsUrl(season.seasonId, { page: 1 })}
