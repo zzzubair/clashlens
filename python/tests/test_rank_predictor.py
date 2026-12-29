@@ -43,7 +43,6 @@ def test_bundled_weights_load_and_predict_valid_ranges() -> None:
     assert "__mean__" in weights and "head_z.weight" in weights and "head_b.weight" in weights
     assert weights["__mean__"].shape == (71,)
 
-    # 30 players with valid Supercell base-14 tags; first is strong, last is weak.
     alpha = "0289PYLQGRJCUV"
     tags = [f"#2P{alpha[i // 14]}{alpha[i % 14]}P" for i in range(30)]
     stats = [
@@ -81,9 +80,7 @@ def test_bundled_weights_load_and_predict_valid_ranges() -> None:
         p50 = pred.places[tag]
         lo, hi = pred.likely_ranges[tag]
         assert 1 <= lo <= p50 <= hi <= 30
-    # Strong attacker with identical today state outranks weak attacker.
     assert pred.places[tags[0]] < pred.places[tags[29]]
-    # With 30 players, Top 10 milestone is eligible; Top 50+ are skipped.
     for odds in pred.milestone_odds.values():
         assert len(odds) <= 2
         for item in odds:
@@ -108,7 +105,6 @@ def test_single_player_rescore_is_fast_and_moves_in_expected_direction() -> None
     assert elapsed_ms < 250.0
     assert before_band[0] <= before_p50 <= before_band[1]
     assert after_band[0] <= after_p50 <= after_band[1]
-    # Winning a +40 attack immediately improves projected rank.
     assert after_p50 < before_p50
 
 

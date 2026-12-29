@@ -39,7 +39,6 @@ ALL_TAGS = (STRONG, WEAK, *PEERS)
 
 HIST_DAYS = (day(2), day(3), day(4))
 TODAY = day(5)
-# 09:00 UTC is slot 16, one of CHECKPOINT_SLOTS.
 NOW_MORNING = TODAY + timedelta(hours=4)
 NEXT_DAY = day(6)
 
@@ -85,7 +84,6 @@ def test_rank_predictor_end_to_end_separates_form_logs_checkpoint_and_grades(
         trophies = {tag: 5300 for tag in ALL_TAGS}
         story.reset(day(1), {tag: (5300, SEASON) for tag in ALL_TAGS})
 
-        # Three finished history days: STRONG dominates offense/defense, WEAK struggles.
         for start in HIST_DAYS:
             story.reset(start, {tag: (trophies[tag], SEASON) for tag in ALL_TAGS})
             for tag in ALL_TAGS:
@@ -103,8 +101,6 @@ def test_rank_predictor_end_to_end_separates_form_logs_checkpoint_and_grades(
             story.reads(start + timedelta(hours=23, minutes=45), dict(trophies))
             story.run_worker()
 
-        # Reset into TODAY: bring STRONG and WEAK to the exact same start (5,300)
-        # with identical morning battles so only player history separates them.
         today_start = {tag: 5300 for tag in ALL_TAGS}
         story.reset(TODAY, {tag: (5300, SEASON) for tag in ALL_TAGS})
         for tag in ALL_TAGS:
@@ -117,7 +113,6 @@ def test_rank_predictor_end_to_end_separates_form_logs_checkpoint_and_grades(
         story.reads(NOW_MORNING - timedelta(minutes=5), dict(today_start))
         story.run_worker()
 
-        # Worker maintenance builds both 7-day situation pools and player_rank_features.
         _run_maintenance(connection_info, archive_server, monkeypatch, NOW_MORNING)
 
         with psycopg.connect(connection_info) as connection:
@@ -151,7 +146,6 @@ def test_rank_predictor_end_to_end_separates_form_logs_checkpoint_and_grades(
                 (TODAY,),
             ).fetchone()
 
-        # Finish TODAY and publish its Daily board at NEXT_DAY Reset, then grade checkpoint.
         end_trophies = dict(today_start)
         for tag in ALL_TAGS:
             att = [40] * 6 if tag == STRONG else [16] * 6 if tag == WEAK else [30] * 6
@@ -194,9 +188,7 @@ def test_rank_predictor_end_to_end_separates_form_logs_checkpoint_and_grades(
         assert outer is not None and likely is not None and proj is not None
         assert outer["best"] <= likely["best"] <= proj <= likely["worst"] <= outer["worst"]
         assert isinstance(card["milestone_odds"], list)
-    # Identical today state, yet STRONG's history puts them strictly ahead of WEAK.
     assert strong_card["projected_rank"] < weak_card["projected_rank"]
-    # Live slot-16 checkpoint was saved and later graded into rank_predictor_accuracy.
     assert checkpoint == (16, rank_predictor.MODEL_VERSION, len(ALL_TAGS))
     assert accuracy is not None
     assert accuracy[0] == 16

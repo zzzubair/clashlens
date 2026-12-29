@@ -15,7 +15,7 @@
   "python/src/clashlens/api_analytics.py": 27,
   "python/src/clashlens/api_crew_boards.py": 4,
   "python/src/clashlens/api_crews.py": 7,
-  "python/src/clashlens/api_dashboard.py": 15,
+  "python/src/clashlens/api_dashboard.py": 14,
   "python/src/clashlens/api_db.py": 5,
   "python/src/clashlens/api_discord_alerts.py": 2,
   "python/src/clashlens/api_groups.py": 18,

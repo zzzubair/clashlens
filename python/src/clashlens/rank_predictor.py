@@ -116,7 +116,7 @@ class BoardPrediction:
     likely_ranges: dict[str, tuple[int, int]]
     milestone_odds: dict[str, tuple[dict[str, Any], ...]]
     model_version: str
-    sim_sorted: np.ndarray | None = None  # shape (DRAWS, N) ascending float64
+    sim_sorted: np.ndarray | None = None
     tag_index: dict[str, int] | None = None
 
 
@@ -211,7 +211,6 @@ def _select_milestones(
             picked.append({"label": label, "rank": cutoff, "percent": pct})
     if len(picked) <= 2:
         return tuple(picked)
-    # Keep the two closest to 50% (most informative live milestones)
     picked.sort(key=lambda item: abs(item["percent"] - 50))
     return tuple(sorted(picked[:2], key=lambda item: item["rank"]))
 
@@ -333,7 +332,6 @@ def _assemble_features(
     f_def_7 = meta.field_slot_pace[si * 3 + 1]
     f_done_7 = meta.field_slot_pace[si * 3 + 2]
 
-    # Unpack 31-scalar per-player history with clean tier fallbacks for new players
     mu_a7 = np.empty(n, dtype=np.float32)
     sd_a7 = np.empty(n, dtype=np.float32)
     p3_a7 = np.empty(n, dtype=np.float32)
@@ -516,7 +514,6 @@ def predict_board(
     weights = load_weights(model_path)
     p_zero, probs = _forward(weights, x, oa, od)
 
-    # Exact Clash tiebreak for non-movers
     order = sorted(
         range(n),
         key=lambda i: latest_change_order_key(stats[i].latest_change, tags[i]),
@@ -525,7 +522,6 @@ def predict_board(
     for place, player in enumerate(order):
         tie_still[player] = 0.45 * (n - 1 - place) / max(1, n)
 
-    # Automatic 7-day rolling situation drift calibration (skipped on Day 1)
     mu_nz = (probs * BIN_CENTERS[None, :]).sum(axis=1)
     pz_cal = p_zero.copy()
     cal_shift = np.zeros(n, dtype=np.float64)
@@ -1039,14 +1035,12 @@ def _build_history_from_db(
 
     recent3: list[dict[int, tuple[int, int, int, int]]] = []
     field_slot_hist: list[list[tuple[float, float, float]]] = []
-    # Army-type daily counts for causal switch detection
     army_ring: list[dict[int, dict[int, int]]] = []
     cutoffs = [s * 900 for s in REF_SLOTS]
 
     last_day_players: list[tuple[int, int]] = []
 
     for day_start, snap_id in boards:
-        # Decay rolling accumulators
         for dct in (
             a_c7, a_g7, a_g2_7, a_3_7, a_low7,
             d_c7, d_l7, d_l2_7, d_3_7,
@@ -1164,7 +1158,6 @@ def _build_history_from_db(
                         slot_dd[si] += 1
                         slot_ddl[si] += l_val
 
-        # Daily army type counts for switch detection
         day_armies: dict[int, dict[int, int]] = defaultdict(dict)
         for pid, tid, cnt in connection.execute(
             """
@@ -1266,14 +1259,13 @@ def _build_history_from_db(
         if len(field_slot_hist) > 7:
             field_slot_hist.pop(0)
 
-    # Aggregate army-switch features from army_ring (last 3d, last 7d, prior 14d, last 28d)
     c3: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     c7: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     c28: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     cp14: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
     ring_len = len(army_ring)
     for idx, dm in enumerate(army_ring):
-        age = ring_len - 1 - idx  # 0 = newest day
+        age = ring_len - 1 - idx
         for p, tm in dm.items():
             for tid, cnt in tm.items():
                 c28[p][tid] += cnt
@@ -1300,7 +1292,6 @@ def _build_history_from_db(
     d3 = recent3[-3] if len(recent3) >= 3 else {}
     default_fracs = [1.0 - s / 96.0 for s in REF_SLOTS]
 
-    # Save rows for all players seen in the newest board (plus any recent active player)
     last_t_map = dict(last_day_players)
     all_pids = set(last_t_map) | set(days_w7)
     out_rows: list[tuple[Any, ...]] = []
@@ -1386,7 +1377,6 @@ def _build_history_from_db(
         ]
         out_rows.append((p, newest_day, feats, exp_a, frac_a))
 
-    # Average 7-day field pace across the 11 reference slots (33 floats)
     pace_flat: list[float] = []
     for si in range(len(REF_SLOTS)):
         if field_slot_hist:
