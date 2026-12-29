@@ -1180,7 +1180,7 @@
 }
 
 /* A player's header on a wide screen: when the count was saved and Refresh
-   sit on the rank's line under the count, not on a row of their own over
+   sit on the tag's line under the count, not on a row of their own over
    the name, so the Season chart starts higher. */
 @media (min-width: 64rem) {
   :root .player-page .player-hero,
@@ -1188,7 +1188,7 @@
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     grid-template-areas:
       "name count count count"
-      "who fresh actions rank"
+      "who fresh actions ."
       "status status status status"
       "today today today today"
       "line line line line";

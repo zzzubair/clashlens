@@ -27,7 +27,6 @@ from . import (
     api_discord_alerts,
     api_groups,
     api_leaderboard,
-    api_live_clan,
     api_player_lookup,
     api_players,
     api_status,
@@ -53,6 +52,7 @@ from .api_http import (
     safe_uuid,
 )
 from .api_player_presentation import calendar_payload, season_bounds_payload
+from .api_player_view import get_player_view
 from .army_analytics import (
     ArmyAnalyticsSelection,
     ArmyAnalyticsUnavailable,
@@ -199,12 +199,6 @@ def create_app(
         "dashboard_setups", api_dashboard_setups.SetupDays().read
     )
     known_players = api_players.KnownPlayerNames()
-    live_clans = api_live_clan.LiveClans(
-        database,
-        verification_client,
-        official_credential_fingerprint,
-        cooldown_seconds=verification_cooldown_seconds,
-    )
     freshness_refresh_after = 0.0
     leaderboard_metrics: dict[str, Any] = {}
 
@@ -415,19 +409,18 @@ def create_app(
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))
 
-    @app.get("/v1/players/{tag}/clan")
-    async def player_live_clan(tag: str, request: Request) -> JSONResponse:
-        await asyncio.to_thread(authorize, request, "player.read", production_database)
-        normalized_tag = safe_tag(tag)
-        clan = await asyncio.to_thread(live_clans.read, normalized_tag)
-        content: dict[str, Any] = {"tag": normalized_tag, "live": clan.live}
-        if clan.live:
-            content["clan"] = (
-                None if clan.tag is None else {"name": clan.name, "tag": clan.tag}
+    @app.get("/v1/players/{tag}/view")
+    def player_view(tag: str, request: Request) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        try:
+            view = get_player_view(
+                production_database, safe_tag(tag), arrived=request.state.arrived,
+                now=current_time(), freshness_seconds=_DEFAULT_FRESHNESS_SECONDS,
+                battle_details=profile_extras.enabled(),
             )
-        else:
-            content["reason"] = clan.reason
-        return JSONResponse(content=content, headers={"Cache-Control": "no-store"})
+        except (QueryCanceled, TransactionTimeout, PoolTimeout, TimeoutError) as timeout:
+            raise ApiError(503, "timeout") from timeout
+        return JSONResponse(content=json_safe(view))
 
     @app.get("/v1/players/{tag}/today")
     def player_today(
@@ -600,7 +593,7 @@ def create_app(
     def player_lookup(tag: str, request: Request) -> JSONResponse:
         authorize(request, "player.read", production_database)
         return JSONResponse(content=api_player_lookup.get_lookup(
-            production_database, safe_tag(tag)
+            production_database, safe_tag(tag), current_time()
         ))
 
     @app.post("/v1/players/{tag}/lookup")
@@ -890,7 +883,10 @@ def create_app(
         except ValueError as error:
             raise ApiError(404, "user_not_found") from error
         result = api_accounts.get_public_user_days(
-            production_database, normalized_username, now=current_time()
+            production_database,
+            normalized_username,
+            now=current_time(),
+            live_board=live_board,
         )
         if result is None:
             raise ApiError(404, "user_not_found")
@@ -941,7 +937,11 @@ def create_app(
     @app.post("/v1/account/session/check")
     def check_login_session(body: LoginSessionCheckBody, request: Request) -> JSONResponse:
         context = authorize(
-            request, "session.check", production_database, allow_unresolved_identity=True
+            request,
+            "session.check",
+            production_database,
+            allow_unresolved_identity=True,
+            resolve_account=False,
         )
         assert production_database is not None
         standing = login_sessions.login_standing(
@@ -957,7 +957,11 @@ def create_app(
     @app.post("/v1/account/session/revoke")
     def revoke_login_session(body: LoginSessionBody, request: Request) -> JSONResponse:
         authorize(
-            request, "session.revoke", production_database, allow_unresolved_identity=True
+            request,
+            "session.revoke",
+            production_database,
+            allow_unresolved_identity=True,
+            resolve_account=False,
         )
         assert production_database is not None
         login_sessions.revoke_login_session(production_database, body.session)

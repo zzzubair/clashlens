@@ -65,9 +65,8 @@ def _official_history_payload(history: dict[str, Any]) -> dict[str, Any]:
 
 
 def _current_history_season(
-    connection: Any, normalized_tag: str, now: datetime
+    rows: list[dict[str, Any]], now: datetime
 ) -> dict[str, Any] | None:
-    rows = official_history_rows(connection, normalized_tag)
     if not rows:
         return None
     latest = max(rows, key=lambda item: item["season_start"])
@@ -134,6 +133,7 @@ def read_player_page(
     battle_details: bool = False,
     goal_rank: int | None = None,
     dashboard: bool = False,
+    official: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """A player's page. Without ``battles``, each day keeps its totals but
     lists none of its battles, and no army is named. Only ``dashboard``,
@@ -255,7 +255,9 @@ def read_player_page(
     )
     current_day_raw = None if current_day_pair is None else current_day_pair[0]
     current_day = None if current_day_pair is None else current_day_pair[1]
-    season_context = _current_history_season(connection, normalized_tag, now_utc)
+    if official is None:
+        official = official_history_rows(connection, normalized_tag)
+    season_context = _current_history_season(official, now_utc)
     season_anchor_conflict = False
     if season_context is not None and current_day_raw is not None:
         season_anchor_conflict = (
@@ -635,21 +637,28 @@ def left_legend_i(
         }
         for player_id, left_at, day_number, trophies in connection.execute(
             """
-            SELECT DISTINCT ON (day.player_id)
-                   day.player_id, day.ranked_day_end, day.season_day_number,
-                   version.final_trophies_before_reset
-            FROM api_player_daily_logs AS day
-            JOIN player_league_weeks AS week
-                ON week.player_id = day.player_id
-               AND week.week_start = day.ranked_day_end
-               AND week.league = 'below_legend_i'
-            LEFT JOIN ranked_day_versions AS version
-                ON version.id = day.ranked_day_version_id
-            WHERE day.player_id = ANY(%s)
-              AND day.ranked_day_start >= %s AND day.ranked_day_end <= %s
-            ORDER BY day.player_id, day.ranked_day_start DESC, day.version DESC
+            SELECT left_day.*
+            FROM unnest(%(players)s::bigint[]) AS wanted (player_id)
+            CROSS JOIN LATERAL (
+                -- From each player's few weeks: joined the other way,
+                -- PostgreSQL read every player's weekly record.
+                SELECT day.player_id, day.ranked_day_end, day.season_day_number,
+                       version.final_trophies_before_reset
+                FROM player_league_weeks AS week
+                JOIN api_player_daily_logs AS day
+                    ON day.player_id = week.player_id
+                   AND day.ranked_day_end = week.week_start
+                LEFT JOIN ranked_day_versions AS version
+                    ON version.id = day.ranked_day_version_id
+                WHERE week.player_id = wanted.player_id
+                  AND week.league = 'below_legend_i'
+                  AND week.week_start > %(season_start)s AND week.week_start <= %(now)s
+                  AND day.ranked_day_start >= %(season_start)s
+                ORDER BY day.ranked_day_start DESC, day.version DESC
+                LIMIT 1
+            ) AS left_day
             """,
-            (player_ids, season.season_start, now),
+            {"players": player_ids, "season_start": season.season_start, "now": now},
         ).fetchall()
     }
 
@@ -672,14 +681,22 @@ NEWEST_PROFILE_JOIN = """
                     WHEN 'ineligible' THEN version.league_tier_name END AS league,
                version.player_id
         FROM player_profile_versions AS version
-        CROSS JOIN LATERAL (
-            SELECT max(observed_at) AS observed_at FROM player_profile_effects
-            WHERE profile_version_id = version.id
-        ) AS effect
-        WHERE version.normalized_tag = player.normalized_tag
-        ORDER BY COALESCE(effect.observed_at, version.observed_at) DESC,
-                 version.id DESC
-        LIMIT 1
+        WHERE version.id = (
+            -- The two indexes cover the whole comparison. Only the winning
+            -- profile needs its name and clan read from the table.
+            SELECT saved.id
+            FROM player_profile_versions AS saved
+            LEFT JOIN LATERAL (
+                SELECT observed_at FROM player_profile_effects
+                WHERE profile_version_id = saved.id
+                ORDER BY observed_at DESC LIMIT 1
+            ) AS sighting ON true
+            WHERE saved.normalized_tag = player.normalized_tag
+            ORDER BY COALESCE(sighting.observed_at, saved.observed_at) DESC,
+                     saved.id DESC
+            LIMIT 1
+        )
+        OFFSET 0
     ) AS profile ON profile.player_id = player.id
 """
 
@@ -699,9 +716,9 @@ def player_cards(
     ranks: bool = True,
 ) -> list[dict[str, Any]]:
     """Each player's current trophies, Live Leaderboard position and today's
-    battles so far. Initial profile and day reads are batched; lookup evidence
-    is read separately for each player. Without ``ranks`` the caller fills
-    the positions with ``rank_cards``.
+    battles so far. Profiles, days and lookups are each read for every
+    player at once (``api_player_lookup.read_lookups``). Without ``ranks``
+    the caller fills the positions with ``rank_cards``.
 
     ``players`` holds (player id, tag, name, clan, league). Every card carries the
     lookup state and reason its own page explains, and the player's Live
@@ -744,10 +761,17 @@ def player_cards(
             (ids, ranked_day_for(now).start),
         ).fetchall()
     }
-    left = left_legend_i(connection, ids, now)
+    lookups = api_player_lookup.read_lookups(
+        connection, [tag for _id, tag, _name, _clan, _league in players], now
+    )
+    outside = [
+        player_id for player_id, tag, *_ in players
+        if lookups[tag]["state"] in ("not_in_legend", "uncertain")
+    ]
+    left = left_legend_i(connection, outside, now)
     cards = []
     for player_id, tag, name, clan, league in players:
-        lookup = api_player_lookup.read_lookup(connection, tag, now)
+        lookup = lookups[tag]
         profile = profiles.get(player_id)
         reason = lookup.get("reason")
         if lookup["state"] == "tracking" and reason is None and profile is None:
@@ -809,74 +833,83 @@ def rank_cards(
 def list_player_seasons(
     database: ApiDatabase, normalized_tag: str
 ) -> list[dict[str, Any]]:
-    """List compact summaries plus official history-only seasons."""
     with database.pool.connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT summary.official_season_id, summary.coverage_state,
-                   summary.days_observed, summary.days_missing,
-                   summary.start_trophies, summary.end_trophies,
-                   summary.published_at, summary.season_start,
-                   summary.daily_entries, summary.season_end
-            FROM player_season_summaries AS summary
-            JOIN players AS player ON player.id = summary.player_id
-            WHERE player.normalized_tag = %s
-            """,
-            (normalized_tag,),
-        ).fetchall()
-        seasons = {
-            text_value(row[0]): {
-                "official_season_id": text_value(row[0]),
-                "coverage_state": text_value(row[1]),
-                "days_observed": int(row[2]),
-                "days_missing": int(row[3]),
-                "start_trophies": None if row[4] is None else int(row[4]),
-                "end_trophies": None
-                if row[5] is None
-                or SEASON_DAY_COUNT in withhold_unsupported_entries(json_array(row[8]))
-                else int(row[5]),
-                "published_at": row[6].astimezone(UTC).isoformat(),
-                "source": "tracked_summary",
-                "official_history": None,
-                "_sort_start": row[7],
-                **summary_bounds_payload(text_value(row[0]), row[7], row[9]),
-            }
-            for row in rows
-        }
-        for history in page_history_rows(connection, normalized_tag):
-            season_id = history["official_season_id"]
-            if season_id in seasons:
-                seasons[season_id]["official_history"] = _official_history_payload(
-                    history
-                )
-                continue
-            seasons[season_id] = {
-                "official_season_id": season_id,
-                "coverage_state": "partial",
-                "days_observed": 0,
-                "days_missing": SEASON_DAY_COUNT,
-                "start_trophies": None,
-                "end_trophies": history["eod_trophies"],
-                "published_at": None,
-                "source": "official_league_history",
-                **({"show_finish": True} if season_lists.enabled() else {}),
-                "official_history": _official_history_payload(history),
-                "_sort_start": history["season_start"],
-                **summary_bounds_payload(
-                    season_id, history["season_start"], history["season_end"]
-                ),
-            }
-        ordered = sorted(
-            seasons.values(),
-            key=lambda season: (
-                season["_sort_start"] is None,
-                season["_sort_start"] or datetime.max.replace(tzinfo=UTC),
-                season["official_season_id"],
-            ),
+        return read_player_seasons(
+            connection, normalized_tag, page_history_rows(connection, normalized_tag)
         )
-        for season in ordered:
-            del season["_sort_start"]
-        return ordered
+
+
+def read_player_seasons(
+    connection: Any, normalized_tag: str, history_rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """List compact summaries plus official history-only seasons, which are
+    the player's ``page_history_rows``."""
+    rows = connection.execute(
+        """
+        SELECT summary.official_season_id, summary.coverage_state,
+               summary.days_observed, summary.days_missing,
+               summary.start_trophies, summary.end_trophies,
+               summary.published_at, summary.season_start,
+               summary.daily_entries, summary.season_end
+        FROM player_season_summaries AS summary
+        JOIN players AS player ON player.id = summary.player_id
+        WHERE player.normalized_tag = %s
+        """,
+        (normalized_tag,),
+    ).fetchall()
+    seasons = {
+        text_value(row[0]): {
+            "official_season_id": text_value(row[0]),
+            "coverage_state": text_value(row[1]),
+            "days_observed": int(row[2]),
+            "days_missing": int(row[3]),
+            "start_trophies": None if row[4] is None else int(row[4]),
+            "end_trophies": None
+            if row[5] is None
+            or SEASON_DAY_COUNT in withhold_unsupported_entries(json_array(row[8]))
+            else int(row[5]),
+            "published_at": row[6].astimezone(UTC).isoformat(),
+            "source": "tracked_summary",
+            "official_history": None,
+            "_sort_start": row[7],
+            **summary_bounds_payload(text_value(row[0]), row[7], row[9]),
+        }
+        for row in rows
+    }
+    for history in history_rows:
+        season_id = history["official_season_id"]
+        if season_id in seasons:
+            seasons[season_id]["official_history"] = _official_history_payload(
+                history
+            )
+            continue
+        seasons[season_id] = {
+            "official_season_id": season_id,
+            "coverage_state": "partial",
+            "days_observed": 0,
+            "days_missing": SEASON_DAY_COUNT,
+            "start_trophies": None,
+            "end_trophies": history["eod_trophies"],
+            "published_at": None,
+            "source": "official_league_history",
+            **({"show_finish": True} if season_lists.enabled() else {}),
+            "official_history": _official_history_payload(history),
+            "_sort_start": history["season_start"],
+            **summary_bounds_payload(
+                season_id, history["season_start"], history["season_end"]
+            ),
+        }
+    ordered = sorted(
+        seasons.values(),
+        key=lambda season: (
+            season["_sort_start"] is None,
+            season["_sort_start"] or datetime.max.replace(tzinfo=UTC),
+            season["official_season_id"],
+        ),
+    )
+    for season in ordered:
+        del season["_sort_start"]
+    return ordered
 
 
 def get_player_season_summary(
@@ -1326,7 +1359,13 @@ MEMBER_JOINS = """
 
 
 
-def group_player(connection: Any, row: Any, now: datetime) -> dict[str, Any]:
+def group_player(
+    connection: Any,
+    row: Any,
+    now: datetime,
+    *,
+    lookup_state: str | None = None,
+) -> dict[str, Any]:
     tag, active, name, trophies, season_id, frozen_trophies, day_battles = row
     pending = trophies is not None and awaits_season_reset(
         None if season_id is None else text_value(season_id),
@@ -1342,7 +1381,11 @@ def group_player(connection: Any, row: Any, now: datetime) -> dict[str, Any]:
         "season_reset_pending": pending,
         "state": "tracking"
         if active
-        else api_player_lookup.read_lookup(connection, text_value(tag))["state"],
+        else (
+            lookup_state
+            if lookup_state is not None
+            else api_player_lookup.read_lookup(connection, text_value(tag))["state"]
+        ),
     }
 
 

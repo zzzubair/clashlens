@@ -1,25 +1,16 @@
-import { rankMovement } from "../lib/rank-movement";
-import { Suspense } from "react";
-import { Await, Link } from "react-router";
-
-import { clanProfileLink, playerProfileLink } from "../lib/game-links";
-import type { LiveClan } from "../services/live-clan.server";
-import { RANKINGS_PAGE_SIZE } from "./LeaderboardShared";
+import { playerProfileLink } from "../lib/game-links";
 
 export function PlayerHeading({
   name,
   tag,
   clan,
-  liveClan,
   children,
 }: {
   name: string;
   tag: string;
   clan: string | null;
-  liveClan?: Promise<LiveClan | null>;
   children?: React.ReactNode;
 }) {
-  const saved = <Clan name={clan} tag={null} />;
   return (
     <>
       <h1>
@@ -32,91 +23,20 @@ export function PlayerHeading({
           name={name}
           text={tag}
         />
-        {liveClan === undefined ? (
-          saved
-        ) : (
-          <Suspense fallback={saved}>
-            <Await resolve={liveClan} errorElement={saved}>
-              {(live) =>
-                live === null ? (
-                  saved
-                ) : (
-                  <Clan name={live.clan?.name} tag={live.clan?.tag} />
-                )
-              }
-            </Await>
-          </Suspense>
-        )}
+        <Clan name={clan} />
         {children}
       </p>
     </>
   );
 }
 
-function Clan({
-  name,
-  tag,
-}: {
-  name: string | null | undefined;
-  tag: string | null | undefined;
-}) {
+function Clan({ name }: { name: string | null }) {
   if (!name) return null;
   return (
     <span className="player-clan">
       <span className="player-clan-label">Clan</span>
-      {tag ? <GameLink href={clanProfileLink(tag)} name={name} /> : <bdi>{name}</bdi>}
+      <bdi>{name}</bdi>
     </span>
-  );
-}
-
-export interface LiveRankRead {
-  now: number;
-  atReset: number | null;
-}
-
-export function LiveRank({
-  rank,
-  tag,
-}: {
-  rank: Promise<LiveRankRead | null> | undefined;
-  tag: string;
-}) {
-  if (rank === undefined) return null;
-  return (
-    <Suspense fallback={null}>
-      <Await resolve={rank} errorElement={null}>
-        {(read) => {
-          if (read === null) return null;
-          const { now, atReset } = read;
-          const moved = rankMovement(now, atReset) ?? 0;
-          const places = Math.abs(moved).toLocaleString("en-GB");
-          return (
-            <Link
-              className="player-live-rank"
-              to={`/leaderboards/tracked?view=live&page=${Math.ceil(now / RANKINGS_PAGE_SIZE)}&player=${encodeURIComponent(tag)}`}
-              aria-label={`Live rank ${now.toLocaleString("en-GB")}${
-                moved
-                  ? `, ${moved > 0 ? "up" : "down"} ${places} since the last Reset`
-                  : ""
-              }. Open the Leaderboard`}
-            >
-              <strong className="rank-mark" data-podium-rank={now <= 3 ? now : undefined}>
-                {now <= 3 ? now : `#${now.toLocaleString("en-GB")}`}
-              </strong>
-              {moved ? (
-                <>
-                  <span className={moved > 0 ? "score-positive" : "score-negative"}>
-                    {moved > 0 ? "▲" : "▼"}
-                    {places}
-                  </span>
-                  <span className="player-live-rank-since">since Reset</span>
-                </>
-              ) : null}
-            </Link>
-          );
-        }}
-      </Await>
-    </Suspense>
   );
 }
 

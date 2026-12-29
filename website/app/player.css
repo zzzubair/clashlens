@@ -111,8 +111,8 @@
 
 /* ---------- Header: name, tag line, trophies, freshness, Refresh ---------- */
 
-/* A phone: Refresh beside the count it acts on and when it was saved beside
-   the rank, so no row holds controls alone; then today's battles and the
+/* A phone: Refresh beside the count it acts on and when it was saved under
+   Refresh, so no row holds controls alone; then today's battles and the
    Season chart. */
 .player-page .player-hero {
   display: grid;
@@ -121,7 +121,7 @@
     "name name"
     "who who"
     "count actions"
-    "rank fresh"
+    ". fresh"
     "status status"
     "today today"
     "line line";
@@ -129,13 +129,13 @@
   column-gap: 1rem;
   margin: 0 0 1.75rem;
 }
-/* Two buttons take their own row under the rank. */
+/* Two buttons take their own row under when the count was saved. */
 .player-page .player-hero:has(.player-actions > :nth-child(2)) {
   grid-template-areas:
     "name name"
     "who who"
     "count count"
-    "rank fresh"
+    ". fresh"
     "actions actions"
     "status status"
     "today today"
@@ -242,7 +242,7 @@
   width: 1.05em;
   height: 1.16em;
 }
-/* The count and its rank place themselves in the header's grid. */
+/* The count places itself in the header's grid. */
 .player-page .player-score {
   display: contents;
 }
@@ -592,7 +592,7 @@
     white-space: nowrap;
   }
 }
-/* Narrow phones: the count and the rank a row each, then the time beside
+/* Narrow phones: the count on a row of its own, then the time beside
    Refresh. */
 @media (max-width: 24rem) {
   .player-page .player-hero,
@@ -601,7 +601,6 @@
       "name name"
       "who who"
       "count count"
-      "rank rank"
       "fresh actions"
       "status status"
       "today today"
@@ -612,7 +611,6 @@
       "name name"
       "who who"
       "count count"
-      "rank rank"
       "fresh fresh"
       "actions actions"
       "status status"
@@ -730,14 +728,14 @@
 }
 @media (min-width: 48rem) {
   /* When it was saved and Refresh, small in the top corner; the count under
-     them beside the name, and its rank on one line under the count. */
+     them beside the name. */
   .player-page .player-hero,
   .player-page .player-hero:has(.player-actions > :nth-child(2)) {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
       "name fresh actions"
       "name count count"
-      "who rank rank"
+      "who . ."
       "status status status"
       "today today today"
       "line line line";

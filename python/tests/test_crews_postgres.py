@@ -110,6 +110,39 @@ def test_pausing_collection_keeps_the_missing_player_page_and_crew_place(site: S
     assert page["screen_ready"]["days"][0]["ranked_day_start"] == NOW.replace(hour=5).isoformat()
 
 
+def test_only_players_outside_legend_i_are_asked_when_they_left(site: Site, monkeypatch) -> None:
+    account = site.account("akira")
+    ids = {}
+    for tag in ("#2PP", "#8PY", "#9QQ"):
+        site.link(account, tag)
+        [(ids[tag],)] = site.sql("SELECT id FROM players WHERE normalized_tag = %s", (tag,))
+    crew = site.make(account, list(ids))
+    for tag, league in (("#8PY", "ineligible"), ("#9QQ", "uncertain")):
+        site.sql("UPDATE players SET active = false, eligibility_state = %s"
+                 " WHERE normalized_tag = %s RETURNING id", (league, tag))
+    asked = []
+
+    departures = api_players.left_legend_i
+
+    def left(connection, player_ids, now):
+        asked.append(set(player_ids))
+        return departures(connection, player_ids, now)
+
+    monkeypatch.setattr(api_crews, "left_legend_i", left)
+    monkeypatch.setattr(api_players, "left_legend_i", left)
+    [member] = site.crew(account, crew)["members"]
+    with site.api.pool.connection() as connection:
+        cards = api_players.player_cards(
+            connection, api_players.linked_players(connection, site.ids[account]), now=NOW
+        )
+    outside = {ids["#8PY"], ids["#9QQ"]}
+    assert asked == [outside, outside]
+    assert [player["status"] for player in member["players"]] == [
+        "tracking", "not_in_legend", "not_in_legend"
+    ]
+    assert [card["state"] for card in cards] == ["tracking", "not_in_legend", "uncertain"]
+
+
 def test_create_refuses_accounts_that_cannot_join(site: Site) -> None:
     site.account("akira")
     site.account("bea")

@@ -11,14 +11,12 @@ import {
   type LoaderFunctionArgs,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
-import { getTrackedLeaderboard } from "../services/leaderboard.server";
 import {
-  getPlayer,
   getPlayerDay,
   getPlayerSeason,
-  getPlayerSeasons,
   getRefreshStatus,
 } from "../services/players.server";
+import { readPlayerView } from "../services/player-view.server";
 
 import { usePlayerLookupEvent } from "../components/Analytics";
 import { BattleStatistics } from "../components/BattleStatistics";
@@ -29,7 +27,7 @@ import { LinkedBattle } from "../components/LinkedBattle";
 import { PastSeasons } from "../components/PastSeasons";
 import { PlayerActions } from "../components/PlayerActions";
 import { PlayerCrews } from "../components/PlayerCrews";
-import { LiveRank, PlayerHeading, type LiveRankRead } from "../components/PlayerHeading";
+import { PlayerHeading } from "../components/PlayerHeading";
 import { LocalTimestamp, useCurrentTime, useServerTime } from "../components/Provenance";
 import { RefreshProgress, refreshInProgress } from "../components/RefreshProgress";
 import { SeasonMenu } from "../components/SeasonMenu";
@@ -87,7 +85,6 @@ import {
 } from "../lib/player-refresh";
 import { canonicalPlayerPath, normalizePlayerTag } from "../lib/player-tag";
 import { gapLabel, inGap, logGaps, seasonDayDate } from "../lib/season-shape";
-import type { LiveClan } from "../services/live-clan.server";
 import "../player.css";
 import "../player-hero.css";
 import "../season-tiles.css";
@@ -115,13 +112,8 @@ export interface PlayerLoaderData {
   lookupError: WebsiteErrorResponse | null;
   // Streams in after the page; null when the history response is unavailable.
   pastSeasons?: Promise<PastSeasonFinish[] | null>;
-  // Streams in after the page; null when the game gave no answer.
-  liveClan?: Promise<LiveClan | null>;
   // Null when the crews answer is unavailable or arrives after the other reads.
   crews?: PlayerCrew[] | null;
-  // Streams in after the page: the player's place on the live Leaderboard,
-  // null when the board doesn't hold them or can't be read.
-  liveRank?: Promise<LiveRankRead | null>;
   // The site's public address, for absolute links in link previews.
   origin?: string;
 }
@@ -176,25 +168,8 @@ export async function loader({
   const workId = url.searchParams.get("refresh");
   const validWorkId = workId && /^[A-Za-z0-9_-]{1,128}$/.test(workId);
   const lookupClient = import("../services/player-lookup.server");
-  const pastSeasons = import("../services/past-seasons.server")
-    .then((api) => api.getPastSeasons(normalizedTag))
-    .catch(() => null);
-  const liveClan = Promise.all([
-    import("../services/live-clan.server"),
-    import("../server/client-address.server"),
-  ])
-    .then(([api, { clientAddressContext }]) =>
-      api.getLiveClan(context?.get(clientAddressContext), normalizedTag),
-    )
-    .catch(() => null);
-  // The player's live place and their place on the last Reset's Daily board,
-  // as Rankings shows them; nothing when the board can't be read.
-  const liveRank = getTrackedLeaderboard(1, "live", 0, undefined, normalizedTag)
-    .then((board) => {
-      const entry = board.entries.find((row) => row.tag === normalizedTag);
-      return entry ? { now: entry.rank, atReset: entry.resetRank } : null;
-    })
-    .catch(() => null);
+  const view = readPlayerView(normalizedTag);
+  const pastSeasons = view.pastSeasons().catch(() => null);
   const crews = import("../services/crews.server")
     .then((api) => api.getPlayerCrews(normalizedTag))
     .catch(() => null);
@@ -203,14 +178,14 @@ export async function loader({
   );
   const [playerResult, seasonsResult, historicalResult, refreshResult, lookupResult] =
     await Promise.allSettled([
-      getPlayer(normalizedTag),
-      getPlayerSeasons(normalizedTag),
+      view.player(),
+      view.seasons(),
       selectedSeason === null
         ? Promise.resolve(null)
         : getPlayerSeason(normalizedTag, selectedSeason),
       validWorkId ? getRefreshStatus(workId, normalizedTag) : Promise.resolve(null),
       lookupClient.then(async (api) => {
-        let lookup = await api.getPlayerLookup(normalizedTag);
+        let lookup = await view.lookup();
         let error: WebsiteErrorResponse | null = null;
         if (
           lookup?.state === "unknown" ||
@@ -288,8 +263,6 @@ export async function loader({
     lookup,
     lookupError,
     pastSeasons,
-    liveClan,
-    liveRank,
     crews: await Promise.race([crews, null]),
     origin: await origin,
   };
@@ -607,7 +580,6 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
               name={lookup.profile.name}
               tag={lookup.tag}
               clan={lookup.profile.clan}
-              liveClan={data.liveClan}
             >
               <PlayerCrews crews={data.crews} name={lookup.profile.name} />
             </PlayerHeading>
@@ -736,7 +708,6 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
           name={trackedPlayer.profile.name}
           tag={trackedPlayer.tag}
           clan={trackedPlayer.profile.clan}
-          liveClan={data.liveClan}
         >
           <PlayerCrews crews={data.crews} name={trackedPlayer.profile.name} />
         </PlayerHeading>
@@ -773,9 +744,6 @@ function PlayerContent({ data }: { data: PlayerLoaderData }) {
               </strong>
             )}
           </div>
-          {seasonExpired || trackedPlayer.profile.seasonResetPending ? null : (
-            <LiveRank rank={data.liveRank} tag={trackedPlayer.tag} />
-          )}
         </div>
         <PlayerFreshness profile={trackedPlayer.profile} />
         <PlayerActions tag={trackedPlayer.tag}>

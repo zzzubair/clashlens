@@ -12,6 +12,7 @@ vi.mock("../../app/services/players.server", async (importOriginal) => {
     await importOriginal<typeof import("../../app/services/players.server")>();
   return {
     ...actual,
+    getPlayerView: async () => null,
     getPlayer: async (...args: Parameters<typeof actual.getPlayer>) =>
       mocks.createPythonClient().getPlayer(...args),
     getPlayerSeasons: async (...args: Parameters<typeof actual.getPlayerSeasons>) =>
@@ -41,10 +42,6 @@ vi.mock("../../app/services/player-lookup.server", () => ({
 
 vi.mock("../../app/services/past-seasons.server", () => ({
   getPastSeasons: vi.fn().mockResolvedValue([]),
-}));
-
-vi.mock("../../app/services/live-clan.server", () => ({
-  getLiveClan: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("../../app/services/python.server", async (importOriginal) => {
