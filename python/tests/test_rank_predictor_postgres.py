@@ -46,17 +46,17 @@ PEERS = ("#9PP", "#QPP", "#CPP", "#UPP", "#VPP", "#YPP")
 TAGS = (STRONG, WEAK, *PEERS)
 FORM = {tag: (30, 30) for tag in PEERS} | {STRONG: (40, 20), WEAK: (16, 40)}
 LEVEL = 5600
-TODAY = day(4)
+TODAY = day(5)
 NOW = TODAY + timedelta(hours=4)
-MORNING_AFTER = day(5) + timedelta(hours=2, minutes=10)
+MORNING_AFTER = day(6) + timedelta(hours=2, minutes=10)
 
 
 def _finished_days(story: Story) -> None:
-    """Days 2 and 3, on which everyone plays all 16 battles in their form and
+    """Days 2, 3 and 4, on which everyone plays all 16 battles in their form and
     climbs or falls to ``LEVEL``."""
-    trophies = {tag: LEVEL - 16 * (gain - loss) for tag, (gain, loss) in FORM.items()}
+    trophies = {tag: LEVEL - 24 * (gain - loss) for tag, (gain, loss) in FORM.items()}
     story.reset(day(1), {tag: (trophies[tag], SEASON) for tag in TAGS})
-    for start in (day(2), day(3)):
+    for start in (day(2), day(3), day(4)):
         story.reset(start, {tag: (trophies[tag], SEASON) for tag in TAGS})
         for tag, (gain, loss) in FORM.items():
             story.players[tag].battles += (
@@ -161,13 +161,6 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
             WHERE snapshot_kind = 'frozen' AND state = 'published'
         """
         published = [_rows(connection_info, newest_board)[0][0]]
-        boards = """
-            SELECT DISTINCT boundary_at - interval '1 day'
-            FROM leaderboard_snapshots AS board
-            JOIN leaderboard_snapshot_entries AS entry ON entry.snapshot_id = board.id
-            WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at <= %s
-            ORDER BY 1 DESC
-        """
         read_days = "SELECT ranked_day_start FROM rank_predictor_days ORDER BY 1 DESC"
         built = "SELECT as_of_day, cardinality(player_ids) FROM rank_predictor_history"
         api = ApiDatabase(as_api_role(connection_info))
@@ -181,8 +174,7 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
                 turns.append(_rows(connection_info, read_days))
                 story.run_jobs(*story.jobs("build_snapshot"))
                 published.append(_rows(connection_info, newest_board)[0][0])
-                finished = _rows(connection_info, boards, TODAY)
-                for _ in finished[1:]:
+                for _ in range(2):
                     maintenance.turn(NOW)
                     turns.append(_rows(connection_info, read_days))
                 before = _rows(connection_info, built)
@@ -214,7 +206,7 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
             for tag, (gain, loss) in FORM.items()
         }
         story.reads(TODAY + timedelta(hours=23, minutes=45), final)
-        story.reset(day(5), {tag: (final[tag], SEASON) for tag in TAGS})
+        story.reset(day(6), {tag: (final[tag], SEASON) for tag in TAGS})
         grades = (
             "SELECT ranked_day_start, slot, model_version, players, median_miss,"
             " in_likely_range, snapshot_id FROM rank_predictor_accuracy"
@@ -240,16 +232,18 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
                 WHERE snapshot_kind = 'frozen' AND state = 'published' AND boundary_at = %s
                 ORDER BY version DESC LIMIT 1
             )
-            """, day(5),
+            """, day(6),
         ))
 
-    assert published == [day(3), TODAY]
-    assert finished[:3] == [(day(3),), (day(2),), (day(1),)]
+    assert published == [day(4), TODAY]
     assert turns == [
-        [], [(day(2),)], *(finished[:count] for count in range(2, len(finished) + 1))
+        [],
+        [(day(3),)],
+        [(day(4),), (day(3),)],
+        [(day(4),), (day(3),), (day(2),)],
     ]
     assert before == []
-    assert history == [(day(3), len(TAGS))]
+    assert history == [(day(4), len(TAGS))]
     assert without["projected_rank"] is not None
     assert without["likely_range"] is None and without["milestone_odds"] is None
 
@@ -317,15 +311,15 @@ def test_history_follows_a_corrected_board_and_survives_a_failed_build(
                         ranked_day_start, snapshot_id, player_ids, trophies, counts, pace
                     ) SELECT %s, snapshot_id, player_ids, trophies, counts, pace
                     FROM rank_predictor_days WHERE ranked_day_start = %s
-                    """, (TODAY - timedelta(days=31), day(3)),
+                    """, (TODAY - timedelta(days=31), day(4)),
                 )
                 older = "UPDATE rank_predictor_days SET snapshot_id = %s, built_at = %s" \
                         " WHERE ranked_day_start = %s"
-                connection.execute(older, (read[0][1], NOW - timedelta(hours=5), day(3)))
+                connection.execute(older, (read[0][1], NOW - timedelta(hours=5), day(4)))
             maintenance.turn(NOW)
             too_soon = boards()
             with psycopg.connect(connection_info) as connection:
-                connection.execute(older, (read[0][1], NOW - timedelta(hours=7), day(3)))
+                connection.execute(older, (read[0][1], NOW - timedelta(hours=7), day(4)))
             with monkeypatch.context() as broken:
                 broken.setattr(rank_history, "count_day", lambda *_: 1 / 0)
                 capsys.readouterr()
@@ -337,11 +331,11 @@ def test_history_follows_a_corrected_board_and_survives_a_failed_build(
             maintenance.turn(NOW)
             last = built_at()
 
-    assert read[-1][0] == day(3) and too_soon == [*read[:-1], (day(3), read[0][1])]
+    assert read[-1][0] == day(4) and too_soon == [*read[:-1], (day(4), read[0][1])]
     assert failed == (too_soon, first)
     assert {
         "event": "worker_maintenance", "status": "failed", "task": "rank_history",
         "error": "ZeroDivisionError",
     } in [json.loads(line) for line in said.splitlines() if line.startswith("{")]
-    assert corrected == [*read[:-1], (day(3), newest)]
+    assert corrected == [*read[:-1], (day(4), newest)]
     assert last > first
