@@ -745,7 +745,7 @@ def test_only_a_follow_up_waits_for_its_players_projected_place(monkeypatch) -> 
         lambda _connection, _now, board, reports: (api_dashboard._ProjectionInputs(
             list(board.players),
             [api_dashboard._Known(player, 0, None) for player in board.players.values()],
-            [None] * len(board.players), [], None,
+            [None] * len(board.players), [], None, {},
         ), reports),
     )
     database = SimpleNamespace(

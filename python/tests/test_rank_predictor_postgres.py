@@ -17,6 +17,7 @@ from typing import Self
 
 import numpy as np
 import psycopg
+from dashboard_bases_postgres_support import Facing
 from domain_test_support import as_api_role, domain_database
 from reconciliation_postgres_support import _processor
 from reset_scenarios_postgres_support import (
@@ -125,9 +126,11 @@ def _rows(connection_info: str, query: str, *params: object) -> list[tuple]:
         return connection.execute(query, params).fetchall()
 
 
-def _card(api: ApiDatabase, board: api_dashboard.DashboardBoard, tag: str) -> dict:
+def _card(
+    api: ApiDatabase, board: api_dashboard.DashboardBoard, tag: str, now: datetime = NOW
+) -> dict:
     return api_dashboard.get_player_today(
-        api, board, tag, now=NOW, board_wait=api_dashboard.BOARD_WAIT_SECONDS
+        api, board, tag, now=now, board_wait=api_dashboard.BOARD_WAIT_SECONDS
     )
 
 
@@ -284,6 +287,57 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
         (misses[3] + misses[4]) / 2, np.float32(sum(inside) / len(TAGS)),
     )]
     assert regraded == graded
+
+
+def test_a_visit_orders_equal_trophies_by_when_their_battle_ended(
+    database_url: str, archive_server, monkeypatch, fixed_clock
+) -> None:
+    """By 15:00 everyone has finished level, but HIT's log was last read
+    before their 8th defense, reported at 14:00. RAIDER's own log says that
+    attack ended at 14:00:30, LATER's last attack ended at 14:01 and RAIDER's
+    last defense after 14:02. When HIT's log arrives their next visit places
+    them 3rd, as the next read of the whole board does, not ahead of LATER,
+    where a defense ending 155 seconds after its report would."""
+    raider, hit, later, *_ = PEERS
+    last = TODAY + timedelta(hours=9)
+    now = last + timedelta(hours=1)
+    ended = last + timedelta(seconds=30)
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(
+            connection_info, archive_server, monkeypatch, *TAGS, wall_clock=fixed_clock
+        )
+        _finished_days(story)
+        story.reset(TODAY, {tag: (LEVEL, SEASON) for tag in TAGS})
+        own = {tag: (attacks(TODAY, *[30] * 8), defenses(TODAY, *[30] * 8)) for tag in TAGS}
+        own[raider][0][-1] = Battle(ended, 30, True)
+        own[raider][1][-1] = Battle(last + timedelta(minutes=2), -30, False)
+        own[later][0][-1] = Battle(last + timedelta(minutes=1), 30, True)
+        own[hit][1][-1:] = []
+        for tag, sides in own.items():
+            story.players[tag].battles += [battle for side in sides for battle in side]
+        for tag, faced in ((raider, {ended: hit}), (hit, {last: raider})):
+            story.players[tag] = Facing(tag, story.players[tag].battles, faced=faced)
+        story.reads(last - timedelta(minutes=5), {hit: LEVEL + 30})
+        story.reads(last + timedelta(minutes=10), {tag: LEVEL for tag in TAGS if tag != hit})
+        story.run_worker()
+        _battles_known_at_once(connection_info)
+        with Maintenance(connection_info, archive_server, monkeypatch) as maintenance:
+            for _ in range(6):
+                maintenance.turn(now)
+        api = ApiDatabase(as_api_role(connection_info))
+        try:
+            board = api_dashboard.DashboardBoard()
+            before = _card(api, board, hit, now)
+            story.players[hit].battles.append(Battle(last, -30, False))
+            story.read(hit, now - timedelta(minutes=1))
+            story.run_worker()
+            visit = _card(api, board, hit, now)
+            whole = _card(api, api_dashboard.DashboardBoard(), hit, now)
+        finally:
+            api.close()
+
+    assert [card["open_defenses"] for card in (before, visit, whole)] == [1, 0, 0]
+    assert _shown(visit) == _shown(whole) == (3, {"best": 3, "worst": 3})
 
 
 def test_history_follows_a_corrected_board_and_survives_a_failed_build(

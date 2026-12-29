@@ -277,6 +277,7 @@ class _Projection:
     scored: rank_predictor.BoardPrediction | None = None
     history: rank_history.History | None = None
     known: dict[str, _Known] | None = None
+    attack_ends: dict[str, datetime] | None = None
 
 
 class _ProjectionInputs(NamedTuple):
@@ -285,6 +286,7 @@ class _ProjectionInputs(NamedTuple):
     latest: list[datetime | None]
     examples: list[tuple[list[int], list[int], list[bool]]]
     history: rank_history.History | None
+    attack_ends: dict[str, datetime]
 
 
 def _open(used: Any, allowed: int) -> int:
@@ -382,14 +384,27 @@ def _in_background(read: Callable[[], None]) -> None:
 _Reports = tuple[tuple[bool, str, datetime, bool], ...]
 
 
-def _latest_changes(
-    connection: Any, day_start: datetime, reports: dict[int, _Reports]
-) -> tuple[dict[int, datetime], dict[int, list[datetime]], dict[int, _Reports]]:
-    """When each player's newest battle that moved their trophies today
+def _latest_change(reports: _Reports, attack_ends: dict[str, datetime]) -> datetime | None:
+    """When the newest of a player's ``reports`` that moved their trophies
     ended, by the Daily board's rule: at the attacker's report, from the
     attacker's own log whether or not they are on the board, else 155
-    seconds after the defender's. Then when each attacked today. ``reports``
-    holds the logs already read and comes back with only today's newest."""
+    seconds after the defender's."""
+    return max(
+        (at if attack else attack_ends.get(battle, at + _DEFENSE_REPORT_TO_END)
+         for attack, battle, at, moved in reports if moved),
+        default=None,
+    )
+
+
+def _latest_changes(
+    connection: Any, day_start: datetime, reports: dict[int, _Reports]
+) -> tuple[
+    dict[int, datetime | None], dict[int, list[datetime]], dict[str, datetime],
+    dict[int, _Reports],
+]:
+    """Each player's ``_latest_change`` today, when each attacked and when
+    each attack ended, by battle. ``reports`` holds the logs already read
+    and comes back with only today's newest."""
     newest = dict(connection.execute(_NEWEST_LOGS_SQL, {"day_start": day_start}).fetchall())
     kept = {log: reports[log] for log in newest.values() if log in reports}
     unread = [log for log in newest.values() if log not in kept]
@@ -406,18 +421,14 @@ def _latest_changes(
         for attack, battle, at, _ in events
         if attack
     }
-    latest: dict[int, datetime] = {}
-    attacked: dict[int, list[datetime]] = {}
-    for player, log in newest.items():
-        ends = [
-            at if attack else attack_ends.get(battle, at + _DEFENSE_REPORT_TO_END)
-            for attack, battle, at, moved in kept[log]
-            if moved
-        ]
-        if ends:
-            latest[player] = max(ends)
-        attacked[player] = [at for attack, _, at, _ in kept[log] if attack]
-    return latest, attacked, kept
+    latest = {
+        player: _latest_change(kept[log], attack_ends) for player, log in newest.items()
+    }
+    attacked = {
+        player: [at for attack, _, at, _ in kept[log] if attack]
+        for player, log in newest.items()
+    }
+    return latest, attacked, attack_ends, kept
 
 
 def _projection_inputs(
@@ -435,7 +446,9 @@ def _projection_inputs(
             _PROJECTION_PLAYERS_SQL, {"tags": tags, "day_start": board.day_start}
         ).fetchall()
     }
-    latest, attacked, reports = _latest_changes(connection, board.day_start, reports)
+    latest, attacked, attack_ends, reports = _latest_changes(
+        connection, board.day_start, reports
+    )
     known = []
     for tag, live in board.players.items():
         player_id, yesterday, before = players.get(tag, (None, 0, 0))
@@ -451,6 +464,7 @@ def _projection_inputs(
          for player in known],
         examples,
         rank_history.read_history(connection, now),
+        attack_ends,
     ), reports
 
 
@@ -613,7 +627,7 @@ class DashboardBoard:
                 )
             if inputs is None:
                 return _Projection(board.day_start, {})
-            tags, known, latest, examples, history = inputs
+            tags, known, latest, examples, history, attack_ends = inputs
             live = [player.live for player in known]
             activities = [player.activity for player in known]
             # Projections from the same minute imagine the same days.
@@ -635,7 +649,7 @@ class DashboardBoard:
             self._keep_checkpoint(database, board.day_start, scored, ids)
             return _Projection(
                 board.day_start, scored.places, scored, history,
-                dict(zip(tags, known, strict=True)),
+                dict(zip(tags, known, strict=True)), attack_ends,
             )
         except Exception as error:  # noqa: BLE001 - tried again after the next read
             print(
@@ -947,18 +961,18 @@ def _shown_projection(
     if fresh is not None and (fresh.trophies, fresh.open_attacks, fresh.open_defenses) != (
         live.trophies, live.open_attacks, live.open_defenses
     ):
-        attacked, defended = (
-            [(datetime.fromisoformat(event["battle_timestamp"]), event["trophy_change"])
-             for event in events]
-            for events in screen_events(today[5])
+        reports = tuple(
+            (attack, event["battle_id"], datetime.fromisoformat(event["battle_timestamp"]),
+             event["trophy_change"] != 0)
+            for attack, events in zip((True, False), screen_events(today[5]), strict=True)
+            for event in events
         )
-        fresh = _attacked_at(fresh, [at for at, _ in attacked], scored.computed_at)
-        ended = [at for at, change in attacked if change] + [
-            at + _DEFENSE_REPORT_TO_END for at, change in defended if change
-        ]
+        fresh = _attacked_at(
+            fresh, [at for attack, _, at, _ in reports if attack], scored.computed_at
+        )
         place, likely, odds = rank_predictor.rescore(
             scored, projection.history, tag, fresh, activity, player_id,
-            max(ended, default=None),
+            _latest_change(reports, projection.attack_ends),
         )
     else:
         likely, odds = scored.likely[tag], scored.odds[tag]
