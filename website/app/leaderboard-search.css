@@ -492,8 +492,9 @@
   .standings-toolbar h2 {
     flex: 1 1 0;
     min-width: 0;
-    font-size: 1.05rem;
+    font-size: 0.95rem;
     line-height: 1.15;
+    overflow-wrap: normal;
   }
 
   .standings-toolbar .standings-total {
@@ -508,6 +509,16 @@
   .rank-jump input {
     width: 6.5rem;
     font-size: 1rem;
+  }
+}
+
+/* Narrower phones have no room for the range here; the foot still shows it. */
+@media (max-width: 23.5rem) {
+  .standings-toolbar h2 {
+    overflow: hidden;
+    height: 1.15em;
+    white-space: nowrap;
+    clip-path: inset(50%);
   }
 }
 
