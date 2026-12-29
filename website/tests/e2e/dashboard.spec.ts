@@ -59,6 +59,8 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
   await welcome.getByRole("button", { name: /Use our layout/ }).click();
   await expect(welcome).toBeHidden();
   await expect.poll(() => cardOrder(page)).toEqual(DEFAULT_CARDS);
+  const legendDay = page.getByRole("region", { name: "Legend day", exact: true });
+  await expect(legendDay).not.toContainText("Loading…");
 
   // Customise: move, remove and add; Done saves it as the user's own layout.
   // Customise opens once the first pick has saved.
