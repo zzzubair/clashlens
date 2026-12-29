@@ -13,22 +13,26 @@ A group is asked with the member after the one last asked, by tag, among the
 members its first read listed, so over a week its reads carry every member's
 own battle log; its first read asks with the member the finder found it by.
 
-Saving one answer (``save_read``): a light read row; each member's numbers
-when they differ from that member's last saved ones (all of them on a
-group's first read); the asking member's battles not saved before; and, on
-a read after the week ended, the final table. New answer bytes are saved to
-the spool and given an upload row in one step, holding off spool cleanup
+Saving answers takes two steps, bytes first, so no read is ever saved without
+the bytes that prove it. A crash between them leaves kept bytes no read names.
+
+``keep_answers`` keeps the bytes of every answer waiting. New bytes are saved
+to the spool and given an upload row in one step, holding off spool cleanup
 until the rows commit, so the uploader archives them like any response.
 Bytes saved before add no file and no upload: they only move the saved
 copy's expiry, as a repeated response does elsewhere. Bytes repeat when an
 answer lists every member's numbers and its asker's battles as an earlier
-one did, as when its askers have not played since. ``link_archives`` later
+one did, as when its askers have not played since. An answer that saves no
+read (an error, one the reader cannot read, or one that does not list its
+asker) keeps its bytes too, so a change in the game's answers can be worked
+out from them.
+
+``save_read`` then saves one answer's read: a light read row; each member's
+numbers when they differ from that member's last saved ones (all of them on a
+group's first read); the asking member's battles not saved before; and, on
+a read after the week ended, the final table. ``link_archives`` later
 points each read at its copy once the upload is verified. Saving the same
 read again, as a database call retried after a lost reply does, adds nothing.
-
-An answer that saves no read (``keep_answer``): an error, one the reader
-cannot read, or one that does not list its asker, keeps its bytes the same
-way, so a change in the game's answers can be worked out from them.
 
 The Reset that ends a Season (``season_end_final``) keeps the reader quiet
 until its Daily board can no longer change.
@@ -37,9 +41,11 @@ until its Daily board can no longer change.
 from __future__ import annotations
 
 from array import array
-from collections.abc import Callable, Collection
+from collections.abc import Collection, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from .collector_db import CollectorDatabase
@@ -190,38 +196,63 @@ def standings_seen(answer: GroupAnswer) -> array[int]:
     return array("q", sorted(hash((member.tag, *member.standing)) for member in answer.members))
 
 
-def save_read(
-    database: CollectorDatabase, spool: Spool, read: GroupRead, seen: Collection[int] | None
-) -> str:
-    """Save one answer; returns ``unchanged`` when its bytes were saved
-    before, else ``changed``. ``seen`` is ``standings_seen`` of the group's
-    last saved answer, or None to read the members' last saved numbers from
-    the database instead."""
-    return _save(database, spool, read, lambda connection: _record(connection, read, seen))
+def keep_answers(
+    database: CollectorDatabase, spool: Spool, reads: Sequence[GroupRead]
+) -> list[str]:
+    """Keep each answer's bytes; for each, ``unchanged`` when they were kept
+    before, else ``changed``.
 
-
-def keep_answer(database: CollectorDatabase, spool: Spool, read: GroupRead) -> str:
-    """Keep the bytes of an answer that saves no read; ``changed`` when they
-    were not kept before."""
-    return _save(database, spool, read, lambda _connection: None)
-
-
-def _save(
-    database: CollectorDatabase, spool: Spool, read: GroupRead, record: Callable[[Any], None]
-) -> str:
+    Saves wait while a spool cleanup deletes, and cleanups follow each other
+    with a 0.1 s gap while files are left to delete: 12 to 23 s apart on
+    29 December 2026. So all new bytes go in one gap, side by side so their
+    flushes share disk commits: one answer a gap was 3 groups a minute."""
+    outcomes = []
+    new: dict[str, GroupRead] = {}
     with database.connection() as connection:
         with connection.transaction():
-            connection.execute("SET LOCAL transaction_timeout = '2s'")
-            if _keep_saved(connection, read):
-                record(connection)
-                return "unchanged"
-        with spool.reserve(read.byte_size) as reservation, spool.publication():
-            spool.publish(read.body, read.response_hash, reservation)
-            with connection.transaction():
-                connection.execute("SET LOCAL transaction_timeout = '2s'")
-                CollectorDatabase.save_upload(connection, read)
-                record(connection)
-        return "changed"
+            known = {
+                str(row[0]) for row in connection.execute(
+                    "SELECT response_hash FROM collector_response_uploads"
+                    " WHERE response_hash = ANY(%s)",
+                    ([read.response_hash for read in reads],),
+                )
+            }
+        for read in reads:
+            kept = False
+            if read.response_hash in known:
+                # One transaction each: a cleanup locks many upload rows at
+                # once, and several held here could deadlock with it.
+                with connection.transaction():
+                    connection.execute("SET LOCAL transaction_timeout = '2s'")
+                    kept = _keep_saved(connection, read)
+            if not kept:
+                new[read.response_hash] = read
+            outcomes.append("unchanged" if kept else "changed")
+        if new:
+            with spool.publication():
+                with ThreadPoolExecutor(len(new)) as threads:
+                    list(threads.map(partial(_publish, spool), new.values()))
+                with connection.transaction():
+                    connection.execute("SET LOCAL transaction_timeout = '5s'")
+                    for _hash, read in sorted(new.items()):
+                        CollectorDatabase.save_upload(connection, read)
+    return outcomes
+
+
+def _publish(spool: Spool, read: GroupRead) -> None:
+    with spool.reserve(read.byte_size) as reservation:
+        spool.publish(read.body, read.response_hash, reservation)
+
+
+def save_read(
+    database: CollectorDatabase, read: GroupRead, seen: Collection[int] | None
+) -> None:
+    """Save the read of an answer whose bytes are kept. ``seen`` is
+    ``standings_seen`` of the group's last saved answer, or None to read the
+    members' last saved numbers from the database instead."""
+    with database.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL transaction_timeout = '2s'")
+        _record(connection, read, seen)
 
 
 def _record(connection: Any, read: GroupRead, seen: Collection[int] | None) -> None:
@@ -316,8 +347,7 @@ def _keep_saved(connection: Any, read: GroupRead) -> bool:
     upload is still to finish, or their archived copy stays. Like any
     repeated response, a new sighting moves that copy's deadline to 86 days
     after it; a deadline runs to the end of its sighting's day, so only the
-    first repeat on a later day writes. The copy stays locked until the read
-    commits, so it cannot start retiring in between."""
+    first repeat on a later day writes."""
     values = {"h": read.response_hash, "at": read.response_completed_at}
     connection.execute(
         """

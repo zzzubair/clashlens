@@ -47,7 +47,7 @@ _PLAYER_ENDPOINTS = {"profile", "battle_log", "league_history"}
 # A worker can hold a player or its work for minutes; these writes give up and
 # are retried later instead of holding collection behind it.
 _WORKER_LOCK_WAIT = "SET LOCAL lock_timeout = '3s'"
-_SPOOL_DELETE_THREADS = 16
+_SPOOL_DELETE_THREADS = 64
 # Cleanup's walk starts here: before every kept upload.
 _CLEANUP_START = (datetime.min.replace(tzinfo=UTC), datetime.min.replace(tzinfo=UTC), "")
 
@@ -1395,7 +1395,9 @@ class CollectorDatabase:
                 # Each removal flushes its folder before this commit. One at a
                 # time, each waited for its own filesystem commit: about 64
                 # files in 7 s after the 7 October 2026 Reset, behind uploads.
-                # Together they share commits.
+                # Together they share commits. Every save waits for the turn to
+                # end: 16 at a time, a turn of 64 took over 10 s at times on
+                # 29 December 2026, and by day fewer were deleted than arrived.
                 candidates = [str(row[0]) for row in eligible]
                 with ThreadPoolExecutor(_SPOOL_DELETE_THREADS) as pool:
                     removed = list(pool.map(delete, candidates))

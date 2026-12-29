@@ -60,7 +60,7 @@ from .response_fields import content_fingerprint
 from .spool import Spool, SpoolError
 from .spool_health import SpoolHealth, SpoolState
 
-_CLEANUP_BATCH_SIZE, _CLEANUP_LOOKUP_SIZE, _CLEANUP_IDLE_SECONDS = 64, 1024, 30.0
+_CLEANUP_BATCH_SIZE, _CLEANUP_LOOKUP_SIZE, _CLEANUP_IDLE_SECONDS = 128, 1024, 30.0
 _SHUTDOWN_CLEANUP_SIZE = 32
 _REGULAR_PARALLELISM = 256
 _ORDINARY_INTENT_PARALLELISM = 32

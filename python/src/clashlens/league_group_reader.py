@@ -4,20 +4,24 @@ A task inside the collector on the group key and client (``league_group_api``),
 off whenever they are. Nothing it saves is shown anywhere yet. Each pass
 takes up to ``BATCH`` due groups (``league_group_store.due_groups``) and
 starts one read per group; a group is never read twice at once. At most
-``MAX_HELD`` reads are open at a time, each holding at most one answer,
-fewer at a low rate so none waits long for its start; answers are saved
-one at a time. A failed read is not retried for ``RETRY_SECONDS``, and the
-next try asks with the next member; a finished week's group whose final
-read fails ``FINAL_TRIES`` times is left until the collector restarts or its
-week is too old to be read (``league_group_store.FINALS_WITHIN``), when the
-reader forgets it. Each failed read counts once, whatever else fails while
-it is handled. A request no key started asked the game nothing: it costs no
-try, keeps its member and waits ``QUIET_SECONDS``. An answer that is an
-error, cannot be read or does not list its asker saves no read: only its
-bytes are kept (``league_group_store.keep_answer``). To tell
-which members' numbers changed, it keeps
-``league_group_store.standings_seen`` of each current group's last saved
-answer: about 1 KB a group, cleared when a new week starts.
+``MAX_HELD`` reads are open at a time, each holding at most one answer; at a
+low rate fewer are still being asked, so none waits long for its start.
+Answers that arrive while others are being saved wait and are saved together
+(``_Reader.saved``): on a busy day each save waits for a spool cleanup of
+many seconds, whether it saves one answer or all.
+
+A failed read is not retried for ``RETRY_SECONDS``, and the next try asks
+with the next member; a finished week's group whose final read fails
+``FINAL_TRIES`` times is left until the collector restarts or its week is too
+old to be read (``league_group_store.FINALS_WITHIN``), when the reader
+forgets it. Each failed read counts once, whatever else fails while it is
+handled. A request no key started asked the game nothing: it costs no try,
+keeps its member and waits ``QUIET_SECONDS``. An answer that is an error,
+cannot be read or does not list its asker saves no read: only its bytes are
+kept (``league_group_store.keep_answers``). To tell which members' numbers
+changed, it keeps ``league_group_store.standings_seen`` of each current
+group's last saved answer: about 1 KB a group, cleared when a new week
+starts.
 
 Nothing is asked or saved while the spool is closed to new answers, as it is
 for Legend I. When the collector stops, no new request starts, and the
@@ -70,7 +74,9 @@ if TYPE_CHECKING:
     from .collector import Collector
 
 BATCH = 20
-MAX_HELD = 50
+# 2,800 groups in 30 minutes is 1.6 a second, so 100 is room for a minute of
+# answers waiting to be saved: about 8 MB, their bytes and parsed members.
+MAX_HELD = 100
 IDLE_SECONDS = 5.0
 QUIET_SECONDS = 30.0
 LINK_SECONDS = 60.0
@@ -132,13 +138,18 @@ async def run(
     await _Reader(collector, clock).run(stop_requested)
 
 
+Unsaved = tuple[store.GroupRead, "asyncio.Future[str | None]"]
+
+
 class _Reader:
     def __init__(self, collector: Collector, clock: Callable[[], datetime]) -> None:
         assert collector.group_keys is not None
         self.collector = collector
         self.clock = clock
-        self.held = asyncio.Semaphore(min(MAX_HELD, 5 * collector.group_keys.starts_per_second))
+        self.held = asyncio.Semaphore(MAX_HELD)
+        self.asking = asyncio.Semaphore(min(MAX_HELD, 5 * collector.group_keys.starts_per_second))
         self.saving = asyncio.Lock()
+        self.unsaved: list[Unsaved] = []
         self.reading: dict[int, asyncio.Task[None]] = {}
         self.tried: dict[int, str] = {}
         self.group_weeks: dict[int, datetime] = {}
@@ -197,9 +208,12 @@ class _Reader:
         if not due:
             self.report("idle")
             return IDLE_SECONDS
+        self.report("reading")
         for group in due:
             await self.held.acquire()
+            await self.asking.acquire()
             if stop_requested.is_set():
+                self.asking.release()
                 self.held.release()
                 break
             self.reading[group.id] = asyncio.create_task(self.read(group))
@@ -213,9 +227,12 @@ class _Reader:
             self.group_weeks[group.id] = group.week_start
             member = group.asking_member(last_tried)
             self.tried[group.id] = member
-            response = await collector.group_client.fetch_league_group(
-                collector.group_keys, group.tag, group.week_start, member
-            )
+            try:
+                response = await collector.group_client.fetch_league_group(
+                    collector.group_keys, group.tag, group.week_start, member
+                )
+            finally:
+                self.asking.release()
             read = store.GroupRead(
                 group.id, member, self.clock(), response.body,
                 hashlib.sha256(response.body).hexdigest(), None, group.final,
@@ -247,24 +264,58 @@ class _Reader:
             self.held.release()
 
     async def save(self, group: store.DueGroup, read: store.GroupRead) -> None:
-        collector = self.collector
-        assert read.answer is not None
-        async with self.saving:
-            if not await collector._spool_available():
-                self.failed(group, "spool_paused")
-                return
-            seen = self.seen.pop(group.id, None)
-            outcome = await drain_awaitable(collector.database_call(
-                store.save_read, collector.database, collector.spool, read, seen
-            ))
-            if not group.final:
-                self.seen[group.id] = store.standings_seen(read.answer)
+        outcome = await self.saved(read)
+        if outcome is None:
+            self.failed(group, "spool_paused")
+            return
         self.counts[outcome] += 1
         self.counts["finals"] += group.final
         self.retry_at.pop(group.id, None)
         self.tried.pop(group.id, None)
         self.final_failures.pop(group.id, None)
         self.group_weeks.pop(group.id, None)
+
+    async def saved(self, read: store.GroupRead) -> str | None:
+        """Save an answer together with all that wait when its turn comes;
+        ``league_group_store.keep_answers``'s word for it, or None while the
+        spool is closed."""
+        outcome = asyncio.get_running_loop().create_future()
+        self.unsaved.append((read, outcome))
+        async with self.saving:
+            if not outcome.done():
+                batch, self.unsaved = self.unsaved, []
+                await self.save_batch(batch)
+        return await outcome
+
+    async def save_batch(self, batch: list[Unsaved]) -> None:
+        """Settle every answer of ``batch``. Bytes that cannot be kept fail
+        them all; a read that cannot be saved fails alone."""
+        collector = self.collector
+        kept: list[str] | list[None] = [None] * len(batch)
+        try:
+            if await collector._spool_available():
+                kept = await drain_awaitable(collector.database_call(
+                    store.keep_answers, collector.database, collector.spool,
+                    [read for read, _ in batch],
+                ))
+        except Exception as error:  # noqa: BLE001 - raised to each answer's read
+            for _, outcome in batch:
+                outcome.set_exception(error)
+            return
+        for (read, outcome), word in zip(batch, kept, strict=True):
+            if word is not None and read.answer is not None:
+                # Dropped until saved: a failed call may still have committed.
+                seen = self.seen.pop(read.group_id, None)
+                try:
+                    await drain_awaitable(collector.database_call(
+                        store.save_read, collector.database, read, seen
+                    ))
+                    if not read.final:
+                        self.seen[read.group_id] = store.standings_seen(read.answer)
+                except Exception as error:  # noqa: BLE001 - raised to this answer's read
+                    outcome.set_exception(error)
+                    continue
+            outcome.set_result(word)
 
     async def keep(
         self, group: store.DueGroup, read: store.GroupRead, response: FetchedResponse,
@@ -273,15 +324,7 @@ class _Reader:
         """Keep the bytes of an answer that saves no read, then wait as any
         failed read does. If keeping them fails, that failure is the read's
         one failure (``read``)."""
-        collector = self.collector
-        outcome = None
-        if response.body:
-            async with self.saving:
-                if await collector._spool_available():
-                    outcome = await drain_awaitable(collector.database_call(
-                        store.keep_answer, collector.database, collector.spool, read
-                    ))
-        if outcome == "changed":
+        if response.body and await self.saved(read) == "changed":
             self.kept[reason] = read.response_hash
         self.failed(group, reason)
 
@@ -320,7 +363,7 @@ class _Reader:
         counts = +self.counts
         if not counts and not fields:
             return
-        if status == "idle" and time.monotonic() < self.report_after:
+        if status in {"idle", "reading"} and time.monotonic() < self.report_after:
             return
         kept = {"kept": self.kept} if self.kept else {}
         print(
