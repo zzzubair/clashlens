@@ -146,7 +146,6 @@ describe("Legend day card", () => {
         }),
       ),
     );
-    // The likely ends are not the best and worst possible; those are in the note.
     expect(rich).toContain("Projected place #240 at Reset Likely range #185 to #310 ");
     expect(rich).toContain("Next Reset range: best #1, worst #12,270.");
     expect(rich).toContain("Top 200 34%");
