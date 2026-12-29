@@ -558,8 +558,9 @@ def test_pending_settlement_does_not_block_regular_or_next_reset(
 
 
 def test_transport_retry_keeps_pinned_profile_and_stays_bounded(
-    database_url: str, tmp_path
+    database_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("clashlens.collector.retry_delay", lambda _attempt: 0.0)
     boundary = _current_reset(datetime.now(UTC))
     with (
         domain_database(database_url) as connection_info,
