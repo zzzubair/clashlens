@@ -52,8 +52,8 @@ MORNING_AFTER = day(6) + timedelta(hours=2, minutes=10)
 
 
 def _finished_days(story: Story) -> None:
-    """Days 2, 3 and 4, on which everyone plays all 16 battles in their form and
-    climbs or falls to ``LEVEL``."""
+    """Day 1, on which nobody plays, then Days 2 to 4, on which everyone plays
+    all 16 battles in their form and climbs or falls to ``LEVEL``."""
     trophies = {tag: LEVEL - 24 * (gain - loss) for tag, (gain, loss) in FORM.items()}
     story.reset(day(1), {tag: (trophies[tag], SEASON) for tag in TAGS})
     for start in (day(2), day(3), day(4)):
@@ -179,7 +179,7 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
                 turns.append(_rows(connection_info, read_days))
                 story.run_jobs(*story.jobs("build_snapshot"))
                 published.append(_rows(connection_info, newest_board)[0][0])
-                for _ in range(2):
+                for _ in range(3):
                     maintenance.turn(NOW)
                     turns.append(_rows(connection_info, read_days))
                 before = _rows(connection_info, built)
@@ -246,6 +246,7 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
         [(day(3),)],
         [(day(4),), (day(3),)],
         [(day(4),), (day(3),), (day(2),)],
+        [(day(4),), (day(3),), (day(2),), (day(1),)],
     ]
     assert before == []
     assert history == [(day(4), len(TAGS))]
