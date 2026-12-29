@@ -39,6 +39,7 @@ vi.mock("../../app/server/auth-guard.server", () => ({
 }));
 vi.mock("../../app/server/config.server", () => ({
   getWebsiteConfig: () => ({ publicOrigin: new URL("https://clashlens.example") }),
+  isSeasonWrappedEnabled: () => false,
 }));
 vi.mock("../../app/services/python.server", async () => ({
   createPythonClient: mocks.createPythonClient,

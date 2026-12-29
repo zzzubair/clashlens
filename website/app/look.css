@@ -1,0 +1,563 @@
+/* The new look, on only while CLASHLENS_NEW_LOOK is "true": root sets
+   html[data-look="a"], and every rule here sits under that attribute, so
+   the site without it is exactly as before. A painted land fills the whole
+   page behind solid signs, at sundown by day and by night; there is no
+   blue. Tomorrow for titles, Saira for numbers and Reddit Sans for words.
+   Home and the Dashboard have layouts of their own (their main is marked
+   .look-a); every other page is dressed by look-pages.css. */
+
+@font-face {
+  font-family: "Reddit Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/reddit-sans-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tomorrow";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/tomorrow-700-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tomorrow";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/fonts/tomorrow-800-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Saira";
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url("/fonts/saira-latin.woff2") format("woff2");
+}
+
+:root[data-look="a"] {
+  --lk-font: "Reddit Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --lk-title: Tomorrow, "Reddit Sans", sans-serif;
+  --lk-num: Saira, "Reddit Sans", sans-serif;
+  /* One painted pixel; the signs' edges are drawn in it. */
+  --lk-px: 3px;
+  /* Roofed notice boards under an orange evening sky. */
+  --lk-ink: #2a1708;
+  --lk-soft: #6a4a2a;
+  --lk-sheet: #fff3d6;
+  --lk-inset: #fbe4ba;
+  --lk-raised: #f3d09c;
+  --lk-line: #e8c38c;
+  --lk-edge: #3a1710;
+  --lk-lip: #8a3f24;
+  --lk-cast: rgb(28 60 18 / 0.34);
+  --lk-link: #9c3f08;
+  --lk-trophy: #865000;
+  --lk-up: #17702f;
+  --lk-down: #b3261e;
+  --lk-up-fill: #d5efc4;
+  --lk-down-fill: #fbd9d0;
+  --lk-gold: linear-gradient(#ffd447, #ff8a1f);
+  --lk-gold-lip: #c75f0a;
+  --lk-on-gold: #1a1206;
+  /* The sky's top band and the words written straight on the land. */
+  --lk-bar: #f5894f;
+  --lk-on-land: #2a1708;
+  --lk-on-land-soft: #4a2a12;
+  /* A one-pixel rim in the land's own colour keeps those words readable
+     wherever the painting runs behind them. */
+  --lk-rim-ink: #ffe6ae;
+  --lk-rim:
+    1px 0 0 var(--lk-rim-ink), -1px 0 0 var(--lk-rim-ink), 0 1px 0 var(--lk-rim-ink),
+    0 -1px 0 var(--lk-rim-ink), 1px 1px 0 var(--lk-rim-ink),
+    -1px -1px 0 var(--lk-rim-ink), 1px -1px 0 var(--lk-rim-ink),
+    -1px 1px 0 var(--lk-rim-ink);
+  --lk-on-soil: #ffe9c4;
+  /* The bar under the current tab: dark on the orange sky, orange at night. */
+  --lk-tab: #2a1708;
+  --land-cloud-top: #ffdcae;
+  --land-cloud-mid: #ffb78c;
+  --land-cloud-base: #f0917c;
+  --cl-header-bg: transparent;
+  --cl-header-solid: var(--lk-bar);
+  --cl-header-ink: var(--lk-on-land);
+  --cl-header-muted: var(--lk-on-land-soft);
+  --cl-header-soft: rgb(58 33 16 / 0.1);
+}
+@media (max-width: 1099px) {
+  :root[data-look="a"] {
+    --lk-px: 2px;
+  }
+}
+
+/* Walnut boards under a night sky the low sun still lights. */
+:root[data-look="a"][data-theme="dark"] {
+  --lk-ink: #fff1d6;
+  --lk-soft: #dcc09a;
+  --lk-sheet: #2a1712;
+  --lk-inset: #361e17;
+  --lk-raised: #47281d;
+  --lk-line: #4d2d21;
+  --lk-edge: #0c0504;
+  --lk-lip: #190b08;
+  --lk-cast: rgb(4 14 9 / 0.5);
+  --lk-link: #ffab5c;
+  --lk-trophy: #ffca4f;
+  --lk-up: #74e08c;
+  --lk-down: #ff9382;
+  --lk-up-fill: #1f4a2a;
+  --lk-down-fill: #5a2420;
+  --lk-bar: #170a12;
+  --lk-on-land: #fff1d6;
+  --lk-on-land-soft: #f0cdb8;
+  --lk-rim-ink: #1c0c14;
+  --lk-on-soil: #f3dcc0;
+  --lk-tab: #ff8a1f;
+  --land-cloud-top: #5a2a3a;
+  --land-cloud-mid: #44202f;
+  --land-cloud-base: #331724;
+  --cl-header-soft: rgb(255 255 255 / 0.1);
+}
+
+/* A page carries the look all through: its words, panels, menus, notices and
+   the footer under it read these instead of the old ones. */
+:root[data-look="a"] {
+  background: var(--lk-bar);
+}
+:root[data-look="a"] body {
+  --cl-ink: var(--lk-ink);
+  --cl-paper: transparent;
+  --cl-surface: var(--lk-sheet);
+  --cl-solid: var(--lk-sheet);
+  --cl-panel: var(--lk-inset);
+  --cl-raised: var(--lk-raised);
+  --cl-fill-hover: var(--lk-raised);
+  --cl-muted: var(--lk-soft);
+  --cl-faint: var(--lk-soft);
+  --cl-border: var(--lk-line);
+  --cl-outline: var(--lk-line);
+  --cl-card-line: var(--lk-line);
+  --cl-accent: var(--lk-link);
+  --cl-accent-contrast: var(--lk-link);
+  --cl-action-text: var(--lk-link);
+  --cl-action-soft: var(--lk-inset);
+  --cl-positive: var(--lk-up);
+  --cl-negative: var(--lk-down);
+  --cl-trophy: var(--lk-trophy);
+  --cl-glass: var(--lk-sheet);
+  --cl-glass-strong: var(--lk-sheet);
+  --cl-glass-edge: var(--lk-line);
+  --cl-font: var(--lk-font);
+  --cl-font-heading: var(--lk-title);
+  --cl-font-score: var(--lk-num);
+  position: relative;
+  color: var(--lk-ink);
+  background: none;
+  font-family: var(--lk-font);
+}
+:root[data-look="a"] body > :is(main, footer) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- The land ---------- */
+
+:root[data-look="a"] .land {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  contain: strict;
+}
+:root[data-look="a"] .land[hidden] {
+  display: none;
+}
+:root[data-look="a"] .land > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+/* The sky's own movers: two clouds and a balloon. */
+:root[data-look="a"] .land-air {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--land-horizon, 0);
+  overflow: clip;
+}
+:root[data-look="a"] .land-air > svg {
+  position: absolute;
+  image-rendering: pixelated;
+}
+:root[data-look="a"] .land-cloud-1 {
+  top: 24%;
+  left: 0;
+  width: calc(48 * var(--land-pitch, 3px));
+  translate: 34vw 0;
+}
+:root[data-look="a"] .land-cloud-2 {
+  top: 52%;
+  left: 0;
+  width: calc(32 * var(--land-pitch, 3px));
+  opacity: 0.85;
+  translate: 68vw 0;
+}
+:root[data-look="a"]:has(.dash-a) .land-balloon {
+  top: 8%;
+  left: 57%;
+}
+@media (min-width: 1000px) {
+  /* Home's board and logo stand in the sky, so the balloon flies at the
+     right edge, clear of both. */
+  :root[data-look="a"]:has(.home-a) .land-balloon {
+    top: 16%;
+    left: 95.5%;
+  }
+}
+@media (max-width: 899px) {
+  /* A phone's dashboard sky is all names and numbers: no room to fly. */
+  :root[data-look="a"]:has(.dash-a) .land-balloon {
+    display: none;
+  }
+}
+:root[data-look="a"] .land-balloon {
+  top: 20%;
+  left: 22%;
+  width: clamp(26px, 3vw, 54px);
+  rotate: 4deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="a"] .land-cloud-1 {
+    animation: land-drift 190s linear infinite;
+    animation-delay: -62s;
+  }
+  :root[data-look="a"] .land-cloud-2 {
+    animation: land-drift 260s linear infinite;
+    animation-delay: -175s;
+  }
+  :root[data-look="a"] .land-balloon {
+    animation: land-float 7s ease-in-out infinite;
+  }
+}
+@keyframes land-drift {
+  from {
+    translate: -20vw 0;
+  }
+  to {
+    translate: 104vw 0;
+  }
+}
+@keyframes land-float {
+  0%,
+  100% {
+    translate: 0 0;
+    rotate: 4deg;
+  }
+  50% {
+    translate: 4px -7px;
+    rotate: -3deg;
+  }
+}
+/* ---------- Top bar ---------- */
+
+:root[data-look="a"] .site-header {
+  box-shadow: none;
+  font-family: var(--lk-font);
+}
+:root[data-look="a"] .site-header::before {
+  background: var(--lk-bar);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* The bar is clear at the top, so the land runs to the screen's top edge, and
+   fills in as the page scrolls under it. */
+@supports (animation-timeline: scroll()) {
+  :root[data-look="a"] .site-header::before {
+    /* A page too short to scroll has no timeline, and keeps the clear bar. */
+    opacity: 0;
+    animation: lk-bar linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 5rem;
+  }
+}
+@keyframes lk-bar {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+:root[data-look="a"] .site-brand-mark {
+  display: none;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+/* Home shows the wordmark large in its scene, so the bar keeps the mark. */
+:root[data-look="a"]:has(.home-a) .site-brand-logo {
+  display: none;
+}
+:root[data-look="a"]:has(.home-a) .site-brand-mark {
+  display: block;
+}
+:root[data-look="a"] .primary-nav {
+  gap: 0.25rem;
+}
+:root[data-look="a"] .primary-nav a {
+  min-height: 2.75rem;
+  color: var(--cl-header-ink);
+  background: none;
+  border-radius: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+:root[data-look="a"] .primary-nav a:hover {
+  background: none;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.45em;
+}
+/* The current tab: an orange bar under its name. */
+:root[data-look="a"] .primary-nav a[aria-current="page"] {
+  color: var(--cl-header-ink);
+  background: none;
+  text-decoration: none;
+}
+:root[data-look="a"] .primary-nav a[aria-current="page"]::after {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.2rem;
+  left: 0.9rem;
+  height: var(--lk-px);
+  background: var(--lk-tab);
+  border-radius: 0;
+  content: "";
+}
+:root[data-look="a"] .site-header .nav-link-primary,
+:root[data-look="a"] .lk-primary {
+  color: var(--lk-on-gold);
+  background: var(--lk-gold);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    inset 0 calc(-1 * var(--lk-px)) 0 0 var(--lk-gold-lip);
+  font-weight: 800;
+}
+:root[data-look="a"] .site-header .nav-link-primary:is(:hover, :focus-visible),
+:root[data-look="a"] .lk-primary:is(:hover, :focus-visible) {
+  color: var(--lk-on-gold);
+  background: var(--lk-gold);
+  filter: brightness(1.06);
+}
+:root[data-look="a"] .lk-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0 1.5rem;
+  font-size: 1rem;
+  text-decoration: none;
+}
+
+/* ---------- Phone and tablet tab bar ---------- */
+
+/* A flat bar along the screen's bottom edge, in the signs' own colour,
+   with an orange bar over the chosen tab. */
+@media (max-width: 64rem), (hover: none) and (pointer: coarse) {
+  :root[data-look="a"] .bottom-tabs {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: var(--cl-bottom-bar-top);
+    max-width: none;
+    padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-top: var(--lk-px) solid var(--lk-edge);
+    border-radius: 0;
+    box-shadow: none;
+    font-family: var(--lk-font);
+  }
+  :root[data-look="a"] .bottom-tabs::before {
+    background: var(--lk-sheet);
+    border-radius: 0;
+  }
+  :root[data-look="a"] .bottom-tabs::after {
+    content: none;
+  }
+  :root[data-look="a"] .bottom-tab {
+    color: var(--lk-soft);
+    border-radius: 0;
+    font-weight: 700;
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    ) {
+    color: var(--lk-ink);
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    )
+    svg {
+    background: none;
+  }
+  :root[data-look="a"]
+    :is(
+      .bottom-tab[aria-current="page"],
+      .bottom-tab.pending,
+      .site-menu[open] > .bottom-tab,
+      .site-menu:has(.pending) > .bottom-tab
+    )::before {
+    position: absolute;
+    top: calc(-1 * var(--lk-px));
+    left: 50%;
+    width: 2.75rem;
+    height: 4px;
+    background: #ff8a1f;
+    transform: translateX(-50%);
+    content: "";
+  }
+}
+
+/* The bar and its sheet hold the look's colours on every page. */
+:root[data-look="a"] :is(.bottom-tabs, .site-menu-panel) {
+  --cl-ink: var(--lk-ink);
+  --cl-solid: var(--lk-sheet);
+  --cl-panel: var(--lk-raised);
+  --cl-muted: var(--lk-soft);
+  --cl-glass-edge: var(--lk-line);
+  --cl-action-text: var(--lk-ink);
+  --cl-action-soft: var(--lk-raised);
+  --cl-header-ink: var(--lk-ink);
+  --cl-header-muted: var(--lk-soft);
+}
+
+/* ---------- Shared pieces ---------- */
+
+:root[data-look="a"] main :is(h1, h2, h3) {
+  font-family: var(--lk-title);
+  letter-spacing: -0.016em;
+}
+:root[data-look="a"] .lk-wrap {
+  width: min(calc(100% - 1.5rem), var(--lk-width, 78rem));
+  margin-inline: auto;
+}
+
+/* A sign: a solid sheet with a pixel edge, a lip under it and a shadow on
+   the grass. Square corners with one pixel notched out of each. */
+:root[data-look="a"] .lk-sign {
+  position: relative;
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
+}
+/* A sign under a tiled roof, on two wooden posts. */
+:root[data-look="a"] .lk-posts {
+  margin-top: calc(6 * var(--lk-px));
+}
+:root[data-look="a"] .lk-posts::before,
+:root[data-look="a"] .lk-posts::after {
+  position: absolute;
+  content: "";
+}
+:root[data-look="a"] .lk-posts::before,
+:root[data-look="a"] .player-page .player-hero::after {
+  top: calc(-6 * var(--lk-px));
+  right: calc(-4 * var(--lk-px));
+  left: calc(-4 * var(--lk-px));
+  z-index: 1;
+  height: calc(5 * var(--lk-px));
+  background:
+    linear-gradient(#ff8f49 0 var(--lk-px), transparent 0),
+    repeating-linear-gradient(
+      90deg,
+      #c7403d 0 calc(5 * var(--lk-px)),
+      #8f2d3a 0 calc(6 * var(--lk-px))
+    );
+  border: var(--lk-px) solid var(--lk-edge);
+  clip-path: polygon(
+    calc(2 * var(--lk-px)) 0,
+    calc(100% - 2 * var(--lk-px)) 0,
+    calc(100% - 2 * var(--lk-px)) calc(2 * var(--lk-px)),
+    100% calc(2 * var(--lk-px)),
+    100% 100%,
+    0 100%,
+    0 calc(2 * var(--lk-px)),
+    calc(2 * var(--lk-px)) calc(2 * var(--lk-px))
+  );
+}
+/* Both posts are one piece under the sign, drawn 12% in from each side. */
+:root[data-look="a"] .lk-posts::after {
+  top: calc(100% + 3 * var(--lk-px));
+  right: 0;
+  left: 0;
+  z-index: -1;
+  height: calc(7 * var(--lk-px));
+  background: linear-gradient(
+    90deg,
+    transparent 12%,
+    var(--lk-edge) 0 calc(12% + var(--lk-px)),
+    var(--lk-lip) 0 calc(12% + 5 * var(--lk-px)),
+    var(--lk-edge) 0 calc(12% + 6 * var(--lk-px)),
+    transparent 0 calc(88% - 6 * var(--lk-px)),
+    var(--lk-edge) 0 calc(88% - 5 * var(--lk-px)),
+    var(--lk-lip) 0 calc(88% - var(--lk-px)),
+    var(--lk-edge) 0 88%,
+    transparent 0
+  );
+}
+
+/* The page's footer, written on the soil, at the foot of the window when the
+   page is shorter than it. */
+:root[data-look="a"] body {
+  min-height: 100dvh;
+}
+:root[data-look="a"] body > .page-footer {
+  position: sticky;
+  top: 100dvh;
+}
+:root[data-look="a"] body .page-footer {
+  width: min(calc(100% - 1.5rem), 78rem);
+  margin-top: 4.5rem;
+  padding: 2.25rem 0 2.5rem;
+  color: var(--lk-on-soil);
+  border-top: 0;
+}
+:root[data-look="a"] body .page-footer :is(a, button) {
+  color: var(--lk-on-soil);
+}
+/* The delayed-updates notice: a small note pinned to the land. */
+:root[data-look="a"] body .updates-notice {
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge);
+}

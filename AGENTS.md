@@ -50,6 +50,8 @@ Use these exactly.
 - **Castle-and-siege toolbox**: the attackers' own Clan Castle troops together with the siege machine of the same attack, with how often the Top 10,000 or one player carried each and those attacks' results.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
+- **Season Wrapped**: a public full-screen story of a player's finished Season, one slide at a time, open only once the game's official final rank for that Season is saved.
+- **Legend Persona**: the one badge Season Wrapped gives a Season, picked by fixed rules from its numbers and shown with the exact numbers that earned it.
 
 ## Technical words
 

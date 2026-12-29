@@ -139,11 +139,14 @@ describe("Customise", () => {
       { type: "customise", layout: ["legend-day", "goal", "heat-map"] },
       { type: "dragStart", card: "heat-map" },
     ]);
-    const over = edit([{ type: "dragOver", over: "legend-day", before: true }], dragging);
-    expect(over).toMatchObject({ draft: ["heat-map", "legend-day", "goal"] });
-    expect(edit([{ type: "dragOver", over: "legend-day", before: true }], over)).toBe(
-      over,
+    const over = edit(
+      [{ type: "dragOver", over: "legend-day", before: true, today: false }],
+      dragging,
     );
+    expect(over).toMatchObject({ draft: ["heat-map", "legend-day", "goal"] });
+    expect(
+      edit([{ type: "dragOver", over: "legend-day", before: true, today: false }], over),
+    ).toBe(over);
     expect(edit([{ type: "dragEnd" }], over)).toMatchObject({
       dragging: null,
       status: "Moved Season heat map",

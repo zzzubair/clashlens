@@ -1,4 +1,4 @@
-import { CALENDAR } from "../fixtures/player-route-data";
+import { CALENDAR, playerPage } from "../fixtures/player-route-data";
 const reads = vi.hoisted(() => ({
   getPlayer: vi.fn(),
   getTrackedLeaderboard: vi.fn(),
@@ -164,4 +164,56 @@ it("keeps the supplied Live calendar on Cutoffs when the player page is missing"
   } as never);
   const cards = readCards(["cutoffs"], ctx, IDENTITY);
   expect((await cards.cutoffs)?.calendar).toEqual(CALENDAR);
+});
+
+it("keeps the saved Goal plan when the live Top 200 line cannot be read, from the review", async () => {
+  const dashboardGoal = {
+    rank: 200,
+    finished: 8,
+    window: 7,
+    you: 5300,
+    youThen: 5249,
+    line: 5320,
+    lineThen: 5276,
+    history: [5249, null, null, null, null, null, null, 5300],
+    plan: {
+      need: 8,
+      pace: 51,
+      drift: 6,
+      gap: -27,
+      daysLeft: 20,
+      status: "ahead" as const,
+      shields: [{ days: 1, need: 9, onPace: true }],
+    },
+  };
+  const client = {
+    getPlayer: reads.getPlayer
+      .mockReset()
+      .mockResolvedValue({ ...playerPage({ tag: TAG, trophies: 5300 }), dashboardGoal }),
+    getTrackedLeaderboard: reads.getTrackedLeaderboard
+      .mockReset()
+      .mockRejectedValue(new Error("live board timed out")),
+  };
+  const ctx: CardContext = {
+    client: client as unknown as PythonClient,
+    selected: { tag: TAG, name: "Nova", state: "tracking" } as LinkedPlayerCard,
+    settings: { ...defaultSettings(), goal: 200 },
+    goalLine: true,
+  };
+  const card = await readCards(["goal"], ctx, IDENTITY).goal;
+  expect(card).toMatchObject({
+    ...dashboardGoal,
+    name: "Nova",
+    live: { line: null, you: 5300 },
+  });
+  expect(card?.plan).toEqual({
+    need: 8,
+    pace: 51,
+    drift: 6,
+    gap: -27,
+    daysLeft: 20,
+    status: "ahead",
+    shields: [{ days: 1, need: 9, onPace: true }],
+  });
+  expect(client.getTrackedLeaderboard).toHaveBeenCalledWith(1, "live", 199, undefined);
 });

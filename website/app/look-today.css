@@ -1,0 +1,442 @@
+/* The new look's today-first dashboard (DashboardToday.tsx): one Today sign
+   with the day's numbers, battles and clock, one Near you sign, then the
+   other signs. The Today sign's parts become its own grid items, so a
+   phone can put the time to Reset between the score and the battles. */
+
+:root[data-look="a"] .dt-layout {
+  display: grid;
+  gap: 1.5rem;
+}
+:root[data-look="a"] .dt-layout > .da-story {
+  margin: 0;
+}
+:root[data-look="a"] .dt-sign {
+  position: relative;
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
+}
+:root[data-look="a"] .dt-sign h2 {
+  margin: 0;
+  font: 700 19px/1.2 var(--lk-title);
+  letter-spacing: -0.01em;
+}
+
+/* ---------- Today ---------- */
+
+:root[data-look="a"] .dt-today {
+  --dt-band: linear-gradient(180deg, #ffc46b, #f7955a);
+  --dt-band-ink: #2a1205;
+  --dt-band-soft: #5a2a10;
+  --dt-up-tile: #dff3cf;
+  --dt-down-tile: #fde0d6;
+  --dt-up-ink: #17702f;
+  --dt-down-ink: #b3261e;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "head" "score" "places" "clock" "slots";
+  padding: 0 14px 14px;
+}
+:root[data-look="a"][data-theme="dark"] .dt-today {
+  --dt-band: linear-gradient(180deg, #6b2a1c, #451812);
+  --dt-band-ink: #fff1d6;
+  --dt-band-soft: #f0c6a8;
+  --dt-up-tile: #1f3f22;
+  --dt-down-tile: #4a1f1a;
+  --dt-up-ink: #8ef0a2;
+  --dt-down-ink: #ffa18f;
+}
+:root[data-look="a"] .dt-today > .dt-part[data-card="legend-day"],
+:root[data-look="a"] .dt-today .legend-day-card,
+:root[data-look="a"] .dt-today .legend-day-numbers {
+  display: contents;
+}
+
+/* The band across the top: the day's name, the trophies and the net. */
+:root[data-look="a"] .dt-today::before {
+  grid-row: 1 / span 2;
+  grid-column: 1 / -1;
+  margin: 0 -14px;
+  background: var(--dt-band);
+  box-shadow: inset 0 calc(-1 * var(--lk-px)) 0 var(--lk-edge);
+  content: "";
+}
+:root[data-look="a"] .dt-today .dash-card-head {
+  grid-area: head;
+  /* The trophies' tall letters reach over the row above and would cover its ⓘ. */
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 12px 0 0;
+  color: var(--dt-band-ink);
+}
+:root[data-look="a"] .dt-today .dash-card-head h2 svg {
+  display: none;
+}
+:root[data-look="a"] .dt-today .dash-card-head :is(.dash-card-meta, .dash-info summary) {
+  color: var(--dt-band-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+:root[data-look="a"] .dt-today .dash-card-meta {
+  margin-left: auto;
+}
+:root[data-look="a"] .dt-today .legend-day-sample {
+  padding: 2px 8px;
+  color: var(--dt-band-ink);
+  background: color-mix(in srgb, var(--lk-sheet) 55%, transparent);
+  box-shadow: inset 0 0 0 2px var(--dt-band-ink);
+  font-weight: 800;
+  white-space: nowrap;
+}
+:root[data-look="a"] .dt-today .legend-day-score {
+  grid-area: score;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0 12px;
+  color: var(--dt-band-ink);
+}
+:root[data-look="a"] .dt-today .legend-day-badge {
+  width: auto;
+  height: 52px;
+}
+:root[data-look="a"] .dt-today .legend-day-score .dash-big {
+  color: var(--dt-band-ink);
+  font: 800 54px/0.95 var(--lk-num);
+  letter-spacing: -0.03em;
+}
+:root[data-look="a"] .dt-today .legend-day-net {
+  padding: 4px 10px;
+  color: var(--dt-band-ink);
+  background: var(--lk-sheet);
+  box-shadow: inset 0 0 0 2px var(--lk-edge);
+  font: 800 18px/1 var(--lk-num);
+}
+:root[data-look="a"] .dt-today .legend-day-net.positive {
+  color: var(--dt-up-ink);
+}
+:root[data-look="a"] .dt-today .legend-day-net.negative {
+  color: var(--dt-down-ink);
+}
+:root[data-look="a"] .dt-today .legend-day-net-label {
+  color: var(--lk-soft);
+  font: 700 13px var(--lk-font);
+}
+
+/* Last Reset, Now and the projected place, over the Next Reset range. */
+:root[data-look="a"] .dt-today .legend-day-places {
+  grid-area: places;
+  padding: 12px 0 4px;
+}
+:root[data-look="a"] .dt-today .legend-day-ranks dt {
+  color: var(--lk-soft);
+  font-weight: 700;
+}
+:root[data-look="a"] .dt-today .legend-day-ranks dd {
+  font-family: var(--lk-num);
+}
+:root[data-look="a"] .dt-today .legend-day-now .rank-mark {
+  font-weight: 800;
+}
+
+/* The clock: a strip with the countdown on a phone, the dial when wide. */
+:root[data-look="a"] .dt-today > .dt-part[data-card="legend-clock"] {
+  grid-area: clock;
+  container-type: inline-size;
+  min-width: 0;
+  padding: 8px 0;
+  border-block: 2px solid var(--lk-line);
+}
+
+:root[data-look="a"] .dt-today[data-parts="2"] .legend-clock-key,
+:root[data-look="a"] .dt-today:has(.legend-day-sample) .legend-day-next {
+  display: none;
+}
+
+/* The day's 16 battles as tiles: won in green, lost in red, to play empty. */
+:root[data-look="a"] .dt-today .legend-day-slots {
+  grid-area: slots;
+  gap: 10px;
+  padding-top: 12px;
+}
+:root[data-look="a"] .dt-today .legend-day-battles-head {
+  color: var(--lk-soft);
+  font-weight: 700;
+}
+:root[data-look="a"] .dt-today .legend-day-battles-name {
+  color: var(--lk-ink);
+  font-weight: 800;
+}
+:root[data-look="a"] .dt-today .legend-day-battles-head b {
+  font-family: var(--lk-num);
+  font-weight: 800;
+}
+:root[data-look="a"] .dt-today .dash-star-boxes {
+  gap: 4px;
+}
+:root[data-look="a"] .dt-today .dash-star-box {
+  min-height: 44px;
+  border: 0;
+  font-family: var(--lk-num);
+  font-weight: 800;
+}
+:root[data-look="a"] .dt-today .dash-star-box-attack {
+  color: var(--dt-up-ink);
+  background: var(--dt-up-tile);
+}
+:root[data-look="a"] .dt-today .dash-star-box-defense {
+  color: var(--dt-down-ink);
+  background: var(--dt-down-tile);
+}
+:root[data-look="a"] .dt-today .dash-star-box-empty {
+  background: var(--lk-inset);
+  box-shadow: inset 0 0 0 1px var(--lk-line);
+}
+
+/* ---------- Near you ---------- */
+
+:root[data-look="a"] .dt-near {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 14px;
+}
+:root[data-look="a"] .dt-near > .dt-part + .dt-part {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 2px solid var(--lk-line);
+}
+:root[data-look="a"] .dt-near .dash-card-head {
+  margin-bottom: 8px;
+}
+/* Each rival's link covers its row, so the row is the 44 px tap target. */
+:root[data-look="a"] .dt-near .rival-table tbody tr {
+  height: 44px;
+}
+:root[data-look="a"] .dt-near [data-card="goal"] .dash-card-head h2 {
+  font-size: 17px;
+}
+:root[data-look="a"] .goal-live {
+  display: flex;
+  gap: 24px;
+  margin: 0 0 10px;
+}
+:root[data-look="a"] .goal-live dt {
+  color: var(--lk-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+:root[data-look="a"] .goal-live dd {
+  margin: 0;
+  font: 800 26px/1.1 var(--lk-num);
+}
+:root[data-look="a"] .goal-live .positive dd {
+  color: var(--lk-up);
+}
+:root[data-look="a"] .goal-live .negative dd {
+  color: var(--lk-down);
+}
+
+/* ---------- Wide screens ---------- */
+
+@media (min-width: 560px) {
+  :root[data-look="a"] .dt-today {
+    padding: 0 20px 18px;
+  }
+  :root[data-look="a"] .dt-today::before {
+    margin: 0 -20px;
+  }
+  :root[data-look="a"] .dt-near {
+    padding: 18px 20px;
+  }
+}
+
+/* The dial beside the numbers and battles, the band across both. */
+@media (min-width: 64.0625rem) {
+  :root[data-look="a"] .dt-today[data-parts="2"] {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-areas:
+      "head head"
+      "score score"
+      "places clock"
+      "slots clock";
+    column-gap: 28px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-score .dash-big {
+    font-size: 68px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-badge {
+    height: 64px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-places {
+    padding-top: 16px;
+  }
+  :root[data-look="a"] .dt-today[data-parts="2"] > .dt-part[data-card="legend-clock"] {
+    align-self: center;
+    padding: 16px 0 0 28px;
+    border: 0;
+    border-left: 2px solid var(--lk-line);
+  }
+  :root[data-look="a"] .dt-today[data-parts="2"] .legend-clock-dial {
+    max-width: 260px;
+  }
+  :root[data-look="a"] .dt-today .dash-star-box {
+    min-height: 60px;
+    font-size: 18px;
+  }
+  :root[data-look="a"] .dt-near[data-parts="2"] {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: 28px;
+  }
+  :root[data-look="a"] .dt-near[data-parts="2"] > .dt-part + .dt-part {
+    margin: 0;
+    padding: 0 0 0 28px;
+    border: 0;
+    border-left: 2px solid var(--lk-line);
+  }
+}
+
+/* ---------- Phones: less to scroll ---------- */
+
+/* The owner's View as form shares the Options row instead of two rows. */
+:root[data-look="a"] .dash-a .da-body:has(.dt-layout) > .dash-view-as-form {
+  grid-column: 1;
+  flex-wrap: nowrap;
+  margin-bottom: 0.5rem;
+}
+:root[data-look="a"] .dash-a .da-body:has(.dt-layout) > .dash-view-as-form input {
+  flex: 1 1 6rem;
+  min-width: 0;
+}
+:root[data-look="a"] .dash-a .da-body:has(.dt-layout) > .dash-divider {
+  margin-bottom: 0.5rem;
+}
+
+@media (max-width: 559px) {
+  :root[data-look="a"] .dt-layout {
+    gap: 0.75rem;
+  }
+  :root[data-look="a"] .dt-layout .dash-grid {
+    gap: 0.75rem;
+  }
+  :root[data-look="a"] .dt-layout .dash-card {
+    padding: 12px;
+  }
+  :root[data-look="a"] .dt-layout .opponents-row {
+    padding-block: 0.3rem;
+  }
+  :root[data-look="a"] .dt-layout .army-defense-row:not(.army-head) {
+    padding-block: 0.2rem;
+  }
+  :root[data-look="a"] .dt-near {
+    padding: 12px;
+  }
+  :root[data-look="a"] .dt-near > .dt-part + .dt-part {
+    margin-top: 8px;
+    padding-top: 10px;
+  }
+  :root[data-look="a"] .dt-near .goal-live {
+    margin-bottom: 6px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-score {
+    padding-bottom: 8px;
+  }
+  :root[data-look="a"] .dt-layout .da-story {
+    padding: 12px 10px 10px;
+  }
+  :root[data-look="a"] .dt-layout .da-story-head {
+    margin-bottom: 6px;
+  }
+  :root[data-look="a"] .dt-layout .da-day {
+    min-height: 44px;
+    padding: 2px 0;
+  }
+  :root[data-look="a"] .dt-layout .da-day-n {
+    font-size: 10px;
+  }
+  :root[data-look="a"] .dt-layout .da-story-read {
+    min-height: 0;
+    margin-top: 6px;
+    font-size: 13px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-places {
+    padding: 10px 0 2px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-ranks dd {
+    font-size: 18px;
+  }
+  :root[data-look="a"] .dt-today > .dt-part[data-card="legend-clock"] {
+    padding: 4px 0;
+  }
+  :root[data-look="a"] .dt-today .legend-day-slots {
+    gap: 6px;
+    padding-top: 8px;
+  }
+  :root[data-look="a"] .dt-today .legend-day-battles {
+    gap: 3px;
+  }
+  :root[data-look="a"] .dt-today .dash-star-boxes {
+    gap: 3px;
+  }
+  :root[data-look="a"] .dt-today .dash-star-box {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 40rem) {
+  :root[data-look="a"] .dash-page .dt-layout .opponents-more {
+    display: flex;
+  }
+}
+
+/* The preview's own switches sit in a sign after the cards, so they never
+   cover a card on a phone or a desktop. */
+:root[data-look="a"] .dash-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+}
+:root[data-look="a"] .dash-picker h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+:root[data-look="a"] .dash-picker-group {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+:root[data-look="a"] .dash-picker-label {
+  margin-right: 0.35rem;
+  color: var(--lk-soft);
+  font-size: 0.8125rem;
+}
+:root[data-look="a"] .dash-picker button {
+  min-height: 2.75rem;
+  padding: 0 0.85rem;
+  color: var(--lk-ink);
+  background: var(--lk-inset);
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+:root[data-look="a"] .dash-picker button[aria-pressed="true"] {
+  color: var(--lk-on-gold);
+  background: var(--lk-gold);
+}

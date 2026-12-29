@@ -2,6 +2,7 @@ import { parseCalendar } from "../lib/calendar";
 import type { LinkedPlayerCard, ListedGroup } from "../lib/account-contracts";
 import type {
   PlayerPage,
+  RankedDaySummary,
   SummarizedSeasonRef,
   TrackedLeaderboard,
   TrackedPlayerEntry,
@@ -11,6 +12,7 @@ import type {
   DashboardSettings,
   LegendsHeld,
   OpponentRow,
+  ClockBattle,
   PlayerDay,
   RankRange,
 } from "../lib/dashboard";
@@ -33,6 +35,7 @@ import {
   type PastBases,
   type RivalRow,
   type RivalsData,
+  type SampleDay,
   type SeasonData,
   type SeasonDay,
 } from "../lib/dashboard-cards";
@@ -201,6 +204,9 @@ export interface CardContext {
   selected: LinkedPlayerCard;
   settings: DashboardSettings;
   waitForBoard?: boolean;
+  sample?: boolean;
+  goalLine?: boolean;
+  seasons?: Promise<SummarizedSeasonRef[] | null>;
 }
 
 const RIVALS_ABOVE = 3;
@@ -257,38 +263,103 @@ function legendDay(page: PlayerPage, today: PlayerToday | null): PlayerDay {
   };
 }
 
+function dayBattles(day: RankedDaySummary | null): ClockBattle[] {
+  if (day === null) return [];
+  return [
+    ...day.offenseEvents.map((event) => ({ event, kind: "attack" as const })),
+    ...day.defenseEvents.map((event) => ({ event, kind: "defense" as const })),
+  ]
+    .map(({ event, kind }) => ({
+      at: Date.parse(event.battleTimestamp),
+      kind,
+      stars: event.stars,
+      destruction: event.destructionPercentage,
+      trophyChange: event.trophyChange,
+      opponent: event.opponent.name,
+    }))
+    .filter((battle) => Number.isFinite(battle.at));
+}
+
 function clockData(page: PlayerPage): ClockData {
-  const day = page.currentDay;
-  const battles = day
-    ? [
-        ...day.offenseEvents.map((event) => ({
-          event,
-          kind: "attack" as const,
-        })),
-        ...day.defenseEvents.map((event) => ({
-          event,
-          kind: "defense" as const,
-        })),
-      ]
-        .map(({ event, kind }) => ({
-          at: Date.parse(event.battleTimestamp),
-          kind,
-          stars: event.stars,
-          destruction: event.destructionPercentage,
-          trophyChange: event.trophyChange,
-          opponent: event.opponent.name,
-        }))
-        .filter((battle) => Number.isFinite(battle.at))
-    : [];
   const published = page.currentDayPublishedAt
     ? Date.parse(page.currentDayPublishedAt)
     : NaN;
   return {
-    battles,
+    battles: dayBattles(page.currentDay),
     dayStartMs: Date.parse(page.calendar.day_start),
     dayEndMs: Date.parse(page.calendar.day_end),
     observedAtMs: Number.isFinite(published) ? published : null,
   };
+}
+
+const SLOTS = 8;
+const DAY_MS = 86_400_000;
+
+export interface SampleRead {
+  sample: SampleDay;
+  player: LinkedPlayerCard;
+  day: PlayerDay;
+  clock: ClockData;
+}
+
+export function sampleDay(
+  page: Pick<PlayerPage, "recentDays" | "seasonDays" | "dashboardSeason">,
+  player: LinkedPlayerCard,
+): SampleRead | null {
+  const season = page.dashboardSeason;
+  if (season?.startMs == null) return null;
+  const seasonStartMs = season.startMs;
+  const finished = [...page.recentDays, ...page.seasonDays].sort(
+    (a, b) => Date.parse(b.start) - Date.parse(a.start),
+  );
+  for (const summary of finished) {
+    const saved = season.days.find((day) => day.day === summary.dayNumber);
+    const dayStartMs = Date.parse(summary.start);
+    const dayEndMs = Date.parse(summary.end ?? "");
+    if (
+      summary.state !== "Complete" ||
+      summary.battlesComplete !== true ||
+      saved?.kind !== "played" ||
+      saved.endTrophies === null ||
+      dayStartMs !== seasonStartMs + (saved.day - 1) * DAY_MS ||
+      !Number.isFinite(dayEndMs)
+    )
+      continue;
+    const battles = dayBattles(summary).filter(
+      (battle) => battle.at >= dayStartMs && battle.at < dayEndMs,
+    );
+    const count = (kind: ClockBattle["kind"]) =>
+      battles.filter((battle) => battle.kind === kind).length;
+    if (count("attack") !== SLOTS || count("defense") !== SLOTS) continue;
+    const last = Math.max(...battles.map((battle) => battle.at));
+    const sample = { day: saved.day, asOfMs: Math.min(last + 60_000, dayEndMs - 1) };
+    const before = season.days.find((day) => day.day === saved.day - 1);
+    return {
+      sample,
+      player: { ...player, trophies: saved.endTrophies, rank: saved.rank },
+      day: {
+        dayStartMs,
+        dayEndMs,
+        dayNumber: saved.day,
+        dayCount: season.dayCount,
+        battles,
+        complete: true,
+        net: saved.net,
+        gained: saved.offense,
+        lost: saved.defense,
+        attacks: saved.attacks,
+        defenses: saved.defenses,
+        lastResetRank: before?.rank ?? null,
+        trophies: saved.endTrophies,
+        observedAtMs: sample.asOfMs,
+        battlesObservedAtMs: sample.asOfMs,
+        openDefenses: null,
+        autoDefenseEach: null,
+      },
+      clock: { dayStartMs, dayEndMs, battles, observedAtMs: sample.asOfMs, sample },
+    };
+  }
+  return null;
 }
 
 async function lastReset(ctx: CardContext, pages: PageReader) {
@@ -395,10 +466,15 @@ function rivalsIn(board: TrackedLeaderboard, tag: string): TrackedPlayerEntry[] 
 }
 
 async function goalData(ctx: CardContext, pages: PageReader): Promise<GoalData | null> {
-  const page = await pages(ctx.selected.tag);
-  return page?.dashboardGoal
-    ? { ...page.dashboardGoal, name: ctx.selected.name ?? ctx.selected.tag }
-    : null;
+  const [page, line] = await Promise.all([
+    pages(ctx.selected.tag),
+    ctx.goalLine ? trophiesAt(ctx.settings.goal).catch(() => null) : null,
+  ]);
+  if (!page?.dashboardGoal) return null;
+  const goal = { ...page.dashboardGoal, name: ctx.selected.name ?? ctx.selected.tag };
+  if (!ctx.goalLine) return goal;
+  const you = page.profile.seasonResetPending ? null : page.profile.trophies;
+  return { ...goal, live: { line: line?.trophies ?? null, you } };
 }
 
 async function cutoffsData(
@@ -721,10 +797,28 @@ export function readCards(
     const armies = await getPlayerArmies(ctx.selected.tag, lens, ARMY_DEFAULT_DAYS);
     return { tag: ctx.selected.tag, armies, calendar: armies.calendar };
   };
+  const sample = async () => {
+    const page = await pages(ctx.selected.tag);
+    return page === null ? null : sampleDay(page, ctx.selected);
+  };
   const readers: {
     [Card in keyof CardDataMap]: () => Promise<CardDataMap[Card] | null>;
   } = {
     "legend-day": async () => {
+      if (ctx.sample) {
+        const read = await sample();
+        if (read === null) return null;
+        const { player, day, sample: replayed } = read;
+        return {
+          player,
+          day,
+          sample: replayed,
+          calendar: null,
+          range: null,
+          rangeAtMs: null,
+          projected: null,
+        };
+      }
       // Without the page the card still shows the account's live trophies and rank.
       const [page, read] = await Promise.all([
         pages(ctx.selected.tag).catch(() => null),
@@ -753,6 +847,7 @@ export function readCards(
     "armies-defense": () => armies("defense"),
     "armies-offense": () => armies("offense"),
     "legend-clock": async () => {
+      if (ctx.sample) return (await sample())?.clock ?? null;
       const page = await pages(ctx.selected.tag);
       return page === null ? null : clockData(page);
     },
@@ -762,7 +857,8 @@ export function readCards(
     cutoffs: () => cutoffsData(ctx, pages),
     "season-graph": async () => {
       // Read the Season list alongside the page instead of after it.
-      const seasonsRead = getPlayerSeasons(ctx.selected.tag).catch(() => null);
+      const seasonsRead =
+        ctx.seasons ?? getPlayerSeasons(ctx.selected.tag).catch(() => null);
       const page = await pages(ctx.selected.tag);
       if (page === null) return null;
       const lastSeason = await lastSeasonFinish(page, seasonsRead);

@@ -6,6 +6,7 @@ export default [
   route("dashboard", "routes/dashboard.redirect.ts"),
   route("search", "routes/search.tsx"),
   route("players/:tag", "routes/player.tsx"),
+  route("players/:tag/wrapped", "routes/player-wrapped.tsx"),
   route("resources/players/search", "routes/player-search.ts"),
   route("resources/players/:tag/refresh", "routes/refresh.ts"),
   route("resources/players/:tag/armies", "routes/player-armies.ts"),

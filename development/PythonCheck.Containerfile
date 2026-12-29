@@ -20,6 +20,8 @@ COPY ops ops-keep-running.sh Containerfile /workspace/
 COPY python/Containerfile ./Containerfile
 COPY .github /workspace/.github
 COPY website/package.json /workspace/website/package.json
+COPY website/app/look.css /workspace/website/app/look.css
+COPY website/public/fonts /workspace/website/public/fonts
 COPY deploy /workspace/deploy
 COPY development /workspace/development
 COPY docs/data /workspace/docs/data

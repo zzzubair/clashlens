@@ -1153,7 +1153,7 @@ export default function ArmyAnalyticsRoute() {
       ) : null}
       {analytics ? (
         <section
-          className="analytics-results open-board"
+          className="analytics-results open-board lk-posts"
           aria-label="Army statistics"
           aria-busy={navigation.state !== "idle"}
         >

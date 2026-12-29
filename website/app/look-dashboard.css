@@ -1,0 +1,465 @@
+/* The dashboard in the new look (DashboardHero.tsx, SeasonDaysBoard.tsx):
+   the player's name written on the land, the Trophies, Rank and Net sign
+   beside it, the Season story under it, then the cards as signs. */
+
+:root[data-look="a"] .dash-a {
+  display: block;
+  width: auto;
+  padding: 0 0 1.5rem;
+}
+:root[data-look="a"] .dash-a .da-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  column-gap: 0.75rem;
+  padding-top: 1.5rem;
+}
+:root[data-look="a"] .dash-a .da-body > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+:root[data-look="a"] .dash-a .da-body > .dash-divider {
+  grid-column: 2;
+}
+
+/* ---------- Name and numbers ---------- */
+
+:root[data-look="a"] .da-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  color: var(--lk-on-land);
+  text-shadow: var(--lk-rim);
+}
+:root[data-look="a"] .da-who {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 4px 0 12px;
+}
+:root[data-look="a"] .da-who > div {
+  min-width: 0;
+}
+:root[data-look="a"] .da-crest {
+  flex: none;
+  width: 52px;
+  height: auto;
+}
+:root[data-look="a"] .da-who h2 {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--lk-on-land);
+  font: 800 clamp(24px, calc((88vw - 70px) / var(--chars, 8) * 1.25), 36px) / 1.05
+    var(--lk-title);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+:root[data-look="a"] .da-who p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+  margin: 4px 0 0;
+  color: var(--lk-on-land-soft);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+:root[data-look="a"] .da-deck {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 10px 14px 12px;
+  text-shadow: none;
+}
+:root[data-look="a"] .da-deck > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+:root[data-look="a"] .da-deck > div:nth-child(2) {
+  align-items: center;
+}
+:root[data-look="a"] .da-deck > div:last-child {
+  align-items: flex-end;
+}
+:root[data-look="a"] .da-deck dt {
+  color: var(--lk-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+:root[data-look="a"] .da-deck dd {
+  margin: 2px 0 0;
+  color: var(--lk-ink);
+  font: 800 clamp(28px, 9vw, 40px) / 1 var(--lk-num);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+:root[data-look="a"] .da-deck .da-deck-trophies {
+  color: var(--lk-trophy);
+}
+:root[data-look="a"] .da-deck [data-tone="up"] {
+  color: var(--lk-up);
+}
+:root[data-look="a"] .da-deck [data-tone="down"] {
+  color: var(--lk-down);
+}
+
+/* Linked players sit above the name as quiet tabs. */
+:root[data-look="a"] .da-hero .dash-accounts {
+  justify-self: start;
+  max-width: 100%;
+  margin: 0;
+}
+:root[data-look="a"] .da-hero .dash-account-track {
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+}
+:root[data-look="a"] .da-hero .dash-account {
+  min-height: 44px;
+  padding: 2px 8px;
+  color: var(--lk-on-land);
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-look="a"] .da-hero .dash-account[aria-current="page"] {
+  background: none;
+  box-shadow: inset 0 calc(-1 * var(--lk-px)) 0 #ff8a1f;
+}
+:root[data-look="a"] .da-hero .dash-account > .dash-name {
+  font-weight: 800;
+}
+:root[data-look="a"] .da-hero .dash-account-line {
+  color: var(--lk-on-land-soft);
+}
+:root[data-look="a"] .da-hero .dash-account-add {
+  color: var(--lk-on-land);
+  font-weight: 800;
+}
+
+/* The links and the site owner's own tools, written on the grass. */
+:root[data-look="a"] .dash-a :is(.dash-tools, .dash-view-as, .dash-view-as-form) {
+  color: var(--lk-on-land);
+  text-shadow: var(--lk-rim);
+}
+:root[data-look="a"] .dash-a .dash-tools :is(a, button) {
+  color: var(--lk-on-land);
+  font-weight: 700;
+}
+:root[data-look="a"]
+  .dash-a
+  :is(.dash-view-as, .dash-view-as-form)
+  :is(input, button, a) {
+  color: var(--lk-ink);
+  text-shadow: none;
+  background: var(--lk-sheet);
+}
+
+/* ---------- Season story ---------- */
+
+:root[data-look="a"] .da-story {
+  --da-up: #3fae4c;
+  --da-down: #e2603f;
+  --da-mix: 17%;
+  margin-bottom: 1.5rem;
+  padding: 14px 12px 12px;
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
+}
+:root[data-look="a"][data-theme="dark"] .da-story {
+  --da-up: #58d96c;
+  --da-down: #ff7a5c;
+  /* Keep light text above 4.5:1 on the strongest green. */
+  --da-mix: 12.5%;
+}
+:root[data-look="a"] .da-story-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+  padding-inline: 4px;
+}
+:root[data-look="a"] .da-story-head h2 {
+  margin: 0;
+  font: 700 20px/1.2 var(--lk-title);
+}
+:root[data-look="a"] .da-story-key {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--lk-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+:root[data-look="a"] .da-story-key span:first-child {
+  margin-right: 2px;
+}
+:root[data-look="a"] .da-story-key span:last-child {
+  margin-left: 2px;
+}
+:root[data-look="a"] .da-story-key i {
+  width: 14px;
+  height: 14px;
+  background: var(--lk-inset);
+  box-shadow: inset 0 0 0 1px var(--lk-line);
+}
+:root[data-look="a"] .da-story-key i[data-tone] {
+  box-shadow: none;
+}
+:root[data-look="a"] .da-story-key i[data-tone="up"] {
+  background: var(--da-up);
+}
+:root[data-look="a"] .da-story-key i[data-tone="down"] {
+  background: var(--da-down);
+}
+:root[data-look="a"] .da-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:root[data-look="a"] .da-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 58px;
+  padding: 4px 0;
+  color: var(--lk-ink);
+  background: var(--lk-inset);
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  line-height: 1.15;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-look="a"] button.da-day {
+  cursor: pointer;
+}
+:root[data-look="a"] .da-days [data-tone="up"] .da-day {
+  background: color-mix(
+    in srgb,
+    var(--da-up) calc(var(--step, 1) * var(--da-mix)),
+    var(--lk-sheet)
+  );
+}
+:root[data-look="a"] .da-days [data-tone="down"] .da-day {
+  background: color-mix(
+    in srgb,
+    var(--da-down) calc(var(--step, 1) * var(--da-mix)),
+    var(--lk-sheet)
+  );
+}
+:root[data-look="a"] .da-days [data-kind="today"] .da-day {
+  background: var(--lk-sheet);
+  box-shadow: inset 0 0 0 var(--lk-px) #ff8a1f;
+}
+:root[data-look="a"] .da-days [data-kind="future"] .da-day {
+  color: var(--lk-soft);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--lk-line);
+}
+:root[data-look="a"] .da-days [data-kind="missing"] .da-day {
+  color: var(--lk-soft);
+}
+:root[data-look="a"] .da-day[aria-pressed="true"] {
+  outline: 3px solid var(--lk-ink);
+  outline-offset: 1px;
+}
+:root[data-look="a"] .da-day-n {
+  color: var(--lk-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+:root[data-look="a"] .da-days [data-kind="played"][data-tone] .da-day-n {
+  /* The soft brown falls under 4.5:1 on the strongest greens and reds. */
+  color: inherit;
+}
+:root[data-look="a"] [data-kind="today"] .da-day-n {
+  color: var(--lk-trophy);
+  font-weight: 800;
+}
+:root[data-look="a"] .da-day b {
+  margin-top: 1px;
+  font: 750 13px/1.15 var(--lk-num);
+  letter-spacing: -0.02em;
+}
+:root[data-look="a"] .da-day-rank {
+  font: 600 11px/1.15 var(--lk-num);
+  letter-spacing: -0.01em;
+}
+:root[data-look="a"] .da-story-read {
+  min-height: 2.6em;
+  margin: 10px 4px 0;
+  color: var(--lk-soft);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+@media (hover: hover) {
+  :root[data-look="a"] button.da-day:hover {
+    outline: 2px solid var(--lk-lip);
+    outline-offset: 1px;
+  }
+}
+
+/* ---------- Cards as signs ---------- */
+
+:root[data-look="a"] .dash-a .dash-card,
+:root[data-look="a"]
+  .dash-a
+  .dash-card:not([data-card="legend-day"], [data-card="legend-clock"]) {
+  padding: 16px;
+  background: var(--lk-sheet);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge),
+    var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
+}
+:root[data-look="a"] .dash-a .dash-card h2 {
+  font: 700 19px/1.2 var(--lk-title);
+  letter-spacing: -0.01em;
+}
+:root[data-look="a"] .dash-a .dash-grid {
+  gap: 1.5rem 1.25rem;
+}
+:root[data-look="a"] .dash-a :is(.dash-big, .rank-mark) {
+  font-family: var(--lk-num);
+}
+:root[data-look="a"] .dash-a .dash-message {
+  padding: 16px;
+  color: var(--lk-ink);
+  background: var(--lk-sheet);
+  border: var(--lk-px) solid var(--lk-edge);
+  border-radius: 0;
+}
+
+/* ---------- Wider screens ---------- */
+
+@media (min-width: 560px) {
+  :root[data-look="a"] .da-crest {
+    width: 64px;
+  }
+  :root[data-look="a"] .da-story {
+    padding: 18px 20px 16px;
+  }
+  :root[data-look="a"] .da-days {
+    gap: 6px;
+  }
+  :root[data-look="a"] .da-day {
+    min-height: 68px;
+  }
+  :root[data-look="a"] .da-day-n {
+    font-size: 12px;
+  }
+  :root[data-look="a"] .da-day b {
+    font-size: 16px;
+  }
+  :root[data-look="a"] .da-day-rank {
+    font-size: 13px;
+  }
+  :root[data-look="a"] .da-story-head h2 {
+    font-size: 22px;
+  }
+  :root[data-look="a"] .dash-a .dash-card {
+    padding: 18px 20px 20px;
+  }
+}
+
+/* Wide: the name on the left, the numbers sign on the right. */
+@media (min-width: 900px) {
+  :root[data-look="a"] .da-hero {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px 2rem;
+    padding-top: 0.5rem;
+  }
+  :root[data-look="a"] .da-deck {
+    margin: 0 0 calc(-3 * var(--lk-px));
+  }
+  :root[data-look="a"] .da-hero > .dash-accounts {
+    grid-column: 1 / -1;
+  }
+  :root[data-look="a"] .da-crest {
+    width: 84px;
+  }
+  :root[data-look="a"] .da-who h2 {
+    font-size: clamp(
+      34px,
+      calc((min(100vw, 1248px) - 620px) / var(--chars, 8) * 1.25),
+      54px
+    );
+  }
+  :root[data-look="a"] .da-who p {
+    font-size: 17px;
+  }
+  :root[data-look="a"] .da-deck {
+    grid-template-columns: auto auto auto;
+    gap: 40px;
+    min-width: 460px;
+    padding: 14px 22px 16px;
+  }
+  :root[data-look="a"] .da-deck dd {
+    font-size: 46px;
+  }
+  :root[data-look="a"] .da-days {
+    gap: 8px;
+  }
+  :root[data-look="a"] .da-day {
+    min-height: 76px;
+  }
+  :root[data-look="a"] .da-day b {
+    font-size: 19px;
+  }
+  :root[data-look="a"] .da-day-rank {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 365px) {
+  :root[data-look="a"] .da-days {
+    gap: 3px;
+  }
+  :root[data-look="a"] .da-day b {
+    font-size: 12px;
+  }
+  :root[data-look="a"] .da-day-rank {
+    font-size: 10px;
+  }
+  :root[data-look="a"] .da-story {
+    padding-inline: 8px;
+  }
+}

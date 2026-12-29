@@ -32,6 +32,7 @@ from . import (
     api_players,
     api_status,
     api_verification,
+    api_wrapped,
     army_types,
     login_sessions,
     profile_extras,
@@ -199,6 +200,7 @@ def create_app(
         "dashboard_setups", api_dashboard_setups.SetupDays().read
     )
     known_players = api_players.KnownPlayerNames()
+    wrapped_figures = api_wrapped.LeagueFigures()
     live_clans = api_live_clan.LiveClans(
         database,
         verification_client,
@@ -668,6 +670,26 @@ def create_app(
             result = api_players.read_saved_day_battles(
                 connection, normalized_tag, legend_day, battle_details=profile_extras.enabled()
             )
+        if result is None:
+            raise ApiError(404, "player_not_found")
+        return JSONResponse(status_code=200, content=json_safe(result))
+
+    @app.get("/v1/players/{tag}/wrapped")
+    def player_wrapped(
+        tag: str,
+        request: Request,
+        season: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        try:
+            result = api_wrapped.get_player_wrapped(
+                production_database, wrapped_figures, safe_tag(tag), season,
+                now=current_time(),
+            )
+        except LookupError:
+            raise ApiError(404, "season_not_found") from None
+        except api_wrapped.LeagueBusy:
+            raise ApiError(503, "busy") from None
         if result is None:
             raise ApiError(404, "player_not_found")
         return JSONResponse(status_code=200, content=json_safe(result))

@@ -1,0 +1,1034 @@
+/* The new look on every page that keeps its own layout: Rankings, a player,
+   Compare, Armies, Watchlists, Crews, Search, accounts and the blog. The land
+   and the colours are look.css's; this file turns the old pages' panels into
+   signs and their titles into words on the sky, so a page needs no markup of
+   its own. */
+
+:root[data-look="a"] body {
+  --v4-page: var(--lk-sheet);
+  --v4-ink: var(--lk-ink);
+  --v4-muted: var(--lk-soft);
+  --v4-faint: var(--lk-soft);
+  --v4-line: var(--lk-line);
+  --v4-line-strong: var(--lk-line);
+  --v4-glass: var(--lk-sheet);
+  --v4-glass-hi: var(--lk-sheet);
+  --v4-glass-edge: transparent;
+  --v4-fill: var(--lk-inset);
+  --v4-fill-2: var(--lk-raised);
+  --v4-ember: #ff8a1f;
+  --v4-ember-text: var(--lk-link);
+  --v4-ember-wash: var(--lk-you);
+  --v4-up: var(--lk-up);
+  --v4-down: var(--lk-down);
+  --v4-radius: 0;
+  --v4-radius-sm: 0;
+  --cl-sheet-fill: var(--lk-sheet);
+  --cl-sheet-solid: var(--lk-sheet);
+  --cl-sheet-line: var(--lk-line);
+  --cl-sheet-border: transparent;
+  --cl-you-wash: var(--lk-you);
+  --cl-action: #ff8a1f;
+  --cl-action-border: var(--lk-link);
+  --cl-on-action: var(--lk-on-gold);
+  --cl-meter: var(--lk-meter);
+  --cl-control-fill: var(--lk-inset);
+  --cl-control-fill-hover: var(--lk-raised);
+  --cl-control-edge: var(--lk-lip);
+  --cl-input-border: var(--lk-soft);
+  --cl-positive-soft: var(--lk-up-fill);
+  --cl-negative-soft: var(--lk-down-fill);
+  --cl-sky: var(--lk-link);
+  --cl-sky-soft: var(--lk-inset);
+  --cl-gold: var(--lk-trophy);
+  --cl-star: #d98200;
+  --cl-star-2: #b8743a;
+  --cl-star-1: #c9a878;
+  --cl-overlay-shadow: var(--lk-sign);
+  --cl-shadow: none;
+  --cl-card-drop: none;
+  --cl-radius: 0;
+  --cl-card-radius: 0;
+  --cl-hero-radius: 0;
+  /* A row that is the Clasher's own, and a bar that measures. */
+  --lk-you: #ffe08f;
+  --lk-meter: #dd7a1c;
+  --lk-pad: 1.25rem;
+  /* A small control's edge, and a sign's (look.css draws the same one). */
+  --lk-edges:
+    0 calc(-1 * var(--lk-px)) 0 0 var(--lk-edge),
+    calc(-1 * var(--lk-px)) 0 0 0 var(--lk-edge), var(--lk-px) 0 0 0 var(--lk-edge),
+    0 var(--lk-px) 0 0 var(--lk-edge);
+  --lk-sign:
+    var(--lk-edges), calc(-1 * var(--lk-px)) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    var(--lk-px) calc(2 * var(--lk-px)) 0 0 var(--lk-lip),
+    0 calc(3 * var(--lk-px)) 0 0 var(--lk-edge),
+    0 calc(5 * var(--lk-px)) 0 0 var(--lk-cast);
+}
+:root[data-look="a"][data-theme="dark"] body {
+  --lk-you: #5c3a12;
+  --lk-meter: #f08c2c;
+}
+
+/* Nothing in the painting is round, so nothing on it is either. */
+:root[data-look="a"] body main:not(.look-a) :is(*, ::before, ::after) {
+  border-radius: 0;
+}
+
+:root[data-look="a"] body {
+  > :is(.page-back, .updates-notice) {
+    position: relative;
+    z-index: 2;
+  }
+  > main:not(.look-a) {
+    padding-bottom: 1.5rem;
+  }
+
+  /* ---------- Words on the land ---------- */
+
+  > .page-back .back-link,
+  main:not(.look-a) > :is(h1, .page-head),
+  :is(.page-hero, .hero, .compare-title-row) {
+    color: var(--lk-on-land);
+    text-shadow: var(--lk-rim);
+  }
+  > .page-back .back-link {
+    font-weight: 700;
+  }
+  main:not(.look-a) > :is(h1, .page-head),
+  main:not(.look-a) :is(.page-hero, .hero, .compare-title-row) {
+    max-width: none;
+    margin: 0 0 2rem;
+    padding: 1.25rem 0 3rem;
+    border: 0;
+  }
+  main:not(.look-a) h1 {
+    font: 800 clamp(1.75rem, 1.15rem + 2.4vw, 3.125rem) / 1.06 var(--lk-title);
+    letter-spacing: -0.02em;
+    text-shadow: inherit;
+    overflow-wrap: anywhere;
+  }
+  :is(.page-hero, .hero, .compare-title-row, .page-head) :is(p, small) {
+    color: var(--lk-on-land);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  /* A line written straight on the grass takes the title's ink and rim. */
+  main:not(.look-a)
+    > :is(p, h2, .crew-create, .account-buttons, .section-note, .compare-keys),
+  .crew-period-bar h2,
+  .profile-players-head,
+  .profile-tools-section > h2,
+  .player-search-panel > .search-hint {
+    color: var(--lk-on-land);
+    text-shadow: var(--lk-rim);
+    font-weight: 700;
+  }
+  main:not(.look-a) > :is(p, .account-buttons, .crew-create) :is(span, a:not(.button)),
+  .compare-keys :is(span, strong) {
+    color: var(--lk-on-land);
+  }
+  main:not(.look-a) > p a:not(.button) {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  /* A link alone on its line takes a thumb; padding on a link in text moves
+     nothing around it. */
+  main:not(.look-a) > p a:not(.button),
+  .blog-list h2 a,
+  .crew-member-link,
+  .crew-accounts .crew-who a {
+    position: relative;
+    padding-block: 0.75rem;
+  }
+  /* The name's own box clips a long name, so it makes the room. */
+  .crew-who b:has(.crew-member-link) {
+    padding-block: 0.75rem;
+    margin-block: -0.75rem;
+  }
+
+  /* ---------- Signs ---------- */
+
+  :is(
+    .standings-board,
+    .season-summary,
+    .legend-log,
+    .past-seasons,
+    .analytics-results,
+    .analytics-empty,
+    .compare-board,
+    .gain-lines,
+    .group-card,
+    .form-panel,
+    .empty-state,
+    .settings-group,
+    .crew-board,
+    .crew-panel,
+    .search-results,
+    .linked-player-card,
+    .profile-tools,
+    .metric-card,
+    .word-sign,
+    .blog-list article,
+    .blog-article,
+    .sign-in-main,
+    .sign-in-page > .teaser-board,
+    .player-page > [aria-label="Player lookup"],
+    main > .settings-list,
+    .notice:not(.sample-data-notice)
+  ) {
+    position: relative;
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    border: 0;
+    border-radius: 0;
+    box-shadow: var(--lk-sign);
+    text-shadow: none;
+  }
+  main > .settings-list + :is(.settings-list, .attack-alert-example) {
+    margin-top: 1.5rem;
+  }
+  .attack-alert-example {
+    display: block;
+    border: 0;
+    border-radius: 0;
+    box-shadow: var(--lk-sign);
+  }
+  /* A sign inside a sign is a part of it. */
+  :is(.standings-board, .form-panel, .crew-board, .sign-in-main, .analytics-results)
+    :is(.empty-state, .form-panel) {
+    box-shadow: none;
+  }
+  .analytics-page .sample-data-notice {
+    box-shadow: var(--lk-edges);
+  }
+  main :is(h2, h3) {
+    font-family: var(--lk-title);
+    font-weight: 700;
+  }
+  :is(
+    .season-summary.open-board,
+    .past-seasons,
+    .analytics-empty,
+    .gain-lines,
+    .group-card,
+    .form-panel,
+    .empty-state,
+    .settings-group,
+    .crew-board,
+    .crew-panel,
+    .linked-player-card,
+    .word-sign,
+    .blog-list article,
+    .blog-article,
+    .sign-in-main,
+    .sign-in-page > .teaser-board,
+    .player-page > [aria-label="Player lookup"]
+  ) {
+    padding: 1.125rem var(--lk-pad) 1.25rem;
+  }
+
+  /* ---------- Buttons, switches, plates ---------- */
+
+  main:not(.look-a)
+    :is(
+      .button:not(
+        .secondary,
+        .button-secondary,
+        .danger-button,
+        .leaderboard-view-switch *
+      ),
+      .button-primary,
+      .search-controls button:only-of-type
+    ):not(.secondary) {
+    color: var(--lk-on-gold);
+    background: var(--lk-gold);
+    border: 0;
+    box-shadow:
+      var(--lk-edges),
+      inset 0 calc(-1 * var(--lk-px)) 0 0 var(--lk-gold-lip);
+    font-weight: 800;
+    text-shadow: none;
+  }
+  main:not(.look-a) .button-primary:is(:hover, :focus-visible) {
+    filter: brightness(1.06);
+  }
+  main:not(.look-a) :is(.button.secondary, .button-secondary, .danger-button) {
+    color: var(--lk-ink);
+    background: var(--lk-raised);
+    border-color: transparent;
+    box-shadow: inset 0 calc(-1 * var(--lk-px)) 0 0 rgb(0 0 0 / 0.16);
+    font-weight: 700;
+    text-shadow: none;
+  }
+  main:not(.look-a) .danger-button {
+    color: var(--lk-down);
+  }
+  @media (hover: hover) {
+    main:not(.look-a) :is(.button.secondary, .button-secondary):hover {
+      color: var(--lk-ink);
+      background: var(--lk-inset);
+    }
+  }
+  /* One written straight on the land is a small sign itself. */
+  main:not(.look-a) > :is(.button.secondary, .button-secondary),
+  main:not(.look-a)
+    :is(.page-hero, .hero, .compare-title-row, .rankings-controls, .group-create)
+    > :is(.button.secondary, .button-secondary) {
+    background: var(--lk-sheet);
+    box-shadow: var(--lk-edges);
+  }
+  main:not(.look-a) .leaderboard-view-switch {
+    padding: 0;
+    background: var(--lk-raised);
+    text-shadow: none;
+  }
+  main:not(.look-a) .leaderboard-view-switch :is(.button, button) {
+    color: var(--lk-soft);
+    background: none;
+    border: 0;
+    box-shadow: none;
+    font-weight: 700;
+  }
+  main:not(.look-a)
+    .leaderboard-view-switch
+    :is(.button, button):is(
+      [aria-current]:not([aria-current="false"]),
+      [aria-pressed="true"]
+    ) {
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    box-shadow:
+      inset 0 calc(-1 * var(--lk-px)) 0 #ff8a1f,
+      inset 0 0 0 1px var(--lk-line);
+    font-weight: 800;
+  }
+  main:not(.look-a)
+    :is(
+      .page-hero,
+      .hero,
+      .compare-title-row,
+      .compare-controls,
+      .rankings-controls,
+      .crew-period-bar,
+      .player-jumps
+    )
+    > .leaderboard-view-switch {
+    box-shadow: var(--lk-edges);
+  }
+  .tab-row :is(a, button) {
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    border: 0;
+    box-shadow: var(--lk-edges);
+    font-weight: 700;
+    text-shadow: none;
+  }
+  .tab-row :is(a, button)[aria-current="page"] {
+    color: var(--lk-ink);
+    background: var(--lk-raised);
+    box-shadow:
+      var(--lk-edges),
+      inset 0 calc(-1 * var(--lk-px)) 0 #ff8a1f;
+    font-weight: 800;
+  }
+  main:not(.look-a) .search-form.search-form div.search-controls,
+  .rankings-page .rankings-controls .rank-search-controls.search-controls {
+    border-radius: 0;
+    background: var(--lk-sheet);
+    border: 0;
+    box-shadow:
+      var(--lk-edges),
+      0 calc(3 * var(--lk-px)) 0 0 var(--lk-cast);
+  }
+  main:not(.look-a) .search-controls button:only-of-type {
+    box-shadow: inset 0 calc(-1 * var(--lk-px)) 0 0 var(--lk-gold-lip);
+  }
+  .search-controls input {
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  /* The square plate of Home's Live top 10. */
+  main:not(.look-a) :is(.rank-mark, .crew-rank) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.25rem;
+    height: 1.75rem;
+    padding: 0 0.4rem;
+    color: var(--lk-ink);
+    background: var(--lk-raised);
+    box-shadow: inset 0 calc(-1 * var(--lk-px)) 0 rgb(0 0 0 / 0.18);
+    clip-path: none;
+    font: 800 1.0625rem/1 var(--lk-num);
+    letter-spacing: -0.02em;
+  }
+  main:not(.look-a) :is([data-podium-rank] .rank-mark, .rank-mark[data-podium-rank]) {
+    color: #1a1206;
+  }
+  main:not(.look-a)
+    :is([data-podium-rank="1"] .rank-mark, .rank-mark[data-podium-rank="1"]) {
+    background: #ffcf3f;
+  }
+  main:not(.look-a)
+    :is([data-podium-rank="2"] .rank-mark, .rank-mark[data-podium-rank="2"]) {
+    background: #dcd6c8;
+  }
+  main:not(.look-a)
+    :is([data-podium-rank="3"] .rank-mark, .rank-mark[data-podium-rank="3"]) {
+    background: #f29a5c;
+  }
+  .you-badge {
+    color: var(--lk-on-gold);
+    background: #ffb52e;
+    font-weight: 800;
+  }
+  :is(.season-heat, .season-heat-key) {
+    --cl-heat-0: #f3dcae;
+    --cl-heat-1: #f9cb7c;
+    --cl-heat-2: #fbb04f;
+    --cl-heat-3: #f28f33;
+    --cl-heat-4: #dd6f1f;
+  }
+  .recent-day[data-sign="up"]::before {
+    background: var(--lk-meter);
+  }
+
+  /* ---------- A player ---------- */
+
+  /* The name and tag on the sky, the trophies and rank on a small sign beside
+     them, then today and the Season's line on one roofed board. */
+  .page-shell.player-page .player-hero:not(.look-a) {
+    isolation: isolate;
+    grid-template: auto auto 4rem / minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name deck"
+      "who deck"
+      "land land"
+      "fresh actions"
+      "status status"
+      "today today"
+      "line line";
+    align-items: center;
+    gap: 0 1.5rem;
+    margin: 0 0 3.5rem;
+    padding: 0.75rem 0 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  .player-page .player-hero > h1 {
+    align-self: end;
+    color: var(--lk-on-land);
+    text-shadow: var(--lk-rim);
+  }
+  .player-page .player-hero > .player-identity {
+    align-self: start;
+    margin: 0.4rem 0 0;
+    padding-bottom: 0.9rem;
+    color: var(--lk-on-land);
+    text-shadow: var(--lk-rim);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  .player-page .player-identity :is(.player-tag, .player-clan, .player-clan-label, bdi) {
+    color: var(--lk-on-land);
+    font-weight: 700;
+  }
+  .player-page .player-hero .game-link svg {
+    stroke: currentColor;
+  }
+  .player-identity .player-clan::before {
+    background: currentColor;
+  }
+  .player-page .player-identity > .player-crews {
+    padding: 0.1rem 0.6rem;
+    background: var(--lk-sheet);
+    border: 0;
+    box-shadow: var(--lk-edges);
+    text-shadow: none;
+  }
+  .player-page .player-identity .player-crews bdi {
+    color: var(--lk-ink);
+  }
+  .player-page .player-score {
+    display: flex;
+    grid-area: deck;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: end;
+    justify-self: end;
+    gap: 0.25rem 1.5rem;
+    padding: 0.7rem 1.25rem 0.8rem;
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    box-shadow: var(--lk-sign);
+  }
+  .player-page .player-score .player-trophies {
+    justify-items: start;
+    margin: 0;
+  }
+  .player-page .player-score .player-trophy-count {
+    color: var(--lk-trophy);
+    font: 800 clamp(2.25rem, 1.6rem + 2.2vw, 3.25rem) / 1 var(--lk-num);
+    letter-spacing: -0.03em;
+  }
+  .player-page .player-score .player-trophy-count.player-reset-pending {
+    color: var(--lk-ink);
+    font: 700 1.125rem/1.3 var(--lk-font);
+    letter-spacing: 0;
+  }
+  .player-page .player-score .player-live-rank {
+    min-height: 2.75rem;
+    font-size: 0.875rem;
+    font-weight: 700;
+  }
+  .player-page .player-score .player-live-rank .rank-mark {
+    height: 2.5rem;
+    padding-inline: 0.7rem;
+    font-size: 1.5rem;
+  }
+  .player-page .player-hero > .player-freshness {
+    grid-area: fresh;
+    justify-self: start;
+    margin: 0 var(--lk-pad);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .player-page .player-freshness > p {
+    right: auto;
+    left: 0;
+    border: var(--lk-px) solid var(--lk-edge);
+    white-space: normal;
+  }
+  .player-page .player-hero > .player-actions {
+    margin: 0 var(--lk-pad) 0 0;
+  }
+  .player-page .player-score > .player-actions {
+    margin: 0;
+  }
+  .player-page .player-hero:has(> :is(.player-freshness, .trophy-line))::before {
+    grid-row: fresh-start / line-end;
+    grid-column: 1 / -1;
+    z-index: -2;
+    align-self: stretch;
+    margin-block: -0.9rem -1.25rem;
+    background: var(--lk-sheet);
+    box-shadow: var(--lk-sign);
+    content: "";
+  }
+  .page-shell.player-page
+    .player-hero:has(> :is(.player-freshness, .trophy-line))::after {
+    position: absolute;
+    grid-row: fresh-start / line-end;
+    grid-column: 1 / -1;
+    top: calc(-0.9rem - 6 * var(--lk-px));
+    content: "";
+  }
+  .page-shell.player-page .player-hero:not(:has(> :is(.player-freshness, .trophy-line))) {
+    grid-template-rows: auto auto 1rem;
+    margin-bottom: 1.25rem;
+  }
+  .player-page .player-hero > :is(.player-refresh-status, .player-today, .trophy-line) {
+    margin-inline: var(--lk-pad);
+  }
+  .player-page .player-hero > .trophy-line {
+    --cl-action: #e8720f;
+    margin-block: 0.75rem 1.5rem;
+  }
+  :is(.today-day, .trophy-line-title) {
+    font: 700 1.125rem/1.3 var(--lk-title);
+  }
+  :is(.today-slot, .today-head b, .trophy-line-axis span) {
+    font-family: var(--lk-num);
+    font-weight: 700;
+  }
+  .player-page > .data-section {
+    margin-top: 2rem;
+  }
+  .player-page .past-seasons > details {
+    border: 0;
+  }
+  .player-page > .section-note {
+    margin-bottom: 1.25rem;
+  }
+  .player-page .legend-log.open-board {
+    --sheet-pad: var(--lk-pad);
+    --log-lost: #d9604a;
+    --log-gained: #6d9a3c;
+    padding: 1.125rem 0 0.25rem;
+  }
+  .player-page .legend-log > :is(.log-title, .log-key, .section-note) {
+    padding-inline: var(--lk-pad);
+  }
+  .player-page :is(.data-section, .past-seasons summary) h2 {
+    font-size: 1.375rem;
+  }
+  .player-page .log-day[open] {
+    box-shadow: none;
+  }
+  .log-today {
+    background: var(--lk-you);
+  }
+
+  /* ---------- Rankings and the other boards ---------- */
+
+  main:not(.look-a) :is(.lk-posts, .crew-head) {
+    margin-top: calc(6 * var(--lk-px));
+    margin-bottom: 3rem;
+  }
+  .rankings-page .standings-board {
+    overflow: visible;
+  }
+  .rankings-page .standings-board.lk-posts {
+    margin-top: 2.75rem;
+  }
+  main:not(.look-a)
+    :is(.leaderboard-table, .analytics-results-table, .compare-table)
+    thead
+    :is(th, td) {
+    color: var(--lk-soft);
+    background: var(--lk-raised);
+    border: 0;
+    font-weight: 700;
+  }
+  /* Each row is a plank: every other one a shade deeper. */
+  main:not(.look-a)
+    :is(.leaderboard-table, .analytics-results-table)
+    tbody
+    > tr
+    > :is(td, th) {
+    border: 0;
+  }
+  main:not(.look-a) .leaderboard-table tbody .leaderboard-row:nth-child(even) {
+    background: var(--lk-inset);
+  }
+  main:not(.look-a)
+    .leaderboard-table
+    tbody
+    .leaderboard-row:is([data-you], [data-selected="true"]) {
+    background: var(--lk-you);
+  }
+  @media (hover: hover) {
+    main:not(.look-a) .leaderboard-table tbody .leaderboard-row:hover {
+      background: var(--lk-raised);
+    }
+  }
+  .tracked-leaderboard-viewport,
+  .table-wrap {
+    background: none;
+    border: 0;
+  }
+  .leaderboard-row > :first-child,
+  :is(.group-member-you, .compare-you, .compare-you > :first-child) {
+    box-shadow: none;
+  }
+  .leaderboard-table .player-name {
+    font-weight: 750;
+  }
+  .leaderboard-table .trophy-cell strong {
+    font: 800 1.25rem/1.2 var(--lk-num);
+    letter-spacing: -0.02em;
+  }
+  .leaderboard-table :is(.today-cell, .move-cell) {
+    font-family: var(--lk-num);
+  }
+  .rankings-page [data-podium-rank="1"] .trophy-cell strong {
+    color: var(--lk-trophy);
+  }
+  main:not(.look-a) .rankings-controls > .jump-to-me.secondary {
+    color: var(--lk-ink);
+    background: var(--lk-you);
+  }
+
+  /* ---------- Comparison, Watchlists, Armies ---------- */
+
+  .compare-page > .gain-lines {
+    --you-1: #e06c0c;
+    margin: 1.5rem 0 0;
+    padding-bottom: 0.75rem;
+  }
+  .page-shell.compare-page > .compare-board {
+    margin-block: 3.25rem 2.25rem;
+    padding: 0;
+    overflow: visible;
+  }
+  .compare-board tbody > tr > :is(td, th) {
+    border-color: var(--lk-line);
+  }
+  /* Touch screens step each row's bars; five rows of raised buttons would
+     outweigh the numbers beside them. */
+  main:not(.look-a) .compare-table .graph-steps .button {
+    color: var(--lk-soft);
+    background: var(--lk-inset);
+    box-shadow: none;
+  }
+  .group-card-list {
+    gap: 2rem;
+  }
+  .analytics-page .analytics-results.open-board {
+    --sheet-pad: var(--lk-pad);
+    margin-top: 2.5rem;
+    padding: 1rem 0 0.75rem;
+  }
+  .analytics-results > :not(.analytics-table-wrap) {
+    padding-inline: var(--lk-pad);
+  }
+  /* The row scrolls sideways, so its tabs' edges need room inside it. */
+  .analytics-controls .analytics-unit-types {
+    gap: 0.75rem;
+    margin-block: calc(-1 * var(--lk-px));
+    padding-block: var(--lk-px);
+  }
+  .analytics-page > .analytics-controls {
+    gap: 1rem;
+    margin-top: 1.25rem;
+  }
+  .analytics-more-columns,
+  .analytics-phone-key {
+    background: var(--lk-raised);
+  }
+  .analytics-field select {
+    color: var(--lk-ink);
+    background-color: var(--lk-sheet);
+    border: 0;
+    box-shadow: var(--lk-edges);
+  }
+  /* The sheet's wider sides must not push its fourth number off a phone. */
+  @media (max-width: 47.99rem) {
+    .analytics-sheet-stats > div:not(:first-child) {
+      padding-inline: 0.4rem 0;
+    }
+    .analytics-sheet-stats dd {
+      font-size: clamp(1.1rem, 5.6vw, 1.6rem);
+    }
+  }
+  @media (min-width: 40rem) {
+    .analytics-controls .analytics-unit-types {
+      padding-left: var(--lk-px);
+    }
+    /* Clear of the board's roof, which rises over the line this used to have. */
+    .analytics-controls .analytics-status {
+      top: auto;
+      bottom: 0;
+    }
+  }
+  .analytics-controls .analytics-status {
+    color: var(--lk-on-land);
+    text-shadow: var(--lk-rim);
+    font-weight: 700;
+  }
+
+  /* ---------- Crews ---------- */
+
+  .crew-boards {
+    gap: 2rem 1.75rem;
+  }
+  .crew-list {
+    gap: 1.5rem;
+  }
+  .crew-members {
+    gap: 1.5rem;
+  }
+  .crew-title h1 {
+    font-size: clamp(1.625rem, 1.2rem + 1.75vw, 2.5rem);
+  }
+  .crew-page .crew-boards > .crew-board > :is(.crew-board-head, .crew-board-foot) {
+    padding-block: 0 0.5rem;
+  }
+  .crew-page .crew-board > .crew-board-foot {
+    padding-block: 0.25rem 0;
+  }
+  .crew-rows .crew-row {
+    border-color: var(--lk-line);
+  }
+  .crew-value {
+    font: 800 1.1875rem/1.1 var(--lk-num);
+    letter-spacing: -0.02em;
+  }
+  .crew-page.page-shell .crew-board .crew-rows .crew-row .crew-rank {
+    border-radius: 0;
+    clip-path: none;
+    font-family: var(--lk-num);
+  }
+
+  /* ---------- Search, accounts, words ---------- */
+
+  .search-results {
+    margin-top: 1.5rem;
+    padding: 1rem var(--lk-pad);
+  }
+  main:not(.look-a)
+    :is(.settings-group, .form-panel, .crew-setting, .notice, .empty-state)
+    + :is(.settings-group, .form-panel, .crew-setting, .notice, .empty-state) {
+    margin-top: 2.25rem;
+  }
+  @media (min-width: 48rem) {
+    .linked-player-card:has(.linked-player-heat) {
+      padding-right: 3rem;
+    }
+  }
+  .linked-player-cards {
+    gap: 2.25rem;
+  }
+  /* Three numbers share a phone's width: each keeps to its own column, and
+     "since Reset" drops whole to the next line. */
+  .linked-player-rank > span > [aria-hidden] {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.25em;
+  }
+  @media (max-width: 26rem) {
+    .linked-player-stats {
+      column-gap: 0.6rem;
+    }
+    .linked-player-today strong {
+      font-size: 1.35rem;
+    }
+  }
+  @media (max-width: 23.4375rem) {
+    .linked-player-stat strong.linked-player-trophies {
+      gap: 0.2rem;
+      font-size: 1.5rem;
+    }
+    .linked-player-badge {
+      height: 1.7rem;
+    }
+  }
+  @media (max-width: 21.875rem) {
+    .linked-player-today strong {
+      display: block;
+    }
+  }
+  .word-sign > :first-child > h2:first-child,
+  .word-sign > h2:first-child {
+    margin-top: 0;
+  }
+  /* A post's own headings start at h3 (blog.server.ts) and stand above its
+     words. */
+  .blog-body h3 {
+    font-size: 1.5rem;
+  }
+  .blog-body h4 {
+    font-size: 1.2rem;
+  }
+  .blog-list {
+    gap: 1.75rem;
+  }
+  .page-shell.sign-in-page > * {
+    align-self: center;
+  }
+  .sign-in-main {
+    padding: 1.5rem;
+  }
+  .sign-in-main h1 {
+    margin-top: 0;
+  }
+  .sign-in-main .lede {
+    color: var(--lk-soft);
+    font-weight: 600;
+  }
+  > .analytics-choice .button {
+    min-height: 2.75rem;
+  }
+  .teaser-range {
+    flex-wrap: wrap;
+  }
+  .teaser-range-name {
+    flex-basis: 100%;
+  }
+  main[role="alert"] > .eyebrow {
+    display: none;
+  }
+}
+
+:root[data-look="a"][data-theme="dark"] body {
+  --cl-star: #ffb52e;
+  --cl-star-2: #c98a4b;
+  --cl-star-1: #8a6a4c;
+
+  :is(.season-heat, .season-heat-key) {
+    --cl-heat-0: #43291d;
+    --cl-heat-1: #683a18;
+    --cl-heat-2: #96500f;
+    --cl-heat-3: #d4741a;
+    --cl-heat-4: #ffa733;
+    --cl-heat-0-text: #f1dcc4;
+    --cl-heat-1-text: #fbe6cc;
+    --cl-heat-loss-text: #ffb3a4;
+  }
+  .player-page .legend-log.open-board {
+    --log-lost: #ef7d66;
+    --log-gained: #8fbf58;
+  }
+  .player-page .player-hero > .trophy-line,
+  .compare-page > .gain-lines {
+    --cl-action: #ff9a35;
+    --you-1: #ff9a35;
+  }
+}
+
+/* A phone, and a tablet held upright: the numbers sign is the screen's width
+   under the name. */
+@media (max-width: 47.99rem) {
+  :root[data-look="a"] body {
+    --lk-pad: 0.875rem;
+
+    main:not(.look-a) > :is(h1, .page-head),
+    main:not(.look-a) :is(.page-hero, .hero, .compare-title-row) {
+      margin-bottom: 1.5rem;
+      padding: 0.75rem 0 2.5rem;
+    }
+    .page-shell.player-page .player-hero:not(.look-a) {
+      grid-template: auto auto auto 3.75rem / minmax(0, 1fr) auto;
+      grid-template-areas:
+        "name name"
+        "who who"
+        "deck deck"
+        "land land"
+        "fresh actions"
+        "status status"
+        "today today"
+        "line line";
+      margin-bottom: 3rem;
+      padding-top: 0.5rem;
+    }
+    .page-shell.player-page
+      .player-hero:has(> :is(.player-freshness, .trophy-line))::after {
+      position: absolute;
+      grid-row: fresh-start / line-end;
+      grid-column: 1 / -1;
+      top: calc(-0.9rem - 6 * var(--lk-px));
+      content: "";
+    }
+    .page-shell.player-page
+      .player-hero:not(:has(> :is(.player-freshness, .trophy-line))) {
+      grid-template-rows: auto auto auto 0.5rem;
+    }
+    .player-page .player-hero > .player-identity {
+      padding-bottom: 1.25rem;
+      font-size: 0.9375rem;
+    }
+    /* A four-digit rank with a long move takes a second line, not the trophies' room. */
+    .player-page .player-score {
+      column-gap: 0.5rem;
+      justify-content: space-between;
+      justify-self: stretch;
+      padding-inline: var(--lk-pad);
+    }
+    .player-page .player-score .player-live-rank {
+      font-size: 0.8125rem;
+    }
+    .player-page .player-score .player-live-rank .rank-mark {
+      height: 2.1rem;
+      font-size: 1.25rem;
+    }
+    .player-page .player-hero > .trophy-line {
+      margin-right: calc(var(--lk-pad) + 0.75rem);
+    }
+    .player-page .log-head {
+      padding-inline: var(--lk-pad);
+    }
+    /* A sign of its own that hangs from the bar once it sticks, as wide as the
+       boards that pass under it. */
+    .player-page .player-jumps {
+      align-items: start;
+      background: none;
+      border: 0;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+}
+
+/* The Dashboard paints its own signs (look-dashboard.css, look-today.css); its
+   small controls are the ones every other page has. */
+:root[data-look="a"] body .dash-page {
+  :is(
+    .dash-switch,
+    .dash-switch button,
+    .dash-tool,
+    .dash-account-add,
+    .rank-mark,
+    .goal-pace-track,
+    .goal-pace-track > *,
+    .army-bar,
+    .army-bar > *
+  ) {
+    border-radius: 0;
+  }
+  .dash-switch {
+    padding: 0;
+    background: var(--lk-raised);
+    box-shadow: none;
+  }
+  .dash-switch button {
+    color: var(--lk-soft);
+    background: none;
+    box-shadow: none;
+    font-weight: 700;
+  }
+  .dash-switch button[aria-pressed="true"] {
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    box-shadow:
+      inset 0 calc(-1 * var(--lk-px)) 0 #ff8a1f,
+      inset 0 0 0 1px var(--lk-line);
+    font-weight: 800;
+  }
+  .dash-a .da-body > .dash-view-as-form,
+  .da-body > .dash-view-as-form.dash-view-as-form {
+    margin-bottom: 1rem;
+  }
+  .dash-view-as-form.dash-view-as-form input {
+    flex: 1 1 6rem;
+    min-width: 0;
+    max-width: 12rem;
+  }
+  .dash-view-as-form :is(input, .button) {
+    color: var(--lk-ink);
+    background: var(--lk-sheet);
+    border: 0;
+    border-radius: 0;
+    box-shadow: var(--lk-edges);
+  }
+  .dash-card-head h2 > svg {
+    margin-right: 0.4rem;
+  }
+  /* A long fall in rank takes a line of its own instead of the name's room. */
+  @media (max-width: 47.99rem) {
+    .rival-table .rival-moved {
+      display: block;
+      margin: 0;
+    }
+  }
+}
+
+/* The narrowest phones: how old the numbers are, then the buttons, a line each. */
+@media (max-width: 22.5rem) {
+  :root[data-look="a"] body .page-shell.player-page .player-hero:not(.look-a) {
+    grid-template-rows: auto auto auto 3.75rem;
+    grid-template-areas:
+      "name name"
+      "who who"
+      "deck deck"
+      "land land"
+      "fresh fresh"
+      "actions actions"
+      "status status"
+      "today today"
+      "line line";
+
+    > .player-actions {
+      justify-self: stretch;
+      padding: 0 0 0.5rem var(--lk-pad);
+    }
+    > .trophy-line {
+      margin-right: var(--lk-pad);
+    }
+    > .player-actions > .button-secondary {
+      flex: 1;
+    }
+  }
+}
