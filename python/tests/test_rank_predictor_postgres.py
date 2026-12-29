@@ -136,7 +136,7 @@ def _shown(card: dict) -> tuple[int, dict[str, int]]:
 
 
 def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
-    database_url: str, archive_server, monkeypatch
+    database_url: str, archive_server, monkeypatch, fixed_clock
 ) -> None:
     """At 09:00 STRONG, WEAK and six others are level: the same trophies,
     battles and attacks on the days before. The 7-day method cannot tell
@@ -148,9 +148,14 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
     The history is read a day a turn, never in the Reset's quiet hours, and
     until it is built the card keeps the 7-day place, without a Likely
     range. The last Reset's board is still waiting when the reading starts:
-    the first turn starts its build while older days are left to read."""
-    with domain_database(database_url) as connection_info:
-        story = _story(connection_info, archive_server, monkeypatch, *TAGS)
+    the first turn starts its build while older days are left to read.
+
+    The worker and the database share the story's clock, as a day under way
+    is saved only while it lasts."""
+    with domain_database(database_url, clock=fixed_clock) as connection_info:
+        story = _story(
+            connection_info, archive_server, monkeypatch, *TAGS, wall_clock=fixed_clock
+        )
         _finished_days(story)
         with monkeypatch.context() as waiting:
             waiting.setattr(boundary, "past_reset_build_waits", lambda *_: True)
@@ -244,6 +249,7 @@ def test_form_decides_a_tied_morning_and_the_finished_day_grades_it(
     ]
     assert before == []
     assert history == [(day(4), len(TAGS))]
+    assert {card["open_defenses"] for card in morning.values()} == {6}
     assert without["projected_rank"] is not None
     assert without["likely_range"] is None and without["milestone_odds"] is None
 
