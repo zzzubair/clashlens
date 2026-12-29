@@ -4,11 +4,12 @@ A task inside the collector on the group key and client (``league_group_api``),
 off whenever they are. Nothing it saves is shown anywhere yet. Each pass
 takes up to ``BATCH`` due groups (``league_group_store.due_groups``) and
 starts one read per group; a group is never read twice at once. At most
-``MAX_HELD`` reads are open at a time, each holding at most one answer; at a
-low rate fewer are still being asked, so none waits long for its start.
+``MAX_HELD`` reads are open at a time, each holding at most one answer: room
+for a minute of the 1.6 answers a second that 2,800 groups give, about 8 MB.
+At a low rate fewer are still being asked, so none waits long for its start.
 Answers that arrive while others are being saved wait and are saved together
-(``_Reader.saved``): on a busy day each save waits for a spool cleanup of
-many seconds, whether it saves one answer or all.
+(``_Reader.saved``): on a busy day new bytes wait for a spool cleanup of many
+seconds, whether they are one answer's or forty's.
 
 A failed read is not retried for ``RETRY_SECONDS``, and the next try asks
 with the next member; a finished week's group whose final read fails
@@ -74,8 +75,6 @@ if TYPE_CHECKING:
     from .collector import Collector
 
 BATCH = 20
-# 2,800 groups in 30 minutes is 1.6 a second, so 100 is room for a minute of
-# answers waiting to be saved: about 8 MB, their bytes and parsed members.
 MAX_HELD = 100
 IDLE_SECONDS = 5.0
 QUIET_SECONDS = 30.0
@@ -276,20 +275,24 @@ class _Reader:
         self.group_weeks.pop(group.id, None)
 
     async def saved(self, read: store.GroupRead) -> str | None:
-        """Save an answer together with all that wait when its turn comes;
+        """Save an answer together with those that wait when its turn comes;
         ``league_group_store.keep_answers``'s word for it, or None while the
-        spool is closed."""
+        spool is closed. One batch has a thread for each answer: with more,
+        some would be flushed after the others, and the next spool cleanup and
+        every Legend I save behind it would wait for them."""
         outcome = asyncio.get_running_loop().create_future()
         self.unsaved.append((read, outcome))
         async with self.saving:
-            if not outcome.done():
-                batch, self.unsaved = self.unsaved, []
+            while not outcome.done():
+                batch = self.unsaved[:store.SPOOL_FLUSH_THREADS]
+                del self.unsaved[:store.SPOOL_FLUSH_THREADS]
                 await self.save_batch(batch)
         return await outcome
 
     async def save_batch(self, batch: list[Unsaved]) -> None:
         """Settle every answer of ``batch``. Bytes that cannot be kept fail
-        them all; a read that cannot be saved fails alone."""
+        them all; a read that cannot be saved fails alone, and its group's
+        ``seen`` stays dropped, since the failed call may have committed."""
         collector = self.collector
         kept: list[str] | list[None] = [None] * len(batch)
         try:
@@ -304,7 +307,6 @@ class _Reader:
             return
         for (read, outcome), word in zip(batch, kept, strict=True):
             if word is not None and read.answer is not None:
-                # Dropped until saved: a failed call may still have committed.
                 seen = self.seen.pop(read.group_id, None)
                 try:
                     await drain_awaitable(collector.database_call(

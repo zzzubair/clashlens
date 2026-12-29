@@ -305,6 +305,26 @@ def _everything_else(connection_info: str) -> dict[str, str]:
         }
 
 
+def _slow_disk(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[int]:
+    """Makes each file flush take ``seconds`` longer; counts those running
+    now and the most at once."""
+    flush, lock, running = os.fsync, threading.Lock(), [0, 0]
+
+    def slow_flush(descriptor: int) -> None:
+        with lock:
+            running[0] += 1
+            running[1] = max(running)
+        try:
+            flush(descriptor)
+            time.sleep(seconds)
+        finally:
+            with lock:
+                running[0] -= 1
+
+    monkeypatch.setattr(os, "fsync", slow_flush)
+    return running
+
+
 def _reported(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     """The reader's report lines printed since the last call, as one: each
     count summed, each kept answer's hash by its failure."""
@@ -1104,12 +1124,18 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
     a busy machine delivers some late), none reaches the game before it starts,
     and at most 4 are open there; while saving is held up, the reader stops
     asking once it holds as many answers as it may, here 50, and goes on when
-    saving does."""
+    saving does, at most 40 in one save, so each has its own disk thread: timed
+    on 29 December 2026, larger saves made the slowest Legend I saves, which
+    wait for them, 5 seconds slower."""
     monkeypatch.setattr(league_group_reader, "MAX_HELD", 50)
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         _groups(connection_info, WEEK, *range(701, 761))
         saving = _held_saving(monkeypatch)
+        keep_answers, saves = league_group_store.keep_answers, []
+        monkeypatch.setattr(
+            league_group_store, "keep_answers",
+            lambda *args: (saves.append(len(args[2])), keep_answers(*args))[1])
         starts: list[float] = []
         (key,) = collector.group_keys._states
         started = key.limiter.started
@@ -1130,6 +1156,7 @@ def test_reader_keeps_to_ten_starts_a_second_and_fifty_answers_held(
         assert min(later - earlier for earlier, later in zip(starts, starts[10:])) >= 0.99
         assert all(start <= arrival for start, arrival in zip(starts, arrivals))
         assert _Game.open_requests[1] <= GROUP_CONNECTIONS
+        assert max(saves) <= 40
 
 
 def test_stopping_saves_the_answers_already_asked_for(
@@ -1366,18 +1393,13 @@ def test_answers_that_wait_for_spool_cleanup_are_saved_together(
     without a break: 30 answers arrive and are saved within eight of its
     turns. On 29 December 2026 one was saved a turn, 57 in 18 minutes. File
     flushes take 0.2 seconds here, as a busy disk's take longer than the
-    0.1 seconds between two turns."""
+    0.1 seconds between two turns; cleanup and saves together flush at most
+    40 files at once, the room Legend I's threads leave in the collector."""
     clock = _Clock(WEDNESDAY)
     with _setup(database_url, tmp_path, monkeypatch, clock) as (connection_info, collector):
         _groups(connection_info, WEEK, *range(1201, 1231))
         archived = _archived_answers(connection_info, collector.spool, 8 * _CLEANUP_BATCH_SIZE)
-        flush = os.fsync
-
-        def slow_flush(descriptor: int) -> None:
-            flush(descriptor)
-            time.sleep(0.2)
-
-        monkeypatch.setattr(os, "fsync", slow_flush)
+        flushes = _slow_disk(monkeypatch, 0.2)
 
         async def scenario() -> None:
             async with _reading(collector, clock):
@@ -1385,6 +1407,7 @@ def test_answers_that_wait_for_spool_cleanup_are_saved_together(
                 assert _count(connection_info, "league_group_reads") == 30
 
         asyncio.run(scenario())
+        assert flushes[1] <= 40
 
 
 def test_a_read_the_database_refuses_leaves_the_others_saved(

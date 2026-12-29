@@ -48,7 +48,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
-from .collector_db import CollectorDatabase
+from .collector_db import SPOOL_FLUSH_THREADS, CollectorDatabase
 from .league_group_api import GroupAnswer
 from .promotion_candidates import CANDIDATE_TIER_IDS
 from .promotion_recheck import START_DELAY, week_start
@@ -202,10 +202,13 @@ def keep_answers(
     """Keep each answer's bytes; for each, ``unchanged`` when they were kept
     before, else ``changed``.
 
-    Saves wait while a spool cleanup deletes, and cleanups follow each other
-    with a 0.1 s gap while files are left to delete: 12 to 23 s apart on
-    29 December 2026. So all new bytes go in one gap, side by side so their
-    flushes share disk commits: one answer a gap was 3 groups a minute."""
+    New bytes wait while a spool cleanup deletes, and cleanups follow each
+    other with a 0.1 s gap while files are left to delete: 12 to 23 s apart
+    on 29 December 2026. So all new bytes go in one gap, side by side so
+    their flushes share disk commits: one answer a gap was 3 groups a minute.
+    Their threads never add to a cleanup's, which waits for them. Bytes kept
+    before are checked one transaction each: a cleanup locks many upload rows
+    at once, and several held here could deadlock with it."""
     outcomes = []
     new: dict[str, GroupRead] = {}
     with database.connection() as connection:
@@ -220,8 +223,6 @@ def keep_answers(
         for read in reads:
             kept = False
             if read.response_hash in known:
-                # One transaction each: a cleanup locks many upload rows at
-                # once, and several held here could deadlock with it.
                 with connection.transaction():
                     connection.execute("SET LOCAL transaction_timeout = '2s'")
                     kept = _keep_saved(connection, read)
@@ -230,7 +231,7 @@ def keep_answers(
             outcomes.append("unchanged" if kept else "changed")
         if new:
             with spool.publication():
-                with ThreadPoolExecutor(len(new)) as threads:
+                with ThreadPoolExecutor(SPOOL_FLUSH_THREADS) as threads:
                     list(threads.map(partial(_publish, spool), new.values()))
                 with connection.transaction():
                     connection.execute("SET LOCAL transaction_timeout = '5s'")
