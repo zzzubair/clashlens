@@ -12,7 +12,6 @@ const RANKINGS_VIEWS = [
   ["finals", "Finals", "/leaderboards/tracked/finals"],
 ] as const;
 
-/** Rankings' own switch between its boards. */
 export function RankingsViews({ view }: { view: (typeof RANKINGS_VIEWS)[number][0] }) {
   return (
     <nav aria-label="Leaderboard views" className="leaderboard-view-switch">

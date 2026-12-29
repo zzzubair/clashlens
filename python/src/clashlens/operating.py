@@ -45,6 +45,7 @@ API_ROUTES = (
     "refresh_status",
     "leaderboard_live",
     "leaderboard_frozen",
+    "leaderboard_finals",
     "army_analytics",
     "public_user",
     "account",

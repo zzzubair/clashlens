@@ -1,6 +1,3 @@
-// Zubair, 29 Dec 2026: official Season finals in Rankings, newest first, with
-// a signed-in Clasher's own finishes on top; an absent player and a missing
-// list never read alike, and nobody is called unranked.
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
@@ -118,7 +115,6 @@ it("shows each linked player by tag, and says only that an absent one is not in 
   expect(section).toMatch(/Nova<\/bdi>.*#12<.*5,924/);
   expect(section).toMatch(/Nova Two<\/bdi><span[^>]*>Not in this list</);
   expect(html).not.toMatch(/unranked/i);
-  // Rank 3 has the linked player's current name but another tag.
   const rows = html.split('<tr class="leaderboard-row"').slice(1);
   expect(rows.map((row) => row.includes(">You<"))).toEqual([false, true]);
 });

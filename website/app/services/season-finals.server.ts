@@ -16,7 +16,6 @@ const malformed = () => new PythonApiError(502, { error: "malformed" });
 const isCount = (value: unknown, least: number): value is number =>
   isInteger(value) && value >= least;
 
-/** The game's own final standings, the same for every visitor. */
 export async function getSeasonFinals(
   season: string | null,
   page: number,
@@ -81,11 +80,6 @@ function mapSeason(value: unknown): SeasonFinalsRef {
   };
 }
 
-/**
- * The signed-in account's own linked players in one Season's list. The API
- * takes the account from the signed identity alone, so nothing in a request's
- * address can ask for another account's players.
- */
 export async function getMyFinishes(
   identity: LoginIdentity,
   season: string,

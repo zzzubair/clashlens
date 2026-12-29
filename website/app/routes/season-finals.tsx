@@ -46,7 +46,6 @@ export function meta({ matches }: Route.MetaArgs) {
 
 type Mine = { players: MyFinish[] } | { failed: true } | null;
 
-/** Null for a visitor who is signed out or has no Clash Lens account yet. */
 async function viewerFinishes(request: Request, season: string): Promise<Mine> {
   const { isAccountNotFoundError, readLoginIdentity } =
     await import("../server/actions.server");

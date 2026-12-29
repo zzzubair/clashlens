@@ -25,9 +25,6 @@ async function link(page: Page, tag: string) {
   await linkPlayer(page, tag);
 }
 
-// Zubair, 29 Dec 2026: linked accounts' official finishes show at once on a
-// past Season's board, matched by tag, each with a jump to its row; the board
-// stays public, and nobody sees or is served anyone else's.
 test("each Clasher sees only their own finishes over the public Season finals", async ({
   browser,
 }) => {
@@ -59,7 +56,6 @@ test("each Clasher sees only their own finishes over the public Season finals", 
     ]);
     await expectNoSeriousAccessibilityViolations(page);
 
-    // Rank 3 finished under the name #Q0002 has now.
     const table = page.getByRole("table", { name: "Season finals" });
     await expect(table.getByText("You", { exact: true })).toHaveCount(1);
     await expect(table.getByRole("row").filter({ hasText: "#Y0009" })).not.toContainText(
@@ -94,7 +90,6 @@ test("each Clasher sees only their own finishes over the public Season finals", 
     );
     await expect(visitor.getByRole("region", { name: "My finishes" })).toHaveCount(0);
 
-    // The page and its data answer each visitor afresh, in whatever order they ask.
     for (const [path, own] of [
       [OLDEST_FINALS, 'id="my-finishes-title"'],
       [OLDEST_FINALS.replace("?", ".data?"), '"finish"'],
