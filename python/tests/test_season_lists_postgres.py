@@ -664,7 +664,6 @@ def test_rankings_show_the_published_finals_and_say_which_are_missing(
             found = read(path)["search"]
             return found["has_more"], [(row["rank"], row["tag"], row["name"]) for row in found["results"]]
 
-        # Requested: find a player by name anywhere in the chosen Season's list.
         assert oldest["search"] is None
         assert search(FIRST, " finalist 061 ") == (False, [(61, "#Y00PY", "Finalist 061")])
         assert search(SEASON, "finalist") == (
