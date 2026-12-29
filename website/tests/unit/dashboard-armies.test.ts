@@ -29,9 +29,13 @@ vi.mock("../../app/server/actions.server", async (importOriginal) => {
 });
 
 import { ArmiesOnDefenseCard, ArmiesOnOffenseCard } from "../../app/components/ArmyCards";
+import { IncomingArmiesCard } from "../../app/components/IncomingArmiesCard";
 import type { PlayerArmies } from "../../app/lib/dashboard-armies";
 import { loader } from "../../app/routes/player-armies";
-import { getPlayerArmies } from "../../app/services/dashboard.server";
+import {
+  getPlayerArmies,
+  getPlayerIncomingArmies,
+} from "../../app/services/dashboard.server";
 
 const ORIGIN = "https://clashlens.example";
 const TAG = "#2PP";
@@ -359,6 +363,59 @@ describe("Armies on offense", () => {
     await expect(getPlayerArmies(TAG, "defense", "season")).rejects.toMatchObject({
       status: 422,
     });
+  });
+});
+
+describe("Tomorrow's incoming armies", () => {
+  const row = (type_id: number, name: string, share: number, defenses: number) => ({
+    type_id,
+    name,
+    share_percent: share,
+    league_percent: share,
+    defenses,
+  });
+  const shown = async (changes: object) => {
+    mocks.requestJson.mockResolvedValueOnce({
+      tag: TAG,
+      calendar: CALENDAR,
+      day_start: "2026-10-03T05:00:00+00:00",
+      day_number: 27,
+      ...changes,
+    });
+    return render(
+      createElement(IncomingArmiesCard, { data: await getPlayerIncomingArmies(TAG) }),
+    );
+  };
+
+  it("shows every place on a Season's last day, as everyone starts the next at 5,000", async () => {
+    expect(
+      await shown({
+        target_rank: null,
+        rank_source: null,
+        window: { min: 1, max: 6 },
+        window_defenses: 48,
+        rows: [row(4, "Hydra", 67, 32), row(3, "Thrower", 33, 16)],
+      }),
+    ).toContain(
+      "All places: everyone starts at 5,000 Army type Legends Hydra Legends 67% Thrower Legends 33%",
+    );
+  });
+
+  it.each([
+    ["nobody near the place defended", { min: 9900, max: 10_000 }],
+    ["the counted day's board ends before the place", null],
+  ])("calls no share Near you when %s", async (_why, window) => {
+    expect(
+      await shown({
+        target_rank: 10_100,
+        rank_source: "projected",
+        window,
+        window_defenses: 0,
+        rows: [row(3, "Thrower", 50, 0), row(4, "Hydra", 50, 0)],
+      }),
+    ).toContain(
+      "All places: no defenses counted near #10,100 Army type Legends Thrower Legends 50% Hydra Legends 50%",
+    );
   });
 });
 

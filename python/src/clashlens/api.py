@@ -20,6 +20,7 @@ from . import (
     api_accounts,
     api_analytics,
     api_dashboard,
+    api_dashboard_incoming,
     api_dashboard_legends,
     api_dashboard_peers,
     api_dashboard_review,
@@ -195,6 +196,7 @@ def create_app(
         "dashboard_field_movers", api_dashboard_legends.FieldDays().read
     )
     peer_bands = api_dashboard_peers.PeerBands()
+    incoming_armies = api_dashboard_incoming.IncomingArmies()
     setup_days = api_dashboard_legends.SharedRead(
         "dashboard_setups", api_dashboard_setups.SetupDays().read
     )
@@ -560,6 +562,27 @@ def create_app(
             raise ApiError(422, "invalid_request")
         result = api_dashboard_peers.peers_payload(
             peer_bands, production_database, safe_tag(tag), days=days, now=current_time()
+        )
+        if result is None:
+            raise ApiError(404, "player_not_found")
+        return JSONResponse(content=json_safe(result))
+
+    @app.get("/v1/players/{tag}/incoming-armies")
+    def player_incoming_armies(
+        tag: str,
+        request: Request,
+        projected_rank: int | None = Query(default=None, ge=1),
+    ) -> JSONResponse:
+        authorize(request, "player.read", production_database)
+        if not dashboard_enabled:
+            raise ApiError(404, "dashboard_disabled")
+        result = api_dashboard_incoming.incoming_payload(
+            incoming_armies,
+            live_board,
+            production_database,
+            safe_tag(tag),
+            projected_rank=projected_rank,
+            now=current_time(),
         )
         if result is None:
             raise ApiError(404, "player_not_found")

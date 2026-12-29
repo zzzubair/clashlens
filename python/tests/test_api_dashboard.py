@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from clashlens import (
     api_dashboard,
+    api_dashboard_incoming,
     api_dashboard_peers,
     api_dashboard_review,
     api_dashboard_setups,
@@ -127,7 +128,7 @@ def read_board() -> api_dashboard.DashboardBoard:
 @pytest.mark.parametrize("read", [
     "today", "armies?lens=defense&days=7", "armies/seasons",
     "armies/setups?days=season", "bases?day=3",
-    "attacks/review?days=3", "peers?days=3",
+    "attacks/review?days=3", "peers?days=3", "incoming-armies",
 ])
 def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     monkeypatch, enabled: bool, read: str
@@ -152,6 +153,11 @@ def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     )
     monkeypatch.setattr(
         api_dashboard_peers, "peers_payload", lambda _bands, _db, tag, **_: {"tag": tag}
+    )
+    monkeypatch.setattr(
+        api_dashboard_incoming,
+        "incoming_payload",
+        lambda _inc, _live, _db, tag, **_: {"tag": tag},
     )
     app = create_app(
         FakeDatabase(),

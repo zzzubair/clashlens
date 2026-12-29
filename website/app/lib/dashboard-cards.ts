@@ -307,11 +307,32 @@ export interface ArmiesData {
   armies: PlayerArmies;
 }
 
+export interface IncomingArmyRow {
+  typeId: number;
+  name: string;
+  sharePercent: number;
+  leaguePercent: number;
+  defenses: number;
+}
+
+export interface IncomingArmiesData {
+  calendar?: import("./contracts").Calendar | null;
+  targetRank: number | null;
+  rankSource: "projected" | "live" | "reset" | null;
+  window: { min: number; max: number } | null;
+  dayStartMs: number | null;
+  dayNumber: number | null;
+  windowDefenses: number;
+  rows: IncomingArmyRow[];
+  boardPending?: true;
+}
+
 export interface CardDataMap {
   "legend-day": LegendDayData;
   bases: BasesData;
   "armies-defense": ArmiesData;
   "armies-offense": ArmiesData;
+  "incoming-armies": IncomingArmiesData;
   "legend-clock": ClockData;
   goal: GoalData;
   "rivals-watch": RivalsData;

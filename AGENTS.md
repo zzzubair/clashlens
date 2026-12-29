@@ -50,6 +50,7 @@ Use these exactly.
 - **Castle-and-siege toolbox**: the attackers' own Clan Castle troops together with the siege machine of the same attack, with how often the Top 10,000 or one player carried each and those attacks' results.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
+- **Tomorrow's incoming armies**: the army types that attacked players near a Clasher's Projected place on the newest counted Legend day (plus or minus 100 places in the Top 200, plus or minus 200 places below, lightly smoothed toward the league average), or near everyone on a Season's last Legend day.
 
 ## Technical words
 
