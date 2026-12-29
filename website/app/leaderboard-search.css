@@ -233,7 +233,7 @@
   overflow: clip;
 }
 
-/* Live or At Reset, "Ranks 1–50 of 9,000", then ‹ › for the pages either
+/* Live, At Reset or Finals, "Ranks 1–50 of 9,000", then ‹ › for the pages either
    side. Its figures stay proportional, so the dash sits tight. */
 .standings-toolbar {
   display: flex;
@@ -383,7 +383,7 @@
     margin-left: auto;
   }
 
-  /* Live and At Reset, small, beside the board's range. */
+  /* The views, small, beside the board's range. */
   .standings-toolbar .leaderboard-view-switch {
     width: auto;
   }
@@ -487,9 +487,17 @@
     padding: 0.25rem 0.4rem;
   }
 
+  /* A long range breaks after its dash, so the page arrows keep to one row;
+     the total is at the board's foot. */
   .standings-toolbar h2 {
+    flex: 1 1 0;
+    min-width: 0;
     font-size: 1.05rem;
-    white-space: nowrap;
+    line-height: 1.15;
+  }
+
+  .standings-toolbar .standings-total {
+    display: none;
   }
 
   .standings-steps {

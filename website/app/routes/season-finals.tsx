@@ -259,7 +259,7 @@ export default function SeasonFinalsRoute() {
               max={listed.lastRank}
               required
               inputMode="numeric"
-              placeholder="Go to rank"
+              placeholder="Rank"
               key={location.key}
             />
             <button type="submit">Go</button>

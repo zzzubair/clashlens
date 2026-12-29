@@ -65,6 +65,20 @@ a.my-finish:hover {
 }
 
 @media (max-width: 40rem) {
+  /* The Season and the rank to go to share one row. */
+  .rankings-controls .season-menu {
+    flex: 1 1 0;
+  }
+
+  .rankings-page .season-menu select {
+    width: 100%;
+    text-overflow: ellipsis;
+  }
+
+  .season-menu + .rank-jump input {
+    width: 4.25rem;
+  }
+
   .my-finishes {
     margin-bottom: 0.85rem;
   }
