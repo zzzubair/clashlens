@@ -1,10 +1,10 @@
 import { legendDayDate, rankMoves } from "../lib/legend-log-data";
 import { formatCount, formatSigned, valueTone } from "../lib/number-format";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 
 import type { ArmyUnitNames } from "../lib/army";
-import type { PlayerPage, RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
+import type { RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
 import { copyArmyLink } from "../lib/game-links";
 import { dayEnd, dayPresentation, legendDayKey } from "../lib/player-lookup-text";
 import { canonicalPlayerPath } from "../lib/player-tag";
@@ -149,16 +149,15 @@ export function LogBarsKey() {
 
 const LATEST = 7;
 
-export function LegendLog({
+export const LegendLog = memo(function LegendLog({
   history,
-  player,
+  units,
   today,
   openDay,
   gaps = [],
 }: {
   history: Array<{ day: RankedDaySummary; seasonDay: string }>;
-  player: PlayerPage;
-  now: number;
+  units: ArmyUnitNames | undefined;
   today: RankedDaySummary | null;
   openDay: string | null;
   gaps?: Array<{ start: number; label: string; kind: "outside" | "waiting" }>;
@@ -172,7 +171,7 @@ export function LegendLog({
     <LegendDay
       key={legendDayKey(day.start)}
       day={day}
-      player={player}
+      units={units}
       seasonDay={seasonDay}
       isCurrentDay={legendDayKey(day.start) === todayKey}
       openDay={openDay}
@@ -231,11 +230,11 @@ export function LegendLog({
       </div>
     </>
   );
-}
+});
 
 function LegendDay({
   day,
-  player,
+  units,
   seasonDay,
   isCurrentDay,
   openDay,
@@ -243,7 +242,7 @@ function LegendDay({
   scale,
 }: {
   day: RankedDaySummary;
-  player: PlayerPage;
+  units: ArmyUnitNames | undefined;
   seasonDay: string;
   isCurrentDay: boolean;
   openDay: string | null;
@@ -403,7 +402,7 @@ function LegendDay({
           dayKey={dayKey}
           attack={[day.offense.trophyGain, day.offense.attacks]}
           defense={[defense, day.defense.defenses]}
-          units={player.armyUnits ?? {}}
+          units={units ?? {}}
           open={openDay === dayKey}
           live={isCurrentDay}
           confirmed={!isCurrentDay && status === "Verified"}
