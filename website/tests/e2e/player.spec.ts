@@ -450,7 +450,9 @@ test("an opponent's Legend day opens in the page at the battle, and Back returns
   await expect(battle).toBeInViewport();
   await page.goBack();
   await expect(page).toHaveURL(/\/players\/%232PP$/);
-  await expect(page.locator(".battle-link").first()).toHaveAttribute("href", href);
+  await page.locator("details.log-day").first().locator("summary.log-row").click();
+  await row.locator(".battle-toggle").click();
+  await expect(link).toHaveAttribute("href", href);
   // Both moves stayed in the open page: no page was downloaded again.
   expect(documents).toEqual([]);
 });
