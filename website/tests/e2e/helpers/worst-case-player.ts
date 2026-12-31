@@ -58,8 +58,6 @@ export async function openWorstCasePlayer(
   await page.getByRole("searchbox").press("Enter");
 }
 
-// Opens a battle link as a fresh page load, the way a Discord button does. The
-// server's page shows `served`; every later read of the page data gets `later`.
 export async function openBattleLink(
   page: Page,
   link: string,
@@ -71,17 +69,16 @@ export async function openBattleLink(
   await page.clock.install({ time: now });
   const url = new URL(link, "http://clashlens.test");
   const html = await (await page.request.get(`${url.pathname}${url.search}`)).text();
-  // Only the given player data shows, whatever the local services answered.
-  const clean = { error: null, seasonsError: null, lookupError: null };
+  const noServiceErrors = { error: null, seasonsError: null, lookupError: null };
   const document = await withServerData(html, (saved) =>
-    served(Object.assign(saved, clean)),
+    served(Object.assign(saved, noServiceErrors)),
   );
   const pageData = await page.request.get(`/players/%232PP.data${url.search}`);
   const decoded = decodePageData(await pageData.text());
   later(
     Object.assign(
       Object.values(decoded).find((route) => route.data && "player" in route.data)!.data!,
-      clean,
+      noServiceErrors,
     ),
   );
   const body = encodePageData(decoded);
