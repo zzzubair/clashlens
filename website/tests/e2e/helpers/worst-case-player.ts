@@ -6,7 +6,7 @@ import {
   WORST_SEASONS,
   worstCasePlayer,
 } from "../../fixtures/player-worst-case";
-import { decodePageData, encodePageData } from "./player-page";
+import { decodePageData, encodePageData, withServerData } from "./player-page";
 
 // Sends Refresh submissions with an invalid key, so the server refuses them
 // before they spend either per-visitor allowance.
@@ -56,4 +56,41 @@ export async function openWorstCasePlayer(
   await page.getByRole("button", { name: "Search players" }).click();
   await page.getByRole("searchbox").fill("#2PP");
   await page.getByRole("searchbox").press("Enter");
+}
+
+// Opens a battle link as a fresh page load, the way a Discord button does. The
+// server's page shows `served`; every later read of the page data gets `later`.
+export async function openBattleLink(
+  page: Page,
+  link: string,
+  now: number,
+  served: (saved: Record<string, unknown>) => void,
+  later: (saved: Record<string, unknown>) => void,
+) {
+  await refuseRefreshes(page);
+  await page.clock.install({ time: now });
+  const url = new URL(link, "http://clashlens.test");
+  const html = await (await page.request.get(`${url.pathname}${url.search}`)).text();
+  // Only the given player data shows, whatever the local services answered.
+  const clean = { error: null, seasonsError: null, lookupError: null };
+  const document = await withServerData(html, (saved) =>
+    served(Object.assign(saved, clean)),
+  );
+  const pageData = await page.request.get(`/players/%232PP.data${url.search}`);
+  const decoded = decodePageData(await pageData.text());
+  later(
+    Object.assign(
+      Object.values(decoded).find((route) => route.data && "player" in route.data)!.data!,
+      clean,
+    ),
+  );
+  const body = encodePageData(decoded);
+  await page.route(
+    (target) => target.pathname === "/players/%232PP",
+    (route) => route.fulfill({ contentType: "text/html", body: document }),
+  );
+  await page.route("**/players/%232PP.data*", (route) =>
+    route.fulfill({ contentType: pageData.headers()["content-type"], body }),
+  );
+  await page.goto(link);
 }

@@ -15,7 +15,11 @@ import {
 } from "./helpers/player-page";
 import type { RankedBattleEvent, RankedDaySummary } from "../../app/lib/contracts";
 import { ensureAccount, signIn } from "./helpers/account";
-import { openWorstCasePlayer, refuseRefreshes } from "./helpers/worst-case-player";
+import {
+  openBattleLink,
+  openWorstCasePlayer,
+  refuseRefreshes,
+} from "./helpers/worst-case-player";
 import {
   WORST_SEASON_SUMMARY,
   WORST_SEASONS,
@@ -628,8 +632,6 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
   }
 });
 
-// Opens a battle link as a fresh page load, the way a Discord button does. The
-// server's page shows `served`; every later read of the page data gets `later`.
 // An ended Season's day reads its battles when it opens; any day not given
 // here has none saved. Returns the days asked for, in order.
 async function serveSavedDays(page: Page, days: Record<string, RankedDaySummary>) {
@@ -649,41 +651,6 @@ function savedDay(day: string, saved: RankedDaySummary | undefined) {
     defenseEvents: saved?.defenseEvents ?? [],
     armyUnits: {},
   };
-}
-
-async function openBattleLink(
-  page: Page,
-  link: string,
-  now: number,
-  served: (saved: Record<string, unknown>) => void,
-  later: (saved: Record<string, unknown>) => void,
-) {
-  await refuseRefreshes(page);
-  await page.clock.install({ time: now });
-  const url = new URL(link, "http://clashlens.test");
-  const html = await (await page.request.get(`${url.pathname}${url.search}`)).text();
-  // Only the given player data shows, whatever the local services answered.
-  const clean = { error: null, seasonsError: null, lookupError: null };
-  const document = await withServerData(html, (saved) =>
-    served(Object.assign(saved, clean)),
-  );
-  const pageData = await page.request.get(`/players/%232PP.data${url.search}`);
-  const decoded = decodePageData(await pageData.text());
-  later(
-    Object.assign(
-      Object.values(decoded).find((route) => route.data && "player" in route.data)!.data!,
-      clean,
-    ),
-  );
-  const body = encodePageData(decoded);
-  await page.route(
-    (target) => target.pathname === "/players/%232PP",
-    (route) => route.fulfill({ contentType: "text/html", body: document }),
-  );
-  await page.route("**/players/%232PP.data*", (route) =>
-    route.fulfill({ contentType: pageData.headers()["content-type"], body }),
-  );
-  await page.goto(link);
 }
 
 for (const [device, size] of [
