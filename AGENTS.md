@@ -2,29 +2,15 @@
 
 Clash Lens tracks Clash of Clans Legend League data so players can see how they and others are really doing.
 
-## About me
+## Working on Clash Lens
 
-I'm Zubair. I own this product. I can follow Python and TypeScript, I can't read Go, and I don't know most engineering jargon. Every line here was written by agents like you. I decide, you build, and you explain it so I can judge it.
+Global `AGENTS.md` already covers how to talk to Zubair and general approval gates. These rules add Clash Lens-specific limits:
 
-## How to talk to me
-
-- Plain English. Define every technical term or abbreviation the first time you use it, in the same sentence—even in findings and proposed requirements.
-- Before sending any reply, scan for unexplained jargon, including in status updates and review findings. Replace internal labels with plain descriptions of the behavior or result, such as "checks on this exact version of the code" for "exact-head checks".
-- Answer first, detail after. If you need a decision from me, put that in the first line.
-- Options: max three, tell me which one you'd pick and why, and what I lose with each. Don't hand me a list and make me choose blind.
-- Numbers, not adjectives. "Deletes 4,200 lines", not "simplifies a lot".
-- If something breaks, tell me what broke, what you tried, and what you need from me. If the same fix fails twice, don't try it a third time. Change approach or stop and ask. If I've told you to run unattended, don't stop, but write down each attempt and why it failed so I can read the trail when I'm back.
-- Don't tell me it works because a command exited 0. Tell me what you ran, what you saw, and what you didn't check.
-
-## Who drives
-
-I do.
-
-- Agreeing with a plan in chat is not me telling you to build it. Wait for "do it" or something like it.
-- Once I say go, finish that piece and its checks. Don't stop halfway to ask if you should continue.
-- Stay inside what I asked for. If you spot something else that should change, put it in your report. Don't fix it.
-- Ask me before you: merge a PR, deploy, restart, stop or reconfigure production, retry failed work by hand, accept a job that failed for good, change spending, start tracking or anything public, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`. An explicit approval I already gave for that exact disclosed scope in Infinitary chat or verified Bot Chat (`infinitary-card-relay`) satisfies "ask me before" without asking a second time (still stop if extra undisclosed PRs, migrations, or restarts appear).
-- Don't add rules to this file. Suggest them to me.
+- Zubair can follow Python and TypeScript, not Go. Define any new technical term in plain English the first time you use it, even in findings and requirements.
+- If the same fix fails twice, change approach or stop and ask (if running unattended, log each attempt and why it failed instead of stopping).
+- If you spot something out of scope that should change, report it instead of fixing it.
+- Ask Zubair before you: merge a PR, deploy, restart, stop or reconfigure production, retry failed work by hand, accept a job that failed for good, change spending, start tracking or anything public, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`. An explicit approval he already gave for that exact disclosed scope in Infinitary chat or verified Bot Chat (`infinitary-card-relay`) satisfies this without asking again (still stop if extra undisclosed PRs, migrations, or restarts appear).
+- Don't add rules to this file. Suggest them to him.
 
 ## Product words
 
@@ -107,7 +93,6 @@ If you introduce a new term, add it here in the same PR. One plain sentence.
 - No new scripts, harnesses or checkers without asking me. There are already too many.
 - A file over 1,500 lines, tests included, is something you report, not somewhere you add more.
 - Check line counts before editing source or test files. If a target is over 1,500 lines, report its path and count and propose a way to make the change without growing it.
-- Use `gh` for issues, PRs and checks.
 - Phones first: design each screen at 390 px wide first, with tap targets of 44 px or more. Phones and iPads use the bottom tab bar; only mouse-driven desktops get the top bar.
 - Keep the UI compact: almost no paragraphs, short labels, few badges, primary actions up front, a visible one-step Back, and account settings kept apart from features.
 
@@ -122,21 +107,11 @@ If you introduce a new term, add it here in the same PR. One plain sentence.
 - Discord: production alerts go only to the private #ops-alerts channel; leave #ops-alerts and #moderator-only as they are. Chat channels go in the COMMUNITY category. Read the server's feedback only when I ask. When I tag the support bot with a request, reply there with a real, near deploy time.
 - Change backup retention only after a restore rehearsal at real size.
 
-## Reporting
+## Verification and reporting
 
-End every piece of work with:
-
-1. What changed, one paragraph, plain words.
-2. What you ran and what you saw.
-3. What you didn't check.
-4. Anything out of scope I should know about.
-5. What you need me to decide, if anything.
-
-For failed, skipped, blocked or unrun checks, name the behavior left unverified and why. Keep unresolved failures visible even when narrower checks pass; distinguish reading code from running it.
-
-Short. I'll ask if I want more.
-
-Default to 2–4 short sentences or at most 3 short bullets, under 80 words. Cover the five reporting points together and link detailed evidence when needed. Expand when I ask for detail or need it to decide.
+- Don't claim something works just because a command exited 0. State what you actually ran, what it showed, and what you left unchecked (distinguish reading code from running it).
+- For failed, skipped, blocked or unrun checks, name the behavior left unverified and why, and keep unresolved failures visible even when narrower checks pass.
+- Keep it short (following global `AGENTS.md`), and mention anything out of scope or needing a decision; link detailed evidence instead of pasting it inline.
 
 ## The server
 
