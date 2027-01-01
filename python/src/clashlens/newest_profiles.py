@@ -59,7 +59,7 @@ _NEAR_RESPONSES = f"""(
             ORDER BY response.response_completed_at DESC, response.id DESC
             LIMIT {NEAR}) AS response
         WHERE true"""
-_WALK = """
+WALK = """
         SELECT response.response_completed_at AS observed_at
         FROM {responses}
           AND EXISTS (
@@ -73,10 +73,10 @@ _WALK = """
         ORDER BY response.response_completed_at DESC, response.id DESC
         LIMIT 1"""
 _ANY_SEEN = f"""
-    LEFT JOIN LATERAL ({_WALK.format(responses=_RESPONSES, versions="{versions}")}
+    LEFT JOIN LATERAL ({WALK.format(responses=_RESPONSES, versions="{versions}")}
     ) AS seen ON true"""
 _ACCEPTED_SEEN = f"""
-    LEFT JOIN LATERAL ({_WALK.format(responses=_NEAR_RESPONSES, versions="{versions}")}
+    LEFT JOIN LATERAL ({WALK.format(responses=_NEAR_RESPONSES, versions="{versions}")}
     ) AS near ON true
     CROSS JOIN LATERAL (
         SELECT CASE WHEN near.observed_at IS NULL THEN (
@@ -97,7 +97,7 @@ _ACCEPTED_SEEN = f"""
         ) AS sighted
         WHERE route.by_profile AND {{versions}}
     ) AS looked_up ON true
-    LEFT JOIN LATERAL ({_WALK.format(
+    LEFT JOIN LATERAL ({WALK.format(
         responses=_RESPONSES + "\n          AND NOT route.by_profile", versions="{versions}")}
     ) AS walked ON true
     CROSS JOIN LATERAL (

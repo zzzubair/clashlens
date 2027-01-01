@@ -69,7 +69,7 @@
   "python/src/clashlens/league_decider.py": 14,
   "python/src/clashlens/league_history.py": 1,
   "python/src/clashlens/league_week.py": 42,
-  "python/src/clashlens/live_board.py": 5,
+  "python/src/clashlens/live_board.py": 4,
   "python/src/clashlens/login_sessions.py": 5,
   "python/src/clashlens/loss_rule.py": 18,
   "python/src/clashlens/maintenance_permit.py": 1,

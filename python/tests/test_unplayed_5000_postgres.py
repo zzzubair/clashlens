@@ -11,6 +11,8 @@ frozen Daily board, then read the live board.
 from __future__ import annotations
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import psycopg
@@ -592,6 +594,219 @@ def test_the_live_board_reads_only_saved_days_of_players_at_5000(
     assert _rows_read(search[0]["Plan"], "player_profile_effects") <= 18, search
     assert _rows_read(board[0]["Plan"], "api_player_daily_logs") == 0, board
     assert _rows_read(board[0]["Plan"], "player_profile_effects") == 0, board
+
+
+def _refresh(connection_info, monkeypatch, now) -> None:
+    worker = Database(connection_info)
+    monkeypatch.setattr(live_board, "_next_unplayed_refresh_at", float("-inf"))
+    try:
+        live_board.refresh_live_unplayed(worker, now=now)
+    finally:
+        worker.close()
+
+
+def test_the_refresh_reads_only_each_players_newest_profiles(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """31 December 2026: each refresh looked up the newest sighting of every
+    profile its players ever had, about 406,000, and took 113 seconds. Here a
+    player renamed 40 times goes back to their first name, then a check finds
+    no player and a newer response waits for the worker."""
+    def named(name: str) -> bytes:
+        return json.dumps({**json.loads(_season_zero(UNPLAYED)), "name": name}).encode()
+
+    def read(minute: int, body: bytes, status: int = 200) -> int:
+        return store_observation(
+            connection_info, archive_server, occurrence_key=f"read-{minute}",
+            endpoint="profile", body=body, http_status=status,
+            observed_at=DAY_2 + timedelta(hours=1, minutes=minute),
+            normalized_tag=UNPLAYED,
+        )[1]
+
+    now = DAY_2 + timedelta(hours=3)
+    with domain_database(database_url) as connection_info:
+        _run(connection_info, archive_server, _sweep(
+            connection_info, archive_server, DAY_2, {UNPLAYED: (named("First"), _log())}))
+        _run(connection_info, archive_server, [
+            read(minute, named(f"Name {minute}")) for minute in range(40)])
+        _refresh(connection_info, monkeypatch, now)
+        with psycopg.connect(connection_info) as connection:
+            before = [row[1] for row in _read_live_board(connection, now).rows]
+        _run(connection_info, archive_server, [read(50, named("First"))])
+        _run(connection_info, archive_server, [read(51, b'{"reason":"notFound"}', 404)])
+        read(52, named("Waiting"))
+
+        with psycopg.connect(connection_info, autocommit=True) as admin:
+            with psycopg.connect(connection_info) as holder:
+                holder.execute("LOCK TABLE live_unplayed_profiles IN EXCLUSIVE MODE")
+                with ThreadPoolExecutor(1) as pool:
+                    dropped = pool.submit(_refresh, connection_info, monkeypatch, now)
+                    while not admin.execute(
+                        """
+                        SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                        """
+                    ).fetchall():
+                        assert not dropped.done()
+                        time.sleep(0.01)
+                    dropped.result()
+            after_drop = [row[1] for row in _read_live_board(admin, now).rows]
+        _refresh(connection_info, monkeypatch, now)
+        with psycopg.connect(connection_info) as connection:
+            after = [row[1] for row in _read_live_board(connection, now).rows]
+            plan = connection.execute(
+                "EXPLAIN (ANALYZE, FORMAT JSON) " + live_board._REFRESH_UNPLAYED_SQL,
+                live_board.season_params(now),
+            ).fetchone()[0]
+
+    assert (before, after_drop, after) == (["Name 39"], ["Name 39"], ["First"])
+    assert _rows_read(plan[0]["Plan"], "player_profile_effects") <= 4, plan
+    assert _rows_read(plan[0]["Plan"], "player_profile_versions") <= 6, plan
+
+
+def test_the_refresh_finds_the_profile_the_full_search_finds(
+    database_url: str, monkeypatch
+) -> None:
+    """Each reading is the player's profile, its minute and how it was saved:
+    sighted, by a response still waiting or not found, or an older-format
+    profile with no sighting. They are saved in the order listed, so a later
+    one in the list with an earlier minute was processed late."""
+    now = DAY_2 + timedelta(hours=3)
+    season = ranked_day_for(now).official_season_id
+    profiles = {
+        "zero": (5000, "0", "conflict", "eligible"),
+        "renamed": (5000, "0", "conflict", "eligible"),
+        "signed": (5000, season, "accepted", "eligible"),
+        "played": (5040, season, "accepted", "eligible"),
+        "malformed": (5000, "00", "conflict", "eligible"),
+        "lower": (1450, season, "accepted", "ineligible"),
+    }
+    cases: dict[str, tuple[list[tuple[str, int, str]], str | None]] = {
+        "one": ([("zero", 1, "sighted")], "zero"),
+        "repeated": ([("zero", 1, "sighted"), ("renamed", 2, "sighted"),
+                      ("zero", 3, "sighted")], "zero"),
+        "processed late": ([("zero", 5, "sighted"), ("renamed", 3, "sighted")], "zero"),
+        "tied": ([("zero", 1, "sighted"), ("renamed", 1, "sighted")], "renamed"),
+        "tied, the older profile sighted last": (
+            [("zero", 1, "sighted"), ("renamed", 2, "sighted"),
+             ("renamed", 5, "sighted"), ("zero", 5, "sighted")], "renamed"),
+        "one profile twice at once": (
+            [("zero", 4, "sighted"), ("zero", 4, "sighted")], "zero"),
+        "waiting": ([("zero", 1, "sighted"), ("", 5, "waiting")], "zero"),
+        "only waiting": ([("", 5, "waiting")], None),
+        "older format": ([("zero", 1, "older"), ("renamed", 2, "older")], "renamed"),
+        "older format newest": ([("zero", 1, "sighted"), ("renamed", 3, "older")], "renamed"),
+        "older format tied": ([("zero", 3, "sighted"), ("renamed", 3, "older")], "renamed"),
+        "older format tied, saved first": (
+            [("renamed", 3, "older"), ("zero", 3, "sighted")], "zero"),
+        "older format passed": ([("renamed", 2, "older"), ("zero", 3, "sighted")], "zero"),
+        "rejected": ([("zero", 1, "sighted"), ("malformed", 2, "sighted")], None),
+        "playing": ([("zero", 1, "sighted"), ("played", 2, "sighted")], None),
+        "left Legend I": ([("signed", 1, "sighted"), ("lower", 2, "sighted")], None),
+        "promoted": ([("lower", 1, "sighted"), ("zero", 2, "sighted")], "zero"),
+        "signed up": ([("zero", 1, "sighted"), ("signed", 2, "sighted")], "signed"),
+    }
+    full_search = f"""
+        SELECT player.normalized_tag, unplayed.name, unplayed.id,
+               unplayed.observation_id, unplayed.sighted_at, sighting.observation_id
+        FROM players AS player
+        {live_board.CURRENT_PROFILE_JOINS}
+        JOIN LATERAL ({live_board.UNPLAYED_SEARCH_SQL}) AS unplayed ON true
+        LEFT JOIN player_profile_effects AS sighting ON sighting.id = unplayed.sighting_id
+        WHERE player.active ORDER BY player.id
+        """
+
+    def compare(at) -> dict[str, str]:
+        """The saved profile's name by case, after checking every saved
+        value against the full search."""
+        _refresh(connection_info, monkeypatch, at)
+        saved = connection.execute(
+            """
+            SELECT player.normalized_tag, saved.name, saved.profile_version_id,
+                   saved.observation_id, saved.sighted_at, saved.sighting_observation_id
+            FROM live_unplayed_profiles AS saved
+            JOIN players AS player ON player.id = saved.player_id ORDER BY player.id
+            """
+        ).fetchall()
+        assert saved == connection.execute(
+            full_search, live_board.season_params(at)).fetchall()
+        return {row[0]: row[1] for row in saved}
+
+    with domain_database(database_url) as connection_info, psycopg.connect(
+        connection_info, autocommit=True
+    ) as connection:
+        connection.execute("SET session_replication_role = replica")
+        for case, (readings, _) in cases.items():
+            player = connection.execute(
+                "INSERT INTO players (normalized_tag, active, eligibility_state)"
+                " VALUES (%s, true, 'eligible') RETURNING id", (case,)
+            ).fetchone()[0]
+            versions: dict[str, int] = {}
+            for number, (name, minute, how) in enumerate(readings):
+                read_at = DAY_2 + timedelta(hours=1, minutes=minute)
+                observation = connection.execute(
+                    """
+                    INSERT INTO collector_observations (
+                        occurrence_key, player_id, normalized_tag, endpoint,
+                        request_started_at, response_completed_at, http_status,
+                        response_hash, collector_version, key_label, evidence_headers,
+                        request_method, request_path, request_query,
+                        paging_envelope_state, source_adapter_version)
+                    VALUES (%s, %s, '#2PP', 'profile', %s, %s, 200, repeat('0', 64),
+                            'test', 'test', '{}', 'GET', '/v1/players/%%232PP', '',
+                            'not_applicable', 'test')
+                    RETURNING id
+                    """,
+                    (f"{case}-{number}", player, read_at, read_at),
+                ).fetchone()[0]
+                if how == "waiting":
+                    continue
+                if name not in versions:
+                    trophies, named_season, state, eligibility = profiles[name]
+                    versions[name] = connection.execute(
+                        """
+                        INSERT INTO player_profile_versions (
+                            player_id, observation_id, normalized_tag, endpoint_version,
+                            schema_version, parser_version, observed_at,
+                            source_http_status, name, trophies, league_tier_id,
+                            league_tier_name, eligibility_state, current_league_season_id,
+                            eligibility_reason, source_contract_state, profile_json)
+                        VALUES (%s, %s, %s, 'v1', 'v1', 'p1', %s, 200, %s, %s, 105000034,
+                                'Legend League', %s, %s, 'test', %s, '{}')
+                        RETURNING id
+                        """,
+                        (player, observation, case, read_at, name, trophies, eligibility,
+                         named_season, state),
+                    ).fetchone()[0]
+                if how == "sighted":
+                    connection.execute(
+                        """
+                        INSERT INTO player_profile_effects (
+                            profile_version_id, observation_id, effect_kind, observed_at,
+                            source_http_status, endpoint_version, schema_version,
+                            parser_version)
+                        VALUES (%s, %s, 'current_profile', %s, 200, 'v1', 'v1', 'p1')
+                        """,
+                        (versions[name], observation, read_at),
+                    )
+                if profiles[name][2] == "accepted":
+                    connection.execute(
+                        "UPDATE players SET current_profile_version_id = %s,"
+                        " current_observed_at = %s WHERE id = %s",
+                        (versions[name], read_at, player),
+                    )
+        found = compare(now)
+        connection.execute(
+            "UPDATE player_profile_versions SET source_contract_state = 'conflict'"
+            " WHERE normalized_tag = 'signed up' AND name = 'signed'")
+        corrected = compare(now)
+        next_season = compare(now + timedelta(days=28))
+
+    expected = {case: name for case, (_, name) in cases.items() if name}
+    assert found == expected
+    del expected["signed up"]
+    assert corrected == expected
+    assert next_season == expected
 
 
 def _reading_at_5000(connection, tag: str, read_at) -> tuple[int, int]:
