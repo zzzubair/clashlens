@@ -34,6 +34,20 @@ from .domain import (
 )
 from .stage_metrics import Laps
 
+_PERSPECTIVE_PLAYERS = """
+SELECT battle.ranked_day_start,
+       CASE p.perspective WHEN 'attacker' THEN battle.attacker_player_id
+                          ELSE battle.defender_player_id END
+FROM legend_battles AS battle
+JOIN battle_perspectives AS p ON p.battle_id = battle.id
+WHERE battle.id = ANY(%s::bigint[])
+"""
+"""SQL: the day and the player of each saved report of the battles ``%s``.
+
+The battles are found by id alone, and their day compared afterwards: with
+the day in the query, PostgreSQL whose statistics knew no day after 16
+December 2026 read all 94,195 battles of 19 December to find 3, in 137 ms."""
+
 
 def _battle_log_reset_baseline(
     connection: Any, claim: Claim
@@ -450,20 +464,13 @@ def complete_battle_log(
             ranked_day = ranked_day_for(battle_log.observed_at)
             live_player_ids = {reporter_id}
             if shared_state_changed_battle_ids:
-                perspective_players = connection.execute(
-                    """
-                    SELECT DISTINCT CASE p.perspective
-                        WHEN 'attacker' THEN battle.attacker_player_id
-                        ELSE battle.defender_player_id
-                    END AS player_id
-                    FROM legend_battles AS battle
-                    JOIN battle_perspectives AS p ON p.battle_id = battle.id
-                    WHERE battle.id = ANY(%s::bigint[])
-                      AND battle.ranked_day_start = %s
-                    """,
-                    (sorted(shared_state_changed_battle_ids), ranked_day.start),
-                ).fetchall()
-                live_player_ids.update(int(row[0]) for row in perspective_players)
+                live_player_ids.update(
+                    int(row[1])
+                    for row in connection.execute(
+                        _PERSPECTIVE_PLAYERS, (sorted(shared_state_changed_battle_ids),)
+                    ).fetchall()
+                    if row[0] == ranked_day.start
+                )
             source_failures = sorted(
                 (
                     row.outcome,
