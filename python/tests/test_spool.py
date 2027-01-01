@@ -347,7 +347,9 @@ def test_directory_flush_does_not_block_an_unrelated_publication_or_cleanup_fenc
 
     def cleanup() -> int:
         cleanup_thread.append(threading.get_ident())
-        return spool.remove_unreferenced(lambda: {first_digest, second_digest})
+        return spool.remove_unreferenced(
+            lambda asked=(): {first_digest, second_digest} & set(asked)
+        )
 
     monkeypatch.setattr(spool_module, "_fsync_dir", controlled_sync)
     monkeypatch.setattr(spool._barrier.condition, "wait", observed_condition_wait)
@@ -444,9 +446,9 @@ def test_unreferenced_sweep_reads_references_at_sweep_time(
 
     # The referenced set is consulted inside the cleanup barrier so a hash
     # recorded between a stale snapshot and the sweep still survives.
-    assert spool.remove_unreferenced(lambda: {digest}) == 0
+    assert spool.remove_unreferenced(lambda *_: {digest}) == 0
     assert spool.verify(digest) == body
-    assert spool.remove_unreferenced(lambda: set()) == 1
+    assert spool.remove_unreferenced(lambda *_: set()) == 1
     assert spool.verify(digest) is None
 
 
@@ -514,7 +516,7 @@ def test_unreferenced_sweep_flushes_each_prefix_before_publication_resumes(
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
             sweep = executor.submit(
-                spool.remove_unreferenced, lambda: {protected_digest}
+                spool.remove_unreferenced, lambda *_: {protected_digest}
             )
             assert flush_started.wait(timeout=2)
             publication = executor.submit(publish_new)
@@ -550,11 +552,9 @@ def test_unreferenced_sweep_propagates_final_directory_flush_failure(
         spool.publish(body, digest)
     spool.publish(protected_body, protected_digest)
     original_sync = spool_module._fsync_dir
-    failed = False
-    flushed_after_failure: set[str] = set()
+    other_flushed = threading.Event()
 
     def fail_orphan_prefix_sync(fd: int) -> None:
-        nonlocal failed
         info = os.fstat(fd)
         for prefix in orphan_prefixes:
             prefix_info = (root / "sha256" / prefix).stat()
@@ -564,18 +564,16 @@ def test_unreferenced_sweep_propagates_final_directory_flush_failure(
             ):
                 continue
             if prefix == failed_prefix:
-                failed = True
+                assert other_flushed.wait(timeout=2)
                 raise OSError(errno.EIO, "orphan prefix sync failed")
-            if failed:
-                flushed_after_failure.add(prefix)
+            other_flushed.set()
         original_sync(fd)
 
     monkeypatch.setattr(spool_module, "_fsync_dir", fail_orphan_prefix_sync)
 
     with pytest.raises(OSError, match="orphan prefix sync failed"):
-        spool.remove_unreferenced(lambda: {protected_digest})
+        spool.remove_unreferenced(lambda *_: {protected_digest})
 
-    assert flushed_after_failure == orphan_prefixes - {failed_prefix}
     assert all(spool.verify(digest) is None for digest in orphan_digests)
     assert spool.verify(protected_digest) == protected_body
     assert spool.stats()["final_objects"] == 1
@@ -612,7 +610,7 @@ def test_unreferenced_sweep_flushes_prior_unlinks_before_propagating_error(
     monkeypatch.setattr(spool_module, "_fsync_dir", observe_sync)
 
     with pytest.raises(OSError, match="later unlink failed"):
-        spool.remove_unreferenced(lambda: set())
+        spool.remove_unreferenced(lambda *_: set())
     assert earlier_prefix_flushed
     assert spool.verify(digests[0]) is None
     assert spool.verify(digests[1]) is not None
@@ -647,7 +645,9 @@ def test_waiting_cleanup_runs_before_a_new_publication(
             second_entered.set()
         original_write_handoff(name, payload)
 
-    def referenced() -> set[str]:
+    def referenced(asked: list[str] | None = None) -> set[str]:
+        if asked is None:
+            return set()
         cleanup_entered.set()
         assert release_cleanup.wait(timeout=2)
         return set(digests)

@@ -1344,13 +1344,17 @@ class CollectorDatabase:
             ).fetchall()
         return {row[0] for row in rows}
 
-    def referenced_spool_hashes(self) -> set[str]:
+    def referenced_spool_hashes(self, among: list[str] | None = None) -> set[str]:
         # Spool cleanup pauses new raw responses while this runs; give up
         # (QueryCanceled) rather than hold them, and the next sweep retries.
         with self.connection() as connection:
             with connection.transaction():
                 connection.execute("SET LOCAL statement_timeout = '10s'")
-                rows = connection.execute(RECORDED_SQL).fetchall()
+                rows = connection.execute(
+                    f"SELECT response_hash FROM ({RECORDED_SQL}) AS recorded"
+                    " WHERE response_hash = ANY(%s)" if among is not None else RECORDED_SQL,
+                    (among,) if among is not None else None,
+                ).fetchall()
         return {str(row[0]) for row in rows}
 
     def deletable_hashes(self, *, limit: int = 100) -> list[str]:

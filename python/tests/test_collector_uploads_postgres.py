@@ -79,6 +79,8 @@ def test_cleanup_batch_marks_only_deleted_eligible_copies(database_url: str) -> 
         assert database.deletable_hashes(limit=10) == [protected]
         assert deletable not in database.referenced_spool_hashes()
         assert processing in database.referenced_spool_hashes()
+        assert database.referenced_spool_hashes([deletable, processing]) == {processing}
+        assert database.referenced_spool_hashes([]) == set()
 
 
 def test_upload_claim_is_fenced_and_cleanup_waits_for_processing(

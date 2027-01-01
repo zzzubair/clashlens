@@ -54,7 +54,7 @@ class _Spool:
         reservation.publish(body, digest)
         self.write_handoff(name, payload)
 
-    def iter_handoffs(self) -> list[tuple[str, bytes]]:
+    def iter_handoffs(self, *, tidy: bool = True) -> list[tuple[str, bytes]]:
         return list(self.handoffs.items())
 
     def remove_handoff(self, name: str) -> None:
@@ -198,7 +198,7 @@ class _Store:
     def applied_occurrence_keys(self, _keys: list[str]) -> set[str]:
         return set()
 
-    def referenced_spool_hashes(self) -> set[str]:
+    def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
         return self.referenced
 
 

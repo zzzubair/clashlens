@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import hashlib
+import os
 import threading
 import time
 from dataclasses import replace
@@ -38,7 +39,7 @@ def test_recovery_replays_applied_then_received_order(
             assert serialized
             self.replayed.append(handoff.occurrence_key)
 
-        def referenced_spool_hashes(self) -> set[str]:
+        def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
             return set()
 
     spool = Spool(tmp_path / "spool", max_body_bytes=1024)
@@ -58,12 +59,131 @@ def test_recovery_replays_applied_then_received_order(
         with spool.reserve(1024) as reservation:
             spool.publish_handoff(body, digest, name, payload, reservation)
 
+    half_written = spool.root / ".handoff" / "handoff-crashed.tmp"
+    half_written.write_bytes(b"{")
+
     try:
         assert asyncio.run(collector.commits.recover()) == 2
+        assert not half_written.exists()
         assert store.replayed == replayed
         assert spool.iter_handoffs() == []
     finally:
         spool.close()
+
+
+class _TwoSaves(_Store):
+    """Two players' real saves at once: A's stops between writing its sidecar
+    and renaming it, until ``rename_a``."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__(Spool(root, max_body_bytes=4 << 20))  # type: ignore[arg-type]
+        self.collector = _collector(self.spool, self, self)  # type: ignore[arg-type]
+        self.a_wrote, self.rename_a = threading.Event(), threading.Event()
+        self.b_stopped, self.go_on_b = threading.Event(), threading.Event()
+        rename = os.rename
+
+        def rename_later(source, target, **kwargs) -> None:
+            if str(source).startswith("handoff-") and not self.a_wrote.is_set():
+                self.a_wrote.set()
+                assert self.rename_a.wait(timeout=10)
+            rename(source, target, **kwargs)
+
+        monkeypatch.setattr(os, "rename", rename_later)
+
+    async def fetch_player(self, _pool: str, tag: str, endpoint: str) -> FetchedResponse:
+        now = datetime.now(UTC)
+        return FetchedResponse(endpoint, tag.encode(), 200, now, now, "regular-1", {})
+
+    def record_response(self, handoff: Any) -> object:
+        self.referenced.add(handoff.response_hash)
+        return object()
+
+    def stop_b(self) -> None:
+        self.b_stopped.set()
+        assert self.go_on_b.wait(timeout=10)
+
+    async def run(self, before_b_goes_on: Any = None) -> list[Any]:
+        def save(number: int, tag: str) -> asyncio.Task[Any]:
+            return asyncio.create_task(self.collector.collect_player(
+                CollectorWork(number, tag, datetime.now(UTC)),
+                lane="ordinary", endpoints=("profile",),
+            ))
+
+        a = save(1, "#AAA")
+        assert await asyncio.to_thread(self.a_wrote.wait, 10)
+        b = save(2, "#BBB")
+        assert await asyncio.to_thread(self.b_stopped.wait, 10)
+        if before_b_goes_on is not None:
+            await asyncio.to_thread(before_b_goes_on)
+        self.go_on_b.set()
+        await asyncio.wait({b}, timeout=0.5)
+        self.rename_a.set()
+        return await asyncio.gather(a, b, return_exceptions=True)
+
+
+def test_a_failed_save_leaves_the_sidecar_another_is_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B finds the disk full. That pauses saves, and A's still lands."""
+    saves = _TwoSaves(tmp_path / "spool", monkeypatch)
+    link = os.link
+
+    def full_for_b(*args, **kwargs) -> None:
+        if saves.a_wrote.is_set():
+            saves.stop_b()
+            raise OSError(errno.ENOSPC, "No space left on device")
+        link(*args, **kwargs)
+
+    monkeypatch.setattr(os, "link", full_for_b)
+    asyncio.run(saves.run())
+
+    digest = hashlib.sha256(b"#AAA").hexdigest()
+    assert saves.referenced == {digest}
+    assert saves.spool.verify(digest) == b"#AAA"
+    assert not saves.collector.spool_health.io_failed
+    assert not saves.collector.spool_health.recovery_required
+    saves.spool.close()
+
+
+def test_closing_lets_two_running_saves_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing starts once B has begun and before it saves its bytes. Each
+    answer keeps its bytes, and a sidecar or a database row names them."""
+    saves = _TwoSaves(tmp_path / "spool", monkeypatch)
+    spool, publish = saves.spool, saves.spool.publish
+    written: list[str] = []
+    write_handoff = spool.write_handoff
+
+    def publish_later(body: bytes, *args: Any) -> None:
+        if body == b"#BBB":
+            saves.stop_b()
+        publish(body, *args)
+
+    def note_written(name: str, payload: bytes) -> None:
+        write_handoff(name, payload)
+        written.append(name)
+
+    monkeypatch.setattr(spool, "publish", publish_later)
+    monkeypatch.setattr(spool, "write_handoff", note_written)
+    closing = threading.Thread(target=spool.close)
+
+    def start_closing() -> None:
+        closing.start()
+        give_up = time.monotonic() + 10
+        while not spool._closed and time.monotonic() < give_up:
+            time.sleep(0.001)
+
+    asyncio.run(saves.run(start_closing))
+    closing.join(timeout=10)
+
+    assert not closing.is_alive()
+    assert len(written) == 2
+    reopened = Spool(spool.root, max_body_bytes=4 << 20)
+    reopened.remove_unreferenced(lambda *_: saves.referenced)
+    for body in (b"#AAA", b"#BBB"):
+        assert reopened.verify(hashlib.sha256(body).hexdigest()) == body
+    reopened.close()
 
 
 def test_cleanup_batch_acknowledges_a_file_already_removed_by_a_crash(
@@ -227,7 +347,7 @@ def test_normal_upload_shutdown_finishes_owned_upload_and_removes_its_raw_body(
             self.local_deleted |= deleted
             return len(deleted)
 
-        def referenced_spool_hashes(self) -> set[str]:
+        def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
             return digests - self.local_deleted
 
     store = UploadStore()

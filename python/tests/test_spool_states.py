@@ -187,7 +187,7 @@ def test_each_raw_body_stage_decides_what_cleanup_deletes(tmp_path: Path) -> Non
     database = {hashes[RawBodyStage.RECORDED], hashes[RawBodyStage.DELETABLE]}
 
     # The once-a-minute sweep removes only what nothing names.
-    assert spool.remove_unreferenced(lambda: database) == 1
+    assert spool.remove_unreferenced(lambda *_: database) == 1
     assert hashes[RawBodyStage.UNREFERENCED] not in spool.final_hashes()
     # Cleanup of finished uploads skips a body a sidecar names again.
     with spool.delete_unreferenced_batch() as delete:
