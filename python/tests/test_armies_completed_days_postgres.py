@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import psycopg
 from domain_test_support import domain_database
 from reset_scenarios_postgres_support import (
     SEASON,
@@ -65,3 +66,78 @@ def test_armies_leave_out_a_finished_day_until_it_is_counted(
         assert [(row["label"], row["usage_count"]) for row in view["rows"]] == [
             ("Thrower", 24 * len(days)),
         ]
+
+
+def test_armies_look_up_only_the_chosen_players_when_statistics_are_older_than_the_days(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """On 1 January 2027 the newest four Legend days were newer than
+    PostgreSQL's statistics, which then expected one saved count in them, not
+    137,000, and looked every one up on the boards: the first visits timed out
+    at 5 s. Here 2,000 other players have counts on both days and no place on
+    the boards, and the statistics are from before either day. The view's
+    numbers are the chosen players' alone, its first read looks up at most the
+    chosen players, and after another day is counted it reads that day too."""
+    first, second, third = day(9), day(10), day(11)
+    others = """
+        INSERT INTO army_package_day_counts (
+            ranked_day_start, population_player_id, exact_army_id, attacks,
+            one_star, two_star, three_star, destruction, trophies)
+        SELECT %s::timestamptz - n * interval '1 day', 1000000 + player, 0, 8, 0, 0, 8, 800, 320
+        FROM generate_series(%s::integer, %s) AS n, generate_series(1, 2000) AS player
+    """
+    lookups: list[int] = []
+    execute = psycopg.Connection.execute
+
+    def measured(connection, query, params=None, **kwargs):
+        if "label.type_id" in str(query):
+            plan = execute(
+                connection, f"EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) {query}", params
+            ).fetchone()[0][0]["Plan"]
+            lookups.append(most_loops(plan))
+        return execute(connection, query, params, **kwargs)
+
+    def most_loops(plan) -> int:
+        return max(plan["Actual Loops"], *map(most_loops, plan.get("Plans", [])), 0)
+
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, *PLAYERS)
+        for player in story.players.values():
+            player.battles = [
+                battle
+                for start in (first, second)
+                for battle in (attacks(start + timedelta(hours=8), *[40] * 8, army=THROWER)
+                               + defenses(start, *[30] * 8))
+            ]
+        story.reset(day(8), dict.fromkeys(PLAYERS, (5300, SEASON)))
+        story.reset(first, dict.fromkeys(PLAYERS, (5300, SEASON)))
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            connection.execute("ALTER TABLE army_package_day_counts SET (autovacuum_enabled = off)")
+            connection.execute(others, (first, 30, 39))
+            connection.execute("ANALYZE army_package_day_counts")
+        story.reset(second, dict.fromkeys(PLAYERS, (5380, SEASON)))
+        story.wait(timedelta(hours=1))
+        story.count_armies(second + timedelta(hours=7))
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(others, (first, 0, 0))
+        with monkeypatch.context() as patch:
+            patch.setattr(psycopg.Connection, "execute", measured)
+            before = story.served_army_types(second + timedelta(hours=8))
+        story.reset(third, dict.fromkeys(PLAYERS, (5460, SEASON)))
+        story.wait(timedelta(hours=1))
+        story.count_armies(third + timedelta(hours=7))
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(others, (second, 0, 0))
+        with monkeypatch.context() as patch:
+            patch.setattr(psycopg.Connection, "execute", measured)
+            after = story.served_army_types(third + timedelta(hours=8))
+
+    for view, days in ((before, [9]), (after, [9, 10])):
+        assert view is not None
+        assert view["collection_coverage"]["covered_days"][-len(days):] == days
+        assert [(row["label"], row["usage_count"]) for row in view["rows"]] == [
+            ("Thrower", 24 * len(days)),
+        ]
+    assert len(lookups) == 2
+    for view, most in zip((before, after), lookups, strict=True):
+        assert most <= len(view["collection_coverage"]["covered_days"]) * len(PLAYERS)
