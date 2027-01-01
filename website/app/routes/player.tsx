@@ -204,10 +204,28 @@ export async function loader({
   const origin = import("../server/blog.server").then(({ blogOrigin }) =>
     blogOrigin(request),
   );
+  const seasonsRead = getPlayerSeasons(normalizedTag);
+  // A day link from an ended Season opens that Season at the day. The address
+  // stays as linked: a redirect would drop a #battle- part the server never sees.
+  const day = url.searchParams.get("day") ?? "";
+  const dayReads = seasonsRead
+    .catch(() => [])
+    .then(async (seasons) => {
+      const daySeason =
+        selectedSeason === null && /^\d{4}-\d{2}-\d{2}$/.test(day)
+          ? seasonForDay(seasons, day)
+          : null;
+      if (daySeason === null) return { daySeason, results: null };
+      const results = await Promise.allSettled([
+        getPlayerSeason(normalizedTag, daySeason),
+        savedDay(linkedDay),
+      ]);
+      return { daySeason, results };
+    });
   const [playerResult, seasonsResult, historicalResult, refreshResult, lookupResult] =
     await Promise.allSettled([
       getPlayer(normalizedTag),
-      getPlayerSeasons(normalizedTag),
+      seasonsRead,
       selectedSeason === null
         ? Promise.resolve(null)
         : getPlayerSeason(normalizedTag, selectedSeason),
@@ -251,20 +269,11 @@ export async function loader({
   const seasons = seasonsResult.status === "fulfilled" ? seasonsResult.value : [];
   const seasonsError =
     seasonsResult.status === "rejected" ? await safeError(seasonsResult.reason) : null;
-  // A day link from an ended Season opens that Season at the day. The address
-  // stays as linked: a redirect would drop a #battle- part the server never sees.
-  const day = url.searchParams.get("day") ?? "";
-  const daySeason =
-    selectedSeason === null && /^\d{4}-\d{2}-\d{2}$/.test(day)
-      ? seasonForDay(seasons, day)
-      : null;
-  const [seasonResult, savedDayResult] =
-    daySeason === null
-      ? [historicalResult, ...(await chosenSeasonDay)]
-      : await Promise.allSettled([
-          getPlayerSeason(normalizedTag, daySeason),
-          savedDay(linkedDay),
-        ]);
+  const { daySeason, results } = await dayReads;
+  const [seasonResult, savedDayResult] = results ?? [
+    historicalResult,
+    ...(await chosenSeasonDay),
+  ];
   const historical = seasonResult.status === "fulfilled" ? seasonResult.value : null;
   const historicalError =
     seasonResult.status === "rejected" ? await safeError(seasonResult.reason) : null;
