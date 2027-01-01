@@ -101,14 +101,14 @@ def _pages(database: CollectorDatabase) -> int:
         ).fetchone()[0]
 
 
-def _refresh_poll_pages(database: CollectorDatabase, now: datetime) -> float:
-    """Pages a Refresh poll reads on a connection that makes both polls in turn."""
+def _poll_pages(database: CollectorDatabase, now: datetime, *, interactive: bool) -> float:
+    """Pages one of the two polls reads on a connection that makes both in turn."""
     for _ in range(POLLS):
         _polled(database, now, interactive=True)
         _polled(database, now, interactive=False)
     before = _pages(database)
     for _ in range(POLLS):
-        _polled(database, now, interactive=True)
+        _polled(database, now, interactive=interactive)
     return (_pages(database) - before) / POLLS
 
 
@@ -117,11 +117,11 @@ def test_refresh_poll_reads_no_other_lanes_dead_work(database_url: str) -> None:
         _finish_waited_checks(connection_info)
         database = CollectorDatabase(connection_info, max_size=1)
         try:
-            empty = _refresh_poll_pages(database, NOW)
+            empty = _poll_pages(database, NOW, interactive=True)
             refreshes = _refreshes(connection_info, *(
                 (f"#{tag}", "live_refresh", "pending", NOW - timedelta(seconds=n))
                 for n, tag in enumerate(("2PP", "8PP", "9PP"))))
-            waiting = _refresh_poll_pages(database, NOW)
+            waiting = _poll_pages(database, NOW, interactive=True)
             picked = _polled(database, NOW, interactive=True)
         finally:
             database.close()
@@ -209,7 +209,8 @@ def test_reset_polls_beside_refreshes_reach_the_published_board(
     database_url: str, archive_server, monkeypatch
 ) -> None:
     """The Reset's pairs, picked by the polls and read by the real worker, make
-    the Daily board, while a waiting Refresh is found without reading them.
+    the Daily board, while a waiting Refresh is found without reading them and
+    the Reset's own poll reads the waiting work once.
     Opponents are not tracked, so the Reset reads only the five."""
     tags, reset = ("#2PP", "#8PP", "#9PP", "#PPP", "#YPP"), day(4)
     with domain_database(database_url) as connection_info:
@@ -230,7 +231,8 @@ def test_reset_polls_beside_refreshes_reach_the_published_board(
         try:
             assert database.begin_reset(reset) is not None
             refresh = _refreshes(connection_info, ("#LPP", "live_refresh", "pending", reset))
-            pages = _refresh_poll_pages(database, reset + READ_AFTER)
+            pages = _poll_pages(database, reset + READ_AFTER, interactive=True)
+            reset_pages = _poll_pages(database, reset + READ_AFTER, interactive=False)
             found = _polled(database, reset + READ_AFTER, interactive=True)
             order = _collect_reset(story, database, reset, ended)
         finally:
@@ -243,6 +245,7 @@ def test_reset_polls_beside_refreshes_reach_the_published_board(
     assert {tag for _work_id, tag in order} == set(tags)
     assert _ranked(board) == ended
     assert pages <= POLL_PAGES, pages
+    assert reset_pages <= ONE_READ_PAGES, reset_pages
 
 
 def test_reset_poll_reads_waiting_work_once(database_url: str) -> None:
