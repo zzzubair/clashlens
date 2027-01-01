@@ -24,12 +24,20 @@ import {
 import { isCanonicalUuid } from "../lib/validation";
 import type { LoginIdentity } from "../server/auth.server";
 import { isProvider, isProviderSubject } from "../server/auth.server";
-import { isRecord, isString, PythonApiError } from "./python-response.server";
+import {
+  isCanonicalPlayerTag,
+  isInteger,
+  isRecord,
+  isString,
+  PythonApiError,
+} from "./python-response.server";
 import {
   REQUEST_TIMEOUT_MS,
   requestJson,
   requestJsonRaw,
 } from "./python-transport.server";
+
+export type OwnPlace = { tag: string; rank: number };
 
 export interface PythonClient {
   createAccount(
@@ -37,6 +45,7 @@ export interface PythonClient {
     idempotencyKey: string,
   ): Promise<ClashLensAccount>;
   getAccount(): Promise<ClashLensAccount>;
+  getOwnPlace(): Promise<OwnPlace | null>;
   updateAccount(
     input: AccountNameInput & { preferences: Record<string, unknown> },
     idempotencyKey: string,
@@ -105,6 +114,7 @@ export function createPythonClient(
     createAccount: (input, idempotencyKey) =>
       createAccount(input, idempotencyKey, identity),
     getAccount: () => getAccount(identity, accountReadTimeoutMs),
+    getOwnPlace: () => getOwnPlace(identity),
     updateAccount: (input, idempotencyKey) =>
       updateAccount(input, idempotencyKey, identity),
     listGroups: () => listGroups(identity),
@@ -194,6 +204,20 @@ async function getAccount(
     timeoutMs: timeoutMs,
   });
   return mappedOrMalformed(mapAccount(payload));
+}
+
+async function getOwnPlace(
+  identity: LoginIdentity | undefined,
+): Promise<OwnPlace | null> {
+  requireIdentity(identity);
+  const { tag, rank } = await requestJson<{ tag: unknown; rank: unknown }>(
+    "/v1/account/place",
+    { method: "GET", expectedKind: "own-place", identity },
+  );
+  if (tag === null && rank === null) return null;
+  return mappedOrMalformed(
+    isCanonicalPlayerTag(tag) && isInteger(rank) && rank > 0 ? { tag, rank } : null,
+  );
 }
 
 async function updateAccount(

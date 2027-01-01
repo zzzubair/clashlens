@@ -364,6 +364,35 @@ def get_public_user(
     }
 
 
+def get_own_place(
+    database: ApiDatabase,
+    account_id: int,
+    *,
+    now: datetime,
+    live_board: api_leaderboard.LiveBoardCache,
+) -> dict[str, Any]:
+    """The player the account's dashboard leads with and their Live
+    Leaderboard rank, as their card in ``get_public_user`` says it: the first
+    of its players tracked in Legend I. Both None without one on the board."""
+    with database.pool.connection() as connection:
+        players = connection.execute(
+            f"""
+            SELECT player.normalized_tag, {missing_profiles.TRACKED}
+            FROM verified_player_links AS link
+            JOIN players AS player ON player.id = link.player_id
+            WHERE link.account_id = %s
+            ORDER BY player.normalized_tag
+            LIMIT %s
+            """,
+            (account_id, PUBLIC_PLAYER_LIMIT),
+        ).fetchall()
+    tag = next((text_value(tag) for tag, tracked in players if tracked), None)
+    rank = None
+    if tag is not None:
+        rank = live_board.current(database, now).positions([tag]).get(tag)
+    return {"kind": "own-place", "tag": None if rank is None else tag, "rank": rank}
+
+
 def get_public_user_days(
     database: ApiDatabase, normalized_username: str, *, now: datetime
 ) -> dict[str, Any] | None:

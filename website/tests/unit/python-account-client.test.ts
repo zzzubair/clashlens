@@ -236,6 +236,25 @@ describe("server-only Python account client", () => {
     );
   });
 
+  it("reads the signed-in Clasher's place, and none when no player of theirs is on the board", async () => {
+    const answers = [
+      { kind: "own-place", tag: "#2PP", rank: 101 },
+      { kind: "own-place", tag: null, rank: null },
+      { kind: "own-place", tag: "#2PP", rank: null },
+    ];
+    const fetchMock = vi.fn(async () => jsonResponse(answers.shift()));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await importClient();
+    await expect(client.getOwnPlace()).resolves.toEqual({ tag: "#2PP", rank: 101 });
+    await expect(client.getOwnPlace()).resolves.toBeNull();
+    await expect(client.getOwnPlace()).rejects.toMatchObject({ status: 502 });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.pathname).toBe("/v1/account/place");
+    expect(new Headers(init.headers).get("x-clashlens-provider-subject")).toBe(
+      SUBJECT_B64URL,
+    );
+  });
+
   it("gives up on an unanswered account read at the navigation client's shorter limit", async () => {
     // Python never answers: the read ends only when its own time limit passes.
     vi.stubGlobal(
