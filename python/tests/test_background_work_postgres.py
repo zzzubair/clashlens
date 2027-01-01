@@ -7,6 +7,7 @@ way, and live responses fell to about 8,000 players over 2 minutes late.
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import threading
@@ -16,6 +17,14 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from army_ingestion_postgres_support import _live_row
 from domain_test_support import _processor, domain_database, store_observation, text
+from reset_scenarios_postgres_support import (
+    SEASON,
+    _ranked,
+    _story,
+    attacks,
+    day,
+    defenses,
+)
 
 from clashlens import army_ingestion, background_pacing, claimed_jobs
 from clashlens.background_pacing import (
@@ -468,6 +477,88 @@ def test_a_few_straggling_live_jobs_never_stop_background_work(database_url: str
     assert [len(claims) for claims in first] == [1, 1, 0]
     assert stopped == []
     assert [claim.work_type for claim in resumed] == ["redecode_army"]
+
+
+def test_late_work_split_across_waiting_states_counts_together(database_url: str) -> None:
+    """With 200 live jobs or more in each waiting state, 30 late ones, 1 in 20
+    of the 600 counted, stop background work and 29 do not, wherever they wait."""
+    with domain_database(database_url) as connection_info:
+        now = datetime.now(UTC)
+        late, strained = now - timedelta(minutes=3), now - timedelta(minutes=1)
+        modes = {}
+        with psycopg.connect(connection_info) as connection:
+            for state in ("pending", "waiting_dependency", "leased"):
+                _queue_live(connection_info, state, now - timedelta(seconds=5), count=230)
+                connection.execute(
+                    "UPDATE python_processing_jobs SET status = %(state)s,"
+                    " lease_owner = CASE WHEN %(state)s = 'leased' THEN 'lane' END,"
+                    " lease_token = CASE WHEN %(state)s = 'leased' THEN 'token' END,"
+                    " lease_expires_at = CASE WHEN %(state)s = 'leased' THEN now() END"
+                    " WHERE deduplication_key LIKE %(state)s || ':%%'", {"state": state})
+            for split in ((10, 10, 9), (10, 10, 10), (29, 0, 0), (0, 30, 0), (0, 0, 30), (1, 1, 200)):
+                for due_at in (strained, late):
+                    with connection.transaction(force_rollback=True):
+                        for state, count in zip(("pending", "waiting_dependency", "leased"), split,
+                                                strict=True):
+                            connection.execute(
+                                "UPDATE python_processing_jobs SET due_at = %s WHERE id IN (SELECT id"
+                                " FROM python_processing_jobs WHERE status = %s ORDER BY id LIMIT %s)",
+                                (due_at, state, count))
+                        modes[split, due_at] = background_pacing.background_allowance(
+                            connection, "python_processing_jobs_worker").mode
+    for (split, due_at), mode in modes.items():
+        behind = BackgroundMode.PAUSED if due_at == late else BackgroundMode.REDUCED
+        assert mode is (behind if sum(split) >= 30 else BackgroundMode.NORMAL), split
+
+
+def test_checking_for_late_live_work_stays_cheap_until_the_board_publishes(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """While live work keeps up, each check for room searches the queue a few
+    times, not once for every age in every waiting state: on 1 January 2027
+    those searches were a tenth of everything the database read from memory.
+    The two players have the 12 October Monday Reset's results."""
+    start, end = day(7), day(8)
+    first, second = "#2PP", "#8PP"
+    allowance, searches = background_pacing.background_allowance, []
+
+    def counted(connection, *args, **kwargs):
+        def total() -> int:
+            return connection.execute(
+                "SELECT sum(seq_scan + coalesce(idx_scan, 0)) FROM pg_stat_xact_user_tables"
+                " WHERE relname = 'python_processing_jobs'").fetchone()[0]
+
+        before = total()
+        result = allowance(connection, *args, **kwargs)
+        searches.append(total() - before)
+        return result
+
+    monkeypatch.setattr(background_pacing, "background_allowance", counted)
+    with domain_database(database_url) as connection_info:
+        story = _story(connection_info, archive_server, monkeypatch, first, second)
+        story.players[first].battles = (
+            attacks(start, 31, 40, 2, 31, 40, 40) + defenses(start, 40, 40, 40, 40, 0, 23))
+        story.players[second].battles = (
+            attacks(start, 26, 40, 29, 40) + defenses(start, 30, 31, 0))
+        story.reset(start, {first: (5000, SEASON), second: (5000, SEASON)})
+        story.reset(end, {first: (5001, SEASON), second: (5074, SEASON)})
+        with psycopg.connect(connection_info) as connection:
+            for location, tag, trophies in ((32000026, first, 5001), (32000087, second, 5074)):
+                body = json.dumps({"items": [{"tag": tag, "trophies": trophies}]}).encode()
+                connection.execute(
+                    "INSERT INTO game_ranking_pulls (boundary_at, purpose, location_id, requested_at,"
+                    " completed_at, http_status, body_gzip) VALUES (%s, 'country', %s, %s, %s, 200, %s)",
+                    (end, location, end, end, gzip.compress(body)))
+        assert story.unfinished_jobs() == []
+        board = _ranked(story.served_board(end))
+        with psycopg.connect(connection_info) as connection:
+            pulls = connection.execute(
+                "SELECT body_gzip FROM game_ranking_pulls WHERE boundary_at = %s", (end,)).fetchall()
+    for (body,) in pulls:
+        for player in json.loads(gzip.decompress(body))["items"]:
+            assert board[player["tag"]] == player["trophies"]
+    assert len(pulls) == 2 and searches
+    assert max(searches) <= 5, sorted(set(searches))
 
 
 def test_daily_results_keep_one_lane_each_while_live_work_stays_late(database_url: str) -> None:
