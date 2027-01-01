@@ -73,6 +73,7 @@ so the 05:20 settlement checks and live updates share the fourth claim.
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 from collections.abc import Callable, Collection
@@ -293,28 +294,33 @@ def background_allowance(
     under each waiting state's own attempt rule and claim index. A leased job,
     live or background, counts until it leaves its lease, even past expiry or
     on its last attempt: its transaction can still be running, and queue
-    maintenance moves dead ones out. The lease count is its own statement, so
-    it reads every background claim committed before this one took the permit.
+    maintenance moves dead ones out. The count is its own statement, so it
+    reads every background claim committed before this one took the permit.
+
+    Most claims find few live jobs strained, and late ones are strained too,
+    so under ``LIVE_LAG_MIN_JOBS`` strained neither lag rule can apply and
+    the waiting and late jobs go uncounted. One pass over the leased jobs
+    answers every question about them: dead entries of finished jobs make
+    each pass slow. Strained and late stop at ``decisive``, the highest the
+    threshold can be, so counting further cannot change the mode.
     """
     from .db import PYTHON_LIVE_PRIORITY, PYTHON_RESET_PRIORITY
     from .job_contracts import PYTHON_BACKFILL_PRIORITY, supported_job_filter
 
     supported_filter, params = supported_job_filter("job", claim=True)
-    tries = "job.attempt_count < job.max_attempts"
+    live = f"""job.priority = ANY(%(live_priorities)s::integer[])
+        AND job.work_type = ANY(%(live_work_types)s::text[]) AND {supported_filter}"""
+    decisive = math.ceil(max(LIVE_LAG_MIN_JOBS, LIVE_LAG_SHARE * (3 * LIVE_COUNT_CAP)))
 
-    def live_waiting(seconds: str) -> str:
+    def due(seconds: int) -> str:
+        return f"job.due_at <= statement_timestamp() - {seconds} * interval '1 second'"
+
+    def queued(seconds: int, cap: int) -> str:
         return " + ".join(f"""(SELECT count(*) FROM (
-            SELECT FROM {jobs_relation} AS job
-            LEFT JOIN collector_observations AS source_observation
-                ON source_observation.id = COALESCE(job.observation_id, job.replay_observation_id)
-            WHERE job.priority = ANY(%(live_priorities)s::integer[]) AND {state}
-              AND job.due_at <= statement_timestamp() - %({seconds})s * interval '1 second'
-              AND job.work_type = ANY(%(live_work_types)s::text[])
-              AND {supported_filter}
-            LIMIT %(live_cap)s) AS capped)""" for state in (
-            f"job.state IN ('pending', 'waiting_retry') AND {tries}",
+            SELECT FROM {jobs_relation} AS job WHERE {state} AND {due(seconds)} AND {live}
+            LIMIT {cap}) AS capped)""" for state in (
+            "job.state IN ('pending', 'waiting_retry') AND job.attempt_count < job.max_attempts",
             "job.state = 'waiting_dependency'",
-            "job.state = 'leased'",
         ))
     if not _take_permit(connection, wait):
         return Allowance(BackgroundMode.PERMIT_BUSY)
@@ -327,10 +333,23 @@ def background_allowance(
     # 0.4 ms a run instead of about 15 ms planning it with the permit held.
     bulk, rechecks, waiting, strained, late, lock_wait = connection.execute(ClientCursor(
         connection).mogrify(f"""
-        SELECT count(*) FILTER (WHERE priority = %(backfill_priority)s),
-               count(*) FILTER (WHERE priority = %(recheck_priority)s),
-               {live_waiting("live_due")}, {live_waiting("live_strain")},
-               {live_waiting("live_lag_pause")},
+        WITH leased AS MATERIALIZED (
+            SELECT count(*) FILTER (WHERE job.priority = %(backfill_priority)s) AS bulk,
+                   count(*) FILTER (WHERE job.priority = %(recheck_priority)s) AS rechecks,
+                   count(*) FILTER (WHERE {due(0)} AND {live}) AS waiting,
+                   count(*) FILTER (WHERE {due(LIVE_STRAIN_SECONDS)} AND {live}) AS strained,
+                   count(*) FILTER (WHERE {due(LIVE_LAG_PAUSE_SECONDS)} AND {live}) AS late
+            FROM {jobs_relation} AS job WHERE job.state = 'leased'
+        ), strain AS MATERIALIZED (
+            SELECT least(strained, {decisive}) + {queued(LIVE_STRAIN_SECONDS, decisive)} AS jobs
+            FROM leased
+        )
+        SELECT bulk, rechecks,
+               CASE WHEN strain.jobs >= {LIVE_LAG_MIN_JOBS}
+               THEN least(waiting, {LIVE_COUNT_CAP}) + {queued(0, LIVE_COUNT_CAP)} ELSE 0 END,
+               strain.jobs,
+               CASE WHEN strain.jobs >= {LIVE_LAG_MIN_JOBS}
+               THEN least(late, {decisive}) + {queued(LIVE_LAG_PAUSE_SECONDS, decisive)} ELSE 0 END,
                CASE WHEN EXISTS (
                    SELECT FROM pg_stat_activity
                    WHERE datname = current_database() AND usename = current_user
@@ -342,17 +361,13 @@ def background_allowance(
                      AND session.usename = current_user
                      AND NOT blocked.granted AND blocked.waitstart <= {since})
                ELSE false END
-        FROM {jobs_relation} WHERE state = 'leased'
+        FROM leased, strain
         """,
         {
             **params,
             "backfill_priority": PYTHON_BACKFILL_PRIORITY,
             "recheck_priority": DAY_RECHECK_PRIORITY,
             "live_priorities": [PYTHON_LIVE_PRIORITY, PYTHON_RESET_PRIORITY],
-            "live_due": 0,
-            "live_lag_pause": LIVE_LAG_PAUSE_SECONDS,
-            "live_strain": LIVE_STRAIN_SECONDS,
-            "live_cap": LIVE_COUNT_CAP,
             "lock_strain": LOCK_STRAIN_SECONDS,
             "live_work_types": list(LIVE_WORK_TYPES),
         },
