@@ -50,6 +50,7 @@
   "test_board_crossing_postgres.py": 32.6,
   "test_board_later_reading_postgres.py": 72.0,
   "test_board_row_change_postgres.py": 3.1,
+  "test_board_statistics_postgres.py": 6.0,
   "test_board_transcript_postgres.py": 33.3,
   "test_bookkeeping_storage_postgres.py": 1.5,
   "test_boundary_manifest_postgres.py": 2.7,

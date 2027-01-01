@@ -390,13 +390,9 @@ def complete_analytics(database: Database, claim: Claim) -> None:
     snapshot_input_hash = _hash_input(
         claim.input_json.get("snapshot_input_hash"), "snapshot_input_hash"
     )
-    # Each stored row of the day's selected battle logs, once per log that
-    # returned it, in each storage layout the compatibility view
-    # battle_log_observation_source_rows lists. That view expands every
-    # stored log before the day filter applies, so this selects the logs
-    # first. A legacy row counts once per evidence version, as in the view;
-    # the newer layouts' latest-evidence lookup returns one row and is
-    # omitted.
+    # Each stored row of the selected battle logs, once per log that returned
+    # it, in each storage layout the view battle_log_observation_source_rows
+    # lists. A legacy row counts once per evidence version, as in the view.
     occurrences = """
         SELECT source.id AS source_row_id, log.parser_version
         FROM selected_log AS log
@@ -567,32 +563,40 @@ def complete_analytics(database: Database, claim: Claim) -> None:
             prior_snapshot_id = int(snapshot[2]) if snapshot[2] is not None else None
             # Malformed rows, other than "no opponent, no battle" rows, and
             # rows without an army share code, counted per log that returned
-            # them. A row counted here is in both lenses'
-            # samples, so one count serves both. Each distinct row's stored
-            # JSON is read once, however many logs returned it.
+            # them; one count serves both lenses. Counted per player, whose
+            # logs mostly repeat the same rows, then each row's stored JSON is
+            # read once, in storage order (OFFSET 0 keeps it a lookup by id).
             no_opponent = battle.no_opponent_row_sql(
                 "source", "counted.parser_version"
             )
             quality = connection.execute(
                 f"""
-                WITH selected_log AS MATERIALIZED (
-                    SELECT log.id, log.parsed_payload_id, log.player_id,
-                           log.parser_version
-                    FROM battle_log_observations AS log
-                    JOIN leaderboard_snapshot_entries AS se
-                      ON se.snapshot_id = %s AND se.player_id = log.player_id
-                    WHERE log.observed_at >= %s
-                      AND log.observed_at < %s
-                ), counted AS (
-                    SELECT source_row_id, parser_version,
-                           count(*) AS occurrences
-                    FROM ({occurrences}) AS occurrence
-                    GROUP BY source_row_id, parser_version
-                )
                 SELECT COALESCE(sum(counted.occurrences), 0)
-                FROM counted
-                JOIN battle_source_rows AS source
-                  ON source.id = counted.source_row_id
+                FROM (
+                    SELECT own.*
+                    FROM leaderboard_snapshot_entries AS se
+                    CROSS JOIN LATERAL (
+                        WITH selected_log AS MATERIALIZED (
+                            SELECT log.id, log.parsed_payload_id, log.player_id,
+                                   log.parser_version
+                            FROM battle_log_observations AS log
+                            WHERE log.player_id = se.player_id
+                              AND log.observed_at >= %s
+                              AND log.observed_at < %s
+                        )
+                        SELECT source_row_id, parser_version,
+                               count(*) AS occurrences
+                        FROM ({occurrences}) AS occurrence
+                        GROUP BY source_row_id, parser_version
+                    ) AS own
+                    WHERE se.snapshot_id = %s
+                    ORDER BY own.source_row_id
+                ) AS counted
+                CROSS JOIN LATERAL (
+                    SELECT * FROM battle_source_rows
+                    WHERE id = counted.source_row_id
+                    OFFSET 0
+                ) AS source
                 WHERE (
                       source.outcome = 'malformed_legend_row'
                       AND NOT {no_opponent}
@@ -606,7 +610,7 @@ def complete_analytics(database: Database, claim: Claim) -> None:
                       )
                    )
                 """,
-                (snapshot_id, period_start, period_end),
+                (period_start, period_end, snapshot_id),
             ).fetchone()
             assert quality is not None
             missing_code_count = 0
@@ -615,43 +619,44 @@ def complete_analytics(database: Database, claim: Claim) -> None:
                 ("offense", "attacker"),
                 ("defense", "defender"),
             ):
+                # A battle is saved under the Legend day its reports' times
+                # belong to. OFFSET 0 keeps the reports a lookup per battle:
+                # statistics lag the newest days, and PostgreSQL read every
+                # saved report instead.
                 sample_rows = connection.execute(
-                    """
-                    SELECT *
+                    f"""
+                    SELECT b.id AS battle_id, b.disagreement_state, e.stars,
+                           e.army_share_code, e.id AS evidence_id, e.source_row_id,
+                           e.observation_id, e.source_observed_at,
+                           e.battle_timestamp
                     FROM (
-                        SELECT DISTINCT ON (b.id)
-                               b.id AS battle_id, b.disagreement_state, e.stars,
-                               e.army_share_code, e.id AS evidence_id, e.source_row_id,
-                               e.observation_id, e.source_observed_at,
-                               e.battle_timestamp
+                        SELECT id, disagreement_state,
+                               {perspective}_player_id AS player_id
+                        FROM legend_battles
+                        WHERE ranked_day_start = %s
+                        ORDER BY id
+                    ) AS b
+                    JOIN leaderboard_snapshot_entries AS se
+                      ON se.snapshot_id = %s AND se.player_id = b.player_id
+                    CROSS JOIN LATERAL (
+                        SELECT e.*
                         FROM battle_perspectives AS p
-                        JOIN legend_battles AS b ON b.id = p.battle_id
                         JOIN battle_evidence AS e ON e.id = p.evidence_id
                         JOIN battle_source_rows AS source_row
                           ON source_row.id = e.source_row_id
-                        JOIN leaderboard_snapshot_entries AS se
-                          ON se.snapshot_id = %s
-                         AND se.player_id = CASE
-                             WHEN p.perspective = 'attacker'
-                                 THEN b.attacker_player_id
-                             ELSE b.defender_player_id
-                         END
-                        WHERE p.perspective = %s
-                          AND e.reporting_player_id = CASE
-                             WHEN p.perspective = 'attacker'
-                                 THEN b.attacker_player_id
-                             ELSE b.defender_player_id
-                          END
+                        WHERE p.battle_id = b.id
+                          AND p.perspective = %s
+                          AND e.reporting_player_id = b.player_id
                           AND source_row.outcome = 'valid_legend'
                           AND e.army_share_code IS NOT NULL
                           AND e.army_share_code <> ''
                           AND e.battle_timestamp >= %s
                           AND e.battle_timestamp < %s
-                        ORDER BY b.id, p.source_observed_at DESC, e.id DESC
-                    ) AS latest
-                    ORDER BY latest.battle_timestamp, latest.battle_id
+                        OFFSET 0
+                    ) AS e
+                    ORDER BY e.battle_timestamp, b.id
                     """,
-                    (snapshot_id, perspective, *battle_window(period_start)),
+                    (period_start, snapshot_id, perspective, *battle_window(period_start)),
                 ).fetchall()
                 sample_size = len(sample_rows)
                 three_star_count = sum(int(row[2]) == 3 for row in sample_rows)
