@@ -15,8 +15,7 @@ import {
   type LoaderFunctionArgs,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
-import analyticsSheetStyles from "../analytics-sheet.css?url";
-import analyticsStyles from "../analytics.css?url";
+import { routeStyleLinks } from "../lib/keep-page";
 import {
   getArmyAnalytics,
   getArmySeasons,
@@ -44,10 +43,7 @@ import { seasonDates, unavailableSeasonDates } from "../lib/season-end";
 import type { Route } from "./+types/army-analytics";
 
 export function links() {
-  return [
-    { rel: "stylesheet", href: analyticsStyles },
-    { rel: "stylesheet", href: analyticsSheetStyles },
-  ];
+  return routeStyleLinks("routes/army-analytics");
 }
 
 // Filters change the view, not the page, so every view shares one address.

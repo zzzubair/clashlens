@@ -39,7 +39,6 @@ import { SeasonHeatMap, heatDays } from "../components/SeasonSummary";
 import { SelectedSeason } from "../components/SelectedSeason";
 import { TagSearchAgain } from "../components/TagSearchAgain";
 import { TrophyLine } from "../components/TrophyLine";
-import detailsStyles from "../details.css?url";
 import { pageMeta } from "../lib/blog";
 import type {
   HistoricalSeasonSummary,
@@ -55,7 +54,7 @@ import type {
   WebsiteErrorResponse,
 } from "../lib/contracts";
 import type { PlayerCrew } from "../lib/crew-contracts";
-import { automaticRefreshAcceptedHere } from "../lib/keep-page";
+import { automaticRefreshAcceptedHere, routeStyleLinks } from "../lib/keep-page";
 import {
   dayEnd,
   dayReasons,
@@ -98,7 +97,7 @@ import "../season-summary.css";
 import "../legend-log.css";
 
 export function links() {
-  return [{ rel: "stylesheet", href: detailsStyles }];
+  return routeStyleLinks("routes/player");
 }
 
 export interface PlayerLoaderData {
