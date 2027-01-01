@@ -131,7 +131,11 @@ def _refresh_one(
     collection_done = total > 0 and collected + not_collected == total
     if collection_done:
         _first_seen(record, changes, Milestone.COLLECTION_FINISHED, finished_at)
-    if record[Milestone.PROOF_PROCESSED] is None and collection_done:
+    if (
+        record[Milestone.PROOF_PROCESSED] is None
+        and collection_done
+        and not _reading_unprocessed(connection, boundary_at, sweep_id)
+    ):
         pending, gone, processed_at = connection.execute(
             """
             SELECT count(*) FILTER (WHERE processing.jobs > 0 AND NOT processing.done),
@@ -202,6 +206,41 @@ def _refresh_one(
         (*changes.values(), boundary_at),
     )
     return _record(connection, boundary_at)
+
+
+def _reading_unprocessed(connection: Any, boundary_at: datetime, sweep_id: int) -> bool:
+    """Whether any reading still blocks PROOF_PROCESSED, stopping at the first.
+
+    A Reset with a reading that failed for good stays blocked until it leaves
+    the recheck window, so its thousands of others are not read every minute.
+    The subqueries keep each step an index lookup, and only a reading without
+    a job needs its observation.
+    """
+    return connection.execute(
+        """
+        SELECT EXISTS (
+            SELECT FROM collector_work AS work
+            CROSS JOIN LATERAL unnest(
+                ARRAY[work.profile_observation_id, work.battle_log_observation_id,
+                      work.league_history_observation_id] || work.replaced_observation_ids
+            ) AS reading (observation_id)
+            CROSS JOIN LATERAL (
+                SELECT bool_or(job.state = 'complete') AS done
+                FROM python_processing_jobs_worker AS job
+                WHERE COALESCE(job.observation_id, job.replay_observation_id)
+                      = reading.observation_id
+            ) AS processing
+            WHERE work.sweep_id = %s AND work.kind = 'reset_baseline'
+              AND reading.observation_id IS NOT NULL
+              AND NOT COALESCE(
+                  processing.done,
+                  (SELECT observation.created_at < %s
+                   FROM collector_observations AS observation
+                   WHERE observation.id = reading.observation_id),
+                  false))
+        """,
+        (sweep_id, boundary_at),
+    ).fetchone()[0]
 
 
 def _first_seen(
