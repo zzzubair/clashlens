@@ -23,7 +23,7 @@
   "python/src/clashlens/api_leaderboard.py": 1,
   "python/src/clashlens/api_live_clan.py": 3,
   "python/src/clashlens/api_overlays.py": 8,
-  "python/src/clashlens/api_player_lookup.py": 18,
+  "python/src/clashlens/api_player_lookup.py": 16,
   "python/src/clashlens/api_player_presentation.py": 6,
   "python/src/clashlens/api_players.py": 55,
   "python/src/clashlens/archive.py": 4,
