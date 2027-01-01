@@ -497,7 +497,7 @@ class Database:
         # queued a day ahead are not a backlog, and on 7 Oct 2026 21,887 of
         # them read as one. Overdue work is also counted by kind, so slow
         # daily results never hide behind fast responses; only overdue rows
-        # are read for that, 53 ms on 8 Oct 2026.
+        # are read for that; clock_timestamp() would read every waiting row.
         with self.pool.connection() as connection:
             row = connection.execute(
                 """
@@ -530,7 +530,7 @@ class Database:
                        count(*), extract(epoch FROM clock_timestamp() - min(due_at))
                 FROM python_processing_jobs_worker
                 WHERE state IN ('pending', 'waiting_retry', 'waiting_dependency')
-                  AND due_at <= clock_timestamp()
+                  AND due_at <= statement_timestamp()
                 GROUP BY 1
                 """,
                 (list(job_contracts.RESPONSE_WORK_TYPES), list(job_contracts.POPULATION_BUILD_WORK_TYPES)),

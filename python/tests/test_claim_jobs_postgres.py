@@ -115,6 +115,53 @@ def test_queue_health_counts_overdue_and_scheduled_later_work_apart(
     assert health["oldest_due_seconds"] > 0
 
 
+def test_queue_health_reads_scheduled_work_only_once(database_url: str) -> None:
+    scheduled = 5000
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO python_processing_jobs (
+                    work_type, deduplication_key, input_json, status, due_at,
+                    parser_version, processing_version, domain_rule_version,
+                    analytics_rule_version
+                )
+                SELECT 'reconcile_ranked_day', 'scheduled:' || i,
+                       '{"player_id": 1, "ranked_day_start": "2026-08-01T05:00:00Z"}',
+                       (ARRAY['pending', 'waiting_retry', 'waiting_dependency'])[1 + i %% 3],
+                       clock_timestamp()
+                           + CASE WHEN i <= 3 THEN -1 ELSE 1 END * interval '1 day',
+                       'supercell-source-parser-v1', 'clashlens-domain-processing-v1',
+                       'clashlens-domain-rules-v1', 'legend-analytics-v1'
+                FROM generate_series(1, %s + 3) AS i
+                """,
+                (scheduled,),
+            )
+            connection.execute("ANALYZE python_processing_jobs")
+
+            def rows_read() -> int:
+                return connection.execute(
+                    """
+                    SELECT (SELECT seq_tup_read FROM pg_stat_user_tables
+                            WHERE relname = 'python_processing_jobs')
+                         + (SELECT sum(idx_tup_read) FROM pg_stat_user_indexes
+                            WHERE relname = 'python_processing_jobs')
+                    """
+                ).fetchone()[0]
+
+            database = Database(connection_info, max_size=1)
+            try:
+                before = rows_read()
+                health = database.queue_health()
+                database.scalar("SELECT pg_stat_force_next_flush()")
+                read = rows_read() - before
+            finally:
+                database.close()
+    assert (health["overdue"], health["scheduled_later"]) == (3, scheduled)
+    assert health["kinds"]["results"]["overdue"] == 3
+    assert scheduled <= read < scheduled * 1.5
+
+
 @pytest.mark.parametrize(
     ("endpoint", "parser_version", "claimable"),
     [
