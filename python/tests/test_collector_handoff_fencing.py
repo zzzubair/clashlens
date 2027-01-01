@@ -390,25 +390,29 @@ def test_only_known_unchanged_responses_skip_the_spool() -> None:
     assert spool.handoffs == {}
 
 
-def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held() -> None:
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held(confirmed: bool) -> None:
+    """#2P0P and #2P2G once shared one of 4,096 save locks."""
+
     class CompactingStore(_Store):
         checks = 0
 
         def record_unchanged_response(self, _handoff: Any) -> bool:
             self.checks += 1
-            return True
+            return confirmed
 
     spool = _Spool()
     store = CompactingStore(spool)
     collector = _collector(spool, store, _Client(spool))
     now = datetime.now(UTC)
-    held, other = (CollectorWork(1, tag, now) for tag in ("#200C", "#2022"))
+    held, other = (CollectorWork(1, tag, now) for tag in ("#2P0P", "#2P2G"))
     publishing, release = threading.Event(), threading.Event()
     publish = spool.publish_handoff
 
     def blocked_publish(body, digest, name, payload, reservation):
-        publishing.set()
-        assert release.wait(timeout=5)
+        if b'"#2P0P"' in payload:
+            publishing.set()
+            assert release.wait(timeout=5)
         return publish(body, digest, name, payload, reservation)
 
     async def scenario() -> None:
@@ -441,8 +445,61 @@ def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held() -> None:
 
     assert store.checks == 1
     assert [handoff.identity_key for handoff in store.handoffs] == [
-        "#200C", "#2022", "#200C", "#200C",
+        "#2P0P", "#2P2G", *([] if confirmed else ["#2P2G"]), "#2P0P", "#2P0P",
     ]
+    assert not collector.commits._handoff_locks
+
+
+@pytest.mark.parametrize("cancelled", ["holder", "waiter"])
+def test_cancelling_a_save_keeps_the_players_others_in_order(cancelled: str) -> None:
+    """A cancelled holder's answer reached the disk, so nothing passes it before a restart."""
+    spool = _Spool()
+    store = _Store(spool)
+    bodies = [b"first", b"second", b"third"]
+    client = _Profiles(spool, bodies.copy())
+    collector = _collector(spool, store, client)
+    publishing, release = threading.Event(), threading.Event()
+    publish = spool.publish_handoff
+
+    def blocked_publish(body, *args):
+        if body == b"first":
+            publishing.set()
+            assert release.wait(timeout=5)
+        return publish(body, *args)
+
+    spool.publish_handoff = blocked_publish
+
+    async def scenario() -> list[Any]:
+        holder = asyncio.create_task(_poll_profile(collector))
+        assert await asyncio.to_thread(publishing.wait, 2)
+        saves = [holder]
+        for _ in range(2):
+            saves.append(asyncio.create_task(_poll_profile(collector)))
+            while client.fetch_count < len(saves):
+                await asyncio.sleep(0)
+            await asyncio.sleep(0.1)
+        saves[0 if cancelled == "holder" else 1].cancel()
+        await asyncio.sleep(0)
+        release.set()
+        return await asyncio.gather(*saves, return_exceptions=True)
+
+    results = asyncio.run(scenario())
+
+    hashes = [hashlib.sha256(body).hexdigest() for body in bodies]
+    saved = [handoff.response_hash for handoff in store.handoffs]
+    if cancelled == "holder":
+        assert isinstance(results[0], asyncio.CancelledError)
+        assert results[1:] == [["capacity_paused"]] * 2
+        assert saved == []
+        assert len(spool.handoffs) == 1
+    else:
+        assert isinstance(results[1], asyncio.CancelledError)
+        assert results[::2] == [["recorded"]] * 2
+        assert saved == hashes[::2]
+        assert spool.handoffs == {}
+    assert collector.spool_health.recovery_required is (cancelled == "holder")
+    results.clear()
+    assert not collector.commits._handoff_locks
 
 
 def test_refresh_is_saved_while_an_unchanged_check_waits() -> None:

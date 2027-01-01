@@ -333,8 +333,8 @@ def test_stopping_ends_lock_retries_and_keeps_the_saved_response(held: str) -> N
 def test_a_held_player_never_delays_another_players_reset_or_regular_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # #2P0P and #2P2G share one disk-write lock. A worker holds #2P0P from
-    # before 05:00 until after the Reset pair for #2P2G must finish.
+    # A worker holds #2P0P from before 05:00 until after the Reset pair for
+    # #2P2G must finish.
     reset_at = datetime(2026, 10, 5, 5, tzinfo=UTC)
 
     class Clock(datetime):
@@ -403,12 +403,6 @@ def test_a_held_player_never_delays_another_players_reset_or_regular_checks(
     store = ResetStore(spool)
     client = Client(spool)
     collector = _collector(spool, store, client)
-    now = datetime.now(UTC)
-    # Both players share one disk-write lock, so the first one's held save
-    # is what the second one must not wait behind.
-    assert collector.commits._handoff_lock(
-        _handoff_for(collector, "#2P0P", now)
-    ) is collector.commits._handoff_lock(_handoff_for(collector, "#2P2G", now))
 
     async def scenario() -> None:
         stop = asyncio.Event()
@@ -440,15 +434,6 @@ def test_a_held_player_never_delays_another_players_reset_or_regular_checks(
     assert store.completed == [7]
     assert client.tags[0] == "#2P0P"
     assert client.tags.index("#2P2G") < client.tags.index("#2Q2G")
-
-
-def _handoff_for(collector: collector_module.Collector, tag: str, now: datetime) -> ResponseHandoff:
-    body = tag.encode()
-    return collector._make_handoff(
-        CollectorWork(1, tag, now),
-        FetchedResponse("profile", body, 200, now, now, "regular-1", {}),
-        hashlib.sha256(body).hexdigest(),
-    )
 
 
 def test_a_save_left_at_stop_keeps_later_saves_from_committing_first() -> None:
