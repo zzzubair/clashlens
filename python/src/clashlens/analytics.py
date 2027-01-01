@@ -5,7 +5,7 @@ import json
 from array import array
 from datetime import UTC, datetime
 from fractions import Fraction
-from itertools import groupby
+from itertools import chain, groupby
 from time import monotonic, sleep
 from typing import Any, NamedTuple
 
@@ -213,18 +213,26 @@ GROUP BY battle.attacker_player_id, battle.ranked_day_start
 
 _CHANGED_ATTACKS_SQL = """
 -- The same counts for each player's Legend day that a report numbered above
--- ``settled`` is about. A new battle, a late one and a corrected one all save
--- a new report.
+-- ``settled`` is about (``reported``): a new battle, a late one and a
+-- corrected one all save a new report. Everyone with an attack ``today`` is
+-- counted for it too, so a change that saved no report is soon put right.
 WITH changed AS MATERIALIZED (
-    SELECT DISTINCT battle.attacker_player_id, battle.ranked_day_start
-    FROM battle_evidence AS evidence
-    JOIN legend_battles AS battle ON battle.id = evidence.battle_id
-    WHERE evidence.id > %(settled)s AND evidence.perspective = 'attacker'
-      AND battle.ranked_day_start >= %(season_start)s
-      AND battle.ranked_day_start < %(cutoff)s
+    SELECT attacker_player_id, ranked_day_start, bool_or(reported) AS reported
+    FROM (
+        SELECT battle.attacker_player_id, battle.ranked_day_start, true AS reported
+        FROM battle_evidence AS evidence
+        JOIN legend_battles AS battle ON battle.id = evidence.battle_id
+        WHERE evidence.id > %(settled)s AND evidence.perspective = 'attacker'
+          AND battle.ranked_day_start >= %(season_start)s
+          AND battle.ranked_day_start < %(cutoff)s
+        UNION ALL
+        SELECT attacker_player_id, ranked_day_start, false
+        FROM legend_battles WHERE ranked_day_start = %(today)s
+    ) AS found
+    GROUP BY attacker_player_id, ranked_day_start
 )
 SELECT changed.attacker_player_id, changed.ranked_day_start,
-       counted.attacks, counted.destruction
+       counted.attacks, counted.destruction, changed.reported
 FROM changed
 CROSS JOIN LATERAL (
     SELECT count(*) AS attacks,
@@ -303,12 +311,31 @@ _next_live_tally_at = float("-inf")
 _live_counts: _LiveCounts | None = None
 
 
+def _unreported_changes(
+    before: dict[int, array[int]],
+    after: dict[int, array[int]],
+    reported: set[tuple[int, int]],
+) -> int:
+    """How many player days changed though no new report was about them."""
+    none = array("I", [0] * (2 * _SEASON_DAYS))
+    changed = {
+        (player_id, index % _SEASON_DAYS)
+        for player_id in before.keys() | after.keys()
+        for index, (old, new) in enumerate(
+            zip(before.get(player_id, none), after.get(player_id, none), strict=True)
+        )
+        if old != new
+    }
+    return len(changed - reported)
+
+
 def _count_live_attacks(
     connection: Any, day: Any, previous: _LiveCounts | None, started: float
-) -> tuple[_LiveCounts, int, bool]:
-    """Save the Season's attacks: (counts, tallies changed, whether the whole
-    Season was recounted). ``previous`` is left as it was, so a turn that
-    fails is made up by the next.
+) -> tuple[_LiveCounts, dict[str, Any]]:
+    """Save the Season's attacks: (counts, what to log). ``missed`` in the log
+    is how many player days the turn put right that no new report explains.
+    ``previous`` is left as it was, so a turn that fails is made up by the
+    next.
 
     The newest report is read before the transaction number is taken: a
     worker holds its own number before it numbers its reports, so one still
@@ -342,26 +369,28 @@ def _count_live_attacks(
         ):
             sleep(0.1)
             ended = older_ended()
-        full = (
-            previous is None
-            or previous.settled is None
-            or previous.season_start != day.season_start
-            or started >= previous.full_at
+        known = (
+            previous is not None
+            and previous.settled is not None
+            and previous.season_start == day.season_start
         )
-        rows = connection.execute(
-            _SEASON_ATTACKS_SQL if full else _CHANGED_ATTACKS_SQL,
-            {
-                "season_start": day.season_start,
-                "cutoff": day.season_end,
-                "settled": None if full else previous.settled,
-            },
-        )
+        full = not known or started >= previous.full_at
+        bounds = {"season_start": day.season_start, "cutoff": day.season_end}
+        results = [connection.execute(_SEASON_ATTACKS_SQL, bounds)] if full else []
+        if known:
+            results.append(connection.execute(
+                _CHANGED_ATTACKS_SQL,
+                {**bounds, "settled": previous.settled, "today": day.start},
+            ))
         players = {} if full else dict(previous.players)
-        for player_id, day_start, attacks, destruction in rows:
+        reported = set()
+        for player_id, day_start, attacks, destruction, *from_report in chain.from_iterable(results):
             index = (day_start - day.season_start) // RANKED_DAY_DURATION
             days = array("I", players.get(player_id) or [0] * (2 * _SEASON_DAYS))
             days[index], days[_SEASON_DAYS + index] = int(attacks), int(destruction)
             players[player_id] = days
+            if any(from_report):
+                reported.add((player_id, index))
         totals = [
             (player_id, attacks, sum(days[_SEASON_DAYS:]))
             for player_id, days in players.items()
@@ -383,15 +412,21 @@ def _count_live_attacks(
         newest=found if ended else newest,
         full_at=started + FULL_TALLY_SECONDS if full else previous.full_at,
     )
-    return counts, int(changed), full
+    return counts, {
+        "changed": int(changed),
+        "full": full,
+        "missed": _unreported_changes(previous.players, players, reported)
+        if known else 0,
+    }
 
 
 def refresh_live_attack_tallies(database: Any, *, now: datetime | None = None) -> None:
     """Save the current Season's attacks when due: every player's on this
     process's first turn, in a new Season and every FULL_TALLY_SECONDS, else
-    only the Legend days with a new report. No worker code changes a saved
-    battle's day or players, or deletes one of the current Season; the full
-    recount also catches one changed by hand. A failure waits a turn."""
+    only the Legend days with a new report and those of everyone who attacked
+    today. No worker code changes a saved battle's day or players, or deletes
+    one of the current Season; the full recount also catches one changed by
+    hand on an earlier day. A failure waits a turn."""
     global _next_live_tally_at, _live_counts
     started = monotonic()
     if started < _next_live_tally_at:
@@ -401,9 +436,7 @@ def refresh_live_attack_tallies(database: Any, *, now: datetime | None = None) -
     day = ranked_day_for(now or datetime.now(UTC))
     try:
         with database.pool.connection() as connection:
-            counts, changed, full = _count_live_attacks(
-                connection, day, previous, started
-            )
+            counts, outcome = _count_live_attacks(connection, day, previous, started)
     except Exception as error:  # noqa: BLE001 - tried again at the next turn
         _live_counts = previous
         print(
@@ -423,8 +456,7 @@ def refresh_live_attack_tallies(database: Any, *, now: datetime | None = None) -
             {
                 "event": "live_attack_tallies",
                 "status": "complete",
-                "changed": changed,
-                "full": full,
+                **outcome,
                 "seconds": round(monotonic() - started, 1),
             }
         ),

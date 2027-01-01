@@ -57,13 +57,17 @@ class Worker:
             make_conninfo(connection_info, application_name="counting"), max_size=1)
         self.capsys = capsys
 
-    def turn(self, now=NOW) -> dict:
-        """The next turn, as if five minutes had passed: what it logged."""
+    def turn(self, now=NOW, *, missed: int | None = 0) -> dict:
+        """The next turn, as if five minutes had passed: what it logged. It
+        finds ``missed`` changes no new report explains, or some if None."""
         if self.module._next_live_tally_at > 0:
             self.module._next_live_tally_at = 0.0
         self.capsys.readouterr()
         self.module.refresh_live_attack_tallies(self.database, now=now)
-        return json.loads(self.capsys.readouterr().out.splitlines()[-1])
+        logged = json.loads(self.capsys.readouterr().out.splitlines()[-1])
+        found = logged.get("missed", 0)
+        assert found > 0 if missed is None else found == missed
+        return logged
 
     def rows_read(self, connection_info: str, now=NOW) -> int:
         """How many battle rows the next turn reads."""
@@ -253,7 +257,7 @@ def test_the_live_board_follows_every_changed_battle(
     monkeypatch.setattr(worker.module, "FULL_TALLY_SECONDS", 0, raising=False)
     if getattr(worker.module, "_live_counts", None) is not None:
         worker.module._live_counts = worker.module._live_counts._replace(full_at=0.0)
-    worker.turn()
+    worker.turn(missed=None)
     board()
     restarted = start()
     restarted.turn()
@@ -375,3 +379,19 @@ def test_a_player_with_every_attack_of_the_season(season) -> None:
         connection.execute("ANALYZE legend_battles")
     assert worker.rows_read(connection_info, last) < FEW_ROWS
     assert _exact(connection_info, last)[ids[0]][0] == 28 * 8
+
+
+def test_a_change_today_without_a_report_is_fixed_and_logged_next_turn(season) -> None:
+    connection_info, ids, start = season
+    worker = start()
+    with psycopg.connect(connection_info, autocommit=True) as connection:
+        seed_attacks(connection, ids[0], [(day(27), 100), (day(27), 60)])
+        seed_attacks(connection, ids[1], [(day(27), 70)])
+        worker.turn()
+        connection.execute(
+            "UPDATE battle_evidence SET destruction_percentage = 10 WHERE id ="
+            " (SELECT max(id) FROM battle_evidence WHERE destruction_percentage = 60)")
+        seed_attacks(connection, ids[2], [(day(27), 80)])
+    worker.turn(missed=1)
+    _exact(connection_info)
+    worker.turn()
