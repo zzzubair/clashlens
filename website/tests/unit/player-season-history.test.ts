@@ -902,6 +902,20 @@ describe("past-Season view", () => {
     expect(html).not.toContain("Daily Legend log");
   });
 
+  it("reads a linked ended-Season day while the player's own page is still loading", async () => {
+    const client = await lastDayBattleClient();
+    const player = await client.getPlayer();
+    let answer: (page: PlayerPage) => void = () => {};
+    client.getPlayer.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const page = loadAndRender(client, null, "2026-10-04");
+    await vi.waitFor(() => {
+      expect(client.getPlayerSeason).toHaveBeenCalledWith(TAG, SEASON);
+      expect(client.getPlayerDay).toHaveBeenCalledWith(TAG, "2026-10-04");
+    });
+    answer(player);
+    expect(await page).toContain('id="battle-last-day-attack"');
+  });
+
   it("shows a linked ended-Season day's saved battles when the Season has no summary", async () => {
     // A Partial last day leaves the Season without a summary, so no Season is chosen.
     const client = await lastDayBattleClient();
