@@ -104,10 +104,10 @@ def freeze_boundary_manifest(
     if generation is None:
         return None
     # On a freeze past the worker's 15-minute query limit, every background
-    # pass tried again: 15 minutes each, and four in one pass outlasted the
-    # worker's 60-minute health limit. The failure is saved as its build's,
-    # which the alert check reports, and the next try waits as a failed
-    # build's rerun does (board_deadline.retry_failed_build).
+    # pass tried again, 15 minutes each, holding up the timer's other tasks.
+    # The failure is saved as its build's, which the alert check reports, and
+    # the next try waits as a failed build's rerun does
+    # (board_deadline.retry_failed_build).
     work_type = "build_snapshot" if artifact_kind == "snapshot" else "build_army_analytics"
     failed = (work_type, Jsonb({
         "boundary_at": f"{generation[0].astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",

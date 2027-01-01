@@ -869,7 +869,12 @@ def _run_worker(arguments: argparse.Namespace) -> int:
         processor = ObservationProcessor(database, archive)
         if arguments.run_forever and concurrency > 1:
             maintenance_database = open_database(MAINTENANCE_POOL_SIZE)
-        maintenance = TimedMaintenance(maintenance_database, stage_metrics)
+        # Only these threads may run a population build or the timer's checks.
+        build_lane = response_lane_count(concurrency, response_lanes) + 1
+        progress = ProgressMark(progress_file(process_index), long_running=(
+            "MainThread", "clashlens-worker-maintenance",
+            f"clashlens-worker-lane-{build_lane}"))
+        maintenance = TimedMaintenance(maintenance_database, stage_metrics, progress)
         # Else the timer's first tick does; either way only with the permit.
         if maintenance_database is database and maintenance.leads():
             maintenance.reevaluate()
@@ -877,12 +882,6 @@ def _run_worker(arguments: argparse.Namespace) -> int:
         processor.claim_batch = getattr(arguments, "claim_batch_size", 1)
         if process_index:
             processor.plan_share = (process_index, arguments.processes)
-
-        # Only these threads may run a population build or the timer's checks.
-        build_lane = response_lane_count(concurrency, response_lanes) + 1
-        progress = ProgressMark(progress_file(process_index), long_running=(
-            "MainThread", "clashlens-worker-maintenance",
-            f"clashlens-worker-lane-{build_lane}"))
 
         def process_batch() -> list[ProcessResult]:
             # Local spool and PostgreSQL own claim readiness. Remote marker

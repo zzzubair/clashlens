@@ -17,11 +17,13 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
-from clashlens import cli, worker_liveness
+from clashlens import army_types, cli, worker_liveness
 from clashlens.spool import Spool
+from clashlens.stage_metrics import StageMetrics
 from clashlens.worker import (
     ObservationProcessor,
     ProcessResult,
+    TimedMaintenance,
     process_until_stopped,
     run_processes,
 )
@@ -234,6 +236,47 @@ def test_a_lone_thread_running_a_long_build_keeps_its_hour(
     now[0] += 36 * 60
     exit_code, payload = _ready(arguments, capsys)
     assert (exit_code, payload.get("stuck_thread")) == (1, "MainThread")
+
+
+def test_one_upkeep_step_hung_for_an_hour_still_fails_the_check(
+    tmp_path, monkeypatch, capsys, worker_maintenance_services
+) -> None:
+    """The timer marks before each step of a round, never during one, so a step
+    that hangs is still found."""
+    root = tmp_path / "spool"
+    Spool(root, max_body_bytes=1024)
+    monkeypatch.setattr(cli, "Database", _SlowDatabase)
+    now, checks = [time.time()], []
+    monkeypatch.setattr(
+        worker_liveness,
+        "time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
+    timer = "clashlens-worker-maintenance"
+    arguments = _arguments(tmp_path, spool_root=root)
+
+    def hangs(_database) -> None:
+        for minutes in (59, 1):
+            now[0] += minutes * 60
+            checks.append(_ready(arguments, capsys))
+
+    monkeypatch.setattr(army_types, "refresh_army_types", hangs)
+    database = SimpleNamespace(
+        pool=SimpleNamespace(conninfo="test"), maintain_queue=lambda **_kwargs: None
+    )
+    maintenance = TimedMaintenance(
+        database, StageMetrics(), worker_liveness.ProgressMark(long_running=[timer])
+    )
+    try:
+        thread = threading.Thread(target=maintenance.run_due, name=timer)
+        thread.start()
+        thread.join(timeout=10)
+    finally:
+        maintenance.close()
+    assert [
+        (exit_code, payload["reason"], payload.get("stuck_thread"))
+        for exit_code, payload in checks
+    ] == [(0, "worker_progressing", None), (1, "worker_stuck", timer)]
 
 
 def test_lanes_and_the_timer_each_report_their_own_progress() -> None:
