@@ -1032,7 +1032,7 @@ def test_busy_lock_releases_earlier_resets_and_retries_next_run(
             with psycopg.connect(connection_info) as publisher:
                 _hold(publisher, busy, DAY + timedelta(days=1))
                 started = time.monotonic()
-                # DAY's result takes its Reset, then the next day is busy.
+                # A busy next day stops it before any Reset; a busy Reset, after DAY's.
                 assert sweep_late_battles(
                     database, now=boundary_at + timedelta(minutes=31)
                 ) == (0, 1)

@@ -9,7 +9,10 @@ days misses such a report, still holds the old agreement flag for its battle,
 or was built from an older version of the previous day than the current one.
 For each such player, in one transaction, it recalculates and
 publishes that day and then every later saved day, in order, with the existing
-ranked-day recalculation. The live recalculation and Reset paths are
+ranked-day recalculation. Their Reset board records wait until every day is
+calculated, so the check holds no Reset's lock meanwhile: holding the older
+Reset while it calculated a newer day sent another player's battle log for
+that older day to retry. The live recalculation and Reset paths are
 unchanged.
 """
 
@@ -271,6 +274,7 @@ def sweep_late_battles(database: Database, *, now: datetime) -> tuple[int, int] 
                     """,
                     (player_id, first_day),
                 ).fetchall()
+                members: list[dict[str, Any]] = []
                 # Each day's result reads the day before it, so they are
                 # recalculated oldest first.
                 for (day_start,) in saved_days:
@@ -283,9 +287,11 @@ def sweep_late_battles(database: Database, *, now: datetime) -> tuple[int, int] 
                         processing_version=PROCESSING_VERSION,
                         domain_rule_version=DOMAIN_RULE_VERSION,
                         analytics_rule_version=ANALYTICS_RULE_VERSION,
+                        boundary_members=members,
                         trigger="late_battle_sweep",
                         saved_again=saved_again,
                     )
+                reconciliation_db.record_boundary_members(database, connection, members)
             reconciliation_db.report_saved_again(saved_again)
         except Exception as error:  # noqa: BLE001 - rolled back, retried next run
             failed += 1
