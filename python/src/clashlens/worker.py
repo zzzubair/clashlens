@@ -923,7 +923,7 @@ class ObservationProcessor:
         handler = JOB_CONTRACTS[claim.work_type].handler
         if handler == "reconcile":
             try:
-                self.database.renew_claim(claim, lease_seconds=lease_seconds)
+                self.database.renew_claim(claim, lease_seconds=lease_seconds, trust_recent=True)
                 reconciliation_db.complete_reconciliation(self.database, claim)
             except LeaseLost:
                 return ProcessResult(claim.job_id, "lease_lost")
@@ -932,7 +932,7 @@ class ObservationProcessor:
             return ProcessResult(claim.job_id, "processed")
         if handler in {"snapshot", "analytics"}:
             try:
-                self.database.renew_claim(claim, lease_seconds=lease_seconds)
+                self.database.renew_claim(claim, lease_seconds=lease_seconds, trust_recent=True)
                 if handler == "snapshot":
                     snapshots.complete_snapshot(self.database, claim)
                 else:
@@ -953,7 +953,7 @@ class ObservationProcessor:
             return ProcessResult(claim.job_id, "processed")
         if handler in {"army_analytics", "army_redecode"}:
             try:
-                self.database.renew_claim(claim, lease_seconds=max(lease_seconds, 300))
+                self.database.renew_claim(claim, lease_seconds=max(lease_seconds, 300), trust_recent=True)
                 if handler == "army_analytics":
                     army_ingestion.complete_army_analytics(self.database, claim)
                 else:
@@ -1007,7 +1007,7 @@ class ObservationProcessor:
         try:
             # Renew before a remote read, which can retry for a bounded time. A
             # local spool read skips this unless the saved copy is gone. The second
-            # checks the claim before parsing; it writes a new lease once half is used.
+            # writes a new lease before parsing, once half is used.
             if not uses_local_spool:
                 renewal_started_at = monotonic()
                 self.database.renew_claim(claim, lease_seconds=lease_seconds, always=True)
@@ -1030,7 +1030,7 @@ class ObservationProcessor:
                     archive_started_at,
                 )
             renewal_started_at = monotonic()
-            self.database.renew_claim(claim, lease_seconds=lease_seconds)
+            self.database.renew_claim(claim, lease_seconds=lease_seconds, trust_recent=True)
             self._record_stage("python_lease_renew", renewal_started_at)
         except ArchiveReadError as error:
             try:

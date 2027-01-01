@@ -155,12 +155,8 @@ def stuck_thread() -> tuple[bool, str | None]:
     return stale, min(overdue, default=None)
 
 
-def worker_readiness(
-    arguments: argparse.Namespace,
-    open_database: Callable[[], Any],
-    open_archive: Callable[..., Any],
-) -> dict[str, Any]:
-    spool_root = getattr(arguments, "spool_root", "")
+def _running_readiness(spool_root: str) -> dict[str, Any] | None:
+    """Before the first progress file, a readable spool alone cannot prove readiness."""
     spool_ready, reason = (
         read_readiness(spool_root) if spool_root else (False, "unconfigured")
     )
@@ -168,16 +164,41 @@ def worker_readiness(
     if not spool_ready:
         return {"status": "not_ready", "spool": spool}
     since = seconds_since_progress()
-    if since is not None:
-        stale, thread = stuck_thread()
-        stuck = stale or thread is not None
-        return {
-            "status": "not_ready" if stuck else "ready",
-            "reason": "worker_stuck" if stuck else "worker_progressing",
-            "seconds_since_progress": round(since),
-            **({"stuck_thread": thread} if thread is not None else {}),
-            "spool": spool,
-        }
+    if since is None:
+        return None
+    stale, thread = stuck_thread()
+    stuck = stale or thread is not None
+    return {
+        "status": "not_ready" if stuck else "ready",
+        "reason": "worker_stuck" if stuck else "worker_progressing",
+        "seconds_since_progress": round(since),
+        **({"stuck_thread": thread} if thread is not None else {}),
+        "spool": spool,
+    }
+
+
+def answer_health_check() -> None:
+    """Podman asks every 30 seconds. Avoid loading the services just to read
+    progress, but leave startup and error reporting to the full command.
+    """
+    try:
+        payload = _running_readiness(os.environ.get("CLASHLENS_SPOOL_ROOT", ""))
+    except (OSError, ArithmeticError):
+        return
+    if payload is not None:
+        print(json.dumps(payload))
+        raise SystemExit(0 if payload["status"] == "ready" else 1)
+
+
+def worker_readiness(
+    arguments: argparse.Namespace,
+    open_database: Callable[[], Any],
+    open_archive: Callable[..., Any],
+) -> dict[str, Any]:
+    running = _running_readiness(getattr(arguments, "spool_root", ""))
+    if running is not None:
+        return running
+    spool = {"ready": True, "component": "spool", "reason": "ready"}
     database = open_database()
     try:
         if not database.is_ready(

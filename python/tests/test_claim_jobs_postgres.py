@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import gzip
+import json
 import threading
 import time
+from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import psycopg
@@ -15,8 +19,16 @@ from claim_jobs_postgres_support import (
     _processor,
 )
 from domain_test_support import domain_database, store_observation
+from reset_scenarios_postgres_support import (
+    SEASON,
+    _ranked,
+    _story,
+    attacks,
+    day,
+    defenses,
+)
 
-from clashlens import claimed_jobs, reconciliation_db
+from clashlens import background_pacing, claimed_jobs, db, reconciliation_db
 from clashlens.db import (
     Database,
     LeaseLost,
@@ -1049,3 +1061,165 @@ def test_limited_claims_never_take_or_skip_past_other_work(database_url: str) ->
             assert claimed == set(response_ids)
         finally:
             database.close()
+
+
+def test_an_idle_lane_skips_the_busy_permit_then_publishes_the_board(
+    database_url: str, archive_server, monkeypatch
+) -> None:
+    """An idle lane must not queue behind a busy claim. The two players use
+    the attack and defense results from the 12 October Monday Reset.
+    """
+    start, end = day(7), day(8)
+    first, second = "#2PP", "#8PP"
+    with domain_database(database_url) as info:
+        story = _story(info, archive_server, monkeypatch, first, second)
+        story.players[first].battles = (
+            attacks(start, 31, 40, 2, 31, 40, 40) + defenses(start, 40, 40, 40, 40, 0, 23)
+        )
+        story.players[second].battles = (
+            attacks(start, 26, 40, 29, 40) + defenses(start, 30, 31, 0)
+        )
+        story.reset(start, {first: (5000, SEASON), second: (5000, SEASON)})
+        story.reset(end, {first: (5001, SEASON), second: (5074, SEASON)}, run=False)
+        with (
+            psycopg.connect(info) as holder,
+            closing(Database(info, statement_timeout_seconds=2)) as database,
+        ):
+            holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                           (background_pacing.BACKGROUND_PERMIT_KEY,))
+            with monkeypatch.context() as busy:
+                busy.setattr(background_pacing, "PERMIT_WAIT", "10s")
+                worker = _processor(database, archive_server)
+                assert worker.process_once(owner="days", work_types=DERIVED_WITHOUT_BUILDS) is None
+            for location, tag, trophies in ((32000026, first, 5001), (32000087, second, 5074)):
+                body = json.dumps({"items": [{"tag": tag, "trophies": trophies}]}).encode()
+                holder.execute(
+                    "INSERT INTO game_ranking_pulls (boundary_at, purpose, location_id, requested_at,"
+                    " completed_at, http_status, body_gzip) VALUES (%s, 'country', %s, %s, %s, 200, %s)",
+                    (end, location, end, end, gzip.compress(body)),
+                )
+        story.run_worker()
+        assert story.unfinished_jobs() == []
+        board = _ranked(story.served_board(end))
+        with psycopg.connect(info) as connection:
+            pulls = connection.execute(
+                "SELECT location_id, body_gzip FROM game_ranking_pulls"
+                " WHERE boundary_at = %s AND purpose = 'country'", (end,),
+            ).fetchall()
+        assert {location for location, _ in pulls} == {32000026, 32000087}
+        for location, body in pulls:
+            for player in json.loads(gzip.decompress(body))["items"][:200]:
+                assert board[player["tag"]] == player["trophies"], location
+
+
+def test_a_claim_finds_due_work_of_every_priority_and_state(database_url: str) -> None:
+    """The question an idle lane asks first never misses work a claim takes."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            with closing(Database(connection_info)) as database:
+                for priority in (10, 25, 26, 100, 200, 300, 350):
+                    for state in ("pending", "waiting_retry", "waiting_dependency", "leased"):
+                        key = f"every:{state}:{priority}"
+                        job_id = _insert_job(
+                            connection,
+                            work_type="reconcile_ranked_day",
+                            deduplication_key=key,
+                            input_json={"player_id": 1, "ranked_day_start": "2026-08-03T05:00:00Z"},
+                            priority=priority,
+                            due_at="2026-08-01T00:00:00Z",
+                            max_attempts=3,
+                        )
+                        connection.execute(
+                            """
+                            UPDATE python_processing_jobs
+                            SET status = %(state)s, attempt_count = 1,
+                                lease_owner = CASE WHEN %(state)s = 'leased' THEN 'gone' END,
+                                lease_token = CASE WHEN %(state)s = 'leased' THEN 'gone' END,
+                                lease_expires_at = CASE WHEN %(state)s = 'leased'
+                                    THEN clock_timestamp() - interval '1 minute' END
+                            WHERE id = %(id)s
+                            """,
+                            {"state": state, "id": job_id},
+                        )
+                        claim = database.claim_job(owner="lane", work_types=DERIVED_WITHOUT_BUILDS)
+                        assert claim is not None and claim.job_id == job_id, key
+                        connection.execute(
+                            "UPDATE python_processing_jobs SET status = 'complete', lease_owner = NULL,"
+                            " lease_token = NULL, lease_expires_at = NULL,"
+                            " completed_at = clock_timestamp() WHERE id = %s", (job_id,))
+
+
+def test_a_claim_finds_its_work_behind_a_backlog_of_other_kinds(database_url: str) -> None:
+    """An idle lane's question reads a bounded number of due jobs, then lets
+    the claim itself look past the ones that are not the lane's."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            for number in range(db._DUE_JOBS_READ + 5):
+                _insert_job(
+                    connection, work_type="reconcile_ranked_day",
+                    deduplication_key=f"ahead:{number}", priority=100,
+                    input_json={"player_id": 1, "ranked_day_start": "2026-08-03T05:00:00Z"},
+                    due_at="2026-08-01T00:00:00Z",
+                )
+            behind = _insert_job(
+                connection, work_type="reconcile_pass", deduplication_key="behind",
+                priority=100, due_at="2026-08-02T00:00:00Z",
+                input_json={"slot": "2026-08-02:morning", "after_player_id": 0, "queued": 0,
+                            "ranked_day_start": "2026-08-01T05:00:00Z"},
+            )
+        with closing(Database(connection_info)) as database:
+            claim = database.claim_job(owner="lane", work_types=["reconcile_pass"])
+            assert claim is not None and claim.job_id == behind
+            assert database.claim_job(owner="lane", work_types=["reconcile_pass"]) is None
+
+
+def test_a_job_lost_after_a_trusted_check_saves_nothing(database_url: str) -> None:
+    """Skipping a recent renewal must never let a former owner save a result."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info, autocommit=True) as connection:
+            _insert_job(
+                connection, work_type="reconcile_ranked_day", deduplication_key="lost",
+                input_json={"player_id": 1, "ranked_day_start": "2026-08-03T05:00:00Z"},
+            )
+            with closing(Database(connection_info)) as database:
+                claim = database.claim_job(owner="lane", lease_seconds=60)
+                database.expire_lease(claim.job_id)
+                next_claim = database.claim_job(owner="replacement", lease_seconds=60)
+                assert next_claim is not None and next_claim.job_id == claim.job_id
+                database.renew_claim(claim, lease_seconds=60, trust_recent=True)
+                with pytest.raises(LeaseLost):
+                    reconciliation_db.complete_reconciliation(database, claim)
+                with pytest.raises(LeaseLost):
+                    database.renew_claim(claim, lease_seconds=60)
+                with pytest.raises(LeaseLost):
+                    database.renew_claim(claim, lease_seconds=60, trust_recent=True, always=True)
+                half_used = replace(claim, held_until_monotonic=time.monotonic() + 29)
+                with pytest.raises(LeaseLost):
+                    database.renew_claim(half_used, lease_seconds=60, trust_recent=True)
+                assert connection.execute(
+                    "SELECT count(*) FROM ranked_day_versions").fetchone() == (0,)
+
+
+def test_an_idle_lanes_question_reads_few_jobs_however_many_are_due(database_url: str) -> None:
+    """Even with the plan its connection kept from when the queue was empty."""
+    due_jobs = 3 * db._DUE_JOBS_READ
+    rows_read = (
+        "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_all_tables"
+        " WHERE relname = 'python_processing_jobs'"
+    )
+    with domain_database(database_url) as connection_info:
+        with closing(Database(connection_info, max_size=1)) as database:
+            enough_to_keep_a_plan = 10
+            for _ in range(enough_to_keep_a_plan):
+                assert database.claim_job(owner="idle", work_types=["reconcile_pass"]) is None
+            with psycopg.connect(connection_info) as connection:
+                for number in range(due_jobs):
+                    _insert_job(
+                        connection, work_type="reconcile_ranked_day",
+                        deduplication_key=f"due:{number}", due_at="2026-08-01T00:00:00Z",
+                        input_json={"player_id": 1, "ranked_day_start": "2026-08-03T05:00:00Z"},
+                    )
+            with database.connection() as connection, connection.transaction():
+                before = connection.execute(rows_read).fetchone()[0]
+                connection.execute(db._DUE_WORK, {"kinds": ["reconcile_pass"]}).fetchone()
+                assert 0 < connection.execute(rows_read).fetchone()[0] - before <= db._DUE_JOBS_READ
