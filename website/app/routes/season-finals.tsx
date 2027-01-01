@@ -67,7 +67,7 @@ function positive(value: string | null): number | null {
   return Number(value);
 }
 
-export async function loader({ request }: LoaderFunctionArgs) {
+export async function loader({ request, context }: LoaderFunctionArgs) {
   const query = new URL(request.url).searchParams;
   const season = query.get("season");
   if (season === "") throw redirect("/leaderboards/tracked?view=live&page=1");
@@ -83,26 +83,45 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const { PythonApiError } = await import("../services/python-response.server");
   const missing = (cause: unknown) =>
     cause instanceof PythonApiError && cause.status === 404;
+  let refusal = null;
+  if (search) {
+    const { clientAddressContext } = await import("../server/client-address.server");
+    const { allowSearch, visitorRefusal } = await import("../server/abuse.server");
+    refusal = visitorRefusal(context?.get(clientAddressContext), allowSearch);
+  }
+  const asked = refusal ? "" : search;
   let finals: SeasonFinals;
   let pastEnd = false;
   try {
-    finals = await getSeasonFinals(season, page, RANKINGS_PAGE_SIZE, search).catch(
+    finals = await getSeasonFinals(season, page, RANKINGS_PAGE_SIZE, asked).catch(
       (cause) => {
         if (!missing(cause) || page === 1) throw cause;
         pastEnd = true;
-        return getSeasonFinals(season, 1, RANKINGS_PAGE_SIZE, search);
+        return getSeasonFinals(season, 1, RANKINGS_PAGE_SIZE, asked);
       },
     );
   } catch (cause) {
     if (missing(cause)) throw new Response(null, { status: 404 });
-    return { finals: null, mine: null, rank, query: search, pastEnd: false };
+    return {
+      finals: null,
+      mine: null,
+      rank,
+      query: search,
+      pastEnd: false,
+      refused: null,
+    };
   }
   const shown = finals.season;
   const mine = shown?.published ? await viewerFinishes(request, shown.seasonId) : null;
   pastEnd &&= !!shown?.published;
+  let refused: string | null = null;
+  if (refusal) {
+    const { safeWebsiteError } = await import("../server/errors.server");
+    refused = safeWebsiteError(refusal).error.message;
+  }
   return data(
-    { finals, mine, rank, query: search, pastEnd },
-    { status: pastEnd ? 404 : 200 },
+    { finals, mine, rank, query: search, pastEnd, refused },
+    { status: refusal?.status ?? (pastEnd ? 404 : 200) },
   );
 }
 
@@ -170,7 +189,7 @@ function MyFinishes({
 }
 
 export default function SeasonFinalsRoute() {
-  const { finals, mine, rank, query, pastEnd } = useLoaderData<typeof loader>();
+  const { finals, mine, rank, query, pastEnd, refused } = useLoaderData<typeof loader>();
   const location = useLocation();
   const backState = useBackState("End of Season Leaderboard");
   const picked = useRef<HTMLTableRowElement>(null);
@@ -244,9 +263,9 @@ export default function SeasonFinalsRoute() {
             placeholder="Name or #tag"
             query={query}
             field={searchField}
-            search={listed.search}
+            search={refused ? { hasMore: false, results: [] } : listed.search}
             resultUrl={({ rank }) => finalsUrl(listed.season.seasonId, { rank })}
-            noMatch={`No players in this Season’s list match “${query}”.`}
+            noMatch={refused ?? `No players in this Season’s list match “${query}”.`}
             menu={seasonMenu}
           >
             {myFinishes}

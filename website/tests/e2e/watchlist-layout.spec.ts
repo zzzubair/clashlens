@@ -158,6 +158,12 @@ test.describe("on a touch phone", () => {
           seasonEnd: "2025-11-03T05:00:00Z",
           published: true,
         },
+        {
+          seasonId: "1762146000",
+          seasonStart: "2025-11-03T05:00:00Z",
+          seasonEnd: "2025-12-01T05:00:00Z",
+          published: false,
+        },
       ],
       view: "live",
       query: "clasher",
@@ -195,5 +201,12 @@ test.describe("on a touch phone", () => {
         expect(matches.top, `${control} at ${width}px`).toBeGreaterThanOrEqual(bottom);
       }
     }
+    await page.setViewportSize({ width: 641, height: 844 });
+    const field = await edges(page, "#rank-query");
+    expect(field.right - field.left, "room to type at 641px").toBeGreaterThanOrEqual(64);
+    const row = await edges(page, ".rankings-controls");
+    expect((await edges(page, ".season-menu select")).right).toBeLessThanOrEqual(
+      row.right,
+    );
   });
 });

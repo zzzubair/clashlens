@@ -94,6 +94,13 @@
   flex: 0 1 auto;
 }
 
+/* Beside Jump to me just above phone width, the search keeps room to type. */
+@media (width > 40rem) {
+  .leaderboard-search .rankings-find > [role="search"] {
+    min-width: 14rem;
+  }
+}
+
 .rankings-page .rankings-find .season-menu select {
   text-overflow: ellipsis;
 }

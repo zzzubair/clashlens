@@ -3,6 +3,7 @@ import { renderToString } from "react-dom/server";
 import {
   createStaticHandler,
   createStaticRouter,
+  RouterContextProvider,
   StaticRouterProvider,
 } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -24,6 +25,8 @@ vi.mock("../../app/server/actions.server", async (importOriginal) => ({
 }));
 
 import SeasonFinals, { loader } from "../../app/routes/season-finals";
+import { allowSearch } from "../../app/server/abuse.server";
+import { clientAddressContext } from "../../app/server/client-address.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const IDENTITY = { provider: "google", providerSubject: "nova" };
@@ -79,12 +82,15 @@ beforeEach(() => {
   });
 });
 
-async function render(query = "") {
+async function render(query = "", address = "203.0.113.9") {
   const handler = createStaticHandler([
     { path: "/leaderboards/tracked/finals", Component: SeasonFinals, loader },
   ]);
+  const requestContext = new RouterContextProvider();
+  requestContext.set(clientAddressContext, address);
   const context = await handler.query(
     new Request(`https://clashlens.example/leaderboards/tracked/finals${query}`),
+    { requestContext },
   );
   if (context instanceof Response) throw new Error("unexpected redirect");
   const html = renderToString(
@@ -228,4 +234,14 @@ it("answers a page past the end with the last rank, and an unknown Season with n
   expect(past.html).toContain("Its last rank is 61.");
   board = NOT_FOUND;
   expect((await render("?season=1")).status).toBe(404);
+});
+
+it("counts a name search against the visitor's limit, and never asks a refused one", async () => {
+  while (allowSearch("198.51.100.7"));
+  const { html, status } = await render("?season=1759726800&q=nova", "198.51.100.7");
+  expect(status).toBe(429);
+  expect(html).toContain("Requests are temporarily limited. Try again shortly.");
+  expect(html).toContain("Old Nova");
+  expect(mocks.requestJson.mock.calls.map(([path]) => path).join()).not.toContain("nova");
+  expect((await render("?season=1759726800", "198.51.100.7")).status).toBe(200);
 });
