@@ -400,8 +400,7 @@ describe("adding and removing one group player", () => {
   it("opens adding and editing below the card's buttons without needing JavaScript", async () => {
     const html = await renderGroups(worstGroups());
     const card = html.slice(html.indexOf(`<li id="group-${GROUP_ID}"`));
-    // Add player and Edit are plain links to their panel; each panel holds
-    // ordinary forms and starts closed.
+    // Add player and Edit are plain links to their panel, which starts closed.
     for (const panel of ["add", "edit"]) {
       expect(card).toContain(
         `href="/account/watchlists?group=${GROUP_ID}&amp;panel=${panel}#group-${GROUP_ID}"`,
@@ -413,13 +412,9 @@ describe("adding and removing one group player", () => {
     expect(card).toMatch(
       /action="\/account\/watchlists" method="post"><input type="hidden" name="action" value="add-player"\/>/,
     );
-    // Edit renames the watchlist without JavaScript.
-    expect(card).toMatch(
-      /<div id="[^"]+-edit" class="group-panel" hidden="">[^]*?name="action" value="update"[^]*?>Save name<\/button>/,
-    );
-    // Deleting takes a second, explicit step.
-    expect(card).toMatch(
-      /<summary[^>]*>Delete watchlist<\/summary>[^]*?>Yes, delete watchlist<\/button>/,
+    // No closed card sends its edit forms: a full one holds 22 of them.
+    expect(html).not.toMatch(
+      /class="group-edit"|name="action" value="(?!create|add-player)/,
     );
     expect(html).not.toMatch(/class="group-panel">/);
   });
@@ -445,6 +440,16 @@ describe("adding and removing one group player", () => {
       `?group=${GROUP_ID}&panel=edit`,
     );
     expect(card(edit)).toContain(`<div id="group-${GROUP_ID}-edit" class="group-panel">`);
+    // Edit renames the watchlist without JavaScript.
+    expect(card(edit)).toMatch(
+      /<div id="[^"]+-edit" class="group-panel">[^]*?name="action" value="update"[^]*?>Save name<\/button>/,
+    );
+    // Deleting takes a second, explicit step.
+    expect(card(edit)).toMatch(
+      /<summary[^>]*>Delete watchlist<\/summary>[^]*?>Yes, delete watchlist<\/button>/,
+    );
+    expect(card(edit).match(/name="action" value="remove-player"/g)).toHaveLength(20);
+    expect(edit.match(/class="group-edit"/g)).toHaveLength(1);
     // Edit lists the players with their Remove buttons, so the plain list steps aside.
     expect(card(edit)).not.toContain("group-members");
     expect(edit.match(/class="group-panel">/g)).toHaveLength(1);
