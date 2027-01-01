@@ -8,19 +8,22 @@ import {
   useLoaderData,
   useLocation,
   useNavigate,
-  useNavigation,
   type LoaderFunctionArgs,
 } from "react-router";
 import { searchLeaderboard } from "../services/leaderboard-search.server";
 import { getTrackedLeaderboard } from "../services/leaderboard.server";
+import { getFinishedSeasons } from "../services/season-finals.server";
 import { getPublicUser } from "../services/public-user.server";
 
 import { moveFocusWithArrows } from "../components/ArrowKeys";
 import { useBackState } from "../components/BackLink";
 import { DashboardIcon } from "../components/DashboardIcon";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { RANKINGS_PAGE_SIZE } from "../components/LeaderboardShared";
-import { SearchIcon } from "../components/PlayerSearch";
+import {
+  LeaderboardSearch,
+  RANKINGS_PAGE_SIZE,
+  RankingsSeasonMenu,
+} from "../components/LeaderboardShared";
 import {
   formatTimestamp,
   LocalTimestamp,
@@ -37,9 +40,11 @@ import {
 import { shortAge } from "../lib/age-format";
 import { useSeasonReread } from "../components/SeasonReread";
 import "../leaderboard-search.css";
+import "../season-summary.css";
 import { publicPageMeta } from "../lib/blog";
 import type { SnapshotSelector, WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, noMatchHint, normalizePlayerTag } from "../lib/player-tag";
+import { seasonRange } from "../lib/season-end";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import type { Route } from "./+types/tracked-leaderboard";
 
@@ -157,6 +162,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   )
     throw new Response(null, { status: 422 });
   const me = viewValue === "live" ? myPlace(request) : Promise.resolve(null);
+  const seasonsRead = getFinishedSeasons();
   try {
     const boardRead = getTrackedLeaderboard(
       PAGE_SIZE,
@@ -178,6 +184,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         viewValue === "daily" && !selector && leaderboard.daily
           ? leaderboardUrl("daily", page, leaderboard.daily)
           : null,
+      seasons: await seasonsRead,
       view: viewValue,
       query,
       search,
@@ -200,6 +207,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         error: missing,
         pageUnavailableUrl: null,
         latestDailyUrl: null,
+        seasons: await seasonsRead,
         view: viewValue,
         query,
         search: null,
@@ -215,6 +223,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
           error: null,
           pageUnavailableUrl: leaderboardUrl(viewValue, 1, selector),
           latestDailyUrl: null,
+          seasons: await seasonsRead,
           view: viewValue,
           query,
           search: null,
@@ -233,6 +242,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       error: safeWebsiteError(cause),
       pageUnavailableUrl: null,
       latestDailyUrl: null,
+      seasons: await seasonsRead,
       view: viewValue,
       query,
       search: null,
@@ -253,6 +263,7 @@ export default function TrackedLeaderboardRoute() {
     error,
     pageUnavailableUrl,
     latestDailyUrl,
+    seasons,
     view,
     query,
     search: savedSearch,
@@ -281,11 +292,8 @@ export default function TrackedLeaderboardRoute() {
   const leaderboard = seasonExpired ? null : savedLeaderboard;
   const search = seasonExpired ? null : savedSearch;
   const unlistedTag = search?.results.length === 0 ? normalizePlayerTag(query) : null;
-  const navigation = useNavigation();
-  const searching = navigation.state !== "idle" && !!navigation.formData?.has("q");
   const backState = useBackState("Rankings");
   const selectedRow = useRef<HTMLTableRowElement>(null);
-  const rankInput = useRef<HTMLInputElement>(null);
   const board = useRef<HTMLElement>(null);
   useEffect(() => {
     if ((focusTag || focusRank) && selectedRow.current) {
@@ -399,6 +407,14 @@ export default function TrackedLeaderboardRoute() {
       </Link>
     </nav>
   );
+  const resetSeasonEnd = daily ? Date.parse(daily.seasonEndAt) : Infinity;
+  const pastReset =
+    Date.now() >= resetSeasonEnd
+      ? seasonRange(new Date(resetSeasonEnd - 28 * 86_400_000), new Date(resetSeasonEnd))
+      : null;
+  const seasonMenu = seasons.length ? (
+    <RankingsSeasonMenu seasons={seasons} pastReset={pastReset} />
+  ) : null;
 
   return (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">
@@ -478,91 +494,45 @@ export default function TrackedLeaderboardRoute() {
           </nav>
         ) : null}
         {view === "live" ? (
-          <section
-            className="leaderboard-search"
-            aria-label="Find your rank"
-            data-page-search
-            onKeyDown={(event) =>
-              moveFocusWithArrows(event, ".rank-search-results a", rankInput.current)
+          <LeaderboardSearch
+            title="Find your rank"
+            formLabel="Find your leaderboard rank"
+            hidden={{ view: "live", page: "1" }}
+            placeholder="Name, #tag or rank"
+            query={query}
+            search={search}
+            resultUrl={(entry) => playerRankUrl(entry.tag, entry.rank)}
+            noMatch={
+              unlistedTag ? (
+                <>
+                  {unlistedTag} isn't on this board.{" "}
+                  <a href={canonicalPlayerPath(unlistedTag)}>Open their player page</a>
+                </>
+              ) : (
+                `No players on this board match “${query}”. ${noMatchHint(query)}`
+              )
             }
+            menu={seasonMenu}
           >
-            <Form method="get" role="search" aria-label="Find your leaderboard rank">
-              <input type="hidden" name="view" value="live" />
-              <input type="hidden" name="page" value="1" />
-              <label htmlFor="rank-query" className="sr-only">
-                Find your rank
-              </label>
-              <div className="search-controls rank-search-controls">
-                <SearchIcon className="search-field-icon" />
-                <input
-                  ref={rankInput}
-                  id="rank-query"
-                  type="search"
-                  name="q"
-                  defaultValue={query}
-                  key={query}
-                  placeholder="Name, #tag or rank"
-                  maxLength={MAX_SEARCH_QUERY_LENGTH}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="search"
-                />
-                <button type="submit" disabled={searching}>
-                  {searching ? "Searching…" : "Search"}
-                </button>
-              </div>
-            </Form>
-            {search ? (
-              <div aria-live="polite" aria-busy={searching}>
-                {search.results.length ? null : (
-                  <p>
-                    {unlistedTag ? (
-                      <>
-                        {unlistedTag} isn't on this board.{" "}
-                        <a href={canonicalPlayerPath(unlistedTag)}>
-                          Open their player page
-                        </a>
-                      </>
-                    ) : (
-                      `No players on this board match “${query}”. ${noMatchHint(query)}`
-                    )}
-                  </p>
-                )}
-                <ul className="rank-search-results">
-                  {search.results.map((entry) => (
-                    <li key={entry.tag}>
-                      <Link to={playerRankUrl(entry.tag, entry.rank)}>
-                        <span>
-                          <strong>
-                            <bdi>{entry.name}</bdi>
-                          </strong>
-                          <small>{entry.tag}</small>
-                        </span>
-                        <span>
-                          <strong>Rank {entry.rank.toLocaleString()}</strong>
-                          <small>{entry.trophies.toLocaleString()} trophies</small>
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-                {search.hasMore ? <p>First 20 matches shown.</p> : null}
-              </div>
+            {me ? (
+              <Link
+                className="button secondary jump-to-me"
+                to={playerRankUrl(me.tag, me.rank)}
+                aria-label={`Jump to me, rank ${me.rank.toLocaleString()}`}
+              >
+                <DashboardIcon name="target" />
+                <span className="jump-words">Jump to me</span>
+                <span className="jump-you">You</span>
+                <span className="jump-rank">#{me.rank.toLocaleString()}</span>
+              </Link>
             ) : null}
-          </section>
+          </LeaderboardSearch>
         ) : null}
-        {rankJump}
-        {me && view === "live" ? (
-          <Link
-            className="button secondary jump-to-me"
-            to={playerRankUrl(me.tag, me.rank)}
-            aria-label={`Jump to me, rank ${me.rank.toLocaleString()}`}
-          >
-            <DashboardIcon name="target" />
-            <span className="jump-words">Jump to me</span>
-            <span className="jump-you">You</span>
-            <span className="jump-rank">#{me.rank.toLocaleString()}</span>
-          </Link>
+        {view === "daily" && (rankJump || seasonMenu) ? (
+          <div className="rankings-find">
+            {rankJump}
+            {seasonMenu}
+          </div>
         ) : null}
       </div>
 

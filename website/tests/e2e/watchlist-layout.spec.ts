@@ -143,7 +143,7 @@ test.describe("on a touch phone", () => {
     }
   });
 
-  test("Rankings matches take the whole row under the search and You", async ({
+  test("Rankings keeps the Season menu right of the search, and matches a whole row under both and You", async ({
     page,
   }) => {
     const data = {
@@ -151,6 +151,20 @@ test.describe("on a touch phone", () => {
       error: null,
       pageUnavailableUrl: null,
       latestDailyUrl: null,
+      seasons: [
+        {
+          seasonId: "1759726800",
+          seasonStart: "2025-10-06T05:00:00Z",
+          seasonEnd: "2025-11-03T05:00:00Z",
+          published: true,
+        },
+        {
+          seasonId: "1762146000",
+          seasonStart: "2025-11-03T05:00:00Z",
+          seasonEnd: "2025-12-01T05:00:00Z",
+          published: false,
+        },
+      ],
       view: "live",
       query: "clasher",
       search: {
@@ -176,10 +190,23 @@ test.describe("on a touch phone", () => {
         row.left,
         row.right,
       ]);
-      for (const control of [".rank-search-controls", ".jump-to-me"]) {
+      const search = await edges(page, ".rank-search-controls");
+      const menu = await edges(page, ".season-menu select");
+      expect(menu.left, `at ${width}px`).toBeGreaterThanOrEqual(search.right);
+      expect(menu.right, `at ${width}px`).toBeLessThanOrEqual(row.right);
+      expect(menu.top, `at ${width}px`).toBeLessThan(search.bottom);
+      expect(menu.bottom - menu.top, `at ${width}px`).toBeGreaterThanOrEqual(44);
+      for (const control of [".rank-search-controls", ".season-menu", ".jump-to-me"]) {
         const { bottom } = await edges(page, control);
         expect(matches.top, `${control} at ${width}px`).toBeGreaterThanOrEqual(bottom);
       }
     }
+    await page.setViewportSize({ width: 641, height: 844 });
+    const field = await edges(page, "#rank-query");
+    expect(field.right - field.left, "room to type at 641px").toBeGreaterThanOrEqual(64);
+    const row = await edges(page, ".rankings-controls");
+    expect((await edges(page, ".season-menu select")).right).toBeLessThanOrEqual(
+      row.right,
+    );
   });
 });

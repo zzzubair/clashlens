@@ -35,7 +35,7 @@ import {
   createStaticRouter,
   StaticRouterProvider,
 } from "react-router";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { TrackedLeaderboard } from "../../app/lib/contracts";
 
 const mocks = vi.hoisted(() => ({
@@ -44,6 +44,13 @@ const mocks = vi.hoisted(() => ({
   getAccount: vi.fn(),
   getPublicUser: vi.fn(),
   readLoginIdentity: vi.fn(),
+  requestJson: vi.fn(),
+}));
+vi.mock("../../app/services/python-transport.server", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../app/services/python-transport.server")
+  >()),
+  requestJson: mocks.requestJson,
 }));
 vi.mock("../../app/services/python.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../app/services/python.server")>()),
@@ -136,6 +143,7 @@ beforeEach(() => {
   mocks.readLoginIdentity.mockReset().mockResolvedValue(null);
   mocks.getAccount.mockReset().mockResolvedValue({ username: "nova" });
   mocks.getPublicUser.mockReset();
+  mocks.requestJson.mockReset().mockRejectedValue(new Error("no Season list"));
 });
 
 // A linked player's card as the account's public page reads it.
@@ -1016,4 +1024,74 @@ it("shows no Jump to me when signed out, or when their player is off the board",
   const failed = await render();
   expect(failed.status).toBe(200);
   expect(failed.html).not.toContain("Jump to me");
+});
+
+const PAST_SEASON = {
+  official_season_id: "1759726800",
+  season_start: "2025-10-06T05:00:00+00:00",
+  season_end: "2025-11-03T05:00:00+00:00",
+  published: true,
+};
+const RESET_BOARD: TrackedLeaderboard = {
+  ...structuredClone(board),
+  view: "daily",
+  page: 1,
+  pageCount: 3,
+  daily: {
+    officialSeasonId: "1788757200",
+    dayNumber: 5,
+    seasonEndAt: "2026-10-05T05:00:00Z",
+    resetAt: "2026-09-12T05:00:00Z",
+    previousSnapshot: null,
+    nextSnapshot: null,
+  } as NonNullable<TrackedLeaderboard["daily"]>,
+};
+const SEASON_LIST = {
+  seasons: [PAST_SEASON],
+  season: PAST_SEASON,
+  last_rank: 61,
+  page: 1,
+  page_count: 61,
+  entries: [],
+  search: null,
+};
+const options = (html: string) =>
+  [...html.matchAll(/<option[^>]*>[^<]*</g)].map(([option]) => option);
+
+it("offers past Seasons beside Live's search and At Reset's rank box, on Current season, and opens without them when they fail", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-09-12T06:00:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  for (const [query, shown, before] of [
+    ["view=live&page=3", board, /Search<\/span><\/button><\/div><\/form>$/],
+    ["view=daily&page=1", RESET_BOARD, /Go<\/button><\/form>$/],
+  ] as const) {
+    mocks.getTrackedLeaderboard.mockResolvedValue(structuredClone(shown));
+    mocks.requestJson.mockResolvedValueOnce(SEASON_LIST);
+    const { html } = await render(query);
+    expect(options(html)).toEqual([
+      '<option value="" selected="">Current season<',
+      '<option value="1759726800">6 Oct – 2 Nov 2025<',
+    ]);
+    expect(html.split(/<form[^>]*class="season-menu"/)[0]).toMatch(before);
+    const failed = await render(query);
+    expect(failed.status).toBe(200);
+    expect(options(failed.html)).toEqual([]);
+    expect(failed.html).toContain('class="leaderboard-row"');
+  }
+});
+
+it("names an older Season's Reset day as At Reset in that Season, never Current season or its official list", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-10-06T06:00:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  mocks.getTrackedLeaderboard.mockResolvedValue({
+    ...RESET_BOARD,
+    daily: { ...RESET_BOARD.daily, dayNumber: 28, resetAt: "2026-10-05T05:00:00Z" },
+  });
+  mocks.requestJson.mockResolvedValueOnce(SEASON_LIST);
+  const { html } = await render("view=daily&season=1788757200&day=28&page=1");
+  expect(options(html)).toEqual([
+    '<option value="at-reset" disabled="" selected="">At Reset, 7 Sep – 4 Oct 2026<',
+    '<option value="">Current season<',
+    '<option value="1759726800">6 Oct – 2 Nov 2025<',
+  ]);
 });

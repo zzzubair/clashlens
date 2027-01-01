@@ -521,6 +521,7 @@ describe("sitemap", () => {
     expect([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])).toEqual([
       `${ORIGIN}/`,
       `${ORIGIN}/leaderboards/tracked?view=live&amp;page=1`,
+      `${ORIGIN}/leaderboards/tracked/finals`,
       `${ORIGIN}/analytics/armies`,
       `${ORIGIN}/blog`,
       `${ORIGIN}/privacy`,

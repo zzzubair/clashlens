@@ -30,6 +30,8 @@ Use these exactly.
 - **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, worked out from each player's recent form, today's battles and the last 7 days' finishes, and always falls inside the Next Reset range.
 - **Likely range**: the places around the Projected place that about 8 in 10 players finish inside, which narrows as battles finish and always stays inside the Next Reset range.
 - **Legends-wide average day**: what a finished Legend day this Season came to for an average Legend I player (attack trophies, defense trophies and net), leaving out days without a battle or not saved as Complete.
+- **End of Season Leaderboard**: the game's own official final standings of a finished Season, shown in Rankings back to the Season that ended on 3 November 2025, never worked out from Clash Lens's own days or boards.
+- **My finishes**: a signed-in Clasher's own linked players in the End of Season Leaderboard they opened, matched by player tag and shown only to them.
 - **Field meta movers**: the army types and troops whose share of the Top 10,000's attacks changed most between the newest 3 or 7 counted Legend days and the same number before them.
 - **Rank band**: players grouped by place on one Daily board, such as places 201 to 500, so a player can be compared with the group near them and no single player.
 - **Review queue**: a player's own finished attacks picked by plain filters, near triples, low stars or one army's misses, without saying why an attack missed.

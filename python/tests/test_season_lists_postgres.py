@@ -1,8 +1,9 @@
 """The game's final list fills player history but must not decide Day 28.
 
-The development game serves extracts of the 23 February, 10 August and
-5 October 2026 official lists. Ranks and trophies are as published. Tags
-are local aliases, and October is split to exercise the next-page cursor.
+The development game serves extracts of the 3 November 2025 and 23 February,
+10 August and 5 October 2026 official lists. Ranks and trophies are as
+published. Tags and names are local aliases, and October is split to exercise
+the next-page cursor.
 """
 
 from __future__ import annotations
@@ -20,9 +21,12 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlencode
 
 import psycopg
 import pytest
+from api_db_public_ops_support import seed_profile
+from discord_bot_postgres_support import _account, _verify
 from domain_test_support import _as_role, as_api_role, domain_database
 from fastapi.testclient import TestClient
 from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
@@ -44,6 +48,7 @@ from clashlens.collector_http import ApiKey, KeyPool
 
 GAME = runpy.run_path(str(Path(__file__).parents[2] / "development/fixtures.py"))["ClashHandler"]
 OCTOBER = "v2-2026-09-28T05:00:00Z"
+FIRST = datetime(2025, 11, 3, 5, tzinfo=UTC)
 FEBRUARY = datetime(2026, 2, 23, 5, tzinfo=UTC)
 AUGUST = datetime(2026, 8, 10, 5, tzinfo=UTC)
 SWITCH = "CLASHLENS_SEASON_LISTS_ENABLED"
@@ -429,6 +434,11 @@ def test_list_does_not_replace_the_sweep_or_reopen_a_day(
             assert result["official_history"]["eod_trophies"] == 5418
         finally:
             database.close()
+        with _finals(info, monkeypatch, SEASON + timedelta(hours=2)) as (read, _):
+            finals = read("/v1/leaderboards/finals")
+        assert finals["season"]["season_end"] == SEASON.isoformat()
+        assert [(row["rank"], row["trophies"]) for row in finals["entries"] if row["tag"] == "#2PP"] == [(1, 5912)]
+        assert _ranked(story.served_board(SEASON)) == {"#2PP": 5418}
 
 
 def test_page_fills_only_missing_sweep_fields_when_the_other_number_agrees(
@@ -582,3 +592,138 @@ def test_player_page_uses_game_finishes_and_keeps_missing_clashking_history(
                 assert retained[None] == {key: value for key, value in by_end[None].items() if key != "source"}
         finally:
             database.close()
+
+
+@contextmanager
+def _finals(info, monkeypatch, now):
+    """Ask the private API as the website does, signed out or as an account."""
+    monkeypatch.setenv(SWITCH, "true")
+    database = ApiDatabase(as_api_role(info))
+    app = create_app(
+        database, keys={("typescript-website", "current"): TS_CURRENT},
+        clock=lambda: NOW_SECONDS, now=lambda: now,
+    )
+    try:
+        with TestClient(app) as browser:
+            def read(path, status=200, **identity):
+                response = browser.get(path, headers=signed_headers(path, **identity))
+                assert response.status_code == status, response.text
+                return response.json()
+
+            yield read, database
+    finally:
+        database.close()
+
+
+def _id(end):
+    return str(int((end - timedelta(days=28)).timestamp()))
+
+
+def test_rankings_show_the_published_finals_and_say_which_are_missing(
+    database_url, tmp_path, monkeypatch
+):
+    """Official finals from the Season ending 3 Nov 2025
+    to the latest published, newest first, with exact date, rank and trophies."""
+    november = datetime(2026, 11, 2, 5, tzinfo=UTC)
+    board = "/v1/leaderboards/finals"
+    with (
+        domain_database(database_url) as info,
+        _reader(info, tmp_path) as (reader, _),
+        _finals(info, monkeypatch, november + timedelta(hours=1)) as (read, _),
+    ):
+        nothing = read(board)
+        assert (nothing["season"], nothing["seasons"], nothing["entries"]) == (None, [], [])
+
+        with asyncio.Runner() as loop:
+            for end in (FIRST, FEBRUARY, SEASON):
+                loop.run(season_lists.collect(reader, end))
+        owner = ApiDatabase(info)
+        seed_profile(owner, "#2PP", 5000)
+        owner.close()
+        newest = read(board)
+        assert [row["tag"] for row in newest["entries"] if row["has_page"]] == ["#2PP"]
+        assert newest["season"]["season_end"] == "2026-10-05T05:00:00+00:00"
+        assert [(row["rank"], row["tag"], row["trophies"]) for row in newest["entries"]] == [
+            (1, "#2PP", 5912), (2, "#8PP", 5792), (3, "#9PP", 5786), (4, "#PPP", 5786),
+        ]
+        ends = [season["season_end"][:10] for season in newest["seasons"]]
+        assert (ends[0], ends[-1], len(ends)) == ("2026-10-05", "2025-11-03", 13)
+        assert ends == sorted(ends, reverse=True)
+        assert [season["season_end"][:10] for season in newest["seasons"] if season["published"]] == [
+            "2026-10-05", "2026-02-23", "2025-11-03",
+        ]
+
+        oldest = read(f"{board}?season={_id(FIRST)}&page=2")
+        assert (oldest["last_rank"], oldest["page_count"]) == (61, 2)
+        assert [row["rank"] for row in oldest["entries"]] == list(range(51, 62))
+        renamed = next(row for row in oldest["entries"] if row["tag"] == "#2PP")
+        assert (renamed["rank"], renamed["name"], renamed["trophies"]) == (57, "Clasher Before Rename", 5778)
+
+        def search(end, query):
+            path = f"{board}?{urlencode({'season': _id(end), 'q': query})}"
+            found = read(path)["search"]
+            return found["has_more"], [(row["rank"], row["tag"], row["name"]) for row in found["results"]]
+
+        assert oldest["search"] is None
+        assert search(FIRST, " finalist 061 ") == (False, [(61, "#Y00PY", "Finalist 061")])
+        assert search(SEASON, "finalist") == (
+            False, [(3, "#9PP", "Finalist Nine"), (4, "#PPP", "Finalist Ten")],
+        )
+        crowded, first_twenty = search(FIRST, "FINALIST")
+        assert (crowded, len(first_twenty), first_twenty[0][0]) == (True, 20, 1)
+        assert search(FIRST, "y00py")[1] == [(61, "#Y00PY", "Finalist 061")]
+        assert search(FIRST, "%") == search(FIRST, "_") == search(SEASON, "061") == (False, [])
+        read(f"{board}?q=%20", 422)
+
+        skipped = read(f"{board}?season={_id(FEBRUARY)}&page=81")
+        assert [(row["rank"], row["trophies"]) for row in skipped["entries"]] == [(4002, 5555), (4004, 5554)]
+        read(f"{board}?season={_id(FEBRUARY)}&page=82", 404)
+
+        for end in (AUGUST, november):
+            missing = read(f"{board}?season={_id(end)}")
+            assert missing["season"]["published"] is False
+            assert (missing["last_rank"], missing["entries"]) == (0, [])
+        read(f"{board}?season={_id(november + timedelta(days=28))}", 404)
+        read(f"{board}?season={_id(FIRST - timedelta(days=28))}", 404)
+
+        monkeypatch.setenv(SWITCH, "false")
+        assert read(board)["seasons"] == []
+
+
+def test_each_account_reads_only_its_own_finishes_matched_by_tag(
+    database_url, tmp_path, monkeypatch
+):
+    """Linked accounts' finishes by tag, never by name,
+    an absent player never called unranked, and nobody else's players."""
+    with (
+        domain_database(database_url) as info,
+        _reader(info, tmp_path) as (reader, _),
+        _finals(info, monkeypatch, SEASON + timedelta(days=1)) as (read, database),
+    ):
+        with psycopg.connect(info) as connection:
+            connection.execute(
+                "INSERT INTO players (normalized_tag) VALUES ('#2PP'), ('#Q0002'), ('#8PP')"
+            )
+        owner = _account(database, "google", "finals-owner", "finalsowner")
+        other = _account(database, "google", "finals-other", "finalsother")
+        _account(database, "google", "finals-none", "finalsnone")
+        for account, tag in ((owner, "#2PP"), (owner, "#Q0002"), (other, "#8PP")):
+            _verify(database, account, tag)
+        with asyncio.Runner() as loop:
+            for end in (FIRST, SEASON):
+                loop.run(season_lists.collect(reader, end))
+
+        def finishes(end, subject):
+            found = read(
+                f"/v1/account/season-finals/{_id(end)}", provider="google", subject=subject
+            )["players"]
+            return found and [(row["tag"], row["rank"], row["trophies"]) for row in found]
+
+        assert finishes(FIRST, "finals-owner") == [("#Q0002", 12, 5924), ("#2PP", 57, 5778)]
+        assert finishes(SEASON, "finals-owner") == [("#2PP", 1, 5912), ("#Q0002", None, None)]
+        assert finishes(SEASON, "finals-other") == [("#8PP", 2, 5792)]
+        assert finishes(FIRST, "finals-other") == [("#8PP", None, None)]
+        assert finishes(SEASON, "finals-none") == []
+        assert finishes(AUGUST, "finals-owner") is None
+        path = f"/v1/account/season-finals/{_id(SEASON)}"
+        assert read(path, 403)["error"] == "caller_operation_not_authorized"

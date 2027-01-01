@@ -425,10 +425,13 @@
   }
 }
 
-/* After a jump to a row, a pointer left where it pressed lights nothing
-   until it moves, so the picked row is the only one that stands out. */
-.standings-board[data-still] tbody {
-  pointer-events: none;
+/* After a jump to a row, a pointer left where it pressed tints nothing until
+   it moves, so the picked row is the only one that stands out. The rows still
+   take a tap, which on a phone moves nothing first. */
+:root
+  .standings-board[data-still]
+  .leaderboard-row:hover:not([data-you], [data-selected="true"]) {
+  background: transparent;
 }
 
 .leaderboard-table .player-clan {
@@ -508,7 +511,7 @@
   }
 }
 
-.leaderboard-row[data-selected="true"]:focus-visible {
+.leaderboard-row:focus-visible {
   outline: 2px solid var(--cl-action);
   outline-offset: -2px;
 }

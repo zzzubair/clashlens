@@ -31,6 +31,7 @@ from . import (
     api_live_clan,
     api_player_lookup,
     api_players,
+    api_season_finals,
     api_status,
     api_verification,
     army_types,
@@ -741,6 +742,23 @@ def create_app(
             )
         )
 
+    @app.get("/v1/leaderboards/finals")
+    def season_finals(
+        request: Request,
+        season: str | None = Query(default=None, pattern=r"^[0-9]{1,11}$"),
+        page: int = Query(default=1, ge=1, le=1_000_000),
+        page_size: int = Query(default=50, ge=1, le=200),
+        q: str | None = Query(default=None, pattern=r"^[^\x00]*[^\x00\s][^\x00]*$", max_length=80),
+    ) -> JSONResponse:
+        authorize(request, "leaderboards.read", production_database)
+        result = api_season_finals.get_season_finals(
+            production_database, season_id=season, page=page, page_size=page_size,
+            query=q, now=current_time(),
+        )
+        if result is None:
+            raise ApiError(404, "leaderboard_not_found")
+        return JSONResponse(status_code=200, content=result)
+
     @app.get("/v1/leaderboards/{kind}")
     def leaderboard(
         kind: Literal["live", "frozen"],
@@ -957,6 +975,19 @@ def create_app(
         if result is None:
             raise ApiError(404, "account_not_found")
         return JSONResponse(status_code=200, content=result)
+
+    @app.get("/v1/account/season-finals/{season}")
+    def account_season_finals(season: str, request: Request) -> JSONResponse:
+        context = authorize(request, "account.read", production_database)
+        assert production_database is not None and context.account is not None
+        result = api_season_finals.get_account_finals(
+            production_database, context.account.internal_id, season, now=current_time()
+        )
+        if result is None:
+            raise ApiError(404, "leaderboard_not_found")
+        return JSONResponse(
+            status_code=200, content=result, headers={"Cache-Control": "private, no-store"}
+        )
 
     # The website asks before trusting a login cookie and records logouts, so
     # a copied cookie stops working once its login has logged out or its

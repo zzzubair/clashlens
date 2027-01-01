@@ -25,14 +25,14 @@
   font-weight: 600;
 }
 /* The Season menu: a tinted fill with no edge, as the site's quiet buttons. */
-.player-page .season-menu {
+:is(.player-page, .rankings-page) .season-menu {
   min-width: 0;
   max-width: 100%;
 }
-.player-page .season-menu .filter-field {
+:is(.player-page, .rankings-page) .season-menu .filter-field {
   display: block;
 }
-.player-page .season-menu select {
+:is(.player-page, .rankings-page) .season-menu select {
   width: auto;
   max-width: 100%;
   min-height: 2.75rem;
@@ -49,7 +49,7 @@
   appearance: none;
   cursor: pointer;
 }
-.player-page .season-menu select:hover {
+:is(.player-page, .rankings-page) .season-menu select:hover {
   background-color: var(--cl-fill-hover);
 }
 

@@ -83,6 +83,7 @@ const ROUTES: ReadonlyArray<readonly [string, string]> = [
   ["search", "/search"],
   ["player", "/players/:tag"],
   ["rankings", "/leaderboards/tracked"],
+  ["season_finals", "/leaderboards/tracked/finals"],
   ["armies", "/analytics/armies"],
   ["blog", "/blog"],
   ["blog_post", "/blog/:post"],

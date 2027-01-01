@@ -99,7 +99,7 @@ class Page:
     received_gzip: bool
     compressed: bytes
     size: int
-    finishes: list[tuple[str, int, int]]
+    finishes: list[tuple[str, int, int, str | None]]
 
 
 def _page(
@@ -142,7 +142,8 @@ def _page(
         if tag in tags:
             raise ValueError("repeated finisher")
         tags.add(tag)
-        finishes.append((tag, rank, trophies))
+        name = row.get("name")
+        finishes.append((tag, rank, trophies, name if isinstance(name, str) and name.strip() else None))
     return Page(
         after, response.request_started_at, response.response_completed_at,
         hashlib.sha256(response.body).digest(), received_gzip,
@@ -171,7 +172,8 @@ def _save(database: CollectorDatabase, end: datetime, label: str, pages: list[Pa
                     return
                 raise ValueError("orphaned Season page")
         with connection.cursor().copy(
-            "COPY season_list_finishes (season_end, page_number, normalized_tag, placement, trophies) FROM STDIN"
+            "COPY season_list_finishes "
+            "(season_end, page_number, normalized_tag, placement, trophies, name) FROM STDIN"
         ) as copy:
             for number, page in enumerate(pages, 1):
                 for row in page.finishes:
