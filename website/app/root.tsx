@@ -32,6 +32,7 @@ import { BackLink } from "./components/BackLink";
 import { NeedsAccount, type NeedsAccountData } from "./components/NeedsAccount";
 import { HeaderSearch } from "./components/PlayerSearch";
 import { SiteMenu } from "./components/SiteMenu";
+import { StalledPage } from "./components/StalledPage";
 import { ThemeToggle, themeInitialization } from "./components/ThemeToggle";
 import { UpdatesNotice } from "./components/UpdatesNotice";
 import { isDashboardSave } from "./lib/dashboard";
@@ -43,6 +44,7 @@ import {
   usePreloadInlineAnswerCode,
   useRememberShownPage,
 } from "./lib/keep-page";
+import { stayWhileTryAgainShows } from "./lib/stalled-page";
 import "./app.css";
 import "./theme.css";
 import "./site-header.css";
@@ -116,6 +118,7 @@ export function shouldRevalidate(change: ShouldRevalidateFunctionArgs) {
 }
 
 export const clientMiddleware: Route.ClientMiddlewareFunction[] = [
+  stayWhileTryAgainShows,
   keepPageOnLostConnection,
 ];
 
@@ -595,6 +598,7 @@ function SiteHeader({ data }: { data: RootLoaderData | undefined }) {
   return (
     <header className="site-header">
       <PageLoading />
+      <StalledPage />
       <Link className="site-brand" to="/" aria-label="Clash Lens">
         <img
           className="site-brand-logo"
