@@ -172,10 +172,10 @@ def test_worker_records_retries_and_exceptions_without_losing_samples(
         return worker.ProcessResult(claim.job_id, "processed")
 
     monkeypatch.setattr(processor, "_process_claim_once", process)
+    monkeypatch.setattr(worker.claimed_jobs, "fail_claim", lambda *_args, **_kwargs: "waiting_retry")
     claim = SimpleNamespace(job_id=1, work_type="build_snapshot")
     assert processor._process_claim(claim, lease_seconds=30).outcome == "processed"
-    with pytest.raises(RuntimeError, match="unexpected failure"):
-        processor._process_claim(claim, lease_seconds=30)
+    processor._process_claim(claim, lease_seconds=30)
     stage = metrics.snapshot()["python_build_snapshot"]
     assert stage["count"] == 2
     assert stage["elapsed_seconds"] == 3
