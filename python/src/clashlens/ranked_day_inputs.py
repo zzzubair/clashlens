@@ -635,8 +635,9 @@ def load_readings(
             JOIN collector_observations AS observed
               ON observed.id = state.last_observation_id
              AND observed.response_hash = state.last_response_hash
-            WHERE state.player_id = %s AND state.endpoint = 'battle_log'
-              AND state.last_observation_id = %s
+             AND observed.normalized_tag = state.identity_key
+            WHERE state.scope = 'player' AND state.endpoint = 'battle_log'
+              AND state.player_id = %s AND state.last_observation_id = %s
             """,
             (player_id, logs[-1].observation_id),
         ).fetchone()[0] if logs and logs[-1].row_count < BATTLE_LOG_MAX_ROWS else None
