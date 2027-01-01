@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -67,6 +69,120 @@ def _seed(connection, count: int, *, deadline: str = "-1 minute") -> list[str]:
 def _as_cleanup_role(dsn: str) -> str:
     options = conninfo_to_dict(dsn).get("options", "")
     return make_conninfo(dsn, options=f"{options} -c role=clashlens_archive_retention".strip())
+
+
+def _store_finished(connection, archive_server, count: int) -> list[str]:
+    """The references of ``count`` due responses, each with its finished
+    upload, its observation and that observation's finished job, whose ids
+    are the response's place in the list, from 1."""
+    from domain_test_support import store_observation
+
+    observation, job = store_observation(
+        "", archive_server, occurrence_key="finished", endpoint="profile",
+        body=FIXTURE.read_bytes(), normalized_tag="#2PP", observed_at=datetime.now(UTC),
+        existing_connection=connection,
+    )
+    with connection.transaction():
+        connection.execute("SET LOCAL session_replication_role = replica")
+        connection.execute("DELETE FROM archive_catalogue")
+        connection.execute(
+            """
+            CREATE TABLE finished AS
+            SELECT n, hash, 's3://evidence/sha256/' || left(hash, 2) || '/' || hash AS reference
+            FROM (SELECT n, encode(sha256(n::text::bytea), 'hex') AS hash
+                  FROM generate_series(1, %s) AS n) AS each_response
+            """, (count,),
+        )
+        connection.execute(
+            """
+            INSERT INTO archive_catalogue (
+                response_hash, archive_reference, byte_size, archive_instance_id, retire_after)
+            SELECT hash, reference, 1000, 'fixture-instance',
+                clock_timestamp() - interval '1 day' + n * interval '1 millisecond'
+            FROM finished
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO collector_response_uploads (
+                response_hash, spool_key, byte_size, state,
+                archive_reference, archive_instance_id, completed_at)
+            SELECT hash, hash, 1000, 'complete', reference, 'fixture-instance', clock_timestamp()
+            FROM finished
+            """
+        )
+        for table, template, values in (
+            ("collector_observations", observation, """
+                'occurrence_key', 'finished-' || n, 'response_hash', hash,
+                'archive_catalogue_hash', hash, 'archive_reference', reference"""),
+            ("python_processing_jobs", job, """
+                'observation_id', n, 'deduplication_key', 'finished-' || n,
+                'status', 'complete'"""),
+        ):
+            connection.execute(
+                f"CREATE TABLE template AS SELECT * FROM {table} WHERE id = %s", (template,))
+            connection.execute(f"DELETE FROM {table}")
+            columns = connection.execute(
+                "SELECT string_agg(quote_ident(attname), ', ') FROM pg_attribute"
+                " WHERE attrelid = %s::regclass AND attnum > 0 AND NOT attisdropped"
+                " AND attgenerated = ''", (table,)).fetchone()[0]
+            connection.execute(
+                f"""
+                INSERT INTO {table} ({columns}) OVERRIDING SYSTEM VALUE
+                SELECT {columns} FROM (
+                    SELECT stored.* FROM template, finished, jsonb_populate_record(
+                        NULL::{table},
+                        to_jsonb(template) || jsonb_build_object('id', n, {values})) AS stored
+                ) AS each_row
+                """
+            )
+            connection.execute("DROP TABLE template")
+    return [row[0] for row in connection.execute(
+        "SELECT reference FROM finished ORDER BY n").fetchall()]
+
+
+def _allowed(connection, table: str, column: str) -> list[str]:
+    """Every value the database lets ``column`` hold."""
+    (rule,), = connection.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+        " WHERE conrelid = %s::regclass AND contype = 'c'"
+        " AND pg_get_constraintdef(oid) LIKE %s", (table, f"CHECK (({column} = ANY%"),
+    ).fetchall()
+    return re.findall(r"'(\w+)'", rule)
+
+
+def _set_upload(connection, reference: str, state: str) -> None:
+    connection.execute(
+        """
+        UPDATE collector_response_uploads
+        SET state = %(state)s,
+            lease_owner = CASE WHEN %(state)s = 'leased' THEN 'uploader' END,
+            lease_token = CASE WHEN %(state)s = 'leased' THEN 'token' END,
+            lease_expires_at = CASE WHEN %(state)s = 'leased' THEN clock_timestamp() END
+        WHERE archive_reference = %(reference)s
+        """, {"state": state, "reference": reference},
+    )
+
+
+def _marked(connection) -> set[str]:
+    return {row[0] for row in connection.execute(
+        "SELECT archive_reference FROM archive_catalogue WHERE availability = 'retiring'"
+    ).fetchall()}
+
+
+class BetweenObjects:
+    """A spool that runs ``steps[n]`` before the batch takes its nth lock, so
+    after the batch was chosen."""
+
+    def __init__(self, spool, steps):
+        self.spool, self.steps, self.locks = spool, steps, 0
+
+    @contextmanager
+    def storage_lock(self):
+        self.locks += 1
+        self.steps.get(self.locks, lambda: None)()
+        with self.spool.storage_lock():
+            yield
 
 
 def _availability(connection) -> list[str]:
@@ -290,3 +406,142 @@ def test_retirement_fences_replay_and_keeps_active_work(
         finally:
             spool.close()
             database.close()
+
+
+@pytest.mark.parametrize("waiting", [0, 5000])
+def test_a_batch_reads_its_own_uploads_and_not_every_upload(
+    database_url: str, archive_server, tmp_path: Path, waiting: int
+) -> None:
+    """PostgreSQL's statistics still expect every response to be due, as
+    production's expected 2.5 million when 370 were, and know of no waiting
+    upload. Each response's upload is read once to choose it and once more
+    under its lock."""
+    from domain_test_support import domain_database
+
+    responses, due = 20_000, 10
+    with domain_database(database_url) as dsn, psycopg.connect(dsn, autocommit=True) as connection:
+        references = _store_finished(connection, archive_server, responses)
+        for table in ("archive_catalogue", "collector_response_uploads",
+                      "collector_observations", "python_processing_jobs"):
+            connection.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
+            connection.execute(f"VACUUM ANALYZE {table}")
+        connection.execute(
+            "UPDATE archive_catalogue SET retire_after = clock_timestamp() + interval '30 days'"
+            " WHERE archive_reference <> ALL(%s)", (references[:due],))
+        connection.execute(
+            "UPDATE collector_response_uploads SET state = 'pending'"
+            " WHERE archive_reference = ANY(%s)", (references[due:due + waiting],))
+
+        def uploads_read() -> int:
+            connection.execute("SELECT pg_stat_force_next_flush()")
+            return connection.execute(
+                "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables"
+                " WHERE relname = 'collector_response_uploads'"
+            ).fetchone()[0]
+
+        connection.execute("SET max_parallel_workers_per_gather = 0")
+        spool = Spool(tmp_path / "spool", max_body_bytes=1 << 20)
+        before = uploads_read()
+        try:
+            report = retire_archive_objects(
+                connection, spool, DeleteClient(), apply=True, max_objects=due, **OPTIONS)
+        finally:
+            spool.close()
+        read = uploads_read() - before
+        assert report["marked_objects"] == due
+        assert _marked(connection) == set(references[:due])
+    assert read == 2 * due
+
+
+def test_only_responses_no_unfinished_work_uses_are_chosen(
+    database_url: str, archive_server, tmp_path: Path
+) -> None:
+    """Every state the database allows an upload or a job, and an upload state
+    nobody has added yet: an unknown one must keep the archived copy."""
+    from domain_test_support import domain_database
+
+    with domain_database(database_url) as dsn, psycopg.connect(dsn, autocommit=True) as connection:
+        uploads = [*_allowed(connection, "collector_response_uploads", "state"), "paused"]
+        jobs = _allowed(connection, "python_processing_jobs", "status")
+        assert {"pending", "leased", "failed", "complete"} < set(uploads)
+        cases = [("upload", state) for state in uploads] + [("no upload", "")] + [
+            (kind, status) for kind in ("job", "replay") for status in jobs]
+        references = dict(zip(
+            cases, _store_finished(connection, archive_server, len(cases)), strict=True))
+        connection.execute("ALTER TABLE collector_response_uploads"
+                           " DROP CONSTRAINT collector_response_uploads_state_check")
+        connection.execute("SET session_replication_role = replica")
+        for place, ((kind, state), reference) in enumerate(references.items(), 1):
+            if kind == "upload":
+                _set_upload(connection, reference, state)
+            elif kind == "no upload":
+                connection.execute(
+                    "DELETE FROM collector_response_uploads WHERE archive_reference = %s", (reference,))
+            else:
+                connection.execute(
+                    """
+                    UPDATE python_processing_jobs
+                    SET status = %(status)s,
+                        lease_owner = CASE WHEN %(status)s = 'leased' THEN 'worker' END,
+                        lease_token = CASE WHEN %(status)s = 'leased' THEN 'token' END,
+                        lease_expires_at = CASE WHEN %(status)s = 'leased' THEN clock_timestamp() END
+                    WHERE id = %(id)s
+                    """, {"status": state, "id": place})
+                if kind == "replay":
+                    connection.execute(
+                        """
+                        UPDATE python_processing_jobs
+                        SET work_type = 'replay_observation', observation_id = NULL,
+                            replay_observation_id = id, input_json = '{"replay_request_id": 1}'
+                        WHERE id = %s
+                        """, (place,))
+        connection.execute("SET session_replication_role = DEFAULT")
+        unused = {references[case] for case in (
+            ("upload", "complete"), ("no upload", ""), ("job", "complete"), ("job", "cancelled"),
+            ("replay", "complete"), ("replay", "cancelled"))}
+        assert {reference for reference in references.values()
+                if archive_copy(connection, reference) is ArchiveCopy.DUE} == unused
+        spool = Spool(tmp_path / "spool", max_body_bytes=1 << 20)
+        try:
+            report = retire_archive_objects(connection, spool, DeleteClient(), apply=True, **OPTIONS)
+        finally:
+            spool.close()
+        assert (report["marked_objects"], report["protected_objects"],
+                report["failed_objects"]) == (len(unused), 0, 0)
+        assert _marked(connection) == unused
+
+
+def test_a_batch_survives_new_uploads_and_a_lost_connection(
+    database_url: str, archive_server, tmp_path: Path
+) -> None:
+    """An upload that starts again after the batch was chosen keeps its
+    response. A connection lost halfway leaves the rest for the next run."""
+    from domain_test_support import domain_database
+
+    with domain_database(database_url) as dsn, psycopg.connect(dsn, autocommit=True) as owner:
+        references = _store_finished(owner, archive_server, 6)
+        role_dsn = _as_cleanup_role(dsn)
+        spool = Spool(tmp_path / "spool", max_body_bytes=1 << 20)
+        try:
+            with psycopg.connect(role_dsn, autocommit=True) as cleanup:
+                process = cleanup.info.backend_pid
+                report = retire_archive_objects(cleanup, BetweenObjects(spool, {
+                    1: lambda: _set_upload(owner, references[1], "leased"),
+                    4: lambda: owner.execute("SELECT pg_terminate_backend(%s, 5000)", (process,)),
+                }), DeleteClient(), apply=True, **OPTIONS)
+            assert (report["marked_objects"], report["protected_objects"],
+                    report["failed_objects"]) == (2, 1, 3)
+            assert _marked(owner) == {references[0], references[2]}
+
+            with psycopg.connect(role_dsn, autocommit=True) as cleanup:
+                for marked in (3, 0):
+                    report = retire_archive_objects(
+                        cleanup, spool, DeleteClient(), apply=True, **OPTIONS)
+                    assert (report["marked_objects"], report["failed_objects"]) == (marked, 0)
+                    assert _marked(owner) == set(references) - {references[1]}
+                _set_upload(owner, references[1], "complete")
+                assert retire_archive_objects(
+                    cleanup, spool, DeleteClient(), apply=True, **OPTIONS)["marked_objects"] == 1
+            assert _marked(owner) == set(references)
+        finally:
+            spool.close()
