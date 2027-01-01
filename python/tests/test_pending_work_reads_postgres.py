@@ -33,6 +33,7 @@ WAITED = 10_000
 POLLS = 20
 """Past the fifth, when PostgreSQL may keep one plan for the statement."""
 POLL_PAGES = 20
+ONE_READ_PAGES = 900
 NOW = day(4) - timedelta(hours=2)
 
 
@@ -242,3 +243,56 @@ def test_reset_polls_beside_refreshes_reach_the_published_board(
     assert {tag for _work_id, tag in order} == set(tags)
     assert _ranked(board) == ended
     assert pages <= POLL_PAGES, pages
+
+
+def test_reset_poll_reads_waiting_work_once(database_url: str) -> None:
+    """The Reset's share and everyone else's come from one read of the waiting
+    work, 671 pages here; reading it once for each took 1,342."""
+    with domain_database(database_url) as connection_info:
+        _finish_waited_checks(connection_info)
+        database = CollectorDatabase(connection_info, max_size=1)
+        try:
+            for _ in range(POLLS):
+                assert _polled(database, NOW, interactive=False) == []
+            before = _pages(database)
+            for _ in range(POLLS):
+                _polled(database, NOW, interactive=False)
+            pages = (_pages(database) - before) / POLLS
+        finally:
+            database.close()
+    assert pages <= ONE_READ_PAGES, pages
+
+
+def test_season_opening_reset_is_picked_from_memory_in_order(database_url: str) -> None:
+    """15,000 players' Reset pairs, settlement checks and Season history checks,
+    all due, are read without a disk file, and a held pair is passed over."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info) as connection:
+            connection.execute(
+                "INSERT INTO players (normalized_tag, active, next_due_at)"
+                " SELECT '#' || translate(to_char(n, 'FM000000'), '1345679', 'QGRJCUV'), true, %s"
+                " FROM generate_series(1, 15000) AS n", (SEASON,))
+        database = CollectorDatabase(connection_info, max_size=1)
+        try:
+            assert database.begin_reset(SEASON) is not None
+            at = SEASON + timedelta(minutes=25)
+            with psycopg.connect(connection_info, autocommit=True) as connection:
+                work = {kind: ids for kind, ids in connection.execute(
+                    "SELECT kind, array_agg(id ORDER BY id) FROM collector_work GROUP BY kind")}
+                held = work["reset_baseline"][:2]
+                for _ in range(POLLS):
+                    picked = _polled(database, at, interactive=False, held=held)
+                no_reset = [intent.work_id for intent in database.pending_intents(
+                    limit=32, now=at, interactive=False, held=held, reset_limit=0)]
+                _pages(database)
+                spilled = connection.execute(
+                    "SELECT temp_files FROM pg_stat_database WHERE datname = current_database()"
+                ).fetchone()[0]
+        finally:
+            database.close()
+    assert {kind: len(ids) for kind, ids in work.items()} == dict.fromkeys(
+        ("reset_baseline", "reset_settlement", "league_history_refresh"), 15_000)
+    history = work["league_history_refresh"][:32]
+    assert picked == work["reset_baseline"][2:66] + history
+    assert no_reset == history
+    assert spilled == 0
