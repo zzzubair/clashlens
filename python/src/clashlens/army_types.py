@@ -716,6 +716,7 @@ def read_type_rows(
         GROUP BY 1, 2, 3
         """,
         params,
+        prepare=False,
     ).fetchall()
     partial_ids = [row[2] for row in rows if row[2] is not None]
     partial = {
@@ -773,7 +774,14 @@ def _selected_counts(
     """The selected attacks as rows of (player, distinct army, attacks,
     one-star, two-star, three-star, destruction, trophies won, day), and their
     parameters: saved counts for counted days, the attacks themselves
-    otherwise, as ``read_type_rows`` describes."""
+    otherwise, as ``read_type_rows`` describes.
+
+    Saved counts join a board one day at a time (OFFSET 0 keeps the planner to
+    that): the newest days are often missing from the table's statistics, and
+    a list of them was taken for one row, so each of their 137,000 rows was
+    looked up on the boards (over 5 s on production on 1 January 2027). Run it
+    with ``prepare=False``: a plan kept for any board size is slow for some.
+    """
     counted = (
         counted_days(connection, list(days.values())) if trophy_range is None else set()
     )
@@ -781,17 +789,37 @@ def _selected_counts(
     fact_days = [number for number, start in days.items() if start not in counted]
     members, member_params = _members(member_ids, boards)
     parts, params = [], []
-    if saved_days:
-        parts.append(
-            f"""
+    saved = """
             SELECT population_player_id, exact_army_id, attacks, one_star,
-                   two_star, three_star, destruction, trophies, ranked_day_start
+                   two_star, three_star, destruction, trophies, ranked_day_start"""
+    if saved_days and boards is None:
+        parts.append(
+            f"""{saved}
             FROM army_package_day_counts
             WHERE ranked_day_start = ANY(%s::timestamptz[])
               AND {members.format("")}
             """
         )
         params += [saved_days, *member_params]
+    elif saved_days:
+        parts.append(
+            f"""{saved}
+            FROM unnest(%s::timestamptz[], %s::bigint[]) AS board (start, snapshot_id)
+            CROSS JOIN LATERAL (
+                SELECT counts.*
+                FROM leaderboard_snapshot_entries AS entry
+                JOIN army_package_day_counts AS counts
+                  ON counts.ranked_day_start = board.start
+                 AND counts.population_player_id = entry.player_id
+                WHERE entry.snapshot_id = board.snapshot_id
+                  AND entry.position BETWEEN %s AND %s
+                OFFSET 0
+            ) AS day_counts
+            """
+        )
+        by_day, low, high = boards
+        boarded = [start for start in saved_days if start in by_day]
+        params += [boarded, [by_day[start] for start in boarded], low, high]
     if fact_days:
         facts, fact_params = _selected_facts(
             season_id, fact_days, member_ids=member_ids, trophy_range=trophy_range,
@@ -886,6 +914,7 @@ def variant_examples(
         GROUP BY 1, 2, 3
         """,
         [*params, type_id, variant_id],
+        prepare=False,
     ).fetchall():
         used[int(army_id)] = int(attacks)
         if composition is not None:
@@ -931,6 +960,7 @@ def variant_examples(
         GROUP BY 1, 2, 3
         """,
         [*params, example_ids],
+        prepare=False,
     ).fetchall():
         per_day.setdefault(compositions[int(army_id)], Counter())[
             (day, int(player_id))] += int(attacks)
