@@ -602,6 +602,10 @@ def _trophies(lens: str) -> tuple[list[int], list[int], list[int]]:
 
 
 def _count_day(connection: Any, lens: str) -> dict[str, Any] | None:
+    """Compare both sets once: a full join cannot rescan the whole new day
+    per saved row when statistics still predict one row. The old row addresses
+    (ctid) are valid only within this statement. Fresh totals are never null,
+    so a legacy attack count without trophies always needs replacing."""
     counts_table, battles, counted_table, recent_days, trophies = _COUNTS[lens]
     day = connection.execute(
         f"""
@@ -628,15 +632,9 @@ def _count_day(connection: Any, lens: str) -> dict[str, Any] | None:
     connection.execute(
         f"DELETE FROM {counted_table} WHERE ranked_day_start = %s", (ranked_day_start,)
     )
-    same = f"""saved.population_player_id = fresh.population_player_id
-              AND saved.exact_army_id = fresh.exact_army_id
-              AND saved.{battles} = fresh.{battles}
-              AND saved.one_star = fresh.one_star
-              AND saved.two_star = fresh.two_star
-              AND saved.three_star = fresh.three_star
-              AND saved.destruction = fresh.destruction
-              AND saved.{trophies} IS NOT DISTINCT FROM fresh.{trophies}"""
-    inserted = connection.execute(
+    columns = f"""ranked_day_start, population_player_id, exact_army_id,
+                  {battles}, one_star, two_star, three_star, destruction, {trophies}"""
+    counted = connection.execute(
         f"""
         WITH fresh AS MATERIALIZED (
             SELECT ranked_day_start, population_player_id, exact_army_id,
@@ -648,20 +646,18 @@ def _count_day(connection: Any, lens: str) -> dict[str, Any] | None:
                    COALESCE(sum(moved.trophies), 0) AS {trophies}
             FROM ({_facts(lens)}) AS fact{_TROPHIES_JOIN}
             GROUP BY 1, 2, 3
+        ), changes AS MATERIALIZED (
+            SELECT saved.ctid AS obsolete, fresh.*
+            FROM (SELECT ctid, {columns} FROM {counts_table}
+                  WHERE ranked_day_start = %s) AS saved
+            FULL JOIN fresh USING ({columns})
+            WHERE saved.ctid IS NULL OR fresh.ranked_day_start IS NULL
         ), gone AS (
-            DELETE FROM {counts_table} AS saved
-            WHERE saved.ranked_day_start = %s
-              AND NOT EXISTS (SELECT FROM fresh WHERE {same})
+            DELETE FROM {counts_table}
+            WHERE ctid = ANY(ARRAY(SELECT obsolete FROM changes WHERE obsolete IS NOT NULL))
         ), added AS (
-            INSERT INTO {counts_table} (
-                ranked_day_start, population_player_id, exact_army_id,
-                {battles}, one_star, two_star, three_star, destruction, {trophies}
-            )
-            SELECT * FROM fresh
-            WHERE NOT EXISTS (
-                SELECT FROM {counts_table} AS saved
-                WHERE saved.ranked_day_start = fresh.ranked_day_start AND {same}
-            )
+            INSERT INTO {counts_table} ({columns})
+            SELECT {columns} FROM changes WHERE obsolete IS NULL
         )
         SELECT count(*) FROM fresh
         """,
@@ -672,7 +668,7 @@ def _count_day(connection: Any, lens: str) -> dict[str, Any] | None:
         (ranked_day_start, marker),
     )
     return {"status": "counted", "lens": lens, "official_season_id": str(season_id),
-            "season_day_number": int(day_number), "rows": inserted}
+            "season_day_number": int(day_number), "rows": counted}
 
 
 def read_type_rows(
