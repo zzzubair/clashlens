@@ -81,7 +81,7 @@ test("Compare fits its page from a tablet to a desktop", async ({ page }) => {
   }
 });
 
-test("the Last 7 days note opens inside the screen", async ({ page }) => {
+async function openWatchlists(page: Page) {
   const key = "3be934b5-68fa-4741-8c7b-e03592e4ad70";
   const id = comparison.groupId;
   const data: GroupsLoaderData = {
@@ -115,6 +115,10 @@ test("the Last 7 days note opens inside the screen", async ({ page }) => {
     error: null,
   };
   await open(page, "/account/watchlists", "routes/account.groups", data);
+}
+
+test("the Last 7 days note opens inside the screen", async ({ page }) => {
+  await openWatchlists(page);
   await page.locator(".last-days-info > summary").click();
   for (const width of [320, 390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -122,6 +126,34 @@ test("the Last 7 days note opens inside the screen", async ({ page }) => {
     expect(note.left, `at ${width}px`).toBeGreaterThanOrEqual(0);
     expect(note.right, `at ${width}px`).toBeLessThanOrEqual(width);
   }
+});
+
+test("Edit builds its forms when first opened and keeps a draft after closing", async ({
+  page,
+}) => {
+  await openWatchlists(page);
+  const card = page.locator(".group-card");
+  const edit = card.locator(".group-edit");
+  const toggle = card.getByRole("link", { name: "Edit", exact: true });
+  await expect(card.locator(".group-member-list > li")).toHaveCount(20);
+  await expect(edit).toHaveCount(0);
+
+  const press = async () => {
+    await card.locator(".group-more > summary").press("Enter");
+    await toggle.press("Enter");
+  };
+  await press();
+  const name = edit.getByRole("textbox", { name: "Watchlist name" });
+  await expect(name).toHaveValue(comparison.name);
+  await expect(edit.getByRole("button", { name: /^Remove / })).toHaveCount(20);
+  await name.fill("Half a new name");
+  const form = await edit.elementHandle();
+
+  await press();
+  await expect(name).toBeHidden();
+  await press();
+  await expect(name).toHaveValue("Half a new name");
+  expect(await edit.evaluate((now, before) => now === before, form)).toBe(true);
 });
 
 test.describe("on a touch phone", () => {

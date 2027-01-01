@@ -529,6 +529,7 @@ function GroupCard({
         ? "add"
         : "edit",
   );
+  const [editOpened, setEditOpened] = useState(panel === "edit");
   const toggle = (name: Panel) => ({
     href:
       panel === name
@@ -539,7 +540,10 @@ function GroupCard({
     onClick: (event: MouseEvent) => {
       event.preventDefault();
       more.current?.removeAttribute("open");
-      flushSync(() => setPanel(panel === name ? null : name));
+      flushSync(() => {
+        setPanel(panel === name ? null : name);
+        if (name === "edit") setEditOpened(true);
+      });
       if (name === "add" && panel !== name) tagInput.current?.focus();
     },
   });
@@ -635,7 +639,9 @@ function GroupCard({
         </add.Form>
       </div>
       <div id={`group-${id}-edit`} className="group-panel" hidden={panel !== "edit"}>
-        <EditGroup group={group} loaderData={loaderData} actionData={editResult} />
+        {editOpened ? (
+          <EditGroup group={group} loaderData={loaderData} actionData={editResult} />
+        ) : null}
       </div>
 
       {panel === "edit" ? null : count > 0 ? (
