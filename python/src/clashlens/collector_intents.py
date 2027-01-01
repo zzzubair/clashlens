@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import psycopg
 
 from .collector_db import CollectorIntent, CollectorWork
+from .collector_handover import answered
 
 if TYPE_CHECKING:
     from .collector import Collector
@@ -22,8 +23,8 @@ if TYPE_CHECKING:
 # How one run of a work row ended. capacity_paused: the spool or keys paused
 # it, and window_closed: a settlement check reached 04:55 the next day; both
 # leave the row as it was. retrying: a request failed and the row waits to
-# retry. failed: it will not retry. profile_saved: a Reset pair's profile pass
-# is done and its battle log waits for its own pass. complete: every required
+# retry. failed: it will not retry. profile_saved: a Reset pair's profile is
+# saved and its battle log waits for its own turn. complete: every required
 # answer is saved and the row finished. incomplete: the row did not finish:
 # an answer is still missing, it finished elsewhere, or the collector stopped.
 IntentRun = Literal[
@@ -100,9 +101,18 @@ class IntentExecutor:
                 )
                 if required
             )
-        outcomes = await collector.collect_player(
-            work, lane=lane_for(intent), endpoints=endpoints
-        )
+        if (
+            intent.kind == "reset_baseline"
+            and endpoints[:1] == ("profile",)
+            and endpoints != ("profile",)
+        ):
+            outcomes = await self._collect_late_pair(work, endpoints)
+            if outcomes is None:
+                return "profile_saved"
+        else:
+            outcomes = await collector.collect_player(
+                work, lane=lane_for(intent), endpoints=endpoints
+            )
         if "capacity_paused" in outcomes:
             return "capacity_paused"
         if "window_closed" in outcomes:
@@ -137,6 +147,28 @@ class IntentExecutor:
             )
             collector.refresh_count += 1
         return "complete" if completed else "incomplete"
+
+    async def _collect_late_pair(
+        self, work: CollectorWork, endpoints: tuple[str, ...]
+    ) -> list[str] | None:
+        """Fetch a Reset pair's late profile; None once a usable one is saved.
+
+        Its battle log and league history then wait their turn: fetched now,
+        they would go ahead of every board member whose profile is saved.
+        After any other answer no later turn is certain, so they follow now.
+        The pair keeps its count of failed runs until all of it has answered.
+        """
+        statuses: list[int] = []
+        outcomes = await self.collector.collect_player(
+            work, lane="reset", endpoints=endpoints[:1], statuses=statuses
+        )
+        if statuses and answered(statuses[-1]):
+            return None
+        if "capacity_paused" not in outcomes:
+            outcomes += await self.collector.collect_player(
+                work, lane="reset", endpoints=endpoints[1:]
+            )
+        return outcomes
 
     async def _finish(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
         """Update the work row, retrying while a worker's lock holds it, until stopping."""

@@ -355,10 +355,13 @@ def test_a_held_player_never_delays_another_players_reset_or_regular_checks(
             self.sweeps: list[datetime] = []
             self.completed: list[int] = []
             self.regular = ["#2P0P", "#2Q2G", "#2Q8G"]
+            self.profile_owed = True
 
         def record_response(self, handoff: ResponseHandoff) -> object:
             if handoff.identity_key == "#2P0P":
                 raise psycopg.errors.LockNotAvailable("the worker holds #2P0P")
+            if handoff.collector_work_id == 7 and handoff.endpoint == "profile":
+                self.profile_owed = False
             return super().record_response(handoff)
 
         def claim_due_players(
@@ -384,7 +387,7 @@ def test_a_held_player_never_delays_another_players_reset_or_regular_checks(
             self, limit: int, now: datetime, *, interactive: bool, held: list[int], **_kwargs: object
         ) -> list[CollectorIntent]:
             due = not interactive and self.sweeps and 7 not in self.completed
-            return [reset_pair] if due else []
+            return [replace(reset_pair, profile_required=self.profile_owed)] if due else []
 
         def complete_intent(self, work_id: int) -> bool:
             self.completed.append(work_id)

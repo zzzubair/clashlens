@@ -150,6 +150,7 @@ class Collector:
         *,
         lane: str,
         endpoints: tuple[str, ...] = ("profile", "battle_log"),
+        statuses: list[int] | None = None,
     ) -> list[str]:
         outage = getattr(self.client, "provider_outage", None)
         if not await self._spool_available() or (lane == "ordinary" and outage is not None and outage.paused):
@@ -196,7 +197,7 @@ class Collector:
             try:
                 outcomes = list(await asyncio.gather(*tasks))
                 for endpoint, reservation in zip(selected_endpoints if in_order else (), selected_reservations):
-                    outcomes.append(await self._collect_endpoint(work, endpoint, lane, pool, reservation=reservation))
+                    outcomes.append(await self._collect_endpoint(work, endpoint, lane, pool, reservation=reservation, statuses=statuses))
                 if (
                     reuse_fresh_profile
                     and work.profile_fresh_until is not None
@@ -354,6 +355,7 @@ class Collector:
         *,
         reservation: Any | None = None,
         usable: list[bool] | None = None,
+        statuses: list[int] | None = None,
     ) -> str:
         important = lane in {"interactive", "reset"} or endpoint == "global_player_rankings"
         attempts = 3 if important else 1
@@ -464,6 +466,8 @@ class Collector:
                 )
                 if usable is not None:
                     usable.append(noted)
+                if statuses is not None:
+                    statuses.append(response.http_status)
                 outcome = f"http_{response.http_status}"
                 key = (endpoint, pool_name, outcome)
                 self.endpoint_outcomes[key] = self.endpoint_outcomes.get(key, 0) + 1

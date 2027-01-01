@@ -29,6 +29,7 @@ class _Provider(BaseHTTPRequestHandler):
     status: ClassVar[dict[str, int]] = {}
     requests: ClassVar[list[tuple[str, float]]] = []
     profile_delay: ClassVar[float] = 0.0
+    profile_body: ClassVar[bytes] = b'{"tag":"#2PP"}'
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
@@ -40,7 +41,7 @@ class _Provider(BaseHTTPRequestHandler):
         if endpoint == "profile":
             time.sleep(type(self).profile_delay)
         status = type(self).status[endpoint]
-        body = (b'{"items":[]}' if endpoint != "profile" else b'{"tag":"#2PP"}')
+        body = (b'{"items":[]}' if endpoint != "profile" else type(self).profile_body)
         body = body if status == 200 else b"{}"
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -54,6 +55,7 @@ def _provider():
     _Provider.status = {"profile": 200, "battlelog": 200, "leaguehistory": 200}
     _Provider.requests = []
     _Provider.profile_delay = 0.0
+    _Provider.profile_body = b'{"tag":"#2PP"}'
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Provider)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
