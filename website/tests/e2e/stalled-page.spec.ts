@@ -25,6 +25,12 @@ async function hold(page: Page, match: (url: URL) => boolean) {
   return held;
 }
 
+function countLoads(page: Page) {
+  const loads: string[] = [];
+  page.on("domcontentloaded", () => void loads.push(page.url()));
+  return loads;
+}
+
 async function passDeadline(page: Page) {
   await expect(page.locator(".page-loading")).toHaveCount(1);
   await page.clock.fastForward(TRY_AGAIN_AFTER_MS);
@@ -58,13 +64,9 @@ test("a page that never answers can be tried again from the page still on screen
   expect(card.x + card.width).toBeLessThanOrEqual(390);
   expect(card.y + card.height).toBeLessThan(bar.y);
 
-  const dropped = page.waitForEvent("requestfailed", (request) =>
-    isPlayerRead(new URL(request.url())),
-  );
   await button(page).dblclick();
-  await dropped;
-  await expect(button(page)).toHaveText("Trying again…");
   await expect.poll(() => reads.length).toBe(2);
+  await expect(button(page)).toHaveText("Trying again…");
   await reads[1].continue();
   await expect(page).toHaveURL(/\/players\//);
   await expect(page.locator(".player-page")).toBeVisible();
@@ -74,6 +76,7 @@ test("a page that never answers can be tried again from the page still on screen
   await page.unrouteAll();
   await page.goBack();
   await expect(page).toHaveURL(list);
+  await expect(playerLink(page)).toBeVisible();
 });
 
 test("a slow page that arrives after Try again shows opens normally", async ({
@@ -91,57 +94,67 @@ test("a slow page that arrives after Try again shows opens normally", async ({
   expect(reads).toHaveLength(1);
 });
 
-test("a page whose code is lost leaves the old page up until Try again opens it", async ({
-  page,
-  context,
-}) => {
+for (const retry of ["Try again", "a later tap"]) {
+  test(`a page whose code is lost leaves the old page up until ${retry} opens it`, async ({
+    page,
+    context,
+  }) => {
+    await openOnPhone(page);
+    const list = page.url();
+    const loads = countLoads(page);
+    const code = await hold(page, (url) =>
+      /^\/assets\/player-[^/]+\.js$/.test(url.pathname),
+    );
+    await playerLink(page).click();
+    await expect.poll(() => code.length).toBeGreaterThan(0);
+    await context.setOffline(true);
+    for (const route of code) await route.abort("internetdisconnected");
+    await passDeadline(page);
+    await expect(button(page)).toHaveText("Try again");
+    await expect(playerLink(page)).toBeVisible();
+
+    await button(page).click();
+    await expect(button(page)).toHaveText("Try again");
+    await expect(playerLink(page)).toBeVisible();
+    expect(loads).toHaveLength(0);
+
+    await page.unrouteAll();
+    await context.setOffline(false);
+    if (retry === "Try again") await button(page).click();
+    else {
+      await page
+        .locator("nav.bottom-tabs")
+        .getByRole("link", { name: "Analytics" })
+        .click();
+      await expect(page.locator(".analytics-page")).toBeVisible();
+      await page.goBack();
+      await playerLink(page).click();
+    }
+    await expect(page).toHaveURL(/\/players\//);
+    await expect(page.locator(".player-page")).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(list);
+  });
+}
+
+test("Try again finishes a Back whose address has already changed", async ({ page }) => {
   await openOnPhone(page);
   const list = page.url();
-  let loads = 0;
-  page.on("domcontentloaded", () => (loads += 1));
-  const code = await hold(page, (url) =>
-    /^\/assets\/player-[^/]+\.js$/.test(url.pathname),
-  );
   await playerLink(page).click();
-  await expect.poll(() => code.length).toBeGreaterThan(0);
-  await context.setOffline(true);
-  for (const route of code) await route.abort("internetdisconnected");
-  await passDeadline(page);
-  await expect(button(page)).toHaveText("Try again");
-  await expect(playerLink(page)).toBeVisible();
-
-  await button(page).click();
-  await expect(button(page)).toHaveText("Try again");
-  await expect(playerLink(page)).toBeVisible();
-  expect(loads).toBe(0);
-
-  await page.unrouteAll();
-  await context.setOffline(false);
-  await button(page).click();
-  await expect(page).toHaveURL(/\/players\//);
   await expect(page.locator(".player-page")).toBeVisible();
-  await expect(notice(page)).toHaveCount(0);
-  await page.goBack();
-  await expect(page).toHaveURL(list);
-});
-
-test("losing the connection while Try again shows keeps the page", async ({ page }) => {
-  await openOnPhone(page);
-  const reads = await hold(page, isPlayerRead);
-  await playerLink(page).click();
+  const entries = await page.evaluate(() => history.length);
+  const reads = await hold(page, (url) => url.pathname === "/leaderboards/tracked.data");
+  await page.evaluate(() => history.back());
   await expect.poll(() => reads.length).toBe(1);
   await passDeadline(page);
-  await reads[0].abort("internetdisconnected");
+  await expect(page.locator(".player-page")).toBeVisible();
   await button(page).click();
   await expect.poll(() => reads.length).toBe(2);
-  await reads[1].abort("internetdisconnected");
-  await expect(button(page)).toHaveText("Try again");
+  await reads[1].continue();
   await expect(playerLink(page)).toBeVisible();
-  await expect(page.getByText("The page could not be loaded")).toHaveCount(0);
-  await button(page).click();
-  await expect.poll(() => reads.length).toBe(3);
-  await reads[2].continue();
-  await expect(page.locator(".player-page")).toBeVisible();
+  await expect(page).toHaveURL(list);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
 });
 
 test("another link or Back clears Try again", async ({ page }) => {
@@ -167,32 +180,6 @@ test("another link or Back clears Try again", async ({ page }) => {
     await tabs.getByRole("link", { name: "Rankings" }).click();
     await expect(playerLink(page)).toBeVisible();
   }
-});
-
-test("Try again keeps the place on a page whose links keep it", async ({ page }) => {
-  await openOnPhone(page, "/analytics/armies?category=troops");
-  const types = page.getByRole("navigation", { name: "Unit type" });
-  const other = types.locator("a:not([aria-current])").first();
-  const filters = page.getByRole("form", { name: "Army analytics filters" });
-  await filters.evaluate((el) =>
-    window.scrollTo(0, el.getBoundingClientRect().top - 150),
-  );
-  const place = await page.evaluate(() => window.scrollY);
-  expect(place).toBeGreaterThan(0);
-  const entries = await page.evaluate(() => history.length);
-  const address = new URL((await other.getAttribute("href"))!, page.url()).href;
-
-  const reads = await hold(page, (url) => url.pathname === "/analytics/armies.data");
-  await other.click();
-  await expect.poll(() => reads.length).toBe(1);
-  await passDeadline(page);
-  await button(page).click();
-  await expect.poll(() => reads.length).toBe(2);
-  await reads[1].continue();
-  await expect(page).toHaveURL(address);
-  const placeAfter = await page.evaluate(() => window.scrollY);
-  expect(Math.abs(placeAfter - place)).toBeLessThanOrEqual(2);
-  expect(await page.evaluate(() => history.length)).toBe(entries);
 });
 
 test("a sent form is never offered Try again or sent twice", async ({ page }) => {

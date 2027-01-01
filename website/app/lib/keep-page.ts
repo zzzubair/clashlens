@@ -77,7 +77,7 @@ export function usePreloadInlineAnswerCode() {
 // No answer from the website: the phone was offline or just woke, the
 // connection dropped mid-answer, or a proxy sent its own error page.
 // Form submissions arrive wrapped as data(error), so look inside first.
-export function lostConnection(result: unknown) {
+function lostConnection(result: unknown) {
   const error =
     result instanceof Object &&
     "type" in result &&

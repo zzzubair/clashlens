@@ -44,7 +44,6 @@ import {
   usePreloadInlineAnswerCode,
   useRememberShownPage,
 } from "./lib/keep-page";
-import { stayWhileTryAgainShows } from "./lib/stalled-page";
 import "./app.css";
 import "./theme.css";
 import "./site-header.css";
@@ -118,7 +117,6 @@ export function shouldRevalidate(change: ShouldRevalidateFunctionArgs) {
 }
 
 export const clientMiddleware: Route.ClientMiddlewareFunction[] = [
-  stayWhileTryAgainShows,
   keepPageOnLostConnection,
 ];
 

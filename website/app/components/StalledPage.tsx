@@ -1,35 +1,91 @@
-import { useEffect, useState } from "react";
-import { useNavigation, type DataRouter } from "react-router";
+import { useContext, useEffect, useState } from "react";
+import { UNSAFE_DataRouterContext, useNavigation, type DataRouter } from "react-router";
 
 import { RETRY_DEADLINE_MS } from "../lib/keep-page";
-import {
-  offerTryAgain,
-  openingPage,
-  tryAgain,
-  useStalledPageRouter,
-} from "../lib/stalled-page";
+
+const routesWithLostCode = new Set<unknown>();
+let reloadAllowed = false;
+let openingWholePage = false;
+
+const routesMissingCode = (router: DataRouter) =>
+  (router.state.navigation.matches ?? [])
+    .map(({ route }) => route)
+    .filter(({ lazy }) => lazy);
+
+async function websiteAnswers(): Promise<boolean> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), RETRY_DEADLINE_MS);
+  try {
+    const options = { cache: "no-store", signal: limit.signal } as const;
+    return (await fetch("/healthz", options)).status < 500;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function reload() {
+  reloadAllowed = true;
+  window.location.reload();
+  reloadAllowed = false;
+}
+
+async function holdLostCodeReload(event: NavigateEvent, router: DataRouter) {
+  const missing = routesMissingCode(router);
+  const isLostCodeReload = event.navigationType === "reload" && missing.length > 0;
+  if (!isLostCodeReload || !event.cancelable || reloadAllowed) return;
+  event.preventDefault();
+  const answers = await websiteAnswers();
+  if (openingWholePage) return;
+  if (answers) reload();
+  else for (const route of missing) routesWithLostCode.add(route);
+}
+
+async function openAgain(router: DataRouter): Promise<boolean> {
+  const { location, historyAction } = router.state.navigation;
+  const answers = await websiteAnswers();
+  if (!answers || !location || router.state.navigation.location !== location)
+    return answers;
+  if (routesMissingCode(router).length === 0) {
+    void router.revalidate();
+    return true;
+  }
+  openingWholePage = true;
+  const href = router.createHref(location);
+  const addressAlreadyChanged = historyAction === "POP";
+  if (addressAlreadyChanged) reload();
+  else if (historyAction === "REPLACE") window.location.replace(href);
+  else window.location.assign(href);
+  return true;
+}
 
 export function StalledPage() {
-  const router = useStalledPageRouter();
-  const page = openingPage(useNavigation());
-  return router && page !== null ? (
-    <TryAgain key={page} page={page} router={router} />
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
+  const { state, location, formMethod = "GET" } = useNavigation();
+  useEffect(() => {
+    if (!router) return;
+    const hold = (event: NavigateEvent) => void holdLostCodeReload(event, router);
+    window.navigation?.addEventListener("navigate", hold);
+    return () => window.navigation?.removeEventListener("navigate", hold);
+  }, [router]);
+  return router && state === "loading" && formMethod === "GET" ? (
+    <TryAgain key={location.pathname + location.search} router={router} />
   ) : null;
 }
 
-function TryAgain({ page, router }: { page: string; router: DataRouter }) {
+function TryAgain({ router }: { router: DataRouter }) {
   const [step, setStep] = useState<"waiting" | "offered" | "trying">("waiting");
+  useEffect(() => {
+    if (routesMissingCode(router).some((route) => routesWithLostCode.has(route)))
+      void openAgain(router);
+  }, [router]);
   useEffect(() => {
     if (step === "offered") return;
     const timer = setTimeout(() => setStep("offered"), RETRY_DEADLINE_MS);
     return () => clearTimeout(timer);
   }, [step]);
-  const shown = step !== "waiting";
-  useEffect(
-    () => (shown ? offerTryAgain(page, () => setStep("offered")) : undefined),
-    [shown, page],
-  );
-  if (!shown) return null;
+  if (step === "waiting") return null;
   const trying = step === "trying";
   return (
     <div className="page-stalled">
@@ -38,10 +94,10 @@ function TryAgain({ page, router }: { page: string; router: DataRouter }) {
         type="button"
         className="button button-secondary"
         aria-disabled={trying}
-        onClick={() => {
+        onClick={async () => {
           if (trying) return;
           setStep("trying");
-          tryAgain(router);
+          if (!(await openAgain(router))) setStep("offered");
         }}
       >
         {trying ? "Trying again…" : "Try again"}
