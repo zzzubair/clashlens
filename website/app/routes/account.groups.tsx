@@ -20,7 +20,7 @@ import { TrophyIcon } from "../components/GameIcons";
 import { dayBar, rowScale } from "../lib/day-bars";
 import { dayRange } from "../lib/date-format";
 import { LastDays } from "../components/LastDays";
-import type { GroupPlayer, ListedGroup } from "../lib/account-contracts";
+import type { GroupPlayer, ListedGroup, PreviewPlayer } from "../lib/account-contracts";
 import { addedNotice, groupLimit, STATE_LABELS } from "../lib/group-text";
 import {
   isInappropriateName,
@@ -38,13 +38,6 @@ import "../account-groups.css";
 const NO_STORE = { "Cache-Control": "no-store" };
 const ACTIONS = ["create", "update", "delete", "add-player", "remove-player"] as const;
 type GroupAction = (typeof ACTIONS)[number];
-
-export interface PreviewPlayer extends GroupPlayer {
-  you: boolean;
-  today: number | null;
-  net: number | null;
-  days: (number | null)[];
-}
 
 export interface GroupsLoaderData {
   limits: import("../lib/account-contracts").GroupLimits | null;
@@ -93,28 +86,37 @@ export async function loader({ request }: Route.LoaderArgs): Promise<GroupsLoade
   };
   try {
     const { createPythonClient } = await import("../services/python.server");
-    const { groups, season, calendar, limits } =
-      await createPythonClient(identity).listGroups();
-    const { getGroupComparison } = await import("../services/group-comparison.server");
-    const comparisons = await Promise.all(
-      groups.map((group) =>
-        group.players.length === 0
-          ? null
-          : getGroupComparison(identity, group.groupId, 7).catch(() => null),
-      ),
-    );
+    const { groups, season, calendar, limits, previews } =
+      await createPythonClient(identity).listGroups(true);
+    const byGroup: Record<string, PreviewPlayer[]> = {};
+    let previewDays: string | null = null;
+    if (previews) {
+      previewDays = dayRange(previews.dayStarts);
+      for (const group of groups) {
+        if (!group.tags.length || group.tags.length > limits.max_players) continue;
+        byGroup[group.groupId] = previews.players.filter(
+          (player) => player.you || group.tags.includes(player.tag),
+        );
+      }
+    } else {
+      const { getGroupComparison } = await import("../services/group-comparison.server");
+      await Promise.all(
+        groups.map(async (group) => {
+          if (!group.players.length) return;
+          const comparison = await getGroupComparison(identity, group.groupId, 7).catch(
+            () => null,
+          );
+          if (!comparison) return;
+          byGroup[group.groupId] = previewPlayers(comparison);
+          previewDays ??= dayRange(comparison.dayStarts);
+        }),
+      );
+    }
     const loaded: GroupsLoaderData = {
       ...empty,
       groups,
-      previews: Object.fromEntries(
-        groups.flatMap((group, index) => {
-          const comparison = comparisons[index];
-          return comparison == null ? [] : [[group.groupId, previewPlayers(comparison)]];
-        }),
-      ),
-      previewDays: dayRange(
-        comparisons.find((comparison) => comparison != null)?.dayStarts ?? [],
-      ),
+      previews: byGroup,
+      previewDays,
       season,
       seasonEnd: calendar.season_end,
       limits,

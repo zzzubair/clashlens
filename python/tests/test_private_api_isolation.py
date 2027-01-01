@@ -276,6 +276,15 @@ def test_group_comparison_reads_only_the_owning_accounts_group(accounts):
             response.json() == {"error": "group_not_found"} for response in responses
         )
         assert other["username"] not in own.text
+        listing = call(client, owner, "GET", "/v1/account/groups?previews=true&account_id=1")
+        assert listing.status_code == 200
+        assert {group["name"] for group in listing.json()["groups"]} == {
+            owner["name"], f"Watch {owner['username']}"
+        }
+        assert sorted(row["tag"] for row in listing.json()["previews"]["players"]) == sorted(
+            [*shared, owner["tag"]]
+        )
+        assert other["watch_id"] not in listing.text
         theirs = call(
             client, other, "GET", f"/v1/account/groups/{other['watch_id']}/comparison"
         )
