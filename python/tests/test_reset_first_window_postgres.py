@@ -11,6 +11,10 @@ published at 05:46. See ``background_pacing.reset_first_claim``.
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 import psycopg
@@ -38,10 +42,14 @@ from clashlens import (
     reset_baselines,
     snapshots,
 )
+from clashlens.db import Database
 from clashlens.job_contracts import POPULATION_BUILD_WORK_TYPES, RESPONSE_WORK_TYPES
-from clashlens.worker import DERIVED_WITHOUT_BUILDS
+from clashlens.worker import DERIVED_WITHOUT_BUILDS, process_until_stopped
+from clashlens.worker_claims import ClaimStage
 
 TAGS = ("#2PP", "#8PP", "#9PP", "#PPP")
+ABOVE = {"#2PP": 20, "#8PP": 0, "#9PP": 30, "#PPP": 10}
+BOARD = [("#9PP", 5360), ("#2PP", 5350), ("#PPP", 5340), ("#8PP", 5330)]
 RESET = day(4)
 
 
@@ -49,15 +57,16 @@ def _at_the_reset(story: Story, monkeypatch, clock: list[datetime]) -> None:
     """Days 2 and 3 saved as on any day; then Day 4's Reset, read at 05:04,
     with each player's first Day 4 attack, at 05:06, read at 05:08, while the worker's
     clock says ``clock[0]``. The Reset queues each player's Day 3 result at
-    Reset priority, and their live Day 4 result waits."""
+    Reset priority, and their live Day 4 result waits. ``ABOVE`` is how far
+    each player is above the lowest: the board has one right order."""
     for tag in TAGS:
         story.players[tag].battles = (
             attacks(day(2), 40, 40) + defenses(day(2), 30, 30)
             + attacks(day(3), 40) + defenses(day(3), 30)
             + attacks(RESET - timedelta(minutes=54), 40)
         )
-    story.reset(day(2), {tag: (5300, SEASON) for tag in TAGS})
-    story.reset(day(3), {tag: (5320, SEASON) for tag in TAGS})
+    story.reset(day(2), {tag: (5300 + ABOVE[tag], SEASON) for tag in TAGS})
+    story.reset(day(3), {tag: (5320 + ABOVE[tag], SEASON) for tag in TAGS})
     monkeypatch.setattr(background_pacing, "_now", lambda: clock[0])
     monkeypatch.setattr(background_pacing, "_open_window", [])
 
@@ -68,7 +77,7 @@ def _at_the_reset(story: Story, monkeypatch, clock: list[datetime]) -> None:
 
     for module in (boundary, snapshots, reset_baselines, day_recalculation, reconciliation_db):
         monkeypatch.setattr(module, "ended_day_priority", ended_day_priority)
-    story.reset(RESET, {tag: (5330, SEASON) for tag in TAGS}, run=False)
+    story.reset(RESET, {tag: (5330 + ABOVE[tag], SEASON) for tag in TAGS}, run=False)
     for tag in TAGS:
         story.read(tag, RESET + timedelta(minutes=8))
     # The live Day 4 result each 05:08 battle log queues in production; the
@@ -116,6 +125,11 @@ def _published(connection_info: str) -> bool:
         return connection.execute(
             "SELECT EXISTS (SELECT FROM boundary_publication_generations"
             " WHERE boundary_at = %s AND snapshot_state = 'published')", (RESET,)).fetchone()[0]
+
+
+def _board(story: Story) -> list[tuple[str, int]]:
+    """The served board's players and trophies, first place first."""
+    return list(_ranked(story.served_board(RESET)).items())
 
 
 def _windows(capsys) -> list[dict]:
@@ -200,23 +214,18 @@ def test_a_stuck_board_holds_live_results_and_rechecks_only_until_0545(
 RESPONSE_BUDGET = 10
 
 
-def _board_after_a_response_budget(
-    database_url: str, archive_server, monkeypatch, at: datetime, batch: int,
-) -> tuple[list[int], bool, dict[str, int] | None, dict[str, int]]:
-    """At ``at``, each player's Reset profile and battle log wait at Reset
+@contextmanager
+def _reset_responses_wait(
+    database_url: str, archive_server, monkeypatch, clock: list[datetime],
+) -> Iterator[Story]:
+    """At ``clock[0]``, each player's Reset profile and battle log wait at Reset
     priority, beside their live profile and battle log read at 05:08 and
-    05:09. The response thread makes ``RESPONSE_BUDGET`` claims, alone or,
-    when ``batch`` is over 1, through a continuous worker's batched claims
-    (one free thread, so one job a batch), then the
-    day-result and build threads run until idle. Returns the responses'
-    priorities in claim order, whether the board published, the board then
-    served, and the board served once all the work is done."""
-    clock = [at]
+    05:09: 16 responses."""
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, *TAGS)
         _at_the_reset(story, monkeypatch, clock)
         for tag in TAGS:
-            story.read(tag, RESET + timedelta(minutes=9), trophies=5370)
+            story.read(tag, RESET + timedelta(minutes=9), trophies=5370 + ABOVE[tag])
         # The collector queues a sweep's own responses at Reset priority.
         with psycopg.connect(connection_info) as connection:
             connection.execute(
@@ -231,11 +240,26 @@ def _board_after_a_response_budget(
                 """,
                 (db.PYTHON_RESET_PRIORITY, RESET),
             )
+        yield story
+
+
+def _board_after_a_response_budget(
+    database_url: str, archive_server, monkeypatch, at: datetime, batch: int,
+    budget: int = RESPONSE_BUDGET,
+) -> tuple[list[int], bool, list[tuple[str, int]] | None, list[tuple[str, int]]]:
+    """The response thread takes ``budget`` of the waiting responses, alone
+    or, when ``batch`` is over 1, through a continuous worker's batched
+    claims, then the day-result and build threads run until idle. Returns the responses'
+    priorities in claim order, whether the board published, the board then
+    served, and the board served once all the work is done."""
+    with _reset_responses_wait(database_url, archive_server, monkeypatch, [at]) as story:
+        connection_info = story.connection_info
         database, processor = _processor(connection_info, archive_server)
         processor.claim_batch = batch
         try:
             responses = [priority for priority, _ in _lane(
-                processor, RESPONSE_WORK_TYPES, claims=RESPONSE_BUDGET)]
+                processor, RESPONSE_WORK_TYPES, claims=budget)]
+            processor.release_batched_claims()
             for _ in range(20):
                 boundary_publication.reevaluate_boundary_publications(database)
                 if _published(connection_info) or not (
@@ -243,11 +267,11 @@ def _board_after_a_response_budget(
                         + _lane(processor, POPULATION_BUILD_WORK_TYPES)):
                     break
             published = _published(connection_info)
-            first = _ranked(story.served_board(RESET)) if published else None
+            first = _board(story) if published else None
         finally:
             database.close()
         story.run_worker()
-        return responses, published, first, _ranked(story.served_board(RESET))
+        return responses, published, first, _board(story)
 
 
 @pytest.mark.parametrize("batch", [1, 2])
@@ -263,8 +287,7 @@ def test_reset_battle_logs_take_three_claims_in_four_until_0530(
         database_url, archive_server, monkeypatch, RESET + timedelta(minutes=10), batch)
 
     assert published, f"{responses.count(db.PYTHON_RESET_PRIORITY)} of the Reset's 8 responses"
-    assert first == final == dict.fromkeys(TAGS, 5330)
-    assert list(first) == list(final)
+    assert first == final == BOARD
     assert responses.count(db.PYTHON_RESET_PRIORITY) == 2 * len(TAGS)
     assert responses.count(db.PYTHON_LIVE_PRIORITY) == RESPONSE_BUDGET - 2 * len(TAGS)
 
@@ -274,11 +297,285 @@ def test_from_0530_reset_battle_logs_take_every_other_claim_again(
     database_url: str, archive_server, monkeypatch, batch: int,
 ) -> None:
     """At 05:30, though the board still waits, the response thread takes
-    the Reset's responses first on every other claim again: 5 of 10, and
+    the Reset's responses first on every other claim again: 4 of 8, and
     the board waits for the rest."""
     responses, published, _, final = _board_after_a_response_budget(
-        database_url, archive_server, monkeypatch, RESET + timedelta(minutes=30), batch)
+        database_url, archive_server, monkeypatch, RESET + timedelta(minutes=30), batch,
+        budget=8)
 
-    assert responses.count(db.PYTHON_RESET_PRIORITY) == RESPONSE_BUDGET // 2
+    assert responses.count(db.PYTHON_RESET_PRIORITY) == 4
     assert not published
-    assert final == dict.fromkeys(TAGS, 5330)
+    assert final == BOARD
+
+
+@contextmanager
+def _worker_running(story: Story, *, owner: str = "worker", batch: int, lease_seconds: int = 60,
+                    idle_seconds: float = 0.05,
+                    prepare: Callable = lambda _database, _processor: None) -> Iterator[None]:
+    """A continuous worker of 2 response and 3 day-result threads, one of
+    which also builds, with one connection each, and its publication checks
+    and returns on connections of their own; stopped at the end."""
+    database, processor = _processor(story.connection_info, story.archive_server)
+    database.pool.resize(1, 5)
+    maintenance = processor.release_database = Database(story.connection_info, max_size=2)
+    processor.claim_batch = batch
+    prepare(database, processor)
+    stop = threading.Event()
+    worker = threading.Thread(target=process_until_stopped, args=(processor,), kwargs={
+        "concurrency": 5, "response_lanes": 2, "owner": owner, "lease_seconds": lease_seconds,
+        "stop_requested": stop, "idle_seconds": idle_seconds, "claims_ready": lambda: True,
+        "maintain": lambda _turns: boundary_publication.reevaluate_boundary_publications(maintenance),
+        "on_result": lambda _result: None})
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(30)
+        database.close()
+        maintenance.close()
+    assert not worker.is_alive()
+
+
+def _until(reached: Callable[[], bool], seconds: float = 60) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if reached():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _query(story: Story, query: str, *params: object) -> list[tuple]:
+    with psycopg.connect(story.connection_info) as connection:
+        return connection.execute(query, params).fetchall()
+
+
+def _responses_completed(story: Story) -> list[int]:
+    """How many times each of the 16 responses completed."""
+    return [row[0] for row in _query(
+        story, """
+        SELECT count(attempt.id) FILTER (WHERE attempt.state::text = 'complete')
+        FROM python_processing_jobs AS job
+        JOIN collector_observations AS observation ON observation.id = job.observation_id
+        LEFT JOIN python_processing_attempts AS attempt ON attempt.job_id = job.id
+        WHERE observation.response_observed_at >= %s GROUP BY job.id
+        """, RESET)]
+
+
+def _assert_nothing_lost(story: Story) -> None:
+    """Every response completed once, no job ran to completion twice, none
+    failed or is still leased, and the board shows every player's end in order."""
+    assert _responses_completed(story) == [1] * 16
+    assert _query(story, "SELECT job_id FROM python_processing_attempts"
+                         " WHERE state::text = 'complete' GROUP BY job_id HAVING count(*) > 1") == []
+    assert _query(story, "SELECT id FROM python_processing_jobs"
+                         " WHERE status::text IN ('failed', 'leased')") == []
+    assert _board(story) == BOARD
+
+
+def _hold_a_batch(story: Story, lease_seconds: int) -> tuple:
+    """A worker that finished one response of a batch of 8, has a second
+    running and holds six more for its busy threads. Returns its database,
+    its processor and the seven jobs it leases."""
+    database, processor = _processor(story.connection_info, story.archive_server)
+    processor.claim_batch = 8
+    first = processor.process_once(owner="first", lease_seconds=lease_seconds,
+                                   work_types=RESPONSE_WORK_TYPES)
+    assert first is not None and first.outcome == "processed"
+    running = processor._claim_next(owner="first", lease_seconds=lease_seconds,
+                                    work_types=RESPONSE_WORK_TYPES)
+    leased = [row[0] for row in _query(
+        story, "SELECT id FROM python_processing_jobs WHERE status = 'leased'")]
+    assert running.job_id in leased
+    assert processor.claims.held(RESPONSE_WORK_TYPES)[ClaimStage.BUFFERED] == 6
+    assert len(leased) == 7
+    return database, processor, leased
+
+
+def test_busy_threads_pick_full_batches_until_the_board_publishes(
+    database_url: str, archive_server, monkeypatch,
+) -> None:
+    """At 05:10 responses are picked four at a time, though only two threads
+    run them, until the Reset's last one is picked: the board cannot publish
+    sooner. It publishes with every player and all 16 are finished. Before, a busy worker picked one job at a time: on 22 Dec 2026
+    that took 14,711 seconds of its threads' time from 05:03:40 to 05:37."""
+    picked: list[list[int]] = []
+
+    def count_picks(database, _processor) -> None:
+        claim_jobs = database.claim_jobs
+
+        def counted(**options):
+            claims = claim_jobs(**options)
+            if claims and options["work_types"] == RESPONSE_WORK_TYPES:
+                picked.append([claim.job_id for claim in claims])
+            return claims
+
+        database.claim_jobs = counted
+
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        reset = {row[0] for row in _query(
+            story, "SELECT id FROM python_processing_jobs WHERE status = 'pending'"
+                   " AND work_type = 'process_observation' AND priority = %s",
+            db.PYTHON_RESET_PRIORITY)}
+        with _worker_running(story, batch=4, prepare=count_picks):
+            assert _until(lambda: _published(story.connection_info))
+            assert _until(lambda: sum(_responses_completed(story)) == 16)
+        _assert_nothing_lost(story)
+    last = max(n for n, jobs in enumerate(picked) if reset.intersection(jobs))
+    assert len(reset) == 2 * len(TAGS)
+    assert [len(jobs) for jobs in picked[:last + 1]] == [4] * (last + 1)
+
+
+def test_a_killed_workers_batch_is_finished_once_after_a_restart(
+    database_url: str, archive_server, monkeypatch,
+) -> None:
+    """The worker is killed with one response running and six more leased for
+    its busy threads. Once their leases run out the restarted worker finishes
+    each once, and the board has every player."""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        database, _killed, leased = _hold_a_batch(story, lease_seconds=60)
+        database.close()
+        with psycopg.connect(story.connection_info) as connection:
+            connection.execute(
+                "UPDATE python_processing_jobs SET lease_expires_at = clock_timestamp()"
+                " WHERE id = ANY(%s)", (leased,))
+        with _worker_running(story, owner="restarted", batch=8):
+            assert _until(lambda: _published(story.connection_info))
+            assert _until(lambda: sum(_responses_completed(story)) == 16)
+        _assert_nothing_lost(story)
+        assert _query(story, "SELECT DISTINCT split_part(lease_owner, '.', 1)"
+                             " FROM python_processing_attempts WHERE job_id = ANY(%s)"
+                             " AND state::text = 'complete'", leased) == [("restarted",)]
+
+
+def test_a_job_on_its_last_try_never_waits_for_a_busy_thread(
+    database_url: str, archive_server, monkeypatch,
+) -> None:
+    """Every second waiting response has used 2 of its 3 tries. A worker is
+    killed with a batch waiting for its busy threads: a last try among them
+    would fail for good though no thread started it."""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        with psycopg.connect(story.connection_info) as connection:
+            connection.execute("""
+                UPDATE python_processing_jobs AS job SET attempt_count = 2
+                FROM (SELECT job.id, row_number() OVER (ORDER BY job.id) AS n
+                      FROM python_processing_jobs AS job
+                      JOIN collector_observations AS observation ON observation.id = job.observation_id
+                      WHERE observation.response_observed_at >= %s) AS waiting
+                WHERE job.id = waiting.id AND waiting.n %% 2 = 0
+                """, (RESET,))
+        database, processor = _processor(story.connection_info, story.archive_server)
+        processor.claim_batch = 8
+        assert processor.process_once(
+            owner="first", lease_seconds=60, work_types=RESPONSE_WORK_TYPES).outcome == "processed"
+        waiting = processor.claims.held(RESPONSE_WORK_TYPES)[ClaimStage.BUFFERED]
+        database.close()
+        with psycopg.connect(story.connection_info) as connection:
+            expired = connection.execute(
+                "UPDATE python_processing_jobs SET lease_expires_at = clock_timestamp()"
+                " WHERE status = 'leased'").rowcount
+        with _worker_running(story, owner="restarted", batch=8):
+            assert _until(lambda: _published(story.connection_info))
+            assert _until(lambda: sum(_responses_completed(story)) == 16)
+        assert waiting == expired > 0
+        _assert_nothing_lost(story)
+
+
+def test_batches_are_one_job_a_free_thread_from_0545_on(
+    database_url: str, archive_server, monkeypatch,
+) -> None:
+    """The first pick at 05:44 takes eight jobs for one thread. From 05:45,
+    though the board still waits, no pick takes more than the thread can
+    start, whether from the newest-first plan or not."""
+    clock = [RESET + timedelta(minutes=44)]
+    with _reset_responses_wait(database_url, archive_server, monkeypatch, clock) as story:
+        database, processor = _processor(story.connection_info, story.archive_server)
+        processor.claim_batch = 8
+        waiting = []
+        try:
+            for finished in range(16):
+                if finished == 8:
+                    clock[0] = RESET + background_pacing.RESET_FIRST_CAP
+                assert processor.process_once(
+                    owner="first", lease_seconds=60, work_types=RESPONSE_WORK_TYPES) is not None
+                waiting.append(processor.claims.held(RESPONSE_WORK_TYPES)[ClaimStage.BUFFERED])
+        finally:
+            database.close()
+    assert waiting == [7, 6, 5, 4, 3, 2, 1, 0] + [0] * 8
+
+
+def test_a_worker_drops_the_batch_another_worker_took_over(
+    database_url: str, archive_server, monkeypatch,
+) -> None:
+    """A worker's threads stall until the leases of its batch run out, and a
+    second worker finishes those jobs and publishes the board. The first then
+    goes on: it drops all six and runs none again."""
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        database, stalled, leased = _hold_a_batch(story, lease_seconds=2)
+        try:
+            with _worker_running(story, owner="second", batch=8):
+                assert _until(lambda: _published(story.connection_info))
+                assert _until(lambda: sum(_responses_completed(story)) == 16)
+            assert stalled.claims.held(RESPONSE_WORK_TYPES)[ClaimStage.BUFFERED] == 6
+            assert stalled.process_once(
+                owner="first", lease_seconds=2, work_types=RESPONSE_WORK_TYPES) is None
+            assert stalled.claims.held(RESPONSE_WORK_TYPES)[ClaimStage.BUFFERED] == 0
+        finally:
+            database.close()
+        _assert_nothing_lost(story)
+        assert _query(story, "SELECT DISTINCT split_part(lease_owner, '.', 1)"
+                             " FROM python_processing_attempts WHERE job_id = ANY(%s)"
+                             " AND state::text = 'complete'", leased) == [("second",)]
+
+
+@pytest.mark.parametrize("idle_seconds", [0.05, 5])
+def test_jobs_leased_for_stuck_threads_are_given_back_with_no_try_used(
+    database_url: str, archive_server, monkeypatch, idle_seconds: float,
+) -> None:
+    """All five threads are stuck in the database, each holding a connection,
+    with more jobs leased for them. Half a lease later another worker can take
+    every job no thread started, and none has used one of its 3 tries, as it
+    would have once its lease ran out, even when idle threads wait 5 seconds,
+    longer than the 4-second lease."""
+    stuck, go_on = [], threading.Event()
+
+    def stick(database, processor) -> None:
+        process = processor._process_claim
+
+        def stuck_job(claim, **options):
+            if not go_on.is_set():
+                with database.connection():
+                    stuck.append(claim.job_id)
+                    assert go_on.wait(60)
+            return process(claim, **options)
+
+        processor._process_claim = stuck_job
+
+    def leased() -> list[int]:
+        return sorted(row[0] for row in _query(
+            story, "SELECT id FROM python_processing_jobs WHERE status = 'leased'"))
+
+    with _reset_responses_wait(
+            database_url, archive_server, monkeypatch, [RESET + timedelta(minutes=10)]) as story:
+        try:
+            with _worker_running(story, batch=8, lease_seconds=4, idle_seconds=idle_seconds,
+                                 prepare=stick):
+                assert _until(lambda: len(stuck) == 5, 10)
+                assert len(leased()) > 5
+                assert _until(lambda: leased() == sorted(stuck), 3.5)
+                given_back = _query(
+                    story, "SELECT DISTINCT status::text, attempt_count FROM python_processing_jobs"
+                           " WHERE id IN (SELECT job_id FROM python_processing_attempts"
+                           " WHERE failure_category = 'claim_released')")
+                go_on.set()
+                assert _until(lambda: _published(story.connection_info))
+                assert _until(lambda: sum(_responses_completed(story)) == 16)
+        finally:
+            go_on.set()
+        assert given_back == [("pending", 0)]
+        _assert_nothing_lost(story)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -670,7 +671,8 @@ def test_a_requested_stop_reaches_every_worker_process() -> None:
 
 
 class _BatchQueue:
-    """Claims up to ``limit`` of the jobs waiting, and records what it is asked."""
+    """Claims up to ``limit`` of the jobs waiting, and ``ahead`` more while
+    ``reset_first``, and records how many."""
 
     def __init__(self, waiting: int, only: tuple[str, ...] | None = None) -> None:
         self.waiting = waiting
@@ -680,6 +682,7 @@ class _BatchQueue:
         self.next_id = 0
 
     builds = 0
+    reset_first = False
 
     def claim_job(self, **_options) -> SimpleNamespace | None:
         if not self.builds:
@@ -688,10 +691,11 @@ class _BatchQueue:
         return SimpleNamespace(job_id="build")
 
     def claim_jobs(
-        self, *, limit: int, work_types=None, **_options
+        self, *, limit: int, ahead: int = 0, work_types=None, **_options
     ) -> list[SimpleNamespace]:
         if self.only is not None and work_types != self.only:
             return []
+        limit += ahead if self.reset_first else 0
         self.limits.append(limit)
         count = min(limit, self.waiting)
         self.waiting -= count
@@ -867,6 +871,153 @@ def test_the_build_lane_takes_a_waiting_batched_claim_before_a_build() -> None:
     assert queue.builds == 1
 
 
+def test_a_build_does_not_wait_for_a_full_batch_leased_for_busy_lanes() -> None:
+    """Until the Reset's board publishes, batches are full even with every
+    lane busy, so claims always wait: the board's own build must not."""
+    queue = _BatchQueue(waiting=100)
+    queue.reset_first, queue.builds = True, 1
+    processor = ObservationProcessor(queue, archive=None, claim_batch=8)
+    processor.batch_lanes[DERIVED_WITHOUT_BUILDS] = 3
+    finish = Event()
+
+    def job(claim, *, lease_seconds: int):
+        assert finish.wait(10)
+        return claim
+
+    processor._process_claim = job
+    lanes = [threading.Thread(target=processor.process_once, kwargs={
+        "owner": f"lane-{lane}", "lease_seconds": 60, "work_types": DERIVED_WITHOUT_BUILDS})
+        for lane in range(3)]
+    build = []
+    build_lane = threading.Thread(target=lambda: build.append(processor.process_once(
+        owner="build-lane", lease_seconds=60, work_types=POPULATION_BUILD_WORK_TYPES)))
+    try:
+        for lane in lanes:
+            lane.start()
+        deadline = time.monotonic() + 5
+        while (processor.claims.held(DERIVED_WITHOUT_BUILDS)[ClaimStage.RUNNING] < 3
+               and time.monotonic() < deadline):
+            time.sleep(0.01)
+        waiting = processor.claims.held(DERIVED_WITHOUT_BUILDS)[ClaimStage.BUFFERED]
+        build_lane.start()
+    finally:
+        finish.set()
+        for thread in [*lanes, build_lane]:
+            thread.join(10)
+    assert queue.limits == [8]
+    assert waiting == 5
+    assert [claim.job_id for claim in build if claim] == ["build"]
+
+
+def test_a_build_does_not_wait_when_its_lane_frees_up_during_a_pick() -> None:
+    """One lane of three is free when a pick of eight begins; the build lane
+    finishes its job before the pick does."""
+    ledger = ClaimLedger((DERIVED_WITHOUT_BUILDS,))
+    ledger.lanes[DERIVED_WITHOUT_BUILDS] = 3
+    assert ledger.start_alone(DERIVED_WITHOUT_BUILDS)
+    assert ledger.start_alone(DERIVED_WITHOUT_BUILDS)
+
+    def fill(free: int) -> list[SimpleNamespace]:
+        assert free == 1
+        ledger.finish(DERIVED_WITHOUT_BUILDS)
+        return [SimpleNamespace(job_id=job_id) for job_id in range(8)]
+
+    assert ledger.take(DERIVED_WITHOUT_BUILDS, lease_seconds=60, fill=fill,
+                       renew=lambda _claim: None).job_id == 0
+    assert ledger.held(DERIVED_WITHOUT_BUILDS)[ClaimStage.BUFFERED] == 7
+    assert ledger.start_alone(DERIVED_WITHOUT_BUILDS)
+
+
+def test_a_stop_gives_back_waiting_jobs_before_long_jobs_end() -> None:
+    queue = _BatchQueue(waiting=8, only=RESPONSE_WORK_TYPES)
+    queue.reset_first = True
+    processor = ObservationProcessor(queue, archive=None, claim_batch=8)
+    finish, stop = Event(), Event()
+
+    def long_job(claim, *, lease_seconds: int):
+        assert finish.wait(10)
+        return claim
+
+    processor._process_claim = long_job
+    worker = threading.Thread(target=process_until_stopped, args=(processor,), kwargs={
+        "concurrency": 3, "response_lanes": 2, "owner": "worker", "lease_seconds": 60,
+        "stop_requested": stop, "idle_seconds": 0.01, "claims_ready": lambda: True,
+        "maintain": lambda _turns: None, "on_result": lambda _result: None})
+
+    def reached(done) -> bool:
+        deadline = time.monotonic() + 5
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return done()
+
+    worker.start()
+    try:
+        assert reached(lambda: processor.claims.held(RESPONSE_WORK_TYPES)
+                       == {ClaimStage.BUFFERED: 6, ClaimStage.RUNNING: 2})
+        stop.set()
+        assert reached(lambda: queue.released == [2, 3, 4, 5, 6, 7])
+    finally:
+        finish.set()
+        stop.set()
+        worker.join(10)
+
+
+@pytest.mark.parametrize("refusals, blocked, code", [(1, False, 0), (1000, False, 1), (0, True, 1)])
+def test_the_worker_stops_cleanly_only_once_every_waiting_job_is_given_back(
+    monkeypatch, capsys, tmp_path, refusals: int, blocked: bool, code: int,
+) -> None:
+    """The worker command stops with six jobs waiting. The database refuses
+    their return once, refuses it every time, or never answers it."""
+    started, refused, answer, stops = [], [], Event(), []
+
+    class Queue(_BatchQueue):
+        pool = SimpleNamespace(conninfo="test")
+        reset_first = True
+
+        def release_claims(self, claims) -> int:
+            if len(refused) < refusals:
+                refused.append(len(claims))
+                raise PoolTimeout("no connection to return them with")
+            assert not blocked or answer.wait(30)
+            return super().release_claims(claims)
+
+        def close(self) -> None:
+            return None
+
+    def job(_processor, claim, **_options) -> ProcessResult:
+        started.append(claim.job_id)
+        if len(started) == 2:
+            stops[0].set()
+        deadline = time.monotonic() + 5
+        while len(refused) < min(refusals, 2) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return ProcessResult(claim.job_id, "processed")
+
+    queue = Queue(waiting=8, only=RESPONSE_WORK_TYPES)
+    monkeypatch.setattr(cli, "Database", lambda *_args, **_options: queue)
+    monkeypatch.setattr(cli, "open_archive", lambda *_args, **_options: SimpleNamespace(
+        check_ready=lambda: True, readiness=lambda: {"ready": True}, remote_attempts={}))
+    monkeypatch.setattr(cli, "progress_file", lambda _index: str(tmp_path / "progress"))
+    monkeypatch.setattr(cli, "_install_shutdown_handlers", stops.append)
+    monkeypatch.setattr(cli.TimedMaintenance, "run_due", lambda *_args: None)
+    monkeypatch.setattr(ObservationProcessor, "_process_claim", job)
+    monkeypatch.setattr("clashlens.worker.MAINTENANCE_STOP_SECONDS", 0.5)
+    try:
+        assert cli.main([
+            "worker", "--database-url", "postgresql://prototype@postgres/db", "--owner", "worker",
+            "--run-forever", "--spool-root", str(tmp_path), "--concurrency", "3",
+            "--response-lanes", "2", "--claim-batch-size", "8", "--poll-interval-seconds", "0.05",
+        ]) == code
+    finally:
+        answer.set()
+    stopped = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (stopped["status"], stopped["processed_count"]) == ("stopped", 2)
+    assert stopped.get("terminal_snapshot") == ("returns_unfinished" if code else None)
+    assert set(refused) <= {6}
+    if not code:
+        assert queue.released == [2, 3, 4, 5, 6, 7]
+
+
 def test_a_batched_claim_is_buffered_until_a_lane_runs_it_and_given_back_on_stop() -> None:
     ledger = ClaimLedger((RESPONSE_WORK_TYPES,))
     ledger.lanes[RESPONSE_WORK_TYPES] = 3
@@ -877,7 +1028,7 @@ def test_a_batched_claim_is_buffered_until_a_lane_runs_it_and_given_back_on_stop
 
     def take():
         return ledger.take(RESPONSE_WORK_TYPES, lease_seconds=60,
-                           fill=lambda: list(jobs), renew=no_renewal)
+                           fill=lambda _free: list(jobs), renew=no_renewal)
 
     def held() -> tuple[int, int]:
         stages = ledger.held(RESPONSE_WORK_TYPES)
@@ -912,7 +1063,7 @@ def test_a_buffered_claim_whose_lease_was_lost_is_dropped(monkeypatch) -> None:
 
     def take():
         return ledger.take(DERIVED_WITHOUT_BUILDS, lease_seconds=60, renew=renew,
-                           fill=lambda: [SimpleNamespace(job_id=job_id) for job_id in range(3)])
+                           fill=lambda _free: [SimpleNamespace(job_id=job_id) for job_id in range(3)])
 
     assert take().job_id == 0
     clock[0] = 30.0  # the others waited half their lease
