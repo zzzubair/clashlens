@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -61,24 +61,24 @@ def _rate_limited(seconds: float, *, everything: bool = False) -> web.Response:
     )
 
 
-def delivered(n: int) -> web.Response:
-    """Discord's answer to the nth message it took."""
+def delivered(n: int, embeds: Sequence[dict] = ()) -> web.Response:
+    """Discord's answer to the nth message it took, with its boxes `embeds`."""
     return _json({
         "id": str(100 + n), "channel_id": "10", "type": 0, "content": "",
         "author": {"id": "1", "username": "bot", "discriminator": "0", "avatar": None},
         "timestamp": "2026-10-13T05:00:00+00:00", "edited_timestamp": None, "tts": False,
         "mention_everyone": False, "mentions": [], "mention_roles": [], "attachments": [],
-        "embeds": [], "pinned": False,
+        "embeds": list(embeds), "pinned": False,
     })
 
 
 @asynccontextmanager
 async def stand_in_discord(
-    monkeypatch, answer: Callable[[int], web.Response]
+    monkeypatch, answer: Callable[[int], web.Response], edits: list[dict] | None = None
 ) -> AsyncIterator[tuple[discord.Client, list[dict]]]:
     """The bot's real client, logged in to a local stand-in for Discord that
     answers the nth message with `answer(n)`; yields it and each message
-    sent."""
+    sent. Each edit of a message, with its files left out, goes in `edits`."""
     sends: list[dict] = []
 
     async def me(_request: web.Request) -> web.Response:
@@ -92,10 +92,17 @@ async def stand_in_discord(
         sends.append(await request.json())
         return answer(len(sends))
 
+    async def edit(request: web.Request) -> web.Response:
+        change = json.loads((await request.post())["payload_json"])
+        if edits is not None:
+            edits.append(change)
+        return delivered(int(request.match_info["message"]) - 100, change["embeds"])
+
     app = web.Application()
     app.router.add_get("/api/v10/users/@me", me)
     app.router.add_post("/api/v10/users/@me/channels", open_dm)
     app.router.add_post("/api/v10/channels/10/messages", send)
+    app.router.add_patch("/api/v10/channels/10/messages/{message}", edit)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 0).start()

@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from discord.utils import escape_markdown, escape_mentions
 
+from clashlens.army_decoder import DecodedArmy, decode_army_share_code
 from clashlens.domain import ranked_day_for
 from clashlens.reconciliation import MAX_DAILY_ATTACKS, MAX_DAILY_DEFENSES
 
@@ -24,6 +25,7 @@ from clashlens.reconciliation import MAX_DAILY_ATTACKS, MAX_DAILY_DEFENSES
 # and 80 per button label.
 MAX_CHOICES = 25
 _MAX_CHOICE_LABEL = 100
+_MAX_BUTTON_URL = 512
 WAITING_FOR_RESET = "Waiting for Season reset"
 
 COMMANDS = (
@@ -95,7 +97,7 @@ class Reply:
     # it, so a reply with one goes in Discord's older layout: this line, then
     # each card as a box, the last ending in `footer`, then the buttons.
     notice: str | None = None
-    # Discord's older layout as one box with nothing above it, so the
+    # Discord's older layout as one box with only `links` under it, so the
     # notification shows the box's own top: `title` and the card's first
     # part. An attack alert.
     boxed: bool = False
@@ -141,6 +143,11 @@ class Site:
     def battle(self, tag: str, day_start: datetime, battle_id: int) -> str:
         """The player's page on that Legend day with the battle highlighted."""
         return f"{self.player(tag)}?day={day_start.date().isoformat()}#battle-{battle_id}"
+
+    def army(self, tag: str, day_start: datetime, battle_id: int) -> str:
+        """`battle`, with the army used in it showing."""
+        day = day_start.date().isoformat()
+        return f"{self.player(tag)}?day={day}&army={battle_id}#battle-{battle_id}"
 
 
 # Where Discord would start a link, an invite or a <t:...> timestamp.
@@ -588,6 +595,24 @@ def stats_reply(
     )
 
 
+def _army_links(site: Site, alert: Mapping[str, Any]) -> tuple[Link, ...]:
+    """Copy army, which opens the game with the army that hit, as the
+    website's Copy army does, and View army, which shows it on the page of
+    the player whose report it comes from, as only that page is sure to have
+    the battle. Neither when the alert has no army Clash Lens can read, and
+    no Copy army for one whose address is over 512 characters, as Discord
+    refuses a whole message with such a button."""
+    code = alert.get("army_share_code")
+    if not isinstance(decode_army_share_code(code), DecodedArmy):
+        return ()
+    copy = f"https://link.clashofclans.com/en?action=CopyArmy&army={quote(code, safe='')}"
+    view = site.army(alert["army_tag"], alert["ranked_day_start"], alert["battle_id"])
+    return (
+        *([Link("Copy army", copy)] if len(copy) <= _MAX_BUTTON_URL else []),
+        Link("View army", view),
+    )
+
+
 def attack_alert(
     site: Site, alert: Mapping[str, Any], attacker: Mapping[str, Any], colour: int
 ) -> Reply:
@@ -599,7 +624,8 @@ def attack_alert(
     Below them, under "Attacker stats", the attacker's trophies at the Reset,
     live rank and hit rate in the battle's Season, each known one by its
     icon, then their clan and links to the battle and alert settings. The
-    picture of the defender's Legend day goes at the bottom (see `alerts`)."""
+    picture of the defender's Legend day goes at the bottom (see `alerts`),
+    and buttons for the army that hit under the box, when `alert` has it."""
     lost = alert["trophies_lost"]
     stars = "★" * alert["stars"] + "☆" * (3 - alert["stars"])
     if attacker["hit_rate"] == "not tracked yet":
@@ -622,6 +648,7 @@ def attack_alert(
     return Reply(
         (Card((attack, "\n".join(["Attacker stats", *filter(None, stats)])), colour),),
         title=f"{isolated(safe(alert['defender_name']))}  {f'−{number(lost)}' if lost else '0'}",
+        links=_army_links(site, alert),
         boxed=True,
     )
 

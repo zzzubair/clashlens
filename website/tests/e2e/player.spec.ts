@@ -15,7 +15,11 @@ import {
 } from "./helpers/player-page";
 import type { RankedBattleEvent, RankedDaySummary } from "../../app/lib/contracts";
 import { ensureAccount, signIn } from "./helpers/account";
-import { openWorstCasePlayer, refuseRefreshes } from "./helpers/worst-case-player";
+import {
+  openBattleLink,
+  openWorstCasePlayer,
+  refuseRefreshes,
+} from "./helpers/worst-case-player";
 import {
   WORST_SEASON_SUMMARY,
   WORST_SEASONS,
@@ -628,8 +632,6 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
   }
 });
 
-// Opens a battle link as a fresh page load, the way a Discord button does. The
-// server's page shows `served`; every later read of the page data gets `later`.
 // An ended Season's day reads its battles when it opens; any day not given
 // here has none saved. Returns the days asked for, in order.
 async function serveSavedDays(page: Page, days: Record<string, RankedDaySummary>) {
@@ -649,41 +651,6 @@ function savedDay(day: string, saved: RankedDaySummary | undefined) {
     defenseEvents: saved?.defenseEvents ?? [],
     armyUnits: {},
   };
-}
-
-async function openBattleLink(
-  page: Page,
-  link: string,
-  now: number,
-  served: (saved: Record<string, unknown>) => void,
-  later: (saved: Record<string, unknown>) => void,
-) {
-  await refuseRefreshes(page);
-  await page.clock.install({ time: now });
-  const url = new URL(link, "http://clashlens.test");
-  const html = await (await page.request.get(`${url.pathname}${url.search}`)).text();
-  // Only the given player data shows, whatever the local services answered.
-  const clean = { error: null, seasonsError: null, lookupError: null };
-  const document = await withServerData(html, (saved) =>
-    served(Object.assign(saved, clean)),
-  );
-  const pageData = await page.request.get(`/players/%232PP.data${url.search}`);
-  const decoded = decodePageData(await pageData.text());
-  later(
-    Object.assign(
-      Object.values(decoded).find((route) => route.data && "player" in route.data)!.data!,
-      clean,
-    ),
-  );
-  const body = encodePageData(decoded);
-  await page.route(
-    (target) => target.pathname === "/players/%232PP",
-    (route) => route.fulfill({ contentType: "text/html", body: document }),
-  );
-  await page.route("**/players/%232PP.data*", (route) =>
-    route.fulfill({ contentType: pageData.headers()["content-type"], body }),
-  );
-  await page.goto(link);
 }
 
 for (const [device, size] of [
@@ -747,6 +714,79 @@ for (const [device, size] of [
         }, `battle-${battle.battleId}`);
         await expect(slot).toHaveClass(/battle-arrival/);
       });
+
+      for (const side of ["defense", "attack"] as const) {
+        test(`the Discord alert's View army opens that ${side} with its army showing`, async ({
+          page,
+        }) => {
+          const now = Date.parse("2026-10-10T12:00:00Z");
+          const player = worstCasePlayer("#2PP", now);
+          const data = (saved: Record<string, unknown>) =>
+            Object.assign(saved, { player, seasons: WORST_SEASONS });
+          const { defenseEvents, offenseEvents } = player.currentDay!;
+          const [battle] = side === "defense" ? defenseEvents : offenseEvents;
+          battle.armyShareCode = "h0p9e14_32d1x53u2x58-1x97s2x2";
+          const id = encodeURIComponent(battle.battleId);
+          const row = page.locator(`[id="battle-${battle.battleId}"]`);
+          await openBattleLink(
+            page,
+            `/players/%232PP?day=2026-10-10&army=${id}#battle-${id}`,
+            now,
+            data,
+            data,
+          );
+          await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+          await expect(row).toHaveClass(/battle-arrival/);
+          await expect(row.locator(".army-portraits")).toBeInViewport();
+          await expect(row.getByRole("link", { name: /^Copy army/ })).toHaveAttribute(
+            "href",
+            new RegExp(`army=${battle.armyShareCode}$`),
+          );
+          await expect(page.locator(".army-portraits")).toHaveCount(1);
+          await expectUsableLayout(page);
+          await row.getByRole("button", { name: "Hide army" }).click();
+          await expect(page.locator(".army-portraits")).toHaveCount(0);
+
+          await page.goto(`/players/%232PP?day=2026-10-10#battle-${id}`);
+          await expect(row).toHaveClass(/battle-arrival/);
+          await expect(row.getByRole("button", { name: "Show army" })).toBeVisible();
+          await expect(page.locator(".army-portraits")).toHaveCount(0);
+        });
+      }
+
+      if (device === "phone")
+        test("View army switches to a late first attack once", async ({ page }) => {
+          const now = Date.parse("2026-10-10T12:00:00Z");
+          const player = worstCasePlayer("#2PP", now);
+          const attacked = player.currentDay!;
+          const [battle] = attacked.offenseEvents;
+          battle.armyShareCode = "h0p9e14_32d1x53u2x58-1x97s2x2";
+          const currentDay = { ...attacked, offenseEvents: [] };
+          const historyDays = player.historyDays.map((day) =>
+            day.start === currentDay.start ? currentDay : day,
+          );
+          const id = encodeURIComponent(battle.battleId);
+          await openBattleLink(
+            page,
+            `/players/%232PP?day=2026-10-10&army=${id}#battle-${id}`,
+            now,
+            (saved) =>
+              Object.assign(saved, {
+                player: { ...player, currentDay, historyDays },
+                seasons: WORST_SEASONS,
+              }),
+            (saved) => Object.assign(saved, { player, seasons: WORST_SEASONS }),
+          );
+          const day = page.locator("#legend-day-2026-10-10");
+          await expect(day.getByRole("radio", { name: /^Defenses/ })).toBeChecked();
+          const row = page.locator(`[id="battle-${battle.battleId}"]`);
+          await expect(row).toHaveClass(/battle-arrival/, { timeout: 10_000 });
+          await expect(row.locator(".army-portraits")).toBeInViewport();
+          await expectUsableLayout(page);
+          await day.locator(".battle-switch label", { hasText: "Defenses" }).click();
+          await expect(day.getByRole("region", { name: "Defenses" })).toBeVisible();
+          await expect(row).toBeHidden();
+        });
 
       test("a battle the page never gets is named, not silently missed", async ({
         page,
