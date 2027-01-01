@@ -55,6 +55,7 @@ class _Collected:
         self.database = CollectorDatabase(connection_info)
         self.spool = Spool(root, max_body_bytes=BODY)
         self.game = _Game()
+        self.saved: set[tuple[str, str, datetime]] = set()
 
     def close(self) -> None:
         self.database.close()
@@ -93,11 +94,12 @@ class _Collected:
             assert [await task for task in tasks.values()] == [["recorded"]] * len(tasks)
 
         asyncio.run(collect())
+        self.saved.update((tag, endpoint, at) for tag, endpoint, _body, at in answers)
 
     def store(self, connection_info: str, archive_server: object, *, endpoint: str, body: bytes,
               observed_at: datetime, normalized_tag: str, **more: object) -> tuple[int, int]:
-        """``store_observation`` for a story: the observation and job of this
-        answer if the collector saved it, else the fixture's."""
+        """``store_observation`` for a story: the collector's own observation
+        and job for every answer given to it, the fixture's for any other."""
         with psycopg.connect(self.connection_info) as connection:
             saved = connection.execute(
                 "SELECT observation.id, job.id FROM collector_observations AS observation"
@@ -106,7 +108,10 @@ class _Collected:
                 " AND response_completed_at = %s AND observation.response_hash = %s",
                 (normalized_tag, endpoint, observed_at, hashlib.sha256(body).hexdigest()),
             ).fetchone()
-        return saved or store_observation(
+        if (normalized_tag, endpoint, observed_at) in self.saved:
+            assert saved is not None, f"the collector's {endpoint} of {normalized_tag} is missing"
+            return saved
+        return store_observation(
             connection_info, archive_server, endpoint=endpoint, body=body,
             observed_at=observed_at, normalized_tag=normalized_tag, **more)
 
@@ -156,6 +161,8 @@ def test_a_stuck_save_holds_up_no_other_player_and_every_day_reaches_the_board(
                 (tag, "profile", player.profile(ends[tag], SEASON), at),
                 (tag, "battle_log", player.log(at), at))
         ], stuck, moves)
+        assert collected.saved == {(tag, endpoint, at) for tag in PLAYERS
+                                   for endpoint in ("profile", "battle_log")}
         story.reset(end, {tag: (total, SEASON) for tag, total in ends.items()})
 
         board = _ranked(story.served_board(end))

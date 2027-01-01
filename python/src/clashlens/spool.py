@@ -317,12 +317,12 @@ class Spool:
             os.close(control_fd)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
+        with self._counts_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._reservations.clear()
         with self._capacity_mutex:
-            with self._counts_lock:
-                self._reservations.clear()
             os.close(self._capacity)
             os.close(self._root_fd)
 
@@ -539,6 +539,9 @@ class Spool:
         return {name for _folder, names in self._final_folders() for name in names}
 
     def _scan_locked(self) -> dict[str, int]:
+        """Count every file again. A temporary file of this spool's own that
+        no save uses any more is a leftover of a failed removal: it counts as
+        what is on disk, or not at all once gone."""
         counts = {key: 0 for key in self._COUNT_KEYS}
         with ExitStack() as held:
             for lock in self._prefix_locks:
@@ -553,10 +556,14 @@ class Spool:
                         raise SpoolError("unsafe final spool path")
                     counts["final_bytes"] += info.st_size
                     counts["final_objects"] += 1
+            with self._counts_lock:
+                in_use = {item._temporary_name for item in self._reservations.values()}
+                unused = self._temporary_sizes.keys() - in_use
+            left: dict[str, int] = {}
             tmp_fd = self._sub_dir_fd("tmp")
             try:
                 for name in os.listdir(tmp_fd):
-                    if name.startswith(self._temporary_prefix):
+                    if name.startswith(self._temporary_prefix) and name not in unused:
                         continue
                     try:
                         info = os.stat(name, dir_fd=tmp_fd, follow_symlinks=False)
@@ -564,11 +571,17 @@ class Spool:
                         continue
                     if not stat.S_ISREG(info.st_mode):
                         raise SpoolError("unsafe temporary spool path")
+                    if name in unused:
+                        left[name] = info.st_size
+                        continue
                     counts["temporary_bytes"] += info.st_size
                     counts["temporary_objects"] += 1
             finally:
                 os.close(tmp_fd)
             with self._counts_lock:
+                for name in unused:
+                    self._temporary_sizes.pop(name, None)
+                self._temporary_sizes.update(left)
                 self._actual_counts = counts
                 return self._cached_counts_locked()
 
@@ -632,6 +645,8 @@ class Spool:
         if capacity["filesystem_type"] != "unknown":
             self._filesystem_type = str(capacity["filesystem_type"])
         with self._counts_lock:
+            if self._closed:
+                raise SpoolError("spool is closed")
             if not reservation.active:
                 self._check_reservation_locked(
                     reservation.limit, capacity, released, repair=repair
@@ -713,12 +728,26 @@ class Spool:
                     self._remove_temp(reservation)
 
     def _write_temp(self, body: bytes, reservation: SpoolReservation) -> str:
+        """Write ``body`` to a temporary file, counted until it is gone: one
+        never made is forgotten at once, and one a failed removal leaves stays
+        counted until ``cleanup_stale`` removes it."""
         name = f"{self._temporary_prefix}{os.urandom(12).hex()}.tmp"
-        with self._counts_lock:
-            reservation._temporary_name = name
-            self._temporary_sizes[name] = len(body)
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW
+        tmp_fd = self._sub_dir_fd("tmp")
         try:
-            fd = self._child_fd(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, "tmp")
+            with self._counts_lock:
+                reservation._temporary_name = name
+                self._temporary_sizes[name] = len(body)
+            try:
+                fd = os.open(name, flags, 0o600, dir_fd=tmp_fd)
+            except BaseException:
+                with self._counts_lock:
+                    del self._temporary_sizes[name]
+                    reservation._temporary_name = None
+                raise
+        finally:
+            os.close(tmp_fd)
+        try:
             try:
                 self._write_all(fd, body)
                 os.fchmod(fd, 0o600)
@@ -909,11 +938,12 @@ class Spool:
         with self._prefix_lock(digest):
             try:
                 info = os.stat(digest, dir_fd=prefix_fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise SpoolError("unsafe final spool path")
                 os.unlink(digest, dir_fd=prefix_fd)
             except FileNotFoundError:
                 return False
-            if stat.S_ISREG(info.st_mode):
-                self._count_final(removed=info.st_size)
+            self._count_final(removed=info.st_size)
         return True
 
     def _delete_many(self, digests: set[str]) -> int:

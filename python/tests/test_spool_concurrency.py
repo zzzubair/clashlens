@@ -251,6 +251,109 @@ def test_a_save_that_finishes_after_free_space_was_read_still_counts(
     assert spool.verify(_digest(first)) == first
 
 
+def _full_files(original, *args, **kwargs):
+    """``os.open`` as it is once the process has no file descriptor left."""
+    raise OSError(errno.EMFILE, "Too many open files")
+
+
+def test_a_temporary_file_never_made_takes_no_room(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Descriptors run out just as the file would be made: nothing more can be
+    opened, so nothing can be looked at or removed either."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64, max_objects=1)
+    (body,) = _bodies(1)
+    original = os.open
+
+    def run_out(path, flags, *args, **kwargs):
+        if str(path).endswith(".tmp"):
+            monkeypatch.setattr(os, "open", partial(_full_files, original))
+            raise OSError(errno.EMFILE, "Too many open files")
+        return original(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", run_out)
+    with pytest.raises(OSError, match="Too many open files"):
+        _save(spool, body)
+    monkeypatch.setattr(os, "open", original)
+
+    assert _counted(spool) == dict.fromkeys(_counted(spool), 0)
+    _save(spool, body)
+    assert spool.verify(_digest(body)) == body
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("broken", ["open", "unlink", "fsync"])
+def test_a_failed_clean_up_counts_the_file_exactly_while_it_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str, gone: bool
+) -> None:
+    """A write stops half way and the file's removal fails too. What is left
+    counts until it is gone, and a recount gives its real size."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    (body,) = _bodies(1)
+    original = os.write
+
+    def half_then_fail(fd, payload):
+        original(fd, bytes(payload)[:32])
+        monkeypatch.setattr(os, broken, partial(_full_files, None))
+        raise OSError(errno.EIO, "disk error")
+
+    with monkeypatch.context() as patch:
+        kept = {name: getattr(os, name) for name in ("open", "unlink", "fsync")}
+        patch.setattr(os, "write", half_then_fail)
+        with pytest.raises(OSError):
+            _save(spool, body)
+    for name, call in kept.items():
+        monkeypatch.setattr(os, name, call)
+    left = list((spool.root / "tmp").iterdir())
+    assert len(left) == (0 if broken == "fsync" else 1)
+    assert _counted(spool)["temporary_objects"] == len(left)
+    if gone:
+        for path in left:
+            path.unlink()
+        left = []
+
+    spool.reconcile()
+
+    assert _counted(spool) == _counted(Spool(spool.root, max_body_bytes=64))
+    assert _counted(spool)["temporary_bytes"] == 32 * len(left)
+    for path in left:
+        os.utime(path, (0, 0))
+    assert spool.cleanup_stale(60) == len(left)
+    assert _counted(spool) == dict.fromkeys(_counted(spool), 0)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "pipe"])
+def test_the_sweep_refuses_a_name_that_is_no_regular_file(tmp_path: Path, kind: str) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    (body,) = _bodies(1)
+    outside = tmp_path / "outside"
+    outside.write_bytes(body)
+    path = spool.root / "sha256" / _digest(body)[:2] / _digest(body)
+    path.parent.mkdir(mode=0o700)
+    if kind == "symlink":
+        path.symlink_to(outside)
+    else:
+        os.mkfifo(path)
+
+    with pytest.raises(SpoolError, match="unsafe final spool path"):
+        spool.remove_unreferenced(set)
+
+    assert os.path.lexists(path)
+    assert outside.read_bytes() == body
+
+
+def test_no_reservation_is_granted_once_the_spool_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    _once(monkeypatch, spool_module, "filesystem_capacity", lambda *_a, **_k: spool.close())
+
+    with pytest.raises(SpoolError, match="closed"):
+        spool.reserve()
+
+    assert not spool._reservations
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_counts_match_the_files_after_any_mix_of_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int
@@ -264,7 +367,7 @@ def test_counts_match_the_files_after_any_mix_of_work(
             raise OSError(errno.EIO, "disk error")
         return original(*args, **kwargs)
 
-    _wrap(monkeypatch, ("link", "rename", "unlink", "fsync"), fail_sometimes)
+    _wrap(monkeypatch, ("open", "write", "link", "rename", "unlink", "fsync"), fail_sometimes)
 
     def work(number: int) -> set[bytes]:
         chance = random.Random(seed * 100 + number)
@@ -291,8 +394,9 @@ def test_counts_match_the_files_after_any_mix_of_work(
                     case 7:
                         spool.cleanup_stale(60)
                         spool.reconcile()
-            except OSError as error:
-                assert error.errno in {errno.EIO, errno.ENOENT}
+            except (OSError, SpoolError) as error:
+                cause = error if isinstance(error, OSError) else error.__cause__
+                assert cause.errno in {errno.EIO, errno.ENOENT}
         failing.chance = None
         return saved
 
@@ -301,10 +405,11 @@ def test_counts_match_the_files_after_any_mix_of_work(
 
     assert saved
     assert all(spool.verify(_digest(body)) == body for body in saved)
-    counted = _counted(spool)
-    assert counted == _counted(Spool(spool.root, max_body_bytes=64))
+    counted, files = _counted(spool), _counted(Spool(spool.root, max_body_bytes=64))
+    half_written = counted.pop("temporary_bytes") - files["temporary_bytes"]
+    assert counted.items() <= files.items() and half_written >= 0
     spool.reconcile()
-    assert counted == _counted(spool)
+    assert _counted(spool) == files
     assert spool.stats()["reserved_objects"] == 0
 
 
