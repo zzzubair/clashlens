@@ -679,7 +679,9 @@ function useDayOver(dayEndsMs: number, cards: CardReads | null): boolean {
   const over = Date.now() >= dayEndsMs;
   useEffect(() => {
     if (over || !Number.isFinite(dayEndsMs)) return;
-    const timer = window.setInterval(() => setTick((tick) => tick + 1), 30_000);
+    const timer = window.setInterval(() => {
+      if (Date.now() >= dayEndsMs) setTick((tick) => tick + 1);
+    }, 30_000);
     return () => window.clearInterval(timer);
   }, [over, dayEndsMs]);
   return over;
