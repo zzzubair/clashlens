@@ -508,9 +508,19 @@ test("one army looks the same in every battle at iPhone width", async ({ browser
   }
 });
 
+async function deviceClock(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  return async (timezoneId: string) => {
+    await session.send("Emulation.setTimezoneOverride", { timezoneId });
+    expect(
+      await page.evaluate(() => new Intl.DateTimeFormat().resolvedOptions().timeZone),
+    ).toBe(timezoneId);
+  };
+}
+
 // React leaves a folded day's battles as the server sent them while the page
 // starts up, and draws them itself once the day opens or a Refresh changes them.
-test("a folded Legend day keeps every battle as the page starts and after a Refresh", async ({
+test("a folded Legend day keeps its battles and time zone after Refresh", async ({
   browser,
 }) => {
   test.setTimeout(120_000);
@@ -530,19 +540,23 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
     await noScript.close();
   }
   // Times change from UTC to the browser's own zone once the page has started.
-  const context = await browser.newContext({ timezoneId: "Asia/Tokyo" });
+  const context = await browser.newContext();
   try {
     const page = await context.newPage();
+    const setZone = await deviceClock(page);
+    await setZone("Asia/Tokyo");
     await refuseRefreshes(page);
     await page.goto("/players/%232PP");
-    await expect(page.locator("time.local-time").first()).not.toContainText("UTC");
+    const first = page.locator(battles).first();
+    const id = await first.evaluate((row) => row.closest(".log-day")!.id);
+    const day = page.locator(`#${id}`);
+    await expect(day.locator(".battle-zone")).toContainText("Tokyo time");
     expect(
       await page.locator(battles).evaluateAll((rows) => rows.map((row) => row.id)),
     ).toEqual(sent);
 
     // A Refresh adds an attack to the first folded day with battles: today on Day 1.
-    const first = page.locator(battles).first();
-    const id = await first.evaluate((row) => row.closest(".log-day")!.id);
+    await setZone("UTC");
     const saved = await page.request.get("/players/%232PP.data");
     const later = decodePageData(await saved.text());
     const player = pagePlayer(later);
@@ -552,11 +566,11 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
       ...player.seasonDays,
       ...player.historyDays,
     ];
-    for (const day of new Set(days)) {
-      if (id !== `legend-day-${day.start.slice(0, 10)}`) continue;
-      day.offenseEvents.unshift({
+    for (const entry of new Set(days)) {
+      if (id !== `legend-day-${entry.start.slice(0, 10)}`) continue;
+      entry.offenseEvents.unshift({
         battleId: "after-refresh",
-        battleTimestamp: new Date().toISOString(),
+        battleTimestamp: `${entry.start.slice(0, 10)}T12:34:00Z`,
         opponent: { tag: "#PYLR", name: "After Refresh" },
         destructionPercentage: 100,
         stars: 3,
@@ -612,14 +626,9 @@ test("a folded Legend day keeps every battle as the page starts and after a Refr
       }),
     ).toHaveCount(1);
 
-    const folded = page
-      .locator("details.log-day:not([open])")
-      .filter({
-        has: page.getByRole("button", { name: "Show army", includeHidden: true }),
-      })
-      .first();
-    const day = page.locator(`[id="${await folded.getAttribute("id")}"]`);
     await day.locator(":scope > summary.log-row").click();
+    await expect(day.locator(".battle-zone")).toContainText("Tokyo time");
+    await expect(day.locator("#battle-after-refresh time")).toHaveText("21:34");
     await day.getByRole("button", { name: "Show army" }).first().click();
     await expect(day.getByRole("button", { name: "Hide army" })).toBeVisible();
     await expect(day.locator(".battle-row[id]")).not.toHaveCount(0);
@@ -817,12 +826,16 @@ for (const [device, size] of [
         await expectUsableLayout(page);
       });
 
-      test("an ended Season's day opens to its saved attacks and defenses", async ({
+      test("an ended Season keeps one time zone when the device changes zones", async ({
         page,
       }) => {
+        const setZone = await deviceClock(page);
+        await setZone("UTC");
         const now = Date.parse("2026-08-30T06:00:00Z");
         const player = worstCasePlayer("#2PP", now);
         const lastDay = player.seasonDays[0];
+        const earlier = player.seasonDays[2];
+        earlier.offenseEvents[0].battleTimestamp = "2026-08-27T12:00:00Z";
         const ended = (saved: Record<string, unknown>) =>
           Object.assign(saved, {
             player,
@@ -830,7 +843,10 @@ for (const [device, size] of [
             selectedSeason: WORST_SEASON_SUMMARY.seasonId,
             historical: { ...WORST_SEASON_SUMMARY, tag: "#2PP" },
           });
-        const asked = await serveSavedDays(page, { "2026-08-29": lastDay });
+        const asked = await serveSavedDays(page, {
+          "2026-08-29": lastDay,
+          "2026-08-27": earlier,
+        });
         await openBattleLink(
           page,
           `/players/%232PP?season=${WORST_SEASON_SUMMARY.seasonId}`,
@@ -866,6 +882,19 @@ for (const [device, size] of [
         ).toBeVisible();
         expect(asked).toEqual(["2026-08-29", "2026-08-10"]);
         await expectUsableLayout(page);
+
+        const firstTime = day("29 Aug").locator("time.local-time").first();
+        const firstHour = battle.battleTimestamp.slice(11, 16);
+        await expect(firstTime).toHaveText(firstHour);
+        await expect(day("29 Aug").locator(".battle-zone")).toHaveText("UTC time");
+        await setZone("Asia/Tokyo");
+        const second = day("27 Aug");
+        await second.locator("summary").click();
+        await second.getByRole("button", { name: "Show army" }).first().click();
+        await expect(second.locator(".battle-zone")).toHaveText("UTC time");
+        await expect(second.locator("time.local-time").first()).toHaveText("12:00");
+        await expect(firstTime).toHaveText(firstHour);
+        await expect(day("29 Aug").locator(".battle-zone")).toHaveText("UTC time");
       });
     });
   }

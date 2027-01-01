@@ -2,19 +2,9 @@ import { Suspense } from "react";
 import { Await } from "react-router";
 
 import type { PastSeasonFinish } from "../lib/contracts";
+import { utcDate, utcMonth } from "../lib/date-format";
+import { formatNumber } from "../lib/number-format";
 import { LAST_OLDER_SEASON_END, seasonRange } from "../lib/season-end";
-
-const endFormatter = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-const monthFormatter = new Intl.DateTimeFormat("en-GB", {
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
 
 export function PastSeasons({
   finishes,
@@ -54,7 +44,7 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
           <span>
             {recent
               ? "Includes recent finishes missing from the game"
-              : `Seasons that ended up to ${endFormatter.format(LAST_OLDER_SEASON_END).replace("Sept", "Sep")}`}
+              : `Seasons that ended up to ${utcDate(LAST_OLDER_SEASON_END, { year: true })}`}
           </span>
         </summary>
         <p className="section-note" data-sources={legacy ? undefined : ""}>
@@ -100,10 +90,14 @@ export function PastSeasonList({ finishes }: { finishes: PastSeasonFinish[] }) {
                     <td>Not recorded</td>
                   ) : (
                     <td className="past-season-rank">
-                      {`#${finish.globalRank.toLocaleString("en-GB")}`}
+                      {`#${formatNumber(finish.globalRank)}`}
                     </td>
                   )}
-                  <td>{finish.trophies?.toLocaleString("en-GB") ?? "Not recorded"}</td>
+                  <td>
+                    {finish.trophies === null
+                      ? "Not recorded"
+                      : formatNumber(finish.trophies)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -118,7 +112,6 @@ export function pastSeasonLabel(finish: PastSeasonFinish): string {
   if (finish.seasonStart !== null && finish.seasonEnd !== null) {
     return seasonRange(new Date(finish.seasonStart), new Date(finish.seasonEnd));
   }
-  return monthFormatter
-    .format(new Date(`${finish.seasonId}-01T00:00:00Z`))
-    .replace("Sept", "Sep");
+  const month = new Date(`${finish.seasonId}-01T00:00:00Z`);
+  return `${utcMonth(month)} ${month.getUTCFullYear()}`;
 }

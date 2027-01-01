@@ -146,7 +146,7 @@ function ago(iso: string | undefined): { text: string; stale: boolean } | null {
 const signed = (n: number | null, kind: "gain" | "loss") =>
   n === null ? "–" : kind === "gain" ? `+${fmt(n)}` : `−${fmt(n)}`;
 const netText = (n: number | null) =>
-  n === null ? "–" : signedNumber(n || 0, { locale: "en-GB", zero: "±0" });
+  n === null ? "–" : signedNumber(n || 0, { zero: "±0" });
 
 function demoBattle(kind: OverlayBattle["kind"], i: number): OverlayBattle {
   const stars = [3, 3, 3, 2, 3, 1, 3, 2][(i * 3 + (kind === "attack" ? 0 : 5)) % 8];

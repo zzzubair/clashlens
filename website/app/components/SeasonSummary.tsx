@@ -1,4 +1,4 @@
-import { signedSide } from "../lib/number-format";
+import { formatNumber, signedSide } from "../lib/number-format";
 import { utcDate } from "../lib/date-format";
 import { Fragment, useState } from "react";
 
@@ -18,7 +18,7 @@ export interface SummarySide {
 }
 
 const count = (value: number | null) =>
-  value === null ? "Unknown" : value.toLocaleString("en-GB");
+  value === null ? "Unknown" : formatNumber(value);
 // Words such as "Not published yet" take a smaller size than numbers.
 const words = (value: string) => (/[a-z]/i.test(value) ? "summary-words" : undefined);
 export const per = (total: number | null, by: number | null) =>

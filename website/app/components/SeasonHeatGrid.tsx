@@ -2,6 +2,7 @@ import "../season-heat.css";
 
 import type { HeatCell } from "../lib/dashboard-cards";
 import { heatStep } from "../lib/dashboard-cards";
+import { formatNumber } from "../lib/number-format";
 
 // The Season heat map in its one form, for the dashboard, the player page
 // and a profile alike: a week to a row, each row named by its first day,
@@ -14,7 +15,7 @@ const sign = (value: number) => (value > 0 ? "+" : value < 0 ? "−" : "");
 
 function shown(value: number): string {
   const size = Math.abs(value);
-  return `${value < 0 ? "−" : ""}${size < 1000 ? size.toLocaleString("en-GB") : `${(size / 1000).toFixed(1)}k`}`;
+  return `${value < 0 ? "−" : ""}${size < 1000 ? formatNumber(size) : `${(size / 1000).toFixed(1)}k`}`;
 }
 
 export function heatResult(cell: HeatCell): string {
@@ -22,7 +23,7 @@ export function heatResult(cell: HeatCell): string {
   if (cell.kind === "future") return "not played yet";
   if (cell.kind === "missing" || cell.value === null) return "no data";
   if (cell.kind === "shield") return "no battles";
-  return `${sign(cell.value)}${Math.abs(cell.value).toLocaleString("en-GB")}`;
+  return `${sign(cell.value)}${formatNumber(Math.abs(cell.value))}`;
 }
 
 export function SeasonHeatGrid({

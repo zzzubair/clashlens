@@ -3,6 +3,8 @@ import { memo, useState } from "react";
 
 import type { RankedDaySummary } from "../lib/contracts";
 import { dayEnd } from "../lib/player-lookup-text";
+import { utcDate } from "../lib/date-format";
+import { formatNumber } from "../lib/number-format";
 
 const WIDTH = 320;
 const HEIGHT = 100;
@@ -10,12 +12,7 @@ const DAY = 86_400_000;
 // Round trophy steps for the scale; the first that needs at most four gaps.
 const STEPS = [25, 50, 100, 200, 250, 500, 1000];
 
-const date = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-const count = (value: number) => value.toLocaleString("en-GB");
+const date = (at: number) => utcDate(at).replace("Sep", "Sept");
 
 /**
  * The Season so far as one line, read like a stock chart: each finished
@@ -98,8 +95,8 @@ export const TrophyLine = memo(function TrophyLine({
       index === marks.length - 1
         ? endLabel
         : index === 0
-          ? `${date.format(origin + slot * DAY)} start`
-          : `${date.format(origin + (slot - 1) * DAY)} EOD`;
+          ? `${date(origin + slot * DAY)} start`
+          : `${date(origin + (slot - 1) * DAY)} EOD`;
     const change = index > 0 && !gap(index) ? value - marks[index - 1][1] : null;
     return { slot, when, value, change };
   };
@@ -127,7 +124,7 @@ export const TrophyLine = memo(function TrophyLine({
       <div className="trophy-line-axis" aria-hidden="true">
         {ticks.map((tick) => (
           <span key={tick} style={{ top: `${(y(tick) / HEIGHT) * 100}%` }}>
-            {count(tick)}
+            {formatNumber(tick)}
           </span>
         ))}
       </div>
@@ -225,7 +222,7 @@ export const TrophyLine = memo(function TrophyLine({
             aria-hidden="true"
           >
             <small>{shown.when}</small>
-            <b>{count(shown.value)}</b>
+            <b>{formatNumber(shown.value)}</b>
             {shown.change === null ? null : (
               <span
                 className={
@@ -236,7 +233,7 @@ export const TrophyLine = memo(function TrophyLine({
                       : undefined
                 }
               >
-                {signedNumber(shown.change, { locale: "en-GB", zero: "±0" })}
+                {signedNumber(shown.change, { zero: "±0" })}
               </span>
             )}
           </span>
@@ -244,7 +241,7 @@ export const TrophyLine = memo(function TrophyLine({
       </div>
       <figcaption>
         <span className="trophy-line-start" aria-hidden="true">
-          {date.format(origin)}
+          {date(origin)}
         </span>
         {weeks.map((week) => (
           <span
@@ -254,15 +251,15 @@ export const TrophyLine = memo(function TrophyLine({
             data-near-end={week / last > 0.8 || undefined}
             aria-hidden="true"
           >
-            {date.format(origin + week * DAY)}
+            {date(origin + week * DAY)}
           </span>
         ))}
         <span className="trophy-line-end" aria-hidden="true">
           {endLabel}
         </span>
         <span className="sr-only">
-          This Season from {date.format(origin)}: {count(values[0])} to {count(current)}{" "}
-          trophies.
+          This Season from {date(origin)}: {formatNumber(values[0])} to{" "}
+          {formatNumber(current)} trophies.
         </span>
       </figcaption>
       <ol className="sr-only" aria-label="Trophies at each Reset">
@@ -270,10 +267,8 @@ export const TrophyLine = memo(function TrophyLine({
           const { when, value, change } = resetText(i);
           return (
             <li key={slot}>
-              {when}: {count(value)}
-              {change === null
-                ? ""
-                : `, ${signedNumber(change, { locale: "en-GB", zero: "±0" })}`}
+              {when}: {formatNumber(value)}
+              {change === null ? "" : `, ${signedNumber(change, { zero: "±0" })}`}
             </li>
           );
         })}

@@ -1,4 +1,5 @@
 import type { PlayerPage } from "../lib/contracts";
+import { formatNumber } from "../lib/number-format";
 import { dayEnd } from "../lib/player-lookup-text";
 import { DayMark } from "./DayStatus";
 import { SeasonSummary } from "./SeasonSummary";
@@ -53,9 +54,7 @@ export function BattleStatistics({
       controls={menu}
       rank={[
         left ? "Rank when they left" : "Reset rank",
-        last?.resetRank == null
-          ? "Not ranked yet"
-          : `#${last.resetRank.toLocaleString("en-GB")}`,
+        last?.resetRank == null ? "Not ranked yet" : `#${formatNumber(last.resetRank)}`,
       ]}
       trophies={[
         left ? "Trophies when they left" : "Reset trophies",
@@ -63,7 +62,7 @@ export function BattleStatistics({
           ? "No finished day yet"
           : end?.trophies == null
             ? "Unavailable"
-            : end.trophies.toLocaleString("en-GB"),
+            : formatNumber(end.trophies),
         end?.trophies == null ? null : <DayMark status={end.status} />,
       ]}
       attack={side(stats.attack)}

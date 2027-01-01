@@ -1,4 +1,4 @@
-import { signedNumber } from "../lib/number-format";
+import { formatNumber, signedNumber } from "../lib/number-format";
 import { useState } from "react";
 import {
   data,
@@ -564,7 +564,7 @@ function PlayerRow({
               <strong
                 className={`compare-number compare-trophies${player.freshness === "stale" && !sharedAge ? " compare-trophies-stale" : ""}`}
               >
-                {player.trophies.toLocaleString("en")}
+                {formatNumber(player.trophies)}
               </strong>
               {player.ageSeconds !== null &&
               player.freshness === "stale" &&
@@ -580,7 +580,7 @@ function PlayerRow({
             <span className="compare-today-short">
               today{" "}
               <span className={tone(player.today.net)}>
-                {signedNumber(player.today.net, { locale: "en", digits: 0 })}
+                {signedNumber(player.today.net, { digits: 0 })}
               </span>
             </span>
           )}
@@ -624,7 +624,7 @@ function PlayerRow({
               ) : null}
               {player.netPerDay !== null ? (
                 <span className="compare-sub compare-sub-day">
-                  {signedNumber(player.netPerDay, { locale: "en", digits: 1 })} a day
+                  {signedNumber(player.netPerDay, { digits: 1 })} a day
                 </span>
               ) : null}
             </span>
@@ -723,24 +723,19 @@ function PlayerRow({
               <div>
                 <dt>Last {days} days</dt>
                 {player.netPerDay !== null ? (
-                  <dd>
-                    {signedNumber(player.netPerDay, { locale: "en", digits: 1 })} a day
-                  </dd>
+                  <dd>{signedNumber(player.netPerDay, { digits: 1 })} a day</dd>
                 ) : null}
                 {attack.count + defense.count > 0 ? (
                   <dd>
-                    +{attack.trophies.toLocaleString("en")} won · −
-                    {defense.trophies.toLocaleString("en")} lost
+                    +{formatNumber(attack.trophies)} won · −
+                    {formatNumber(defense.trophies)} lost
                   </dd>
                 ) : null}
                 <dd>
                   {player.countedDays} of {days} days
                 </dd>
                 {player.vsGroup !== null ? (
-                  <dd>
-                    {signedNumber(player.vsGroup, { locale: "en", digits: 1 })} vs the
-                    watchlist
-                  </dd>
+                  <dd>{signedNumber(player.vsGroup, { digits: 1 })} vs the watchlist</dd>
                 ) : null}
               </div>
               <div>
@@ -865,7 +860,7 @@ export function TrendBars({
   const summary = days
     .map(
       (day) =>
-        `${utcDate(day.start)} ${DAY_LABELS[day.state]}${day.net === null ? "" : ` ${signedNumber(day.net, { locale: "en", digits: 0 })}`}`,
+        `${utcDate(day.start)} ${DAY_LABELS[day.state]}${day.net === null ? "" : ` ${signedNumber(day.net, { digits: 0 })}`}`,
     )
     .join("; ");
   const shown = active === null ? undefined : days[active];
@@ -915,7 +910,7 @@ export function TrendBars({
           <strong className={tone(shown.net ?? 0)}>
             {shown.net === null
               ? DAY_LABELS[shown.state]
-              : signedNumber(shown.net, { locale: "en", digits: 0 })}
+              : signedNumber(shown.net, { digits: 0 })}
           </strong>
           {shown.net !== null && shown.state !== "complete"
             ? ` ${DAY_LABELS[shown.state]}`
@@ -935,7 +930,7 @@ function DayChart({ days, scale }: { days: DayResult[]; scale: number }) {
       {days.map((day) => (
         <li key={day.start} className={direction(day)}>
           <span className="day-chart-value" aria-hidden="true">
-            {day.net === null ? "–" : signedNumber(day.net, { locale: "en", digits: 0 })}
+            {day.net === null ? "–" : signedNumber(day.net, { digits: 0 })}
           </span>
           <span className="trend-day" aria-hidden="true">
             <DayBar day={day} scale={scale} />
@@ -945,9 +940,7 @@ function DayChart({ days, scale }: { days: DayResult[]; scale: number }) {
           </span>
           <span className="sr-only">
             {utcDate(day.start)}: {DAY_LABELS[day.state]}
-            {day.net === null
-              ? ""
-              : `, ${signedNumber(day.net, { locale: "en", digits: 0 })}`}
+            {day.net === null ? "" : `, ${signedNumber(day.net, { digits: 0 })}`}
           </span>
         </li>
       ))}
@@ -987,7 +980,7 @@ function Signed({
       className={`compare-number ${tone(value)}${lead ? " compare-lead" : ""}`}
       title={lead ? LEAD_TITLE : undefined}
     >
-      {signedNumber(value, { locale: "en", digits: decimals })}
+      {signedNumber(value, { digits: decimals })}
       <LeadWords lead={lead} />
     </strong>
   );

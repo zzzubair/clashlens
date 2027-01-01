@@ -1,4 +1,5 @@
 import type { PlayerPage } from "../lib/contracts";
+import { formatNumber } from "../lib/number-format";
 import { Metric, MetricCard } from "./MetricCard";
 
 export function PlayerTrends({ player }: { player: PlayerPage }) {
@@ -20,7 +21,7 @@ export function PlayerTrends({ player }: { player: PlayerPage }) {
                 value={
                   counted === 0
                     ? "Unavailable"
-                    : `${total! > 0 ? "+" : ""}${total!.toLocaleString("en-GB")}`
+                    : `${total! > 0 ? "+" : ""}${formatNumber(total!)}`
                 }
               />
               <Metric label="Days counted" value={`${counted} of ${span}`} />

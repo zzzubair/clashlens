@@ -1,3 +1,4 @@
+import { formatNumber } from "../lib/number-format";
 import { rankMovement } from "../lib/rank-movement";
 import { Suspense } from "react";
 import { Await, Link } from "react-router";
@@ -89,19 +90,19 @@ export function LiveRank({
           if (read === null) return null;
           const { now, atReset } = read;
           const moved = rankMovement(now, atReset) ?? 0;
-          const places = Math.abs(moved).toLocaleString("en-GB");
+          const places = formatNumber(Math.abs(moved));
           return (
             <Link
               className="player-live-rank"
               to={`/leaderboards/tracked?view=live&page=${Math.ceil(now / RANKINGS_PAGE_SIZE)}&player=${encodeURIComponent(tag)}`}
-              aria-label={`Live rank ${now.toLocaleString("en-GB")}${
+              aria-label={`Live rank ${formatNumber(now)}${
                 moved
                   ? `, ${moved > 0 ? "up" : "down"} ${places} since the last Reset`
                   : ""
               }. Open the Leaderboard`}
             >
               <strong className="rank-mark" data-podium-rank={now <= 3 ? now : undefined}>
-                {now <= 3 ? now : `#${now.toLocaleString("en-GB")}`}
+                {now <= 3 ? now : `#${formatNumber(now)}`}
               </strong>
               {moved ? (
                 <>

@@ -1,5 +1,7 @@
 import type { MetaDescriptor } from "react-router";
 
+import { utcDate } from "./date-format";
+
 export interface BlogPostSummary {
   slug: string;
   title: string;
@@ -16,15 +18,8 @@ export interface BlogPost extends BlogPostSummary {
   html: string;
 }
 
-const blogDateFormatter = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
 export function formatBlogDate(date: string): string {
-  return blogDateFormatter.format(new Date(`${date}T00:00:00Z`));
+  return utcDate(`${date}T00:00:00Z`, { year: true, longMonth: true });
 }
 
 export function absoluteBlogUrl(pathOrUrl: string, origin: string): string {
