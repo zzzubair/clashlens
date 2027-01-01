@@ -19,6 +19,7 @@ COPY --from=dependencies /opt/clashlens/.venv /opt/venv
 COPY python/src /opt/clashlens/src
 ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/opt/clashlens/src PYTHONDONTWRITEBYTECODE=1
 WORKDIR /opt/clashlens
+RUN python -B -m compileall -q --invalidation-mode unchecked-hash -x '(site-packages|idlelib|lib2to3|turtledemo|tkinter|ensurepip|pydoc_data)/' /usr/local/lib/python3.12 /opt/clashlens/src
 VOLUME ["/spool"]
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "clashlens.cli"]
