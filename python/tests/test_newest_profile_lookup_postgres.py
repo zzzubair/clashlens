@@ -93,11 +93,13 @@ def test_a_long_history_costs_a_few_searches_or_no_more_than_the_full_search(
     fourth reading; the first reading is seen again; a new reading is followed
     by more sightings than the lookup may read; and a reading is processed
     only after that many later responses, just before a newer one that arrived
-    late. Each time the page shows the newest sighted. The first two cost a few index searches, where
-    production searched every profile, 715 for the average player refreshed on
-    1 January 2027. The next two cost one search a profile, as before, and
-    read none of the others' sightings. The last reads them only up to its
-    limit."""
+    late. Each time the page shows the newest sighted. The first two cost a
+    few index searches, where production searched every profile, 715 for the
+    average player refreshed on 1 January 2027. The next two cost one search a
+    profile, as before, and read none of the others' sightings. The backlog
+    reads them only up to its limit. Last, with 400 older profiles the player
+    has room for 6,500 others, but the limit for everyone stops the lookup
+    from reading them."""
     readings = 60
     body = json.loads(
         (Path(__file__).parents[1] / "testdata/legend_i_profile_v1.json").read_bytes())
@@ -143,9 +145,38 @@ def test_a_long_history_costs_a_few_searches_or_no_more_than_the_full_search(
                     FROM generate_series(1, %s) AS number
                     """, (NOW, count))
 
+        def older(count: int) -> None:
+            """This many older profiles of the player, each sighted once."""
+            with psycopg.connect(info) as connection:
+                connection.execute("SET LOCAL session_replication_role = replica")
+                connection.execute(
+                    """
+                    WITH made AS (
+                        INSERT INTO player_profile_versions (
+                            player_id, observation_id, normalized_tag, endpoint_version,
+                            schema_version, parser_version, observed_at, source_http_status,
+                            name, trophies, league_tier_id, league_tier_name,
+                            eligibility_state, profile_json, semantic_projection)
+                        SELECT player.id,
+                               nextval(pg_get_serial_sequence('collector_observations', 'id')),
+                               '#8PY', 'v1', 'v1', 'v1', %s - number * interval '1 minute', 200,
+                               'Older', number, 105000035, 'Legend II', 'ineligible', '{}',
+                               jsonb_build_object('trophies', number)
+                        FROM players AS player, generate_series(1, %s) AS number
+                        WHERE player.normalized_tag = '#8PY'
+                        RETURNING id, observation_id, observed_at
+                    )
+                    INSERT INTO player_profile_effects (
+                        profile_version_id, observation_id, effect_kind, observed_at,
+                        source_http_status, endpoint_version, schema_version, parser_version)
+                    SELECT id, observation_id, 'current_profile', observed_at, 200, 'v1', 'v1', 'v1'
+                    FROM made
+                    """, (start, count))
+
         def shown() -> tuple[int, int, int]:
             """The trophies the player's page shows, and the sightings read and
-            index searches made for them, as the website's database account."""
+            index searches made for them, as the website's database account.
+            The other players' collector notes, never analyzed, are not read."""
             queries = []
 
             class Recorded:
@@ -156,18 +187,32 @@ def test_a_long_history_costs_a_few_searches_or_no_more_than_the_full_search(
 
             decide_leagues(processor.database, NOW)
             with psycopg.connect(info, autocommit=True) as connection:
-                connection.execute("ANALYZE")
+                connection.execute(
+                    "ANALYZE players, player_profile_versions, player_profile_effects")
             with psycopg.connect(as_api_role(info)) as connection:
                 connection.execute("SET enable_seqscan = off")
                 lookup = api_player_lookup.read_lookup(Recorded(), "#8PY", NOW)
                 (query, params), = queries
                 plan = _saved_plan(connection, query, params)
+            assert _rows_read(plan, "collector_response_state") <= 1, plan
             return (
                 lookup["profile"]["trophies"],
                 _rows_read(plan, "player_profile_effects"),
                 _searches(plan, "player_profile_effects"),
             )
 
+        with psycopg.connect(info) as connection:
+            connection.execute("SET LOCAL session_replication_role = replica")
+            connection.execute(
+                """
+                INSERT INTO collector_response_state (
+                    scope, identity_key, endpoint, player_id, normalized_tag,
+                    last_response_hash, last_content_fingerprint, last_occurrence_key,
+                    last_applied_occurrence_key, last_seen_at, last_observation_id)
+                SELECT 'player', '#0' || number, 'profile', 1000000 + number, '#0' || number,
+                       repeat('a', 64), repeat('a', 64), 'other', 'other', %s, 1000000 + number
+                FROM generate_series(1, 5000) AS number
+                """, (NOW,))
         try:
             for reading in range(readings):
                 process(save(reading, 4000 + reading))
@@ -189,17 +234,22 @@ def test_a_long_history_costs_a_few_searches_or_no_more_than_the_full_search(
             process(waiting)
             process(newer)
             backlog = shown()
+            older(400)
+            process(save(100, 4300))
+            others(6500)
+            capped = shown()
         finally:
             collector.close()
             worker.close()
 
-    found = (settled, late, repeated, distant, backlog)
-    assert [trophies for trophies, _, _ in found] == [4059, 4003, 4000, 4100, 4007]
+    found = (settled, late, repeated, distant, backlog, capped)
+    assert [trophies for trophies, _, _ in found] == [4059, 4003, 4000, 4100, 4007, 4300]
     for _, rows, searches in (settled, late):
         assert rows <= 310 and searches <= 10, found
     for _, rows, searches in (repeated, distant):
         assert rows <= readings + 10 and searches <= readings + 10, found
     assert backlog[1] <= 1010 and backlog[2] <= readings + 10, found
+    assert capped[1] <= 400 + readings + 10 and capped[2] <= 400 + readings + 10, found
 
 
 @pytest.mark.parametrize("seed", range(3))

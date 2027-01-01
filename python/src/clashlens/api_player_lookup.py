@@ -171,13 +171,12 @@ _NEWEST_PROFILE_SQL = f"""
     ), noted AS MATERIALIZED (
         SELECT effect.id, effect.profile_version_id, effect.observed_at, effect.observation_id,
                (SELECT least({LATE_PER_PROFILE} * count(*), {LATE_LIMIT}) FROM saved) AS room
-        FROM players AS player
-        JOIN collector_response_state AS checked
-          ON checked.scope = 'player' AND checked.endpoint = 'profile'
-         AND checked.identity_key = player.normalized_tag
+        FROM collector_response_state AS checked
         JOIN player_profile_effects AS effect
           ON effect.observation_id = checked.last_observation_id
-        WHERE player.id = %(player)s
+        WHERE checked.scope = 'player' AND checked.endpoint = 'profile'
+          AND checked.identity_key = (
+              SELECT normalized_tag FROM players WHERE id = %(player)s)
         ORDER BY effect.observed_at DESC, effect.profile_version_id DESC
         LIMIT 1
     ), near AS MATERIALIZED (
@@ -258,12 +257,14 @@ def _newest_profile(
       those with a higher id sighted at exactly that time.
 
     ``late`` reads every player's sightings since, at most LATE_PER_PROFILE
-    for each of the player's profiles and LATE_LIMIT in all, and each higher id
-    costs an index search, at most TIE_LIMIT. Within those limits this was
-    never over 2 ms slower than the full search with everything cached. Past
-    them, or when the named response saved no profile (not found, not processed
-    yet, deleted), every profile's last sighting is looked up. That reads
-    indexes, and the table too for rows written since its last vacuum.
+    for each of the player's profiles and LATE_LIMIT in all, plus one to see
+    that there are more, and each higher id costs an index search, at most
+    TIE_LIMIT. Past those limits, or when the named response saved no profile
+    (not found, not processed yet, deleted), every profile's last sighting is
+    looked up. That reads indexes, and the table too for rows written since
+    its last vacuum. The limits keep this under 2 ms slower than the full
+    search in the cached cases measured. After a restart it can be slower than
+    that, when the sightings since were processed far out of order.
     """
     return connection.execute(
         _NEWEST_PROFILE_SQL,
