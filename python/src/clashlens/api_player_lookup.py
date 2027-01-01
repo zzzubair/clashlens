@@ -156,46 +156,122 @@ def read_lookup(
     return {"tag": tag, "state": state}
 
 
+LATE_LIMIT = 6000
+LATE_PER_PROFILE = 15
+TIE_LIMIT = 50
+_NEWEST_PROFILE_SQL = f"""
+    WITH saved AS MATERIALIZED (
+        SELECT version.id, version.observed_at
+        FROM player_profile_versions AS version
+        WHERE version.normalized_tag = (
+            SELECT normalized_tag FROM players WHERE id = %(player)s)
+        -- Oldest first, the order their sightings are stored in: after a
+        -- restart the disk reads ahead, which it cannot do backwards.
+        ORDER BY version.observed_at, version.id
+    ), noted AS MATERIALIZED (
+        SELECT effect.id, effect.profile_version_id, effect.observed_at, effect.observation_id,
+               (SELECT least({LATE_PER_PROFILE} * count(*), {LATE_LIMIT}) FROM saved) AS room
+        FROM collector_response_state AS checked
+        JOIN player_profile_effects AS effect
+          ON effect.observation_id = checked.last_observation_id
+        WHERE checked.scope = 'player' AND checked.endpoint = 'profile'
+          AND checked.identity_key = (
+              SELECT normalized_tag FROM players WHERE id = %(player)s)
+        ORDER BY effect.observed_at DESC, effect.profile_version_id DESC
+        LIMIT 1
+    ), near AS MATERIALIZED (
+        SELECT * FROM noted
+        WHERE (SELECT max(id) FROM player_profile_effects) - id <= room
+          AND (SELECT count(*) FROM saved
+               WHERE saved.id > noted.profile_version_id) <= {TIE_LIMIT}
+    ), late AS MATERIALIZED (
+        SELECT count(*) AS read,
+               -- IS TRUE keeps this a hash lookup instead of a join.
+               array_agg(profile_version_id) FILTER (
+                   WHERE (profile_version_id IN (SELECT id FROM saved)) IS TRUE) AS ids
+        FROM (
+            SELECT profile_version_id FROM player_profile_effects
+            -- A subquery, not a join: PostgreSQL expects a join to match a
+            -- third of the table and reads all of it.
+            WHERE observation_id > (SELECT observation_id FROM near)
+            ORDER BY observation_id
+            LIMIT (SELECT room + 1 FROM near)
+        ) AS sighting
+    ), newest AS MATERIALIZED (
+        SELECT saved.id
+        FROM saved
+        LEFT JOIN (near JOIN late ON late.read <= near.room) ON true
+        WHERE near.id IS NULL
+           OR saved.id = near.profile_version_id
+           OR saved.observed_at >= near.observed_at
+           OR saved.id = ANY (late.ids)
+           OR (saved.id > near.profile_version_id AND EXISTS (
+                   SELECT FROM player_profile_effects AS effect
+                   WHERE effect.profile_version_id = saved.id
+                     AND effect.observed_at = near.observed_at))
+        ORDER BY COALESCE((SELECT max(effect.observed_at)
+                           FROM player_profile_effects AS effect
+                           WHERE effect.profile_version_id = saved.id),
+                          saved.observed_at) DESC,
+                 saved.id DESC
+        LIMIT 1
+    )
+    SELECT profile.current_league_season_id, profile.eligibility_reason,
+           profile.eligibility_state, profile.source_contract_state,
+           profile.name, profile.profile_json->'clan'->>'name', profile.trophies,
+           EXISTS (SELECT 1 FROM api_player_daily_logs AS day
+                   WHERE day.player_id = profile.player_id
+                     AND day.ranked_day_start >= %(season_start)s
+                     AND jsonb_array_length(day.battles) > 0
+                     AND NOT EXISTS (
+                         SELECT 1 FROM api_player_daily_logs AS newer
+                         WHERE newer.player_id = day.player_id
+                           AND newer.ranked_day_start = day.ranked_day_start
+                           AND newer.version > day.version)),
+           profile.league_tier_name, profile.profile_json->'clan'->>'tag'
+    FROM player_profile_versions AS profile
+    WHERE profile.id = (SELECT id FROM newest)
+"""
+
+
 def _newest_profile(
     connection: Any, player_id: int, now: datetime | None = None
 ) -> Any:
-    """The player's newest processed profile, read without accepting it."""
-    # The battle check runs on the one newest profile. Inside the profile
-    # search the planner can read every player's Season days for it instead.
+    """The player's newest processed profile, read without accepting it: the
+    one with the latest sighting, then the highest id. A sighting is an effect,
+    at its response's time, or the profile's own time when it has none.
+
+    Looking up every profile's last sighting read thousands of pages for a
+    long-tracked player. The query starts from ``noted``, the sighting of the
+    response ``collector_response_state`` names, and looks up only the profiles
+    that can beat it:
+
+    - ``late``, those sighted in a response with a higher id. The collector
+      saves a player's responses one at a time and names the latest by time,
+      so when it named this one, no saved response was newer: a newer one was
+      saved after it, even an old response that arrived late. This assumes the
+      collector that keeps ``collector_response_state`` (migration 0026) saved
+      every sighting. One from before that table could be newer than the named
+      response and go unseen; production's oldest response is from after it.
+    - Those first saved at or after that time, with or without an effect, and
+      those with a higher id sighted at exactly that time.
+
+    ``late`` reads every player's sightings since, at most LATE_PER_PROFILE
+    for each of the player's profiles and LATE_LIMIT in all, plus one to see
+    that there are more, and each higher id costs an index search, at most
+    TIE_LIMIT. Past those limits, or when the named response saved no profile
+    (not found, not processed yet, deleted), every profile's last sighting is
+    looked up. That reads indexes, and the table too for rows written since
+    its last vacuum. The limits keep this under 2 ms slower than the full
+    search in the cached cases measured. After a restart it can be slower than
+    that, when the sightings since were processed far out of order.
+    """
     return connection.execute(
-        """
-        SELECT profile.current_league_season_id, profile.eligibility_reason,
-               profile.eligibility_state, profile.source_contract_state,
-               profile.name, profile.clan_name, profile.trophies,
-               EXISTS (SELECT 1 FROM api_player_daily_logs AS day
-                       WHERE day.player_id = profile.player_id
-                         AND day.ranked_day_start >= %s
-                         AND jsonb_array_length(day.battles) > 0
-                         AND NOT EXISTS (
-                             SELECT 1 FROM api_player_daily_logs AS newer
-                             WHERE newer.player_id = day.player_id
-                               AND newer.ranked_day_start = day.ranked_day_start
-                               AND newer.version > day.version)),
-               profile.league_tier_name, profile.clan_tag
-        FROM (
-            SELECT profile.player_id, profile.current_league_season_id,
-                   profile.eligibility_reason, profile.eligibility_state,
-                   profile.source_contract_state, profile.name,
-                   profile.profile_json->'clan'->>'name' AS clan_name,
-                   profile.profile_json->'clan'->>'tag' AS clan_tag,
-                   profile.trophies, profile.league_tier_name
-            FROM player_profile_versions AS profile
-            CROSS JOIN LATERAL (
-                SELECT max(observed_at) AS observed_at FROM player_profile_effects
-                WHERE profile_version_id = profile.id
-            ) AS effect
-            WHERE profile.player_id = %s
-            ORDER BY COALESCE(effect.observed_at, profile.observed_at) DESC,
-                     profile.id DESC
-            LIMIT 1
-        ) AS profile
-        """,
-        (ranked_day_for(now or datetime.now(UTC)).season_start, player_id),
+        _NEWEST_PROFILE_SQL,
+        {
+            "player": player_id,
+            "season_start": ranked_day_for(now or datetime.now(UTC)).season_start,
+        },
     ).fetchone()
 
 
