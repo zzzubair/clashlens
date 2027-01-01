@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any, NamedTuple
 
 from .analytics import (
@@ -727,6 +728,26 @@ def _reset_entries(
     return result
 
 
+class DailyBoardPages:
+    """The database freezes published rows. A correction gets a new board
+    number, so every request must look up that number before reusing a page."""
+
+    PAGES = 200
+
+    def __init__(self) -> None:
+        self._pages: dict[tuple[int, int, int], tuple[Any, list[Any]]] = {}
+        self._lock = Lock()
+
+    def kept(self, page: tuple[int, int, int]) -> tuple[Any, list[Any]] | None:
+        return self._pages.get(page)
+
+    def keep(self, page: tuple[int, int, int], snapshot: Any, rows: list[Any]) -> None:
+        with self._lock:
+            self._pages[page] = (snapshot, rows)
+            if len(self._pages) > self.PAGES:
+                del self._pages[next(iter(self._pages))]
+
+
 def get_frozen_leaderboard(
     database: ApiDatabase,
     *,
@@ -735,6 +756,7 @@ def get_frozen_leaderboard(
     official_season_id: str | None = None,
     season_day_number: int | None = None,
     now: datetime | None = None,
+    pages: DailyBoardPages | None = None,
 ) -> dict[str, Any] | None:
     if offset < 0 or offset % limit:
         raise ValueError("offset must be non-negative and aligned to limit")
@@ -773,6 +795,9 @@ def get_frozen_leaderboard(
             return None
         snapshot = None
         if text_value(locator[0]) == "v2":
+            page = (int(locator[1]), limit, offset)
+            if pages is not None and (kept := pages.kept(page)) is not None:
+                return _v2_board_response(*kept, locator, now, limit, offset)
             snapshot_query = """
                 SELECT snapshot.id, snapshot.boundary_at, snapshot.version,
                        snapshot.ordering_rule_version,
@@ -816,7 +841,6 @@ def get_frozen_leaderboard(
             """
             snapshot = connection.execute(snapshot_query, (locator[1],)).fetchone()
             assert snapshot is not None
-            snapshot = (*snapshot, locator[2], locator[3])
         if snapshot is None:
             legacy_row = connection.execute(
                 """
@@ -918,16 +942,24 @@ def get_frozen_leaderboard(
             """,
             (snapshot[0], limit, offset),
         ).fetchall()
-        return _daily_board_response(
-            snapshot_id=str(snapshot[0]), boundary_at=snapshot[1],
-            season_id=text_value(snapshot[14]), day_number=int(snapshot[15]),
-            previous=snapshot[17], following=snapshot[18],
-            version=int(snapshot[2]), ordering_version=text_value(snapshot[3]),
-            population=int(snapshot[6]), total_entries=total_entries,
-            measured=float(snapshot[5]), stale_count=int(snapshot[8]),
-            newest_input_at=snapshot[16], entries=_daily_board_entries(rows, now),
-            limit=limit, offset=offset,
-        )
+        if pages is not None:
+            pages.keep(page, snapshot, rows)
+        return _v2_board_response(snapshot, rows, locator, now, limit, offset)
+
+
+def _v2_board_response(
+    snapshot: Any, rows: list[Any], locator: Any, now: datetime, limit: int, offset: int
+) -> dict[str, Any]:
+    return _daily_board_response(
+        snapshot_id=str(snapshot[0]), boundary_at=snapshot[1],
+        season_id=text_value(snapshot[14]), day_number=int(snapshot[15]),
+        previous=locator[2], following=locator[3],
+        version=int(snapshot[2]), ordering_version=text_value(snapshot[3]),
+        population=int(snapshot[6]), total_entries=int(snapshot[7]),
+        measured=float(snapshot[5]), stale_count=int(snapshot[8]),
+        newest_input_at=snapshot[16], entries=_daily_board_entries(rows, now),
+        limit=limit, offset=offset,
+    )
 
 
 def _daily_board_entries(rows: list[Any], now: datetime, *, legacy: bool = False) -> list[dict[str, Any]]:
