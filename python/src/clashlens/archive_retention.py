@@ -22,17 +22,22 @@ RECOVERY_WINDOW_DAYS = 7
 # Set when the window was ten days; kept when it became seven on 2026-10-22.
 RECOVERY_HOLD = "12 days"
 
-# Unfinished uploads of the same bytes and unfinished processing or replay
-# keep a response usable.
-_ACTIVE = """
-    EXISTS (SELECT 1 FROM collector_response_uploads AS u
-        WHERE u.response_hash = c.response_hash AND u.state <> 'complete')
-    OR EXISTS (SELECT 1 FROM collector_observations AS o
+_UNFINISHED_UPLOAD = """
+    (SELECT u.state <> 'complete' FROM collector_response_uploads AS u
+        WHERE u.response_hash = c.response_hash) IS TRUE
+"""
+"""A hash has one upload row, so this is one lookup by key. As an EXISTS it let
+PostgreSQL read every upload row to choose each batch."""
+_UNFINISHED_JOB = """
+    EXISTS (SELECT 1 FROM collector_observations AS o
         JOIN python_processing_jobs AS p
           ON o.id = COALESCE(p.observation_id, p.replay_observation_id)
         WHERE o.archive_reference = c.archive_reference
           AND p.status NOT IN ('complete', 'cancelled'))
 """
+# Unfinished uploads of the same bytes and unfinished processing or replay
+# keep a response usable.
+_ACTIVE = f"{_UNFINISHED_UPLOAD} OR {_UNFINISHED_JOB}"
 _DUE = "c.availability = 'verified' AND c.retire_after <= statement_timestamp()"
 _RELEASED = "c.availability = 'retiring' AND c.retiring_since <= statement_timestamp() - %s::interval"
 
@@ -162,7 +167,8 @@ def retire_archive_objects(
     due = connection.execute(
         f"""
         SELECT c.response_hash, c.archive_reference, c.byte_size FROM archive_catalogue AS c
-        WHERE c.archive_instance_id = %s AND {_DUE} AND NOT ({_ACTIVE})
+        WHERE c.archive_instance_id = %s AND {_DUE}
+          AND NOT ({_UNFINISHED_UPLOAD}) AND NOT {_UNFINISHED_JOB}
         ORDER BY c.retire_after, c.archive_reference LIMIT %s
         """, (instance_id, max_objects),
     ).fetchall()
