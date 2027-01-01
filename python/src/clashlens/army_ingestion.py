@@ -30,7 +30,7 @@ from .army_season_summaries import (
     store_army_day_totals,
 )
 from .catalog import CATALOG_HASH, CATALOG_VERSION
-from .db import Claim, Database
+from .db import Claim, Database, lock_wait
 from .db_rows import text_value
 from .domain import SEASON_ANCHOR_RULE_VERSION, DomainRuleError, anchored_ranked_day
 from .publication_states import DecodeVerdict, decode_verdict
@@ -47,6 +47,10 @@ def _upsert_army_decodes(
     reset_lock_wait: str | None = None,
     skip_busy_battles: bool = False,
 ) -> None:
+    """Only a Reset's own log waits longer for the first member list, and
+    only if it is not holding an older Reset. Otherwise one busy Reset can
+    keep unrelated corrections waiting too.
+    """
     if not battle_ids:
         return
     rows = connection.execute(
@@ -138,30 +142,26 @@ def _upsert_army_decodes(
     # not queue behind each other, and stays shared for this transaction:
     # two jobs upgrading their shared locks would deadlock.
     boundaries = {day_start + timedelta(days=1) for day_start in players_by_day}
-    if reset_lock_wait is not None:
-        # Give up on a busy Reset after this wait; the whole transaction rolls
-        # back and the job retries later rather than holding its rows.
-        previous_wait = connection.execute(
-            "SELECT current_setting('lock_timeout')"
-        ).fetchone()[0]
-        connection.execute(
-            "SELECT set_config('lock_timeout', %s, true)", (reset_lock_wait,)
-        )
-    if reset_baseline is not None:
-        work_id, _, boundary_at = reset_baseline
-        connection.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (f"reset-baseline:{work_id}",),
-        )
-        boundaries.add(boundary_at.astimezone(UTC))
     unswept: set[datetime] = set()
-    for boundary_at in sorted(boundaries):
-        if not boundary.lock_boundary_publication_once_swept(connection, boundary_at):
-            unswept.add(boundary_at)
-    if reset_lock_wait is not None:
-        connection.execute(
-            "SELECT set_config('lock_timeout', %s, true)", (previous_wait,)
-        )
+    with lock_wait(connection, reset_lock_wait):
+        # The baseline comes from a join to its saved sweep. Only that Reset
+        # can skip the sweep check; a later one may not have happened yet.
+        own_reset = None
+        if reset_baseline is not None:
+            work_id, _, boundary_at = reset_baseline
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"reset-baseline:{work_id}",),
+            )
+            own_reset = boundary_at.astimezone(UTC)
+            boundaries.add(own_reset)
+        for index, boundary_at in enumerate(sorted(boundaries)):
+            if index == 0 and boundary_at == own_reset:
+                boundary.lock_boundary_members(
+                    connection, boundary_at, begin_wait=boundary.TAIL_LOCK_WAIT
+                )
+            elif not boundary.lock_boundary_publication_once_swept(connection, boundary_at):
+                unswept.add(boundary_at)
     current_evidence = {
         (int(battle_id), text_value(perspective)): int(evidence_id)
         for battle_id, perspective, evidence_id in connection.execute(
