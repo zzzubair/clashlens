@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 from contextlib import suppress
 from dataclasses import asdict, replace
@@ -11,6 +10,7 @@ from datetime import datetime
 from enum import Enum
 from functools import partial
 from typing import Any
+from weakref import WeakValueDictionary
 
 import psycopg
 
@@ -19,7 +19,6 @@ from .async_runtime import drain_awaitable, drain_to_thread
 from .collector_db import ResponseHandoff
 from .spool import SpoolError
 
-_HANDOFF_LOCK_STRIPES = 4096
 _HANDOFF_PROTOCOL = 2
 
 
@@ -135,9 +134,8 @@ class SavedResponses:
         self.spool_health = spool_health
         self.database_call = database_call
         self._count = count
-        self._handoff_locks = tuple(
-            asyncio.Lock() for _ in range(_HANDOFF_LOCK_STRIPES)
-        )
+        # One per player and request type, kept only while a save uses it.
+        self._handoff_locks: WeakValueDictionary[Identity, asyncio.Lock] = WeakValueDictionary()
         self._turns = CommitTurns()
         self._later: dict[asyncio.Task[None], int | None] = {}
         self._unrecovered: list[tuple[str, ResponseHandoff, bool]] = []
@@ -180,15 +178,15 @@ class SavedResponses:
         # Only a known-unchanged sighting may skip the spool: an
         # ordinary, work-free response whose history fields match the ones
         # this process last committed for the same endpoint, checked
-        # while no response for its lock stripe is in flight. A crash
+        # while no other response for it is being saved. A crash
         # before commit can lose that sighting, including a short-lived
         # badge or equipment change. Later polls refresh current details;
-        # they cannot recover that reading. The check holds no stripe
+        # they cannot recover that reading. The check holds no
         # lock, so no other response waits behind it. All other responses
         # reach the spool before database work, including any unchanged
         # reading that this check could not compact.
         identity = (handoff.scope, handoff.identity_key, handoff.endpoint)
-        lock = self._handoff_lock(handoff)
+        lock = self._handoff_locks.setdefault(identity, asyncio.Lock())
         committed = self._committed.get(identity)
         cancelled = False
         compacted = False
@@ -226,7 +224,7 @@ class SavedResponses:
                 async with lock:
                     # A predecessor may have failed after its durable
                     # publish while this response was waiting for the
-                    # same stripe. Recovery must run before any
+                    # same lock. Recovery must run before any
                     # successor can become current.
                     if self.spool_health.recovery_required:
                         if cancelled:
@@ -289,13 +287,6 @@ class SavedResponses:
         seen = (handoff.response_completed_at, handoff.content_fingerprint)
         self._committed[identity] = max(seen, self._committed.get(identity) or seen)
         await drain_to_thread(self.spool.remove_handoff, name)
-
-    def _handoff_lock(self, handoff: ResponseHandoff) -> asyncio.Lock:
-        identity = (
-            f"{handoff.scope}\0{handoff.identity_key}\0{handoff.endpoint}"
-        ).encode()
-        stripe = int.from_bytes(hashlib.sha256(identity).digest()[:4], "big")
-        return self._handoff_locks[stripe % len(self._handoff_locks)]
 
     def _sidecar_exists(self, name: str) -> bool:
         try:

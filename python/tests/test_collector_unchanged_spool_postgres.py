@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -103,6 +104,67 @@ def test_unchanged_profile_is_recorded_without_saving_its_bytes(
 
         try:
             asyncio.run(scenario())
+        finally:
+            database.close()
+            spool.close()
+
+
+def test_an_unchanged_answer_passes_another_players_save_that_waits_for_cleanup(
+    database_url: str, tmp_path: Path
+) -> None:
+    # Saves of these two once took turns on one of 4,096 shared locks.
+    held_tag, other_tag = "#2P0P", "#2P2G"
+
+    class Profiles(_Profiles):
+        async def fetch_player(self, pool: KeyPool, tag: str, endpoint: str) -> FetchedResponse:
+            return replace(await super().fetch_player(pool, tag, endpoint), body=bodies[tag].pop(0))
+
+    bodies = {tag: [body.replace(b"#2PP", tag.encode()) for body in (_profile(1), again)]
+              for tag, again in ((held_tag, _profile(1, trophies=5032)), (other_tag, _profile(2)))}
+    with domain_database(database_url) as connection_info:
+        database = CollectorDatabase(connection_info)
+        spool = Spool(tmp_path / "spool", max_body_bytes=4 << 20)
+        collector = _collector(spool, database, Profiles([b""] * 4))  # type: ignore[arg-type]
+        held, other = (
+            CollectorWork(_player(connection_info, tag=tag, now=_PLAYER_NOW), tag, datetime.now(UTC))
+            for tag in (held_tag, other_tag)
+        )
+        publishing = threading.Event()
+        publish = spool.publish_handoff
+
+        def announced(*args: object) -> None:
+            publishing.set()
+            publish(*args)  # type: ignore[arg-type]
+
+        def poll(work: CollectorWork) -> asyncio.Task[list[str]]:
+            return asyncio.create_task(
+                collector.collect_player(work, lane="ordinary", endpoints=("profile",))
+            )
+
+        async def scenario() -> None:
+            for work in (held, other):
+                assert await poll(work) == ["recorded"]
+            files = spool.final_hashes()
+            spool.publish_handoff = announced  # type: ignore[method-assign]
+            with spool.delete_unreferenced_batch():
+                saving = poll(held)
+                assert await asyncio.to_thread(publishing.wait, 5)
+                assert await asyncio.wait_for(poll(other), 10) == ["recorded"]
+                assert not saving.done()
+                assert spool.final_hashes() == files
+            assert await saving == ["recorded"]
+            assert len(spool.final_hashes() - files) == 1
+            assert spool.iter_handoffs() == []
+
+        try:
+            asyncio.run(scenario())
+            with psycopg.connect(connection_info) as connection:
+                assert connection.execute(
+                    """SELECT state.request_count, count(observation.id)
+                    FROM collector_response_state AS state
+                    JOIN collector_observations AS observation USING (normalized_tag)
+                    GROUP BY state.identity_key, state.request_count ORDER BY state.identity_key"""
+                ).fetchall() == [(2, 2), (2, 1)]
         finally:
             database.close()
             spool.close()
