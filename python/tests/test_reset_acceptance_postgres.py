@@ -7,9 +7,19 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import psycopg
-from domain_test_support import domain_database
+from domain_test_support import domain_database, store_observation
+from reconciliation_postgres_support import DAY_END, DAY_START, _processor
 from reset_acceptance_postgres_support import (
     _as_worker,
+)
+from reset_scenarios_postgres_support import _tag
+from test_reset_reliability_postgres import (
+    LATE,
+    PLAYERS,
+    _board,
+    _build,
+    _calculate,
+    _swept,
 )
 
 from clashlens import alerts, reset_acceptance
@@ -497,3 +507,188 @@ def test_the_alert_probe_prints_the_latest_resets_progress(
         assert readable == shown + 1500
         # No board generation yet: no member waits, failed or was left out.
         assert board == [0, 0, 0, 0]
+
+
+def test_the_processed_time_follows_every_reading_of_each_reset(database_url: str) -> None:
+    """One Reset per case, checked before and after its last job finishes.
+    A reading is when it was saved, in minutes from the Reset (None: its row
+    is gone), then its jobs: a state or the minute it finished, a replay last.
+    Readings after a Reset's first are ones its retried item replaced."""
+    done = (1, [15])
+    cases = (
+        ("no readings", [], None, None),
+        ("all processed", [done, (2, [19])], 19, 19),
+        ("job cleaned up", [done, (2, [])], None, None),
+        ("job cleaned up, saved at the Reset", [done, (0, [])], None, None),
+        ("job cleaned up, saved before the Reset", [done, (-1, [])], 15, 15),
+        ("only such readings", [(-1, []), (-2, [])], None, None),
+        ("waiting, saved before the Reset", [done, (-1, ["pending"])], None, 50),
+        ("row and job gone", [done, (None, [])], None, None),
+        ("row gone, job processed", [done, (None, [21])], 21, 21),
+        ("failed for good", [done, (2, ["failed"])], None, None),
+        ("retrying", [done, (2, ["waiting_retry"])], None, 50),
+        ("failed, replay waiting", [done, (2, ["failed", "pending"])], None, 50),
+        ("failed, replay processed", [done, (2, ["failed", 33])], 33, 33),
+        ("processed twice", [done, (2, [17, 40])], 17, 17),
+    )
+
+    def at(day: int, minutes: int) -> datetime:
+        return RESET + timedelta(days=day, minutes=minutes)
+
+    with domain_database(database_url) as info, psycopg.connect(info, autocommit=True) as owner:
+        owner.execute("SET session_replication_role = replica")
+        observation = 0
+        for day, (_name, readings, *_times) in enumerate(cases):
+            ids = []
+            for saved, jobs in readings:
+                observation += 1
+                ids.append(observation)
+                if saved is not None:
+                    owner.execute(
+                        """
+                        INSERT INTO collector_observations (
+                            id, occurrence_key, scope, player_id, normalized_tag, endpoint,
+                            request_method, request_path, request_query,
+                            source_adapter_version, paging_envelope_state, request_started_at, response_completed_at, http_status,
+                            response_hash, archive_reference, archive_catalogue_hash,
+                            collector_version, key_label, evidence_headers, created_at
+                        ) OVERRIDING SYSTEM VALUE
+                        SELECT %s, 'case-' || %s, 'player', 1, '#2PP', 'battle_log',
+                               'GET', '/v1/players/%%232PP/battlelog', '', 'v1',
+                               'not_applicable', at, at, 200,
+                               hash, 's3://evidence/sha256/aa/' || hash, hash, 'collector-v2',
+                               'normal-a', '{}', at
+                        FROM (SELECT %s::timestamptz AS at, repeat('a', 64) AS hash) AS response
+                        """,
+                        (observation, observation, at(day, saved)),
+                    )
+                for number, job in enumerate(jobs):
+                    finished = isinstance(job, int)
+                    owner.execute(
+                        """
+                        INSERT INTO python_processing_jobs (
+                            work_type, deduplication_key, input_json, observation_id,
+                            replay_observation_id, status, completed_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            "replay_observation" if number else "process_observation",
+                            f"case-{observation}-{number}",
+                            '{"replay_request_id": 1}' if number else "{}",
+                            None if number else observation,
+                            observation if number else None,
+                            "complete" if finished else job,
+                            at(day, job) if finished else None,
+                        ),
+                    )
+            owner.execute(
+                """
+                WITH sweep AS (
+                    INSERT INTO collector_reset_sweeps (boundary_at, member_ids)
+                    VALUES (%s, '{1}') RETURNING id, boundary_at)
+                INSERT INTO collector_work (
+                    kind, lane, scope, player_id, normalized_tag, due_at, sweep_id,
+                    coalescing_key, status, completed_at, profile_observation_id,
+                    replaced_observation_ids)
+                SELECT 'reset_baseline', 'reset', 'player', 1, '#2PP', boundary_at, id,
+                       'case:' || id, 'complete', boundary_at + interval '9 minutes', %s, %s
+                FROM sweep
+                """,
+                (at(day, 0), ids[0] if ids else None, ids[1:]),
+            )
+
+        def check(column: int) -> None:
+            with psycopg.connect(_as_worker(info)) as worker:
+                reset_acceptance.refresh(worker, readable_boundary=None, readable_at=None)
+            recorded = owner.execute(
+                "SELECT proof_processed_at FROM reset_acceptance_records ORDER BY boundary_at"
+            ).fetchall()
+            expected = [
+                None if case[column] is None else at(day, case[column])
+                for day, case in enumerate(cases)
+            ]
+            names = [case[0] for case in cases]
+            assert dict(zip(names, (row[0] for row in recorded), strict=True)) == dict(
+                zip(names, expected, strict=True)
+            )
+
+        check(2)
+        owner.execute(
+            """
+            UPDATE python_processing_jobs AS job
+            SET status = 'complete', completed_at = sweep.boundary_at + interval '50 minutes'
+            FROM collector_work AS work
+            JOIN collector_reset_sweeps AS sweep ON sweep.id = work.sweep_id
+            WHERE job.status IN ('pending', 'waiting_retry')
+              AND COALESCE(job.observation_id, job.replay_observation_id)
+                  = ANY(work.replaced_observation_ids || work.profile_observation_id)
+            """
+        )
+        check(3)
+
+
+def test_a_reset_that_can_never_finish_is_not_reread_while_the_next_one_finishes(
+    database_url: str, archive_server, monkeypatch, tmp_path
+) -> None:
+    """On 24 Dec 2026 14 readings' jobs failed for good and the cleanup removed
+    the finished ones: the alert check read all 34,052 readings every minute.
+    Here it read all 20 of the earlier Reset, whose jobs are cleaned up, while
+    a retried item's replaced battle log held back the next. Sequential scans
+    are off because these tables are too small to be read by index otherwise.
+    """
+    tags = (*PLAYERS, *(f"#{_tag(number)}" for number in range(1, 9)))
+    with domain_database(database_url) as connection_info:
+        database, processor = _processor(connection_info, archive_server)
+        (tmp_path / "url").write_text(_as_worker(connection_info))
+        monkeypatch.setenv("CLASHLENS_DATABASE_URL_FILE", str(tmp_path / "url"))
+
+        def processed_at() -> list[datetime | None]:
+            alerts.reset_probe("0", "0")
+            with psycopg.connect(connection_info) as connection:
+                return [row[0] for row in connection.execute(
+                    "SELECT proof_processed_at FROM reset_acceptance_records"
+                    " ORDER BY boundary_at").fetchall()]
+
+        try:
+            _swept(connection_info, archive_server, processor, tags)
+            replaced_log, last_job = store_observation(
+                connection_info, archive_server, occurrence_key="replaced",
+                endpoint="battle_log", body=b'{"items": []}',
+                observed_at=DAY_END + timedelta(minutes=1), normalized_tag=LATE,
+            )
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE collector_work SET replaced_observation_ids = %s WHERE id = ("
+                    " SELECT max(id) FROM collector_work WHERE normalized_tag = %s)",
+                    ([replaced_log], LATE),
+                )
+                connection.execute(
+                    """
+                    DELETE FROM python_processing_jobs AS job USING collector_observations AS reading
+                    WHERE reading.id = job.observation_id AND reading.response_completed_at < %s
+                    """,
+                    (DAY_START + timedelta(hours=1),),
+                )
+            assert processed_at() == [None, None]
+
+            result = processor.process_job(last_job, owner="last-reading")
+            assert result is not None and result.outcome == "superseded"
+            for tag in tags:
+                _calculate(database, processor, tag)
+            _build(database, processor)
+            assert _board(database)[1] == sorted(tags)
+            with psycopg.connect(connection_info) as connection:
+                finished = connection.execute(
+                    "SELECT completed_at FROM python_processing_jobs WHERE id = %s", (last_job,)
+                ).fetchone()[0]
+            assert processed_at() == [None, finished]
+
+            with psycopg.connect(_as_worker(connection_info)) as connection:
+                connection.execute("SET enable_seqscan = off")
+                reset_acceptance.refresh(connection, readable_boundary=None, readable_at=None)
+                readings_read = connection.execute(
+                    "SELECT idx_tup_fetch + seq_tup_read FROM pg_stat_xact_user_tables"
+                    " WHERE relname = 'collector_observations'").fetchone()[0]
+            assert readings_read == 1
+        finally:
+            database.close()
