@@ -44,6 +44,7 @@ import "../season-summary.css";
 import { publicPageMeta } from "../lib/blog";
 import type { SnapshotSelector, WebsiteErrorResponse } from "../lib/contracts";
 import { canonicalPlayerPath, noMatchHint, normalizePlayerTag } from "../lib/player-tag";
+import { seasonRange } from "../lib/season-end";
 import { MAX_SEARCH_QUERY_LENGTH } from "../lib/validation";
 import type { Route } from "./+types/tracked-leaderboard";
 
@@ -406,7 +407,14 @@ export default function TrackedLeaderboardRoute() {
       </Link>
     </nav>
   );
-  const seasonMenu = seasons.length ? <RankingsSeasonMenu seasons={seasons} /> : null;
+  const resetSeasonEnd = daily ? Date.parse(daily.seasonEndAt) : Infinity;
+  const pastReset =
+    Date.now() >= resetSeasonEnd
+      ? seasonRange(new Date(resetSeasonEnd - 28 * 86_400_000), new Date(resetSeasonEnd))
+      : null;
+  const seasonMenu = seasons.length ? (
+    <RankingsSeasonMenu seasons={seasons} pastReset={pastReset} />
+  ) : null;
 
   return (
     <main id="main-content" tabIndex={-1} className="page-shell rankings-page">

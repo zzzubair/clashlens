@@ -24,10 +24,12 @@ export const backToCurrentSeason: BackHandle = {
 export function RankingsSeasonMenu({
   seasons,
   season = null,
+  pastReset,
   typedSearch,
 }: {
   seasons: SeasonFinalsRef[];
   season?: SeasonFinalsRef | null;
+  pastReset?: string | null;
   typedSearch?: () => string;
 }) {
   const navigate = useNavigate();
@@ -42,7 +44,7 @@ export function RankingsSeasonMenu({
         <span className="sr-only">Season</span>
         <select
           name="season"
-          value={season?.seasonId ?? ""}
+          value={season?.seasonId ?? (pastReset ? "at-reset" : "")}
           onChange={(event) => {
             const picked = event.currentTarget.value;
             if (!picked) return void navigate(CURRENT_SEASON);
@@ -52,6 +54,11 @@ export function RankingsSeasonMenu({
             void navigate(`${FINALS_PATH}?${query.toString()}`);
           }}
         >
+          {pastReset ? (
+            <option value="at-reset" disabled>
+              At Reset, {pastReset}
+            </option>
+          ) : null}
           <option value="">Current season</option>
           {listed.map((one) => (
             <option key={one.seasonId} value={one.seasonId}>

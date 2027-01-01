@@ -62,7 +62,7 @@ test("each Clasher sees only their own finishes over the public End of Season Le
     await search.press("Enter");
     await expect(page).toHaveURL(/q=finalist/);
     await pick(page, "13 Jul – 9 Aug 2026");
-    await expect(page).toHaveURL(/q=finalist/);
+    await expect(page.getByText(/No players .* match “finalist”/)).toBeVisible();
     await pick(page, OLDEST);
     await expect(matches).toHaveCount(20);
     const mine = page.getByRole("region", { name: "My finishes" });
@@ -117,7 +117,7 @@ test("each Clasher sees only their own finishes over the public End of Season Le
     ).toContainText("5,924");
     await expect(visitor.getByRole("region", { name: "My finishes" })).toHaveCount(0);
 
-    for (const width of [320, 390]) {
+    for (const width of [320, 360, 390]) {
       await visitor.setViewportSize({ width, height: 740 });
       for (const path of [OLDEST_FINALS, "/leaderboards/tracked?view=live&page=1"]) {
         await visitor.goto(path);
@@ -132,6 +132,8 @@ test("each Clasher sees only their own finishes over the public End of Season Le
           ),
         ).toBeLessThanOrEqual(0);
       }
+      const live = visitor.getByRole("link", { name: "Live", exact: true });
+      expect((await live.boundingBox())!.width).toBeGreaterThanOrEqual(44);
     }
     await visitor.setViewportSize(phone.viewport);
 

@@ -1,8 +1,9 @@
-/* Rankings: the heading, one row of controls (the search, which on Live also
-   takes a rank, the Season menu at its right, and Jump to me; At Reset's other
-   days and Go to rank; My finishes for a past Season), then the
-   board: Live and At Reset, its range and a small pager over 50 rows, and
-   the same pager with the range at its foot. */
+/* Rankings: the heading, then the controls: Live's search, which also takes a
+   rank, or At Reset's other days and Go to rank, with the Season menu at the
+   right, then Live's Jump to me; a past Season's name or tag search and menu,
+   then My finishes on a row of their own. Then the board: Live and At Reset,
+   its range and a small pager over 50 rows, and the same pager with the range
+   at its foot. */
 
 /* The title block is the shared .page-hero; this keeps its one line close. */
 .rankings-header {
@@ -442,7 +443,7 @@
   }
 
   /* As wide as "Current season", not the longest dates behind it, so the
-     search's whole hint shows. */
+     search gets the rest. */
   .rankings-find > .season-menu:has(option[value=""]:checked) {
     flex-basis: 9.75rem;
   }
@@ -459,6 +460,7 @@
 
   .standings-toolbar .leaderboard-view-switch .button {
     flex: none;
+    min-width: 2.75rem;
     min-height: 2.75rem;
     padding: 0.35rem 0.5rem;
     font-size: 0.8125rem;
@@ -533,8 +535,8 @@
     text-overflow: ellipsis;
   }
 
-  /* The browser's own clear button would take the hint's last letters. */
-  .rankings-find:has(.season-menu) input::-webkit-search-cancel-button {
+  /* Even unseen, the browser's clear button takes the empty hint's last letters. */
+  .rankings-find:has(.season-menu) input:placeholder-shown::-webkit-search-cancel-button {
     display: none;
   }
 
