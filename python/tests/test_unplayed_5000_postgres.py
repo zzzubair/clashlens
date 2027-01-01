@@ -654,6 +654,8 @@ def test_the_refresh_reads_only_each_players_newest_profiles(
         _refresh(connection_info, monkeypatch, now)
         with psycopg.connect(connection_info) as connection:
             after = [row[1] for row in _read_live_board(connection, now).rows]
+            connection.execute("ANALYZE")
+            connection.execute("SET enable_seqscan = off")
             plan = connection.execute(
                 "EXPLAIN (ANALYZE, FORMAT JSON) " + live_board._REFRESH_UNPLAYED_SQL,
                 live_board.season_params(now),
