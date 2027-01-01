@@ -1,0 +1,533 @@
+"""Many saves, deletions and checks sharing one spool at once."""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import random
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+
+import pytest
+
+import clashlens.spool as spool_module
+from clashlens.spool import Spool, SpoolError
+
+STUCK = 10
+"""Seconds: long enough that only a wait that never ends reaches it."""
+
+
+def _digest(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def _bodies(count: int, *, prefix: str = "", size: int = 64) -> list[bytes]:
+    """Different bodies of ``size`` bytes, filed in folder ``prefix`` if given."""
+    found, number = [], 0
+    while len(found) < count:
+        body = str(number).encode().ljust(size, b".")
+        number += 1
+        if _digest(body).startswith(prefix):
+            found.append(body)
+    return found
+
+
+def _save(spool: Spool, body: bytes) -> None:
+    with spool.reserve() as reservation:
+        reservation.publish(body, _digest(body))
+
+
+def _counted(spool: Spool) -> dict[str, int]:
+    stats = spool.stats()
+    return {key: stats[key] for key in (
+        "final_bytes", "final_objects", "temporary_bytes", "temporary_objects")}
+
+
+def _in_another_thread(call: Callable[[], object]) -> object:
+    """Run ``call`` to its end in another thread while this one holds whatever
+    it holds: it fails if ``call`` has to wait for this thread."""
+    pool = ThreadPoolExecutor(1)
+    try:
+        return pool.submit(call).result(timeout=STUCK)
+    finally:
+        pool.shutdown(wait=False)
+
+
+def _wrap(monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...],
+          wrapper: Callable[..., object]) -> None:
+    """Send each ``os`` function in ``names`` through ``wrapper(original, *args)``."""
+    for name in names:
+        monkeypatch.setattr(os, name, partial(wrapper, getattr(os, name)))
+
+
+def _once(monkeypatch: pytest.MonkeyPatch, owner: object, name: str,
+          before: Callable[..., object]) -> list[str]:
+    """Run ``before`` ahead of the first call of ``owner.name``."""
+    original, calls = getattr(owner, name), []
+
+    def call(*args, **kwargs):
+        calls.append(name)
+        if len(calls) == 1:
+            before(*args, **kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, call)
+    return calls
+
+
+@pytest.mark.parametrize("slow", [
+    (os, "mkdir"), (os, "link"), (os, "rename"), (os, "unlink"), (os, "fsync"),
+    (spool_module, "filesystem_capacity"),
+], ids=lambda slow: slow[1])
+def test_no_file_call_of_a_save_or_deletion_blocks_a_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow: tuple[object, str]
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    body, corrupt, deleted = _bodies(3)
+    for saved in (corrupt, deleted):
+        _save(spool, saved)
+    (spool.root / "sha256" / _digest(corrupt)[:2] / _digest(corrupt)).write_bytes(b"x" * 64)
+
+    def reserve_and_check() -> None:
+        with spool.reserve():
+            assert spool.readiness() == (True, "ready")
+
+    calls = _once(monkeypatch, *slow, lambda *_a, **_k: _in_another_thread(reserve_and_check))
+    if slow[1] != "unlink":
+        _save(spool, body)
+        _save(spool, corrupt)
+        assert spool.verify(_digest(body)) == body
+        assert spool.verify(_digest(corrupt)) == corrupt
+    assert spool.delete(_digest(deleted))
+    assert calls
+
+
+def test_a_slow_deletion_does_not_block_a_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    deleted, body = _bodies(1, prefix="a") + _bodies(1, prefix="b")
+    _save(spool, deleted)
+    _once(monkeypatch, os, "unlink",
+          lambda *_a, **_k: _in_another_thread(lambda: _save(spool, body)))
+
+    assert spool.delete(_digest(deleted))
+
+    assert spool.verify(_digest(body)) == body
+    assert spool.verify(_digest(deleted)) is None
+
+
+def test_files_can_go_while_another_process_counts_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    collector = Spool(tmp_path / "spool", max_body_bytes=64)
+    gone, kept = _bodies(2)
+    for body in (gone, kept):
+        _save(collector, body)
+    original = os.stat
+    started = []
+
+    def stat_after_deletion(path, *args, **kwargs):
+        if path == _digest(gone) and not started:
+            started.append(path)
+            _in_another_thread(lambda: collector.delete(_digest(gone)))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat_after_deletion)
+    worker = Spool(tmp_path / "spool", max_body_bytes=64)
+
+    assert started
+    assert _counted(worker)["final_objects"] == _counted(collector)["final_objects"] == 1
+
+
+def test_the_sweep_lists_files_without_holding_off_a_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A response saved while it lists keeps its bytes, by its sidecar or, once
+    that is gone, by its database row."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    orphan, sighted, committed = _bodies(3)
+    _save(spool, orphan)
+    _save(spool, sighted)
+
+    def save_both(*_args, **_kwargs) -> None:
+        for body, name in ((sighted, "sighted"), (committed, "committed")):
+            with spool.reserve() as reservation:
+                spool.publish_handoff(body, _digest(body), name, json.dumps(
+                    {"response_hash": _digest(body)}).encode(), reservation)
+        spool.remove_handoff("committed")
+
+    _once(monkeypatch, os, "listdir", lambda *_a, **_k: _in_another_thread(save_both))
+
+    assert spool.remove_unreferenced(lambda: {_digest(committed)}) == 1
+
+    assert spool.final_hashes() == {_digest(sighted), _digest(committed)}
+
+
+def _disk(spool: Spool, size: int, inodes: int, seen: list[tuple[int, int]]):
+    """A disk of ``size`` bytes and ``inodes`` files holding only this spool's
+    files: what is free on it now. Saved files are listed last, so one on its
+    way from ``tmp/`` is always seen."""
+    def measure(_root, **_kwargs):
+        used = {}
+        for folder in ("tmp", "sha256"):
+            for parent, _folders, names in os.walk(spool.root / folder):
+                for name in names:
+                    try:
+                        info = os.stat(Path(parent) / name)
+                    except FileNotFoundError:
+                        continue
+                    used[info.st_ino] = info.st_size
+        free = size - sum(used.values()), inodes - len(used)
+        seen.append(free)
+        return {"filesystem_type": "ext4", "inode_model": "finite", "free_bytes": free[0],
+                "free_inodes": free[1], "inode_total": inodes, "block_size": 1}
+    return measure
+
+
+@pytest.mark.parametrize("limit", ["bytes", "objects", "free space", "free inodes"])
+def test_many_saves_at_once_never_pass_a_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    room, big = 24, 1 << 30
+    spool = Spool(
+        tmp_path / "spool", max_body_bytes=64,
+        max_bytes=room * 64 if limit == "bytes" else big,
+        max_objects=room if limit == "objects" else big,
+        free_space_floor=640, free_inode_floor=10,
+    )
+    seen: list[tuple[int, int]] = []
+    monkeypatch.setattr(spool_module, "filesystem_capacity", _disk(
+        spool, 640 + (room * 64 if limit == "free space" else big),
+        10 + (room if limit == "free inodes" else big), seen))
+
+    def try_to_save(body: bytes) -> bool:
+        try:
+            _save(spool, body)
+        except SpoolError as error:
+            assert "degraded_capacity" in str(error)
+            return False
+        return True
+
+    bodies = _bodies(160)
+    with ThreadPoolExecutor(16) as pool:
+        together = sum(pool.map(try_to_save, bodies[:120]))
+    assert 0 < together <= room
+    one_at_a_time = sum(map(try_to_save, bodies[120:]))
+    assert together + one_at_a_time == room, "room is still held, or was overfilled"
+    spool.stats()
+    assert min(free for free, _inodes in seen) >= 640
+    assert min(inodes for _free, inodes in seen) >= 10
+    assert _counted(spool) == _counted(Spool(spool.root, max_body_bytes=64))
+
+
+@pytest.mark.parametrize("short", ["bytes", "inodes"])
+def test_a_save_that_finishes_after_free_space_was_read_still_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short: str
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64, free_space_floor=1, free_inode_floor=1)
+    first, second = _bodies(2)
+    measure = _disk(spool, 1 + (64 if short == "bytes" else 1 << 20),
+                    1 + (1 if short == "inodes" else 1 << 20), [])
+    monkeypatch.setattr(spool_module, "filesystem_capacity", measure)
+    early = spool.reserve()
+
+    def read_then_finish_the_first_save(root, **kwargs):
+        reading = measure(root, **kwargs)
+        monkeypatch.setattr(spool_module, "filesystem_capacity", measure)
+        early.publish(first, _digest(first))
+        assert not early.active
+        return reading
+
+    monkeypatch.setattr(spool_module, "filesystem_capacity", read_then_finish_the_first_save)
+    with pytest.raises(SpoolError, match="degraded_capacity"):
+        _save(spool, second)
+    assert spool.verify(_digest(first)) == first
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_counts_match_the_files_after_any_mix_of_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    kept, churned = _bodies(60)[:20], _bodies(60)[20:]
+    failing = threading.local()
+
+    def fail_sometimes(original, *args, **kwargs):
+        if getattr(failing, "chance", None) and failing.chance.random() < 0.05:
+            raise OSError(errno.EIO, "disk error")
+        return original(*args, **kwargs)
+
+    _wrap(monkeypatch, ("link", "rename", "unlink", "fsync"), fail_sometimes)
+
+    def work(number: int) -> set[bytes]:
+        chance = random.Random(seed * 100 + number)
+        saved = set()
+        for _ in range(120):
+            failing.chance = chance if chance.random() < 0.3 else None
+            body = chance.choice(churned)
+            path = spool.root / "sha256" / _digest(body)[:2] / _digest(body)
+            try:
+                match chance.randrange(8):
+                    case 0 | 1:
+                        _save(spool, body)
+                    case 2:
+                        body = chance.choice(kept)
+                        _save(spool, body)
+                        saved.add(body)
+                    case 3 | 4:
+                        spool.delete(_digest(body))
+                    case 5:
+                        with open(path, "r+b") as file:
+                            file.write(b"x" * 64)
+                    case 6:
+                        spool.publish(body, _digest(body))
+                    case 7:
+                        spool.cleanup_stale(60)
+                        spool.reconcile()
+            except OSError as error:
+                assert error.errno in {errno.EIO, errno.ENOENT}
+        failing.chance = None
+        return saved
+
+    with ThreadPoolExecutor(8) as pool:
+        saved = set().union(*pool.map(work, range(8)))
+
+    assert saved
+    assert all(spool.verify(_digest(body)) == body for body in saved)
+    counted = _counted(spool)
+    assert counted == _counted(Spool(spool.root, max_body_bytes=64))
+    spool.reconcile()
+    assert counted == _counted(spool)
+    assert spool.stats()["reserved_objects"] == 0
+
+
+def _is_folder(fd: int, path: Path) -> bool:
+    return path.exists() and os.path.samestat(os.fstat(fd), path.stat())
+
+
+def _wait_for(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + STUCK
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+
+
+@pytest.mark.parametrize("same_bytes", [True, False])
+@pytest.mark.parametrize("fails", [False, True])
+def test_no_save_relies_on_a_folder_flush_that_has_not_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_bytes: bool, fails: bool
+) -> None:
+    """Two saves make the same new folder, and the second arrives while the
+    first is still flushing its parent."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    first, second = _bodies(2, prefix="a")
+    second = first if same_bytes else _bodies(3, prefix=_digest(first)[:2])[-1]
+    folder = spool.root / "sha256" / _digest(first)[:2]
+    original, events, pool, other = spool_module._fsync_dir, [], ThreadPoolExecutor(1), []
+
+    def save_second() -> None:
+        _save(spool, second)
+        events.append("second saved")
+
+    def flush(fd: int) -> None:
+        if _is_folder(fd, spool.root / "sha256") and not other:
+            other.append(pool.submit(save_second))
+            _wait_for(lambda: len(asked) == 2 or other[0].done())
+            time.sleep(0.05)
+            if fails:
+                events.append("parent flush failed")
+                raise OSError(errno.EIO, "disk error")
+        original(fd)
+        if _is_folder(fd, spool.root / "sha256"):
+            events.append("parent flushed")
+        elif _is_folder(fd, folder):
+            events.append(f"folder flushed by {threading.current_thread().name}")
+
+    monkeypatch.setattr(spool_module, "_fsync_dir", flush)
+    asked, lock = [], spool._prefix_lock
+    monkeypatch.setattr(spool, "_prefix_lock", lambda digest: asked.append(digest) or lock(digest))
+    if fails:
+        with pytest.raises(OSError, match="disk error"):
+            _save(spool, first)
+    else:
+        _save(spool, first)
+    other[0].result(timeout=STUCK)
+    pool.shutdown()
+
+    assert events.index("parent flushed") < events.index("second saved")
+    before_second_saved = events[:events.index("second saved")]
+    assert any(event.startswith("folder flushed by ThreadPool")
+               for event in before_second_saved), "the second save relied on the first's flush"
+    assert spool.verify(_digest(second)) == second
+    assert _counted(spool) == _counted(Spool(spool.root, max_body_bytes=64))
+
+
+def test_replacing_corrupt_bytes_never_leaves_the_name_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    (body,) = _bodies(1)
+    _save(spool, body)
+    path = spool.root / "sha256" / _digest(body)[:2] / _digest(body)
+    path.write_bytes(b"short")
+    spool.reconcile()
+    present = []
+
+    def look_after(original, *args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        finally:
+            present.append(path.exists())
+
+    _wrap(monkeypatch, ("unlink", "link", "rename"), look_after)
+
+    _save(spool, body)
+
+    assert present and all(present)
+    assert spool.verify(_digest(body)) == body
+    assert _counted(spool) == {"final_bytes": 64, "final_objects": 1,
+                               "temporary_bytes": 0, "temporary_objects": 0}
+
+
+def test_stale_removal_leaves_a_file_still_being_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However old it looks, from the moment it exists until it is linked."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    (body,) = _bodies(1)
+    swept = []
+
+    def sweep() -> None:
+        for path in (spool.root / "tmp").iterdir():
+            os.utime(path, (0, 0))
+            swept.append(path.name)
+        assert _in_another_thread(lambda: spool.cleanup_stale(60)) == 0
+
+    for owner, name in ((os, "write"), (os, "fchmod"), (os, "fsync"), (os, "link")):
+        _once(monkeypatch, owner, name, lambda *_a, **_k: sweep())
+    _save(spool, body)
+
+    assert len(swept) == 4
+    assert spool.verify(_digest(body)) == body
+    assert not list((spool.root / "tmp").iterdir())
+
+
+def _crash_after(left: Iterator[int], original, *args, **kwargs):
+    if next(left, None) is None:
+        os._exit(9)
+    return original(*args, **kwargs)
+
+
+@pytest.mark.filterwarnings("ignore:.*fork:DeprecationWarning")
+@pytest.mark.parametrize("start", ["new", "corrupt", "saved"])
+def test_a_crash_at_any_file_call_loses_nothing_acknowledged(tmp_path: Path, start: str) -> None:
+    """Kill the process at every file call of one save in turn."""
+    (body,) = _bodies(1)
+    digest = _digest(body)
+    record = json.dumps({"response_hash": digest}).encode()
+    crashed = 0
+    for call_number in range(1, 500):
+        spool = Spool(tmp_path / str(call_number), max_body_bytes=64)
+        if start != "new":
+            _save(spool, body)
+        if start == "corrupt":
+            (spool.root / "sha256" / digest[:2] / digest).write_bytes(b"x")
+        child = os.fork()
+        if child == 0:
+            try:
+                _wrap(pytest.MonkeyPatch(), (
+                    "open", "write", "fsync", "link", "rename", "unlink", "mkdir",
+                ), partial(_crash_after, iter(range(call_number - 1))))
+                with spool.reserve() as reservation:
+                    spool.publish_handoff(body, digest, "one", record, reservation)
+                os._exit(0)
+            finally:
+                os._exit(1)
+        status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+        assert status in {0, 9}
+        spool.close()
+        reopened = Spool(spool.root, max_body_bytes=64)
+        named = reopened.iter_handoffs()
+        assert named in ([], [("one", record)])
+        if named or status == 0 or start == "saved":
+            assert reopened.verify(digest) == body
+        _save(reopened, body)
+        assert reopened.verify(digest) == body
+        reopened.close()
+        if status == 0:
+            assert named
+            break
+        crashed += 1
+    assert status == 0 and crashed > 5
+
+
+def test_locks_are_taken_in_order_and_counts_without_file_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    held = threading.local()
+    taken = set()
+
+    class Ordered:
+        """A lock that may only be taken while holding lower-numbered ones."""
+
+        def __init__(self, lock, rank: int) -> None:
+            self.lock, self.rank = lock, rank
+
+        def __enter__(self):
+            held.ranks = ranks = getattr(held, "ranks", [])
+            assert not ranks or self.rank >= max(ranks), (self.rank, ranks)
+            counting_every_file = 2 in ranks
+            assert self.rank != 3 or 3 not in ranks or counting_every_file
+            self.lock.__enter__()
+            ranks.append(self.rank)
+            taken.add(self.rank)
+            return self
+
+        def __exit__(self, *error):
+            held.ranks.remove(self.rank)
+            return self.lock.__exit__(*error)
+
+    barrier, capacity = spool._barrier, spool._capacity_lock
+    monkeypatch.setattr(barrier, "publication", lambda: Ordered(
+        type(barrier).publication(barrier), 1))
+    monkeypatch.setattr(barrier, "cleanup", lambda: Ordered(type(barrier).cleanup(barrier), 1))
+    monkeypatch.setattr(spool, "_capacity_lock", lambda: Ordered(capacity(), 2))
+    monkeypatch.setattr(
+        spool, "_prefix_locks", tuple(Ordered(lock, 3) for lock in spool._prefix_locks))
+    monkeypatch.setattr(spool, "_counts_lock", Ordered(spool._counts_lock, 4))
+
+    def never_while_counting(original, *args, **kwargs):
+        assert 4 not in getattr(held, "ranks", []), f"os.{original.__name__} while counting"
+        return original(*args, **kwargs)
+
+    _wrap(monkeypatch, (
+        "open", "close", "read", "write", "fsync", "link", "rename", "unlink", "mkdir",
+        "stat", "fstat", "statvfs", "listdir", "fchmod", "dup", "urandom",
+    ), never_while_counting)
+
+    first, second, third = _bodies(3)
+    with spool.reserve() as reservation:
+        spool.publish_handoff(first, _digest(first), "one", json.dumps(
+            {"response_hash": _digest(first)}).encode(), reservation)
+    _save(spool, second)
+    (spool.root / "sha256" / _digest(second)[:2] / _digest(second)).write_bytes(b"x" * 64)
+    _save(spool, second)
+    spool.publish(third, _digest(third))
+    assert not spool.delete_if_unreferenced(_digest(first))
+    assert spool.delete_if_unreferenced(_digest(second))
+    assert spool.remove_unreferenced(set) == 1
+    spool.probe_writable()
+    spool.reconcile()
+    assert spool.cleanup_stale(60) == 0
+    assert spool.readiness() == (True, "ready")
+    with spool.storage_lock():
+        assert spool.final_hashes() == {_digest(first)}
+    assert taken == {1, 2, 3, 4}

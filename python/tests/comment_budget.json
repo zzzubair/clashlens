@@ -97,7 +97,7 @@
   "python/src/clashlens/shared_copy.py": 22,
   "python/src/clashlens/snapshots.py": 9,
   "python/src/clashlens/source_observation_contract.py": 6,
-  "python/src/clashlens/spool.py": 28,
+  "python/src/clashlens/spool.py": 21,
   "python/src/clashlens/stage_metrics.py": 1,
   "python/src/clashlens/uploader.py": 22,
   "python/src/clashlens/verification.py": 4,
