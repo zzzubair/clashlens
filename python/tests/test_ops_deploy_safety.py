@@ -7,9 +7,11 @@ stopping must say so: until 8 Oct 2026 it left everything stopped with the
 alerts switched off."""
 
 import configparser
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -353,3 +355,97 @@ done
     previous = state / "previous-release.env"
     assert "SOURCE_REVISION=old" in previous.read_text()
     assert previous.stat().st_mode & 0o777 == 0o600
+
+
+FINGERPRINT = 'source "$1" help >/dev/null; ROOT=$2; fingerprint=$(source_fingerprint | sha256sum); echo "${fingerprint%% *}"'
+
+
+@pytest.fixture
+def release_inputs(tmp_path):
+    """A repository of release inputs, and its fingerprint as ops works it out."""
+    source, tools, started = tmp_path / "source", tmp_path / "bin", tmp_path / "started"
+    for path in (source / "website", tools):
+        path.mkdir(parents=True)
+    for tool in ("sha256sum", "cut"):
+        (tools / tool).write_text(f'#!/bin/sh\necho {tool} >> "$STARTED"\nexec {shutil.which(tool)} "$@"\n')
+        (tools / tool).chmod(0o700)
+    (source / "ops").write_text("ops\n")
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+
+    def fingerprint(language: str = "C"):
+        started.write_text("")
+        result = subprocess.run(
+            ["bash", "-c", FINGERPRINT, "fingerprint-test", str(OPS), str(source)],
+            env=dict(os.environ, LC_ALL=language, STARTED=str(started),
+                     PATH=f"{tools}:{os.environ['PATH']}"),
+            capture_output=True, check=False,
+        )
+        return result, len(started.read_text().split())
+
+    return source, fingerprint
+
+
+def test_a_release_fingerprint_reads_every_input_with_one_program(release_inputs) -> None:
+    source, fingerprint = release_inputs
+    website = os.fsencode(source / "website") + b"/"
+    names = [b"-n", b"--help", b" two  spaces ", b"line\nbreak", b"back\\slash", "caf\u00e9".encode(),
+             b"not-utf8-\xff", b"empty", b"A", b"a", b"a-b", *(b"page-%d" % n for n in range(200))]
+    for name in names:
+        Path(os.fsdecode(website + name)).write_bytes(b"" if name == b"empty" else name * 3)
+    os.symlink("A", website + b"link")
+    subprocess.run(["git", "-C", str(source), "add", "--", "website/A", "ops"], check=True)
+
+    def alone(path: bytes) -> bytes:
+        return subprocess.check_output(["sha256sum", os.fsencode(source) + b"/" + path]).split(b" ")[0]
+
+    paths = sorted([b"ops", b"website/link", *(b"website/" + name for name in names)])
+    expected = hashlib.sha256(b"".join(path + b"\0" + alone(path) + b"\n" for path in paths)).hexdigest()
+    locales = subprocess.check_output(["locale", "-a"], text=True).split()
+    for language in {"C", *(name for name in locales if name.lower() in ("c.utf8", "en_us.utf8"))}:
+        result, programs = fingerprint(language)
+        assert result.stdout.decode().strip() == expected, result.stderr
+        assert programs < 5
+
+
+@pytest.mark.parametrize("change", ["content", "renamed", "added", "emptied", "removed", "dangling", "unreadable"])
+def test_a_changed_release_input_never_keeps_its_fingerprint(release_inputs, change) -> None:
+    source, fingerprint = release_inputs
+    page = source / "website" / "page"
+    page.write_text("page")
+    subprocess.run(["git", "-C", str(source), "add", "."], check=True)
+    built, _ = fingerprint()
+    assert built.returncode == 0, built.stderr
+    page.chmod(0o755)
+    assert fingerprint()[0].stdout == built.stdout
+    if change == "content":
+        page.write_text("Page")
+    elif change == "renamed":
+        page.rename(page.with_name("page\n"))
+    elif change == "added":
+        page.with_name("untracked").write_text("")
+    elif change == "emptied":
+        page.write_text("")
+    elif change == "unreadable":
+        page.chmod(0)
+        if os.access(page, os.R_OK):
+            pytest.skip("this account reads every file")
+    else:
+        page.unlink()
+        if change == "dangling":
+            page.symlink_to("nowhere")
+    now, _ = fingerprint()
+    assert now.stdout != built.stdout
+    if change in ("renamed", "removed", "dangling"):
+        assert now.returncode != 0 and b"release input website/page is missing" in now.stderr
+    elif change == "unreadable":
+        assert now.returncode != 0 and b"cannot read every release input" in now.stderr
+    else:
+        assert now.returncode == 0, now.stderr
+
+
+def test_a_failing_git_gives_no_release_fingerprint(release_inputs) -> None:
+    source, fingerprint = release_inputs
+    shutil.rmtree(source / ".git")
+    result, _ = fingerprint()
+    assert result.returncode != 0 and not result.stdout.strip()
+    assert b"cannot enumerate release inputs" in result.stderr

@@ -563,19 +563,19 @@ source_revision() {
 
 # A subshell whose exit trap removes the listing however it ends (not local: the trap outlives the scope).
 source_fingerprint() (
-  local file relative digest found_ops=false
+  local file digest found_ops=false
   listing=$(mktemp); trap 'rm -f "$listing"' EXIT
   git -C "$ROOT" ls-files -co --exclude-standard -z -- .containerignore Containerfile python website development deploy/migrations deploy/quadlet deploy/postgres ops ops-keep-running.sh | LC_ALL=C sort -z > "$listing" || \
     die "cannot enumerate release inputs"
   while IFS= read -r -d '' file; do
-    relative=$file
-    [[ "$relative" != ops ]] || found_ops=true
-    file="$ROOT/$relative"
-    [[ -f "$file" ]] || die "release input $relative is missing"
-    digest=$(sha256sum "$file" | cut -d' ' -f1)
-    printf '%s\0%s\n' "$relative" "$digest"
+    [[ "$file" != ops ]] || found_ops=true
+    [[ -f "$ROOT/$file" ]] || die "release input $file is missing"
   done < "$listing"
   [[ "$found_ops" == true ]] || die "release inputs do not include ops"
+  # One program reads every file, as the alert check runs this every minute; it answers one line a file, in order.
+  (cd -- "$ROOT" && xargs -0 sha256sum -- < "$listing") | while IFS= read -r -d '' file <&3; do
+    read -r digest _ && printf '%s\0%s\n' "$file" "$digest" || exit 1
+  done 3< "$listing" || die "cannot read every release input"
 )
 
 image_id() {
