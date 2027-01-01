@@ -512,7 +512,8 @@ def test_the_alert_probe_prints_the_latest_resets_progress(
 def test_the_processed_time_follows_every_reading_of_each_reset(database_url: str) -> None:
     """One Reset per case, checked before and after its last job finishes.
     A reading is when it was saved, in minutes from the Reset (None: its row
-    is gone), then its jobs: a state or the minute it finished, a replay last."""
+    is gone), then its jobs: a state or the minute it finished, a replay last.
+    Readings after a Reset's first are ones its retried item replaced."""
     done = (1, [15])
     cases = (
         ("no readings", [], None, None),
@@ -580,7 +581,6 @@ def test_the_processed_time_follows_every_reading_of_each_reset(database_url: st
                             at(day, job) if finished else None,
                         ),
                     )
-            # The last reading is one that a retried item replaced.
             owner.execute(
                 """
                 WITH sweep AS (
@@ -630,8 +630,12 @@ def test_the_processed_time_follows_every_reading_of_each_reset(database_url: st
 def test_a_reset_that_can_never_finish_is_not_reread_while_the_next_one_finishes(
     database_url: str, archive_server, monkeypatch, tmp_path
 ) -> None:
-    # On 24 Dec 2026 14 readings' jobs failed for good and the cleanup removed
-    # the finished ones: the alert check read all 34,052 readings every minute.
+    """On 24 Dec 2026 14 readings' jobs failed for good and the cleanup removed
+    the finished ones: the alert check read all 34,052 readings every minute.
+    Here it read all 20 of the earlier Reset, whose jobs are cleaned up, while
+    a retried item's replaced battle log held back the next. Sequential scans
+    are off because these tables are too small to be read by index otherwise.
+    """
     tags = (*PLAYERS, *(f"#{_tag(number)}" for number in range(1, 9)))
     with domain_database(database_url) as connection_info:
         database, processor = _processor(connection_info, archive_server)
@@ -647,8 +651,7 @@ def test_a_reset_that_can_never_finish_is_not_reread_while_the_next_one_finishes
 
         try:
             _swept(connection_info, archive_server, processor, tags)
-            # A retried item's first battle log still waits for the worker.
-            replaced, last_job = store_observation(
+            replaced_log, last_job = store_observation(
                 connection_info, archive_server, occurrence_key="replaced",
                 endpoint="battle_log", body=b'{"items": []}',
                 observed_at=DAY_END + timedelta(minutes=1), normalized_tag=LATE,
@@ -657,9 +660,8 @@ def test_a_reset_that_can_never_finish_is_not_reread_while_the_next_one_finishes
                 connection.execute(
                     "UPDATE collector_work SET replaced_observation_ids = %s WHERE id = ("
                     " SELECT max(id) FROM collector_work WHERE normalized_tag = %s)",
-                    ([replaced], LATE),
+                    ([replaced_log], LATE),
                 )
-                # The earlier Reset: every finished job is cleaned up.
                 connection.execute(
                     """
                     DELETE FROM python_processing_jobs AS job USING collector_observations AS reading
@@ -682,13 +684,11 @@ def test_a_reset_that_can_never_finish_is_not_reread_while_the_next_one_finishes
             assert processed_at() == [None, finished]
 
             with psycopg.connect(_as_worker(connection_info)) as connection:
-                # As on the real table, not a scan of this tiny one.
                 connection.execute("SET enable_seqscan = off")
                 reset_acceptance.refresh(connection, readable_boundary=None, readable_at=None)
-                read = connection.execute(
+                readings_read = connection.execute(
                     "SELECT idx_tup_fetch + seq_tup_read FROM pg_stat_xact_user_tables"
                     " WHERE relname = 'collector_observations'").fetchone()[0]
-            # Before, this read all 20 readings of the Reset that cannot finish.
-            assert read == 1
+            assert readings_read == 1
         finally:
             database.close()
