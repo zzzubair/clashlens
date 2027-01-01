@@ -1,7 +1,8 @@
 import { useContext, useEffect } from "react";
-import { preloadModule } from "react-dom";
+import { preload, preloadModule } from "react-dom";
 import {
   isRouteErrorResponse,
+  UNSAFE_DataRouterContext,
   UNSAFE_FrameworkContext,
   useLocation,
   type DataStrategyResult,
@@ -11,6 +12,9 @@ import {
 
 import type { WebsiteErrorResponse } from "./contracts";
 import type { RootLoaderData } from "../lib/root-data";
+import analyticsSheetStyles from "../analytics-sheet.css?url";
+import analyticsStyles from "../analytics.css?url";
+import detailsStyles from "../details.css?url";
 
 // What the header shows when the account cannot be read.
 export const LOGGED_OUT: RootLoaderData = {
@@ -67,11 +71,49 @@ export function useRememberShownPage() {
 // the requests that answer inline with the page, so they still work offline.
 export function usePreloadInlineAnswerCode() {
   const manifest = useContext(UNSAFE_FrameworkContext)?.manifest;
-  for (const id of ["routes/refresh"]) {
-    const route = manifest?.routes[id];
-    if (route === undefined) continue;
-    for (const href of [route.module, ...(route.imports ?? [])]) preloadModule(href);
+  preloadRouteCode(manifest?.routes["routes/refresh"]);
+}
+
+const STYLES_NAMED_IN_LINKS: Record<string, string[] | undefined> = {
+  "routes/army-analytics": [analyticsStyles, analyticsSheetStyles],
+  "routes/player": [detailsStyles],
+};
+
+export function routeStyleLinks(id: string) {
+  return (STYLES_NAMED_IN_LINKS[id] ?? []).map((href) => ({ rel: "stylesheet", href }));
+}
+
+export function usePreloadOpeningPage() {
+  const framework = useContext(UNSAFE_FrameworkContext);
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
+  useEffect(
+    () =>
+      router?.subscribe(({ navigation }) => {
+        if (framework && navigation.matches)
+          preloadOpeningPage(framework, navigation.matches);
+      }),
+    [framework, router],
+  );
+}
+
+export function preloadOpeningPage(
+  { manifest, routeModules }: { manifest: PageFiles; routeModules: object },
+  matches: { route: { id: string } }[],
+) {
+  for (const { route } of matches) {
+    if (route.id in routeModules) continue;
+    preloadRouteCode(manifest.routes[route.id]);
+    for (const { href } of routeStyleLinks(route.id)) preload(href, { as: "style" });
   }
+}
+
+type PageFiles = {
+  routes: Record<string, { module: string; imports?: string[] } | undefined>;
+};
+
+function preloadRouteCode(route: PageFiles["routes"][string]) {
+  if (route === undefined) return;
+  for (const href of [route.module, ...(route.imports ?? [])]) preloadModule(href);
 }
 
 // No answer from the website: the phone was offline or just woke, the

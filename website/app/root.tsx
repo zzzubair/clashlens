@@ -41,6 +41,7 @@ import {
   automaticRefreshAcceptedHere,
   keepPageOnLostConnection,
   usePreloadInlineAnswerCode,
+  usePreloadOpeningPage,
   useRememberShownPage,
 } from "./lib/keep-page";
 import "./app.css";
@@ -554,6 +555,7 @@ function DiscordLink({ icon = false }: { icon?: boolean }) {
 // Any tap that changes page or submits a form shows a loading line along the
 // top bar until the answer arrives, so a slow request never looks missed.
 function PageLoading() {
+  usePreloadOpeningPage();
   return useNavigation().state !== "idle" ? (
     <span className="page-loading" aria-hidden="true" />
   ) : null;

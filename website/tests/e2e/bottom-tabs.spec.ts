@@ -262,6 +262,40 @@ test("tapping a player shows the page loading until their page shows", async ({
   await expect(line).toHaveCount(0);
 });
 
+test("a tap asks for all of the opening page's code and styles before any arrives", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stopDownloadsAhead = () =>
+    Object.defineProperty(navigator, "connection", { value: { effectiveType: "3g" } });
+  await page.addInitScript(stopDownloadsAhead);
+  for (const [open, shown] of [
+    ['main a[href^="/players/"]', ".player-page"],
+    ['.bottom-tabs a[href="/analytics/armies"]', ".analytics-page"],
+  ]) {
+    await page.goto("/leaderboards/tracked?view=live&page=1", {
+      waitUntil: "networkidle",
+    });
+    const asked = new Set<string>();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/assets\/[^?]+\.(js|css)$/, async (route) => {
+      asked.add(new URL(route.request().url()).pathname);
+      await held;
+      await route.continue();
+    });
+    await page.locator(open).first().click();
+    await expect.poll(() => asked.size).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    const askedBeforeAnyArrived = [...asked].sort();
+    release();
+    await expect(page.locator(shown)).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect([...asked].sort()).toEqual(askedBeforeAnyArrived);
+    await page.unrouteAll();
+  }
+});
+
 test("a Rankings visit downloads the player and Analytics styles before any tap", async ({
   page,
 }) => {

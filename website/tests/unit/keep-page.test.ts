@@ -12,6 +12,7 @@ import { expect, it, vi } from "vitest";
 import {
   LOGGED_OUT,
   keepPageOnLostConnection,
+  preloadOpeningPage,
   RETRY_DEADLINE_MS,
   rememberShownPage,
   retryShownPage,
@@ -22,6 +23,8 @@ import {
   cardRefreshStep,
   stalledCards,
 } from "../../app/components/DashboardState";
+
+vi.mock("../../app/details.css?url", () => ({ default: "/assets/details.css" }));
 
 const PAGE = "/players/%23LY2QQ9L9Q";
 const GROUPS = "/account/groups";
@@ -197,6 +200,33 @@ it("has the page download the code for Refresh up front", () => {
     (match) => match[1],
   );
   expect(preloaded).toEqual(["/assets/refresh.js"]);
+});
+
+it("asks for an opening page's code and styles together, and for none it has", () => {
+  const manifest = {
+    routes: {
+      "routes/player": { module: "/assets/player.js", imports: ["/assets/log.js"] },
+    },
+  };
+  const askedFor = (id: string, routeModules = {}) => {
+    function Page() {
+      preloadOpeningPage({ manifest, routeModules: { root: {}, ...routeModules } }, [
+        { route: { id: "root" } },
+        { route: { id } },
+      ]);
+      return createElement("html", null, createElement("head"), createElement("body"));
+    }
+    const html = renderToString(createElement(Page));
+    return [...html.matchAll(/<link rel="(?:module)?preload" href="([^"]+)"/g)]
+      .map((match) => match[1])
+      .sort();
+  };
+  expect(askedFor("routes/player")).toEqual([
+    "/assets/details.css",
+    "/assets/log.js",
+    "/assets/player.js",
+  ]);
+  expect(askedFor("routes/player", { "routes/player": {} })).toEqual([]);
 });
 
 it("shows the error again, not an empty page, on Back after a failed profile", async () => {
