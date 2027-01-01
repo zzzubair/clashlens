@@ -2,6 +2,7 @@
 local HTTP server, never Discord. On 7 Oct 2026 Podman killed the collector 13
 times and the worker 4 times with no warning at all."""
 
+import subprocess
 from datetime import UTC, datetime
 
 import pytest
@@ -170,3 +171,94 @@ def test_a_health_recovery_mid_run_is_timed_when_it_was_seen(rt, monkeypatch) ->
     at(rt, 12, 11)
     assert rt.run() == 0
     assert "Clash Lens recovered at 2026-10-08T12:13:00+00:00" in rt.posts[-1]["content"]
+
+
+def inspected(args) -> list[str]:
+    """The containers a command asks Podman about, or none for any other."""
+    return args[args.index("--format") + 2:] if args[1] == "inspect" else []
+
+
+def test_each_health_check_is_one_podman_call(rt, monkeypatch) -> None:
+    programs = []
+    run_command = alerts.command
+
+    def command(args, timeout=15):
+        programs.append(len(inspected(args)))
+        return run_command(args, timeout)
+
+    monkeypatch.setattr(alerts, "command", command)
+    assert rt.run() == 0
+    assert programs.count(3) > 5
+    assert programs.count(1) == 0
+
+
+@pytest.mark.parametrize("unread", [None, "", "Error: no such container", "2 2"])
+def test_one_unreadable_container_hides_no_other_failure(rt, unread) -> None:
+    """``None`` is a missing container, the rest answers Podman should not give."""
+    rt.health_streaks["clashlens-collector"] = 3
+    assert rt.run() == 0
+    assert len(warnings(rt)) == 1
+    rt.health_streaks["clashlens-collector"] = unread
+    rt.now += 60
+    assert rt.run() == 0
+    assert len(rt.posts) == 1
+    rt.health_streaks["clashlens-collector"] = 0
+    rt.now += 60
+    assert rt.run() == 0
+    assert "recovered" in rt.posts[-1]["content"]
+
+    rt.health_streaks["clashlens-collector"] = unread
+    rt.health_streaks["clashlens-python-worker"] = 2
+    rt.database = f"starting {int(rt.now) - 400}"
+    rt.now += 60
+    assert rt.run() == 0
+    assert (
+        "Now: clashlens-python-worker failed its last 2 health checks; "
+        "clashlens-postgres has been starting for 7 minutes" in rt.posts[-1]["content"]
+    )
+
+
+def test_every_failing_container_is_named_in_one_warning(rt) -> None:
+    rt.health_streaks |= {"clashlens-collector": 5, "clashlens-python-worker": 2}
+    rt.database = f"starting {int(rt.now) - 300}"
+    assert rt.run() == 0
+    [warning] = warnings(rt)
+    assert (
+        "Now: clashlens-collector failed its last 5 health checks; "
+        "clashlens-python-worker failed its last 2 health checks; "
+        "clashlens-postgres has been starting for 5 minutes" in warning
+    )
+
+
+def test_a_stuck_container_delays_a_run_once_and_hides_no_other(rt, monkeypatch) -> None:
+    rt.health_streaks["clashlens-python-worker"] = 2
+    run_command = alerts.command
+    waits = []
+
+    def command(args, timeout=15):
+        if "clashlens-collector" in inspected(args):
+            waits.append((len(inspected(args)), timeout))
+            raise subprocess.TimeoutExpired(args, timeout)
+        return run_command(args, timeout)
+
+    monkeypatch.setattr(alerts, "command", command)
+    assert rt.run() == 0
+    assert "clashlens-python-worker failed its last 2 health checks" in warnings(rt)[0]
+    assert waits[0] == (3, 5) and set(waits[1:]) == {(1, 15)}
+
+
+def test_podman_failing_entirely_leaves_health_unknown(rt, monkeypatch) -> None:
+    rt.health_streaks["clashlens-collector"] = 2
+    assert rt.run() == 0
+    assert len(warnings(rt)) == 1
+    run_command = alerts.command
+
+    def command(args, timeout=15):
+        if inspected(args):
+            raise OSError("no podman")
+        return run_command(args, timeout)
+
+    monkeypatch.setattr(alerts, "command", command)
+    rt.now += 60
+    assert rt.run() == 0
+    assert len(rt.posts) == 1

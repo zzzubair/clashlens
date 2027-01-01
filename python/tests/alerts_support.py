@@ -187,8 +187,6 @@ def runtime(tmp_path, monkeypatch):
             # A healthy Reset: all 13,000 collected, frozen 05:10, readable 05:15.
             at = reset_at(rt.now)
             code, output = 0, rt.reset or f"{at} 13000 13000 {at + 600} {at + 900}"
-        elif args[-1] == "clashlens-postgres":
-            code, output = 0, rt.database
         elif "--completeness" in args:
             code, output = 0, rt.completeness
         elif "--battle-day" in args:
@@ -198,7 +196,12 @@ def runtime(tmp_path, monkeypatch):
         elif "--reconcile-pass" in args:
             code, output = 0, rt.reconcile
         elif "inspect" in args:
-            code, output = 0, str(rt.health_streaks.get(args[-1], 0))
+            at = args.index("--format") + 1
+            values = {"clashlens-postgres": rt.database} | rt.health_streaks
+            found = [name for name in args[at + 1:] if values.get(name, 0) is not None]
+            code = 0 if found == args[at + 1:] else 125
+            named = "{} {}" if "{{.Name}}" in args[at] else "{1}"
+            output = "\n".join(named.format(name, values.get(name, 0)) for name in found)
         else:
             assert f"MESSAGE_ID={alerts.RESTART_MESSAGE}" in args
             code, output = (
