@@ -144,13 +144,12 @@ export function cardRefreshStep(
     case "answered": {
       const { answer, tag } = event;
       if (state.merged === answer) return state;
+      const read =
+        answer.kind === "signed-in" && answer.selectedTag === tag ? answer.cards : null;
       const cards = Object.fromEntries(
-        state.requested.map((card) => [
-          card,
-          answer.kind === "signed-in" && answer.selectedTag === tag
-            ? (answer.cards[card as keyof CardReads] ?? null)
-            : null,
-        ]),
+        state.requested
+          .filter((card) => read !== null || state.stale.includes(card))
+          .map((card) => [card, read?.[card as keyof CardReads] ?? null]),
       ) as CardReads;
       return {
         ...state,
@@ -160,6 +159,18 @@ export function cardRefreshStep(
       };
     }
   }
+}
+
+const PROJECTED_PLACE_CARDS: readonly CardId[] = ["legend-day", "incoming-armies"];
+
+export function readTogether(cards: CardId[], shown: CardId[]): CardId[] {
+  if (!cards.some((card) => PROJECTED_PLACE_CARDS.includes(card))) return cards;
+  return [
+    ...cards.filter((card) => !PROJECTED_PLACE_CARDS.includes(card)),
+    ...PROJECTED_PLACE_CARDS.filter(
+      (card) => cards.includes(card) || shown.includes(card),
+    ),
+  ];
 }
 
 export function stalledCards(): DashboardLoaderData {

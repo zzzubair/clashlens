@@ -10,6 +10,7 @@ import type {
   CardId,
   DashboardSettings,
   LegendsHeld,
+  MilestoneOdd,
   OpponentRow,
   PlayerDay,
   RankRange,
@@ -30,6 +31,8 @@ import {
   type GoalData,
   type GroupRow,
   type GroupWatchData,
+  type IncomingArmiesData,
+  type IncomingArmyRow,
   type PastBases,
   type RivalRow,
   type RivalsData,
@@ -57,6 +60,8 @@ export interface PlayerToday {
   dayNumber: number | null;
   rankRange: RankRange | null;
   projectedRank: number | null;
+  likelyRange: RankRange | null;
+  milestoneOdds: MilestoneOdd[] | null;
   projectedRankPending: boolean;
   openDefenses: number | null;
   automaticDefenseEach: number | null;
@@ -145,6 +150,24 @@ function opponents(value: unknown): OpponentRow[] {
   return value.slice(0, 8).map(opponent);
 }
 
+function rankBounds(value: unknown): RankRange {
+  if (!isRecord(value)) malformed();
+  const best = count(value.best);
+  const worst = count(value.worst);
+  if (best < 1 || worst < best) malformed();
+  return { best, worst };
+}
+
+function milestoneOdds(value: unknown): MilestoneOdd[] {
+  if (!Array.isArray(value)) malformed();
+  return value.slice(0, 4).map((item) => {
+    if (!isRecord(item) || !isString(item.label) || item.label.length === 0) malformed();
+    const rank = count(item.rank);
+    if (rank < 1) malformed();
+    return { label: item.label, rank, percent: count(item.percent, 100) };
+  });
+}
+
 export async function getPlayerToday(
   tag: string,
   waitForBoard = false,
@@ -156,24 +179,20 @@ export async function getPlayerToday(
   );
   if (!isRecord(payload) || payload.tag !== tag) malformed();
   const range = payload.rank_range;
-  // A data service older than the projected place leaves both out.
+  // A data service older than the projected place leaves these out.
   const pending = payload.projected_rank_pending ?? false;
   if (typeof pending !== "boolean") malformed();
   return {
     calendar: parseCalendar(payload.calendar) ?? malformed(),
     dayNumber: nullable(payload.season_day_number ?? null, dayNumber),
-    rankRange: nullable(range, (item) => {
-      if (!isRecord(item)) malformed();
-      const best = count(item.best);
-      const worst = count(item.worst);
-      if (best < 1 || worst < best) malformed();
-      return { best, worst };
-    }),
+    rankRange: nullable(range, rankBounds),
     projectedRank: nullable(payload.projected_rank ?? null, (item) => {
       const rank = count(item);
       if (rank < 1) malformed();
       return rank;
     }),
+    likelyRange: nullable(payload.likely_range ?? null, rankBounds),
+    milestoneOdds: nullable(payload.milestone_odds ?? null, milestoneOdds),
     projectedRankPending: pending,
     openDefenses: nullable(payload.open_defenses, (item) => count(item, 8)),
     automaticDefenseEach: nullable(payload.automatic_defense_each, (item) => count(item)),
@@ -704,9 +723,9 @@ export function readCards(
     const page = await pages(ctx.selected.tag);
     return page === null ? null : seasonData(page);
   };
-  // Legend day and Bases you attacked share one read of today's numbers.
-  // Read before the shared board, or Legend day while its projected place is
-  // worked out, each says so and the page asks again.
+  // Legend day, Bases you attacked and Tomorrow's incoming armies share one
+  // read of today's numbers. Read before the shared board, or while a
+  // projected place they show is worked out, each asks the page to read again.
   let todayRead: Promise<PlayerToday | null> | undefined;
   const today = () =>
     (todayRead ??= getPlayerToday(ctx.selected.tag, ctx.waitForBoard)
@@ -738,6 +757,8 @@ export function readCards(
         rangeAtMs: read?.rankRange ? read.boardComputedAtMs : null,
         ...waiting(read, read?.projectedRankPending),
         projected: read?.projectedRank ?? null,
+        ...(read?.likelyRange ? { likelyRange: read.likelyRange } : {}),
+        ...(read?.milestoneOdds ? { milestoneOdds: read.milestoneOdds } : {}),
       };
     },
     bases: async () => {
@@ -752,6 +773,13 @@ export function readCards(
     },
     "armies-defense": () => armies("defense"),
     "armies-offense": () => armies("offense"),
+    "incoming-armies": async () => {
+      const read = await today();
+      return {
+        ...(await getPlayerIncomingArmies(ctx.selected.tag, read?.projectedRank)),
+        ...waiting(read, read?.projectedRankPending),
+      };
+    },
     "legend-clock": async () => {
       const page = await pages(ctx.selected.tag);
       return page === null ? null : clockData(page);
@@ -881,5 +909,58 @@ export async function getPlayerArmies(
       lens === "defense" && payload.legends_total !== null
         ? outcome(payload.legends_total)
         : null,
+  };
+}
+
+function incomingRankSource(value: unknown): "projected" | "live" | "reset" {
+  if (value !== "projected" && value !== "live" && value !== "reset") malformed();
+  return value;
+}
+
+function incomingWindow(value: unknown): { min: number; max: number } {
+  if (!isRecord(value)) malformed();
+  const min = count(value.min);
+  const max = count(value.max);
+  if (min < 1 || max < min) malformed();
+  return { min, max };
+}
+
+function incomingRow(value: unknown): IncomingArmyRow {
+  if (!isRecord(value) || !isInteger(value.type_id) || !isString(value.name)) malformed();
+  return {
+    typeId: value.type_id,
+    name: value.name,
+    sharePercent: count(value.share_percent, 100),
+    leaguePercent: count(value.league_percent, 100),
+    defenses: count(value.defenses),
+  };
+}
+
+export async function getPlayerIncomingArmies(
+  tag: string,
+  projectedRank: number | null = null,
+): Promise<IncomingArmiesData> {
+  if (!isCanonicalPlayerTag(tag)) throw new PythonApiError(422, { error: "invalid_tag" });
+  const payload = await requestJson<unknown>(
+    `/v1/players/${encodeURIComponent(tag)}/incoming-armies${projectedRank === null ? "" : `?projected_rank=${projectedRank}`}`,
+    { method: "GET" },
+  );
+  if (!isRecord(payload) || payload.tag !== tag || !Array.isArray(payload.rows))
+    malformed();
+  const calendar = parseCalendar(payload.calendar);
+  if (calendar === null) malformed();
+  return {
+    calendar,
+    targetRank: nullable(payload.target_rank, (item) => {
+      const rank = count(item);
+      if (rank < 1) malformed();
+      return rank;
+    }),
+    rankSource: nullable(payload.rank_source, incomingRankSource),
+    window: nullable(payload.window, incomingWindow),
+    dayStartMs: nullable(payload.day_start, time),
+    dayNumber: nullable(payload.day_number, dayNumber),
+    windowDefenses: count(payload.window_defenses),
+    rows: payload.rows.slice(0, 8).map(incomingRow),
   };
 }

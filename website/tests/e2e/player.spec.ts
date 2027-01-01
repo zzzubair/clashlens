@@ -450,7 +450,9 @@ test("an opponent's Legend day opens in the page at the battle, and Back returns
   await expect(battle).toBeInViewport();
   await page.goBack();
   await expect(page).toHaveURL(/\/players\/%232PP$/);
-  await expect(page.locator(".battle-link").first()).toHaveAttribute("href", href);
+  await page.locator("details.log-day").first().locator("summary.log-row").click();
+  await row.locator(".battle-toggle").click();
+  await expect(link).toHaveAttribute("href", href);
   // Both moves stayed in the open page: no page was downloaded again.
   expect(documents).toEqual([]);
 });
@@ -1447,4 +1449,41 @@ test("a Refresh that fails after an earlier one completed does not say Updated."
   await expect(page.getByRole("alert").filter({ hasText: UNAVAILABLE })).toBeVisible();
   await expect(refresh).toHaveCount(0);
   expect(submissions).toBe(2);
+});
+
+test("an accepted automatic Refresh does not read the page again before it ends", async ({
+  page,
+  request,
+}) => {
+  await serveWithAge(page, request, 120);
+  const work = refreshWork();
+  const keys: (string | null)[] = [];
+  await page.route("**/resources/players/*/refresh*", (route) => {
+    if (route.request().method() !== "POST")
+      return route.fulfill({
+        json: { ...work, kind: "refresh-status", state: "failed", player: null },
+      });
+    keys.push(new URLSearchParams(route.request().postData()!).get("idempotencyKey"));
+    return route.fulfill({
+      status: 202,
+      contentType: "text/x-script",
+      headers: { "X-Remix-Response": "yes" },
+      body: encodePageData({ data: work }),
+    });
+  });
+  const pageReads: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.url().includes("/players/%232PP.data")) pageReads.push(sent.url());
+  });
+
+  await page.goto("/players/%232PP");
+  await expect(page.getByRole("region", { name: "Player refresh" })).toContainText(
+    NOT_REFRESHED,
+  );
+  await page.waitForLoadState("networkidle");
+  expect(pageReads).toEqual([]);
+
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(() => keys.length).toBe(2);
+  expect(keys[1]).not.toBe(keys[0]);
 });

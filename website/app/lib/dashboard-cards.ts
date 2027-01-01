@@ -5,7 +5,13 @@
  */
 
 import type { LinkedPlayerCard } from "./account-contracts";
-import type { ClockBattle, OpponentRow, PlayerDay, RankRange } from "./dashboard";
+import type {
+  ClockBattle,
+  MilestoneOdd,
+  OpponentRow,
+  PlayerDay,
+  RankRange,
+} from "./dashboard";
 import type { PlayerArmies } from "./dashboard-armies";
 
 /** One finished Legend day of this Season for the selected account. */
@@ -281,6 +287,8 @@ export interface LegendDayData {
   boardPending?: true;
   /** The projected place at the next Reset, inside `range`; null until it can be worked out. */
   projected: number | null;
+  likelyRange?: RankRange | null;
+  milestoneOdds?: MilestoneOdd[] | null;
 }
 
 export interface BasesData {
@@ -307,11 +315,32 @@ export interface ArmiesData {
   armies: PlayerArmies;
 }
 
+export interface IncomingArmyRow {
+  typeId: number;
+  name: string;
+  sharePercent: number;
+  leaguePercent: number;
+  defenses: number;
+}
+
+export interface IncomingArmiesData {
+  calendar?: import("./contracts").Calendar | null;
+  targetRank: number | null;
+  rankSource: "projected" | "live" | "reset" | null;
+  window: { min: number; max: number } | null;
+  dayStartMs: number | null;
+  dayNumber: number | null;
+  windowDefenses: number;
+  rows: IncomingArmyRow[];
+  boardPending?: true;
+}
+
 export interface CardDataMap {
   "legend-day": LegendDayData;
   bases: BasesData;
   "armies-defense": ArmiesData;
   "armies-offense": ArmiesData;
+  "incoming-armies": IncomingArmiesData;
   "legend-clock": ClockData;
   goal: GoalData;
   "rivals-watch": RivalsData;

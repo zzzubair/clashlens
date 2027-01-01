@@ -102,7 +102,10 @@ import DashboardRoute, {
   loader,
   shouldRevalidate,
 } from "../../app/routes/dashboard";
-import { getPlayerToday } from "../../app/services/dashboard.server";
+import {
+  getPlayerIncomingArmies,
+  getPlayerToday,
+} from "../../app/services/dashboard.server";
 import { PythonApiError } from "../../app/services/python-response.server";
 
 const ORIGIN = "https://clashlens.example";
@@ -195,6 +198,7 @@ describe("dashboard settings", () => {
       "offense-consistency",
       "group-watch",
       "armies-offense",
+      "incoming-armies",
     ]);
   });
 
@@ -570,6 +574,8 @@ describe("today read for the Legend day and Bases cards", () => {
       dayNumber: 9,
       rankRange: { best: 95, worst: 760 },
       projectedRank: null,
+      likelyRange: null,
+      milestoneOdds: null,
       projectedRankPending: false,
       openDefenses: 7,
       automaticDefenseEach: 21,
@@ -603,6 +609,8 @@ describe("today read for the Legend day and Bases cards", () => {
       calendar: CALENDAR,
       rank_range: { best: 95, worst: 760 },
       projected_rank: 240,
+      likely_range: { best: 185, worst: 310 },
+      milestone_odds: [{ label: "Top 200", rank: 200, percent: 34 }],
       projected_rank_pending: false,
       legends_held: null,
       open_defenses: null,
@@ -614,18 +622,30 @@ describe("today read for the Legend day and Bases cards", () => {
     expect(await getPlayerToday(MAIN)).toMatchObject({
       rankRange: { best: 95, worst: 760 },
       projectedRank: 240,
+      likelyRange: { best: 185, worst: 310 },
+      milestoneOdds: [{ label: "Top 200", rank: 200, percent: 34 }],
       projectedRankPending: false,
     });
     mocks.requestJson.mockResolvedValue({
       ...today,
       projected_rank: null,
+      likely_range: null,
+      milestone_odds: null,
       projected_rank_pending: true,
     });
     expect(await getPlayerToday(MAIN)).toMatchObject({
       projectedRank: null,
+      likelyRange: null,
+      milestoneOdds: null,
       projectedRankPending: true,
     });
-    for (const bad of [{ projected_rank: 0 }, { projected_rank_pending: "yes" }]) {
+    for (const bad of [
+      { projected_rank: 0 },
+      { projected_rank_pending: "yes" },
+      { likely_range: { best: 300, worst: 200 } },
+      { milestone_odds: [{ label: "", rank: 200, percent: 50 }] },
+      { milestone_odds: [{ label: "Top 200", rank: 200, percent: 101 }] },
+    ]) {
       mocks.requestJson.mockResolvedValue({ ...today, ...bad });
       await expect(getPlayerToday(MAIN)).rejects.toMatchObject({ status: 502 });
     }
@@ -659,6 +679,65 @@ describe("today read for the Legend day and Bases cards", () => {
       board_computed_at: null,
     });
     await expect(getPlayerToday(MAIN)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("reads Tomorrow's incoming armies and rejects malformed payloads", async () => {
+    const incoming = {
+      tag: MAIN,
+      calendar: CALENDAR,
+      target_rank: 240,
+      rank_source: "projected",
+      window: { min: 40, max: 440 },
+      day_start: "2026-10-06T05:00:00Z",
+      day_number: 8,
+      window_defenses: 3120,
+      rows: [
+        {
+          type_id: 3,
+          name: "Thrower",
+          share_percent: 42,
+          league_percent: 28,
+          defenses: 1310,
+        },
+      ],
+    };
+    mocks.requestJson.mockResolvedValue(incoming);
+    expect(await getPlayerIncomingArmies(MAIN)).toEqual({
+      calendar: CALENDAR,
+      targetRank: 240,
+      rankSource: "projected",
+      window: { min: 40, max: 440 },
+      dayStartMs: Date.UTC(2026, 9, 6, 5),
+      dayNumber: 8,
+      windowDefenses: 3120,
+      rows: [
+        {
+          typeId: 3,
+          name: "Thrower",
+          sharePercent: 42,
+          leaguePercent: 28,
+          defenses: 1310,
+        },
+      ],
+    });
+    for (const bad of [
+      { rank_source: "guess" },
+      { window: { min: 400, max: 200 } },
+      {
+        rows: [
+          {
+            type_id: 3,
+            name: "Thrower",
+            share_percent: 101,
+            league_percent: 20,
+            defenses: 1,
+          },
+        ],
+      },
+    ]) {
+      mocks.requestJson.mockResolvedValue({ ...incoming, ...bad });
+      await expect(getPlayerIncomingArmies(MAIN)).rejects.toMatchObject({ status: 502 });
+    }
   });
 });
 

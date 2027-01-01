@@ -1,10 +1,10 @@
 import { legendDayDate, rankMoves } from "../lib/legend-log-data";
 import { formatCount, formatSigned, valueTone } from "../lib/number-format";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 
 import type { ArmyUnitNames } from "../lib/army";
-import type { PlayerPage, RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
+import type { RankedBattleEvent, RankedDaySummary } from "../lib/contracts";
 import { copyArmyLink } from "../lib/game-links";
 import { formatNumber } from "../lib/number-format";
 import { dayEnd, dayPresentation, legendDayKey } from "../lib/player-lookup-text";
@@ -150,16 +150,15 @@ export function LogBarsKey() {
 
 const LATEST = 7;
 
-export function LegendLog({
+export const LegendLog = memo(function LegendLog({
   history,
-  player,
+  units,
   today,
   openDay,
   gaps = [],
 }: {
   history: Array<{ day: RankedDaySummary; seasonDay: string }>;
-  player: PlayerPage;
-  now: number;
+  units: ArmyUnitNames | undefined;
   today: RankedDaySummary | null;
   openDay: string | null;
   gaps?: Array<{ start: number; label: string; kind: "outside" | "waiting" }>;
@@ -173,7 +172,7 @@ export function LegendLog({
     <LegendDay
       key={legendDayKey(day.start)}
       day={day}
-      player={player}
+      units={units}
       seasonDay={seasonDay}
       isCurrentDay={legendDayKey(day.start) === todayKey}
       openDay={openDay}
@@ -232,11 +231,11 @@ export function LegendLog({
       </div>
     </>
   );
-}
+});
 
 function LegendDay({
   day,
-  player,
+  units,
   seasonDay,
   isCurrentDay,
   openDay,
@@ -244,7 +243,7 @@ function LegendDay({
   scale,
 }: {
   day: RankedDaySummary;
-  player: PlayerPage;
+  units: ArmyUnitNames | undefined;
   seasonDay: string;
   isCurrentDay: boolean;
   openDay: string | null;
@@ -404,7 +403,7 @@ function LegendDay({
           dayKey={dayKey}
           attack={[day.offense.trophyGain, day.offense.attacks]}
           defense={[defense, day.defense.defenses]}
-          units={player.armyUnits ?? {}}
+          units={units ?? {}}
           open={openDay === dayKey}
           live={isCurrentDay}
           confirmed={!isCurrentDay && status === "Verified"}
@@ -691,6 +690,13 @@ function BattleList({
   );
 }
 
+const battleResult = ({
+  stars,
+  destructionPercentage,
+  trophyChange,
+}: RankedBattleEvent) =>
+  `${stars} stars, ${destructionPercentage}% destruction, ${formatSigned(trophyChange)} trophies`;
+
 function BattleRow({
   event,
   side,
@@ -719,13 +725,10 @@ function BattleRow({
     return (
       <li className={`battle-row battle-row-${side}`} id={`battle-${event.battleId}`}>
         <div className="battle-line">
-          <span className="sr-only">
-            {event.stars} stars, {event.destructionPercentage}% destruction,{" "}
-            {formatSigned(event.trophyChange)} trophies
-          </span>
+          <span className="sr-only">{battleResult(event)}</span>
           <span className="battle-score" aria-hidden="true">
             <Stars count={event.stars} />
-            <small>{event.destructionPercentage}%</small>
+            <small>{`${event.destructionPercentage}%`}</small>
           </span>
           <span className="battle-who">
             <Link
@@ -756,13 +759,10 @@ function BattleRow({
   return (
     <li className={`battle-row battle-row-${side}`} id={`battle-${event.battleId}`}>
       <div className="battle-line">
-        <span className="sr-only">
-          {event.stars} stars, {event.destructionPercentage}% destruction,{" "}
-          {formatSigned(event.trophyChange)} trophies
-        </span>
+        <span className="sr-only">{battleResult(event)}</span>
         <span className="battle-score" aria-hidden="true">
           <Stars count={event.stars} />
-          <small>{event.destructionPercentage}%</small>
+          <small>{`${event.destructionPercentage}%`}</small>
         </span>
         <span className="battle-who">
           <bdi className="battle-name">{opponent}</bdi>
@@ -790,31 +790,31 @@ function BattleRow({
         </button>
       </div>
       <div className="battle-more" id={`more-${event.battleId}`} hidden={!open}>
-        <p>
-          {event.opponent.name ? (
-            <span className="player-tag">{event.opponent.tag}</span>
-          ) : null}
-          <Link className="battle-link" to={theirLog} aria-label={logName}>
-            Their Legend log
-          </Link>
-          {open ? (
-            <a
-              className="battle-copy"
-              href={copyArmyLink(event.armyShareCode)}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Copy army from the battle against ${opponent}, opens in a new tab`}
-            >
-              Copy army
-            </a>
-          ) : null}
-        </p>
         {open ? (
-          <ArmyPortraits
-            id={`army-${event.battleId}`}
-            code={event.armyShareCode}
-            names={units}
-          />
+          <>
+            <p>
+              {event.opponent.name ? (
+                <span className="player-tag">{event.opponent.tag}</span>
+              ) : null}
+              <Link className="battle-link" to={theirLog} aria-label={logName}>
+                Their Legend log
+              </Link>
+              <a
+                className="battle-copy"
+                href={copyArmyLink(event.armyShareCode)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Copy army from the battle against ${opponent}, opens in a new tab`}
+              >
+                Copy army
+              </a>
+            </p>
+            <ArmyPortraits
+              id={`army-${event.battleId}`}
+              code={event.armyShareCode}
+              names={units}
+            />
+          </>
         ) : null}
       </div>
     </li>

@@ -882,9 +882,6 @@
 .game-star.won .game-star-body {
   stroke-width: 0.6;
 }
-.game-star-light {
-  display: none;
-}
 .game-trophy-handles {
   fill: none;
   stroke: var(--cl-star-edge);
@@ -893,7 +890,6 @@
 }
 /* Each part sets its own paint, so a `.trophy-mark`'s outline styles from
    older page rules never reach the drawing. */
-.game-star-light,
 .game-trophy-light {
   fill: #fff;
   stroke: none;

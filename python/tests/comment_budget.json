@@ -321,7 +321,7 @@
   "python/tests/test_source_observation_contract.py": 1,
   "python/tests/test_spool.py": 26,
   "python/tests/test_spool_capacity_lookup.py": 11,
-  "python/tests/test_spool_full_recovery_postgres.py": 49,
+  "python/tests/test_spool_full_recovery_postgres.py": 48,
   "python/tests/test_spool_lockless_reads.py": 1,
   "python/tests/test_spool_states.py": 6,
   "python/tests/test_support_wrapper.py": 9,

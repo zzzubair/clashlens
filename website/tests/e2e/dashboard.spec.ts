@@ -26,8 +26,14 @@ const ALL_CARDS = [
   "Offense consistency",
   "Watchlist",
   "Armies on offense",
+  "Tomorrow's incoming armies",
 ];
 const DEFAULT_CARDS = ALL_CARDS.slice(0, 7);
+
+const cardsFirstAsked = (url: string) => {
+  const query = new URL(url).searchParams;
+  return query.has("board") ? [] : (query.get("cards")?.split(",") ?? []);
+};
 
 /** The card titles on the page, in order. */
 const cardOrder = (page: Page) =>
@@ -72,8 +78,12 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
     await sheet.getByRole("button", { name: `Add ${card}`, exact: true }).click();
   await expect(sheet.getByText("Every card is already on your dashboard.")).toBeVisible();
   await sheet.getByRole("button", { name: "Done" }).click();
+  const added = page.waitForRequest((request) =>
+    cardsFirstAsked(request.url()).includes("incoming-armies"),
+  );
   await bar.getByRole("button", { name: "Done" }).click();
   await expect(bar).toBeHidden();
+  expect(cardsFirstAsked((await added).url())).toContain("legend-day");
   const own = [
     "Legend day",
     "Legend clock",
@@ -91,6 +101,7 @@ test("a Clasher builds a dashboard, keeps it after a reload, and reads it on a p
   for (const card of ALL_CARDS) {
     const region = page.getByRole("region", { name: card, exact: true });
     await expect(region).toBeVisible();
+    await expect(region.locator("[aria-busy=true]")).toHaveCount(0);
     await expect(region).not.toContainText("could not be loaded");
   }
 

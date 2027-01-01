@@ -8,7 +8,13 @@ import type { Server } from "node:http";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { getDefaultHighWaterMark } from "node:stream";
-import { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  constants,
+  gunzipSync,
+  gzipSync,
+} from "node:zlib";
 import type { ServerBuild } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { action } from "../../app/routes/refresh";
@@ -28,6 +34,7 @@ let directory: string;
 let build: ServerBuild;
 let server: Server;
 let port: number;
+let sendMiddleChunk: () => void;
 let releaseStream: () => void;
 const pageText = "Player page content. ".repeat(200);
 const routeData = "Player route data. ".repeat(200);
@@ -36,6 +43,12 @@ const boardParts = Array.from({ length: 20 }, (_, part) =>
     const place = part * 1500 + row + 1;
     return `<tr><td>${place}</td><td>#${place.toString(36).toUpperCase()}PQ2</td><td>Clasher ${place}</td><td>${5800 - Math.floor(place / 9)}</td><td>${(row % 8) + 1}</td><td>${97 - (row % 13)}%</td></tr>`;
   }).join(""),
+);
+const piecesText = boardParts.slice(0, 3).join("");
+const reactWriteSize = 2048;
+const pieces = Array.from(
+  { length: Math.ceil(piecesText.length / reactWriteSize) },
+  (_, index) => piecesText.slice(index * reactWriteSize, (index + 1) * reactWriteSize),
 );
 const appAsset = "window.example = true;\n".repeat(40);
 const tinyAsset = "window.tiny = 1;";
@@ -67,6 +80,9 @@ beforeEach(async () => {
   await writeFile(join(directory, ".secret"), "must not be served");
   for (const icon of Object.keys(icons))
     await copyFile(join("public", icon), join(directory, icon));
+  const firstReceived = new Promise<void>((resolve) => {
+    sendMiddleChunk = resolve;
+  });
   const streamFinished = new Promise<void>((resolve) => {
     releaseStream = resolve;
   });
@@ -115,6 +131,8 @@ beforeEach(async () => {
                 new ReadableStream({
                   async start(controller) {
                     controller.enqueue(new TextEncoder().encode("first chunk"));
+                    await firstReceived;
+                    controller.enqueue(new TextEncoder().encode("middle chunk"));
                     await streamFinished;
                     controller.enqueue(new TextEncoder().encode("last chunk"));
                     controller.close();
@@ -130,6 +148,22 @@ beforeEach(async () => {
                   pull(controller) {
                     if (part < boardParts.length)
                       controller.enqueue(new TextEncoder().encode(boardParts[part++]));
+                    else controller.close();
+                  },
+                }),
+                { headers: { "Content-Type": "text/html" } },
+              );
+            }
+            if (params.kind === "pieces" || params.kind === "slow-pieces") {
+              const left = [...pieces];
+              let pauses = params.kind === "slow-pieces" ? 20 : 0;
+              return new Response(
+                new ReadableStream({
+                  async pull(controller) {
+                    if (pauses-- > 0)
+                      await new Promise((resolve) => setTimeout(resolve, 12));
+                    const piece = left.shift();
+                    if (piece) controller.enqueue(new TextEncoder().encode(piece));
                     else controller.close();
                   },
                 }),
@@ -201,6 +235,7 @@ async function startServer(publicOrigin: string | undefined) {
 }
 
 afterEach(async () => {
+  sendMiddleChunk?.();
   releaseStream?.();
   if (server)
     await new Promise<void>((resolve, reject) =>
@@ -291,7 +326,7 @@ it.each(Object.entries(icons))(
 );
 
 it.each(["gzip", "deflate", "br"])(
-  "delivers %s stream chunks before the response finishes",
+  "streams the first and later %s page pieces before a slow final piece",
   async (encoding) => {
     const response = await fetch(`http://127.0.0.1:${port}/responses/stream`, {
       headers: { "Accept-Encoding": encoding },
@@ -301,6 +336,9 @@ it.each(["gzip", "deflate", "br"])(
       const reader = response.body!.getReader();
       const first = await reader.read();
       expect(new TextDecoder().decode(first.value)).toBe("first chunk");
+      sendMiddleChunk();
+      const middle = await reader.read();
+      expect(new TextDecoder().decode(middle.value)).toBe("middle chunk");
       releaseStream();
       let rest = "";
       for (;;) {
@@ -310,6 +348,7 @@ it.each(["gzip", "deflate", "br"])(
       }
       expect(rest).toBe("last chunk");
     } finally {
+      sendMiddleChunk();
       releaseStream();
     }
   },
@@ -334,6 +373,25 @@ it.each([
     } finally {
       process.off("warning", onWarning);
     }
+  },
+);
+
+it("sends a page written in small pieces about as small as one written whole", async () => {
+  const response = await getResponse("/responses/pieces", "br");
+  expect(brotliDecompressSync(response.body).toString()).toBe(piecesText);
+  const whole = brotliCompressSync(piecesText, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
+  });
+  expect(response.body.length).toBeLessThan(whole.length * 1.05);
+});
+
+it.each(["gzip", "deflate"])(
+  "sends a slow %s page no larger than a fast one",
+  async (encoding) => {
+    const fast = await getResponse("/responses/pieces", encoding);
+    const slow = await getResponse("/responses/slow-pieces", encoding);
+    expect(slow.headers["content-encoding"]).toBe(encoding);
+    expect(slow.body.length).toBeLessThan(fast.body.length * 1.005);
   },
 );
 

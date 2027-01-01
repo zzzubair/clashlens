@@ -107,7 +107,7 @@
 
 /* ---------- Ranks ---------- */
 
-/* Three columns, no panel of their own, over the Next Reset range. The
+/* Three columns, no panel of their own, over the range line. The
    projected place is what a Clasher opens the card for, so it is the
    biggest rank with the ember label; Last Reset and Now are its smaller,
    equal context. Its diamond repeats on the range line under the three. */
@@ -180,8 +180,8 @@
   transform: rotate(45deg);
 }
 
-/* "Next Reset range", best place, the line with the projected place's
-   diamond, worst place. */
+/* "Likely range" or "Next Reset range", its first place, the line with the
+   projected place's diamond, its last place. */
 .legend-day-range {
   display: flex;
   gap: 0.45rem;
@@ -239,6 +239,30 @@
 
 .legend-day-range-dash {
   color: var(--cl-faint);
+}
+
+.legend-day-odds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--cl-muted);
+  font-size: 0.8125rem;
+}
+
+.legend-day-odd {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.legend-day-odd b {
+  color: var(--cl-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* A narrow card (a phone) keeps three columns, packed tighter. */

@@ -130,6 +130,26 @@ describe("Legend day card", () => {
     );
     // Before any day's examples are saved, only the outer range shows.
     expect(render(emptyDay({}))).not.toContain("Projected");
+
+    const rich = text(
+      renderToStaticMarkup(
+        createElement(LegendDayCard, {
+          player: linked(MAIN),
+          day: emptyDay({}),
+          range: { best: 1, worst: 12_270 },
+          projected: 240,
+          likelyRange: { best: 185, worst: 310 },
+          milestoneOdds: [
+            { label: "Top 200", rank: 200, percent: 34 },
+            { label: "Top 500", rank: 500, percent: 91 },
+          ],
+        }),
+      ),
+    );
+    expect(rich).toContain("Projected place #240 at Reset Likely range #185 to #310 ");
+    expect(rich).toContain("Next Reset range: best #1, worst #12,270.");
+    expect(rich).toContain("Top 200 34%");
+    expect(rich).toContain("Top 500 91%");
   });
 
   it("shows trophies, net, the ranks and the next Reset range as an estimate", () => {

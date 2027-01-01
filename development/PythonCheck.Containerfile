@@ -19,6 +19,8 @@ COPY python/testdata ./testdata
 COPY ops ops-keep-running.sh Containerfile /workspace/
 COPY python/Containerfile ./Containerfile
 COPY .github /workspace/.github
+COPY .agents/skills/clashlens-python-checks/SKILL.md /workspace/.agents/skills/clashlens-python-checks/
+COPY .agents/skills/verify/SKILL.md /workspace/.agents/skills/verify/
 COPY website/package.json /workspace/website/package.json
 COPY deploy /workspace/deploy
 COPY development /workspace/development

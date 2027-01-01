@@ -1,7 +1,7 @@
 import { signedNumber } from "../lib/number-format";
-import { useState } from "react";
+import { memo, useState } from "react";
 
-import type { PlayerPage, RankedDaySummary } from "../lib/contracts";
+import type { RankedDaySummary } from "../lib/contracts";
 import { dayEnd } from "../lib/player-lookup-text";
 import { utcDate } from "../lib/date-format";
 import { formatNumber } from "../lib/number-format";
@@ -23,7 +23,7 @@ const date = (at: number) => utcDate(at).replace("Sep", "Sept");
  * without a known EOD keeps its place and is bridged by a dashed line. Drawn
  * only from two points up.
  */
-export function TrophyLine({
+export const TrophyLine = memo(function TrophyLine({
   history,
   now,
   current,
@@ -32,7 +32,6 @@ export function TrophyLine({
 }: {
   /** The Daily Legend log's days, newest first. */
   history: Array<{ day: RankedDaySummary }>;
-  player: PlayerPage;
   now: number;
   current: number;
   /** When the line ends: now, or the Reset a player left Legend I at. */
@@ -276,4 +275,4 @@ export function TrophyLine({
       </ol>
     </figure>
   );
-}
+});

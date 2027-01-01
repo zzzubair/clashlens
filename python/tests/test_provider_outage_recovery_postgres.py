@@ -166,8 +166,9 @@ def test_reset_outage_stays_retryable_and_collects_once_the_api_returns(
 
 @pytest.mark.parametrize("days_ago", [1, 3])
 def test_reset_given_up_without_any_response_still_settles_its_publication(
-    database_url: str, tmp_path, days_ago: int
+    database_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch, days_ago: int
 ) -> None:
+    monkeypatch.setattr("clashlens.collector.retry_delay", lambda _attempt: 0.0)
     # An earlier Reset: retrying stopped when its Legend day ended. However
     # long the worker was stopped, its (re)start still settles the work.
     boundary = _latest_reset(datetime.now(UTC)) - timedelta(days=days_ago)
@@ -214,8 +215,9 @@ def test_reset_given_up_without_any_response_still_settles_its_publication(
 
 
 def test_reset_recovery_reaches_later_work_past_rows_waiting_on_processing(
-    database_url: str, tmp_path
+    database_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("clashlens.collector.retry_delay", lambda _attempt: 0.0)
     now = datetime.now(UTC)
     boundary = _latest_reset(now)
     with (
@@ -468,8 +470,9 @@ def test_collection_resumes_after_an_outage_with_the_newest_response_first(
 
 
 def test_reset_failing_while_the_api_answers_settles_after_three_retries(
-    database_url: str, tmp_path
+    database_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("clashlens.collector.retry_delay", lambda _attempt: 0.0)
     now = datetime.now(UTC)
     boundary = _latest_reset(now)
     with (

@@ -6,6 +6,7 @@ import {
   useLocation,
   type DataStrategyResult,
   type MiddlewareFunction,
+  type ShouldRevalidateFunctionArgs,
 } from "react-router";
 
 import type { WebsiteErrorResponse } from "./contracts";
@@ -159,3 +160,19 @@ export const keepPageOnLostConnection: MiddlewareFunction<
     shownPage = null;
   return results;
 };
+
+export function automaticRefreshAcceptedHere({
+  currentUrl,
+  nextUrl,
+  formData,
+  actionResult,
+}: Pick<
+  ShouldRevalidateFunctionArgs,
+  "currentUrl" | "nextUrl" | "formData" | "actionResult"
+>): boolean {
+  return (
+    formData?.get("trigger") === "automatic" &&
+    Boolean(actionResult?.workId) &&
+    currentUrl.pathname + currentUrl.search === nextUrl.pathname + nextUrl.search
+  );
+}

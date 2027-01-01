@@ -3,8 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TrophyLine } from "../../app/components/TrophyLine";
-import type { PlayerPage, RankedDaySummary } from "../../app/lib/contracts";
-import { worstCasePlayer } from "../fixtures/player-worst-case";
+import type { RankedDaySummary } from "../../app/lib/contracts";
 
 const DAY = 86_400_000;
 const FIRST = Date.parse("2026-10-01T05:00:00Z");
@@ -37,16 +36,9 @@ function day(index: number, start: number, end: number | null = null): RankedDay
 
 function line(days: RankedDaySummary[]) {
   const newestFirst = [...days].reverse();
-  const player: PlayerPage = {
-    ...worstCasePlayer("#2PP", NOW),
-    currentDay: newestFirst.find((saved) => saved.state === "Live") ?? null,
-    recentDays: newestFirst,
-    seasonDays: newestFirst,
-  };
   const html = renderToStaticMarkup(
     createElement(TrophyLine, {
       history: newestFirst.map((saved) => ({ day: saved })),
-      player,
       now: NOW,
       current: 5_100,
     }),

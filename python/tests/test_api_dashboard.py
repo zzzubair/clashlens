@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from clashlens import (
     api_dashboard,
+    api_dashboard_incoming,
     api_dashboard_peers,
     api_dashboard_review,
     api_dashboard_setups,
@@ -127,7 +128,7 @@ def read_board() -> api_dashboard.DashboardBoard:
 @pytest.mark.parametrize("read", [
     "today", "armies?lens=defense&days=7", "armies/seasons",
     "armies/setups?days=season", "bases?day=3",
-    "attacks/review?days=3", "peers?days=3",
+    "attacks/review?days=3", "peers?days=3", "incoming-armies",
 ])
 def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     monkeypatch, enabled: bool, read: str
@@ -152,6 +153,11 @@ def test_dashboard_reads_refuse_while_the_dashboard_is_off(
     )
     monkeypatch.setattr(
         api_dashboard_peers, "peers_payload", lambda _bands, _db, tag, **_: {"tag": tag}
+    )
+    monkeypatch.setattr(
+        api_dashboard_incoming,
+        "incoming_payload",
+        lambda _inc, _live, _db, tag, **_: {"tag": tag},
     )
     app = create_app(
         FakeDatabase(),
@@ -593,7 +599,7 @@ def test_bases_compare_only_with_players_at_similar_trophies() -> None:
     def player(tag: str, start: int | None, defended: int, tripled: int) -> tuple[Any, ...]:
         # A held defense loses 20 trophies and a tripled one 40.
         lost = 20 * (defended - tripled) + 40 * tripled
-        return (tag, start, 0, 0, defended, lost, tripled, None)
+        return (tag, start, 0, 0, defended, lost, tripled, None, 0)
 
     def board_of(rows: list[tuple[Any, ...]]) -> Any:
         # Every player is on the Live Leaderboard at 5,000.
@@ -733,16 +739,20 @@ def test_only_a_follow_up_waits_for_its_players_projected_place(monkeypatch) -> 
         def fetchone(self) -> tuple[int]:
             return (1,)
 
-    def compute(_function: Any, tags: list[str], **_kwargs: Any) -> list[int]:
+    def compute(_function: Any, trophies: list[int], *_args: Any, **_kwargs: Any) -> list[int]:
         go.wait(10)
         # The second player is projected first; the first's 3rd place is
         # kept inside their outer range while two are on the board.
-        return [3, 1, 2][: len(tags)]
+        return [3, 1, 2][: len(trophies)]
 
     # Examples are saved; what the calculation is given is the method's own test.
     monkeypatch.setattr(
         api_dashboard, "_projection_inputs",
-        lambda _connection, _now, board, reports: ((list(board.slots_left),), reports),
+        lambda _connection, _now, board, reports: (api_dashboard._ProjectionInputs(
+            list(board.players),
+            [api_dashboard._Known(player, 0, None) for player in board.players.values()],
+            [None] * len(board.players), [], None, {},
+        ), reports),
     )
     database = SimpleNamespace(
         pool=SimpleNamespace(connection=lambda: nullcontext(NoLogs()))
@@ -813,3 +823,35 @@ def test_only_a_follow_up_waits_for_its_players_projected_place(monkeypatch) -> 
     assert board.projection(NOW, "#2PP") is None
     clock[0] += api_dashboard.BOARD_MAX_AGE_SECONDS
     assert board.projection(reset + timedelta(seconds=1), "#2PP") is None
+
+
+@pytest.mark.parametrize(("maybe_above", "shown"), [(900, [500, 1000]), (299, [])])
+def test_odds_leave_out_finishes_the_rank_range_already_settles(
+    maybe_above: int, shown: list[int]
+) -> None:
+    """The board is read again before its projection is worked out again. By
+    then 200 players are out of #2PP's reach and ``maybe_above`` more are
+    not, so 201st to 1,101st or 500th is left: Top 200 is impossible and, in
+    the second case, Top 500 and Top 1,000 are certain."""
+    ends = {f"#A{n}": api_dashboard._Ends(6000, 5900) for n in range(200)}
+    ends |= {f"#B{n}": api_dashboard._Ends(5450, 5350) for n in range(maybe_above)}
+    ends["#2PP"] = api_dashboard._Ends(5500, 5400)
+    board = SimpleNamespace(
+        ends=ends,
+        best_ends=sorted(end.best for end in ends.values()),
+        worst_ends=sorted(end.worst for end in ends.values()),
+    )
+    projection = SimpleNamespace(
+        places={"#2PP": 190}, known={"#2PP": (None, 0, None)}, history=None,
+        scored=SimpleNamespace(
+            likely={"#2PP": (150, 400)},
+            odds={"#2PP": tuple({"rank": rank, "percent": 60} for rank in (200, 500, 1000))},
+        ),
+    )
+
+    card = api_dashboard._shown_projection(board, projection, "#2PP", None)  # type: ignore[arg-type]
+
+    assert card["rank_range"] == {"best": 201, "worst": 201 + maybe_above}
+    assert card["projected_rank"] == 201
+    assert card["likely_range"] == {"best": 201, "worst": 400}
+    assert [odd["rank"] for odd in card["milestone_odds"]] == shown

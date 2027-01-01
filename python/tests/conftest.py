@@ -172,6 +172,8 @@ def worker_maintenance_services(monkeypatch):
         (worker.army_rank_bands, "refresh_rank_band_totals"),
         (worker.army_types, "refresh_army_types"),
         (worker.projected_place, "refresh_remaining_changes"),
+        (worker.rank_history, "refresh"),
+        (worker.rank_predictor, "refresh_accuracy"),
         (worker.analytics, "refresh_live_attack_tallies"),
         (worker.live_board, "refresh_live_unplayed"),
     ):

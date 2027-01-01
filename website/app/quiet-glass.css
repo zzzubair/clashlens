@@ -395,9 +395,6 @@
   border-radius: 0;
   font-weight: 600;
 }
-:root .teaser-ranks > span + span {
-  border-left: 0;
-}
 
 /* A phone's top bar gives the screen back to the page: a smaller wordmark
    in a 56px bar. */

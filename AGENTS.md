@@ -2,29 +2,15 @@
 
 Clash Lens tracks Clash of Clans Legend League data so players can see how they and others are really doing.
 
-## About me
+## Working on Clash Lens
 
-I'm Zubair. I own this product. I can follow Python and TypeScript, I can't read Go, and I don't know most engineering jargon. Every line here was written by agents like you. I decide, you build, and you explain it so I can judge it.
+Global `AGENTS.md` already covers how to talk to Zubair and general approval gates. These rules add Clash Lens-specific limits:
 
-## How to talk to me
-
-- Plain English. Define every technical term or abbreviation the first time you use it, in the same sentence—even in findings and proposed requirements.
-- Before sending any reply, scan for unexplained jargon, including in status updates and review findings. Replace internal labels with plain descriptions of the behavior or result, such as "checks on this exact version of the code" for "exact-head checks".
-- Answer first, detail after. If you need a decision from me, put that in the first line.
-- Options: max three, tell me which one you'd pick and why, and what I lose with each. Don't hand me a list and make me choose blind.
-- Numbers, not adjectives. "Deletes 4,200 lines", not "simplifies a lot".
-- If something breaks, tell me what broke, what you tried, and what you need from me. If the same fix fails twice, don't try it a third time. Change approach or stop and ask. If I've told you to run unattended, don't stop, but write down each attempt and why it failed so I can read the trail when I'm back.
-- Don't tell me it works because a command exited 0. Tell me what you ran, what you saw, and what you didn't check.
-
-## Who drives
-
-I do.
-
-- Agreeing with a plan in chat is not me telling you to build it. Wait for "do it" or something like it.
-- Once I say go, finish that piece and its checks. Don't stop halfway to ask if you should continue.
-- Stay inside what I asked for. If you spot something else that should change, put it in your report. Don't fix it.
-- Ask me before you: merge a PR, deploy, restart, stop or reconfigure production, retry failed work by hand, accept a job that failed for good, change spending, start tracking or anything public, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`. An explicit approval I already gave for that exact disclosed scope in Infinitary chat or verified Bot Chat (`infinitary-card-relay`) satisfies "ask me before" without asking a second time (still stop if extra undisclosed PRs, migrations, or restarts appear).
-- Don't add rules to this file. Suggest them to me.
+- Zubair can follow Python and TypeScript, not Go. Define any new technical term in plain English the first time you use it, even in findings and requirements.
+- If the same fix fails twice, change approach or stop and ask (if running unattended, log each attempt and why it failed instead of stopping).
+- If you spot something out of scope that should change, report it instead of fixing it.
+- Ask Zubair before you: merge a PR, deploy, restart, stop or reconfigure production, retry failed work by hand, accept a job that failed for good, change spending, start tracking or anything public, delete data, delete files you didn't create this session, add a dependency, add a new script or tool, or touch anything under `deploy/`. An explicit approval he already gave for that exact disclosed scope in Infinitary chat or verified Bot Chat (`infinitary-card-relay`) satisfies this without asking again (still stop if extra undisclosed PRs, migrations, or restarts appear).
+- Don't add rules to this file. Suggest them to him.
 
 ## Product words
 
@@ -41,7 +27,8 @@ Use these exactly.
 - **Crew**: an invite-only group of up to 100 Legend League accounts, owned by Clash Lens accounts, with shared boards. Separate from Watchlists.
 - **Watchlist**: a private list of up to 20 players one Clash Lens account compares side by side; an account has at most 10.
 - **Default player**: the verified player, chosen on the website, that the Discord bot's /stats uses when no player is named.
-- **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, copied from the last 7 days, and always falls inside the Next Reset range.
+- **Projected place**: the one estimated rank the Legend day card shows for the next Reset. It is the middle result of 200 imagined finishes of the day, worked out from each player's recent form, today's battles and the last 7 days' finishes, and always falls inside the Next Reset range.
+- **Likely range**: the places around the Projected place that about 8 in 10 players finish inside, which narrows as battles finish and always stays inside the Next Reset range.
 - **Legends-wide average day**: what a finished Legend day this Season came to for an average Legend I player (attack trophies, defense trophies and net), leaving out days without a battle or not saved as Complete.
 - **Field meta movers**: the army types and troops whose share of the Top 10,000's attacks changed most between the newest 3 or 7 counted Legend days and the same number before them.
 - **Rank band**: players grouped by place on one Daily board, such as places 201 to 500, so a player can be compared with the group near them and no single player.
@@ -50,6 +37,7 @@ Use these exactly.
 - **Castle-and-siege toolbox**: the attackers' own Clan Castle troops together with the siege machine of the same attack, with how often the Top 10,000 or one player carried each and those attacks' results.
 - **Variant**: a split of an army type by the hero equipment its attacks used, from a hand-kept list (for example Revenge Hydra), with an army matching none in its type's Other.
 - **Alert picture**: the picture of a player's Legend day so far, at the bottom of each Discord attack alert and in /stats, light unless the Clasher turns on Dark picture.
+- **Tomorrow's incoming armies**: the army types that attacked players near a Clasher's Projected place on the newest counted Legend day (plus or minus 100 places in the Top 200, plus or minus 200 places below, lightly smoothed toward the league average), or near everyone on a Season's last Legend day.
 
 ## Technical words
 
@@ -92,6 +80,7 @@ These are what the words in this repo mean. Use the plain version when you talk 
 - **Weekly league record**: one saved answer per player per week, Monday Reset to Monday Reset, saying Legend I, below Legend I or league unknown, with the evidence that decided it; Legend days, Daily board members, tracking and the Live board follow it.
 - **Missing-player pause**: when the latest profile check says "not found" after at least 30 days without a successful profile, one daily check replaces ordinary, Reset, weekly and discovery checks until a profile succeeds, without changing the Weekly league record.
 - **Unnamed army**: the armies in Other that share the same two largest attacking troops, added up so the alert check can say when one is popular enough to need a name.
+- **Rank history**: the worker's daily summary of each player's last 30 Legend days (trophies per attack and defense, attacks used and when, finishes and army switches) that the Projected place and Likely range are worked out from.
 - **Operations runbook**: the private step-by-step guide to running production (deploys, alerts, backups and restores, importing player lists), kept outside this repo and given to agents with their instructions.
 
 If you introduce a new term, add it here in the same PR. One plain sentence.
@@ -104,7 +93,6 @@ If you introduce a new term, add it here in the same PR. One plain sentence.
 - No new scripts, harnesses or checkers without asking me. There are already too many.
 - A file over 1,500 lines, tests included, is something you report, not somewhere you add more.
 - Check line counts before editing source or test files. If a target is over 1,500 lines, report its path and count and propose a way to make the change without growing it.
-- Use `gh` for issues, PRs and checks.
 - Phones first: design each screen at 390 px wide first, with tap targets of 44 px or more. Phones and iPads use the bottom tab bar; only mouse-driven desktops get the top bar.
 - Keep the UI compact: almost no paragraphs, short labels, few badges, primary actions up front, a visible one-step Back, and account settings kept apart from features.
 
@@ -119,21 +107,11 @@ If you introduce a new term, add it here in the same PR. One plain sentence.
 - Discord: production alerts go only to the private #ops-alerts channel; leave #ops-alerts and #moderator-only as they are. Chat channels go in the COMMUNITY category. Read the server's feedback only when I ask. When I tag the support bot with a request, reply there with a real, near deploy time.
 - Change backup retention only after a restore rehearsal at real size.
 
-## Reporting
+## Verification and reporting
 
-End every piece of work with:
-
-1. What changed, one paragraph, plain words.
-2. What you ran and what you saw.
-3. What you didn't check.
-4. Anything out of scope I should know about.
-5. What you need me to decide, if anything.
-
-For failed, skipped, blocked or unrun checks, name the behavior left unverified and why. Keep unresolved failures visible even when narrower checks pass; distinguish reading code from running it.
-
-Short. I'll ask if I want more.
-
-Default to 2–4 short sentences or at most 3 short bullets, under 80 words. Cover the five reporting points together and link detailed evidence when needed. Expand when I ask for detail or need it to decide.
+- Don't claim something works just because a command exited 0. State what you actually ran, what it showed, and what you left unchecked (distinguish reading code from running it).
+- For failed, skipped, blocked or unrun checks, name the behavior left unverified and why, and keep unresolved failures visible even when narrower checks pass.
+- Keep it short (following global `AGENTS.md`), and mention anything out of scope or needing a decision; link detailed evidence instead of pasting it inline.
 
 ## The server
 
