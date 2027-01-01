@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import psycopg
 from domain_test_support import domain_database, store_observation
+from frozen_board_locator_postgres_support import _rows_read
 from no_opponent_rows_postgres_support import NO_OPPONENT_ROW
 from reconciliation_postgres_support import (
     BATTLE_FIXTURE,
@@ -51,6 +52,37 @@ def _raw(database, connection, player_id):
     ).fetchall()
 
 
+def _covered_rows(database, connection, player_id):
+    return {
+        log.observation_id: (list(log.battle_identities), list(log.source_row_ids))
+        for log in ranked_day_inputs.load_coverage(
+            database, connection, player_id,
+            ranked_day_for(DAY_START), None, None,
+        )
+    }
+
+
+def _listed_rows(connection):
+    """Each log's battles and rows as the owner view lists them."""
+    return {
+        observation_id: (battles, rows)
+        for observation_id, battles, rows in connection.execute(
+            """
+            SELECT log.observation_id,
+                   COALESCE(array_agg(report.battle_id::text ORDER BY report.id)
+                       FILTER (WHERE report.id IS NOT NULL), '{}'),
+                   COALESCE(array_agg(row.source_row_id ORDER BY row.source_row_id)
+                       FILTER (WHERE row.source_row_id IS NOT NULL), '{}')
+            FROM battle_log_observations AS log
+            LEFT JOIN battle_log_observation_source_rows AS row
+              ON row.battle_log_observation_id = log.id
+            LEFT JOIN battle_evidence AS report ON report.id = row.evidence_id
+            GROUP BY log.id
+            """
+        ).fetchall()
+    }
+
+
 def _quality(database, connection, player_id):
     return {
         log.observation_id: (
@@ -67,6 +99,10 @@ def _quality(database, connection, player_id):
 def test_one_read_of_each_log_keeps_coverage_for_current_and_saved_row_formats(
     database_url: str, archive_server
 ) -> None:
+    """Every storage layout lists the same battles, rows and quality as the
+    owner view. When a later log reports a shared row as another battle, each
+    log keeps the newest report no later than itself; the oldest layout, which
+    owns its rows, keeps every report."""
     with domain_database(database_url) as connection_info:
         direct, direct_job = _store(
             connection_info, archive_server, "direct", [REAL, BROKEN], 60
@@ -180,6 +216,7 @@ def test_one_read_of_each_log_keeps_coverage_for_current_and_saved_row_formats(
                     empty: (False, 0, 0, True),
                 }
                 assert _quality(database, connection, player_id) == expected
+                assert _covered_rows(database, connection, player_id) == _listed_rows(connection)
 
                 # Several reports of one rejected row still count it once.
                 connection.execute(
@@ -210,6 +247,49 @@ def test_one_read_of_each_log_keeps_coverage_for_current_and_saved_row_formats(
                     (members,),
                 )
                 assert _quality(database, connection, player_id) == expected
+
+                first, second = connection.execute(
+                    """
+                    WITH first AS (
+                        SELECT report.* FROM battle_evidence AS report
+                        JOIN battle_source_rows AS source ON source.id = report.source_row_id
+                        WHERE source.outcome <> 'malformed_legend_row'
+                    ), second AS (
+                        INSERT INTO legend_battles
+                            (ranked_day_start, attacker_player_id, defender_player_id)
+                        SELECT battle.ranked_day_start + interval '1 day',
+                               battle.attacker_player_id, battle.defender_player_id
+                        FROM legend_battles AS battle JOIN first ON first.battle_id = battle.id
+                        RETURNING id
+                    ), reported AS (
+                        INSERT INTO battle_evidence (
+                            battle_id, source_row_id, observation_id, reporting_player_id,
+                            perspective, battle_timestamp, stars, destruction_percentage,
+                            army_share_code, reporter_trophies, opponent_trophies,
+                            attacker_gain, defender_loss, trophy_rule_version,
+                            source_observed_at, parser_version
+                        )
+                        SELECT second.id, first.source_row_id, log.observation_id,
+                               first.reporting_player_id, first.perspective,
+                               first.battle_timestamp, first.stars,
+                               first.destruction_percentage, first.army_share_code,
+                               first.reporter_trophies, first.opponent_trophies,
+                               first.attacker_gain, first.defender_loss,
+                               first.trophy_rule_version, log.observed_at,
+                               first.parser_version
+                        FROM first, second, battle_log_observations AS log
+                        WHERE log.observation_id = %s
+                    )
+                    SELECT first.battle_id::text, second.id::text FROM first, second
+                    """,
+                    (listed,),
+                ).fetchone()
+                covered = _covered_rows(database, connection, player_id)
+                assert covered == _listed_rows(connection)
+                assert {log: rows[0].count(second) for log, rows in covered.items()} == {
+                    direct: 1, members: 0, listed: 2, empty: 0}
+                assert {log: rows[0].count(first) for log, rows in covered.items()} == {
+                    direct: 1, members: 3, listed: 0, empty: 0}
         finally:
             database.close()
 
@@ -224,9 +304,14 @@ def _scans(plan: dict) -> set[tuple[str, str]]:
     return found
 
 
-def test_day_coverage_never_reads_the_unused_occurrence_table(
+def test_day_coverage_reads_each_saved_row_once_and_never_the_unused_occurrence_table(
     database_url: str, archive_server, monkeypatch
 ) -> None:
+    """In December 2026 the day coverage query was the worker's costliest:
+    every log of a day repeats the rows of the one before it, and each read
+    all of them and their reports again. Each saved row and report is read
+    once however many of the day's logs repeat it: 3 logs list 6 rows 16
+    times here."""
     tag = "#2PP"
     with domain_database(database_url) as connection_info:
         story = _story(connection_info, archive_server, monkeypatch, tag)
@@ -242,8 +327,8 @@ def test_day_coverage_never_reads_the_unused_occurrence_table(
         unfinished = story.unfinished_jobs()
         members = story.board_members(day(4))
         board = story.served_board()
-        # Production's 3.7 million battle reports, and the unused table as the
-        # 14 October 2026 vacuum recorded it.
+        # Production's millions of battle reports and saved rows, and the
+        # unused table as the 14 October 2026 vacuum recorded it.
         with psycopg.connect(connection_info) as connection:
             restored = connection.execute(
                 """
@@ -251,6 +336,7 @@ def test_day_coverage_never_reads_the_unused_occurrence_table(
                     'schemaname', current_schema()::text, 'relname', relname,
                     'relpages', relpages, 'reltuples', reltuples)
                 FROM (VALUES ('battle_evidence', 1, 3700000::real),
+                             ('battle_source_rows', 1, 24800000::real),
                              ('battle_log_observation_rows', 0, 0::real))
                     AS stats (relname, relpages, reltuples)
                 """
@@ -271,15 +357,20 @@ def test_day_coverage_never_reads_the_unused_occurrence_table(
                     database, connection, player_id, ranked_day_for(day(3)), start, end
                 )
                 plan = connection.execute(
-                    "EXPLAIN (FORMAT JSON) "
+                    "EXPLAIN (ANALYZE, FORMAT JSON) "
                     + ranked_day_inputs._coverage_sql(),
                     (player_id, start, day(3), end, day(4)),
                 ).fetchone()[0][0]["Plan"]
+                rows = sorted({row for log in coverage for row in log.source_row_ids})
+                reports = connection.execute(
+                    "SELECT count(*) FROM battle_evidence WHERE source_row_id = ANY(%s)",
+                    (rows,),
+                ).fetchone()[0]
         finally:
             database.close()
 
     assert unfinished == []
-    assert restored == [(True,), (True,)]
+    assert restored == [(True,)] * 3
     assert saved == {
         "state": "Complete", "start": 5320, "end": 5120, "next_start": 5120,
         "automatic_loss": 210, "raise": 0, "attacks": 1, "defenses": 1,
@@ -294,6 +385,9 @@ def test_day_coverage_never_reads_the_unused_occurrence_table(
         (log.row_count, len(log.battle_identities), log.has_row_gap, log.valid)
         for log in coverage
     ] == [(4, 4, False, True), (6, 6, False, True), (6, 6, False, True)]
+    assert len(rows) == 6
+    assert _rows_read(plan, "battle_source_rows") == len(rows), plan
+    assert _rows_read(plan, "battle_evidence") == reports, plan
     scans = _scans(plan)
     assert ("Seq Scan", "battle_evidence") not in scans
     assert "battle_log_observation_rows" not in {relation for _, relation in scans}
