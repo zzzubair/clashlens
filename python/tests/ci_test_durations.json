@@ -144,6 +144,7 @@
   "test_league_week.py": 0.1,
   "test_league_week_days_postgres.py": 50.2,
   "test_league_week_postgres.py": 13.2,
+  "test_live_attack_tallies_postgres.py": 9.0,
   "test_live_board_copy_postgres.py": 9.4,
   "test_live_board_league_postgres.py": 2.7,
   "test_live_board_reset_postgres.py": 37.1,
