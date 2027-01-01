@@ -54,7 +54,7 @@ class _Spool:
         reservation.publish(body, digest)
         self.write_handoff(name, payload)
 
-    def iter_handoffs(self) -> list[tuple[str, bytes]]:
+    def iter_handoffs(self, *, tidy: bool = True) -> list[tuple[str, bytes]]:
         return list(self.handoffs.items())
 
     def remove_handoff(self, name: str) -> None:

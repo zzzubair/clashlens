@@ -299,7 +299,8 @@ class SavedResponses:
 
     def _sidecar_exists(self, name: str) -> bool:
         try:
-            return any(item_name == name for item_name, _ in self.spool.iter_handoffs())
+            saved = self.spool.iter_handoffs(tidy=False)
+            return any(item_name == name for item_name, _ in saved)
         except BaseException as error:
             self.spool_health.require_recovery()
             raise HandoffRecoveryRequired(

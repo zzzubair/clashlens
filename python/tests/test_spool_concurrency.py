@@ -462,6 +462,33 @@ def test_closing_waits_for_every_running_removal(
     spool.close()
 
 
+def test_a_begun_save_finishes_while_closing_waits_and_a_new_one_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    begun, late = _bodies(2)
+    reservation = spool.reserve()
+    pool = ThreadPoolExecutor(2)
+    closing = []
+
+    def start_closing(*_args, **_kwargs) -> None:
+        closing.append(pool.submit(spool.close))
+        give_up = time.monotonic() + STUCK
+        while not spool._closed and time.monotonic() < give_up:
+            time.sleep(0.001)
+        with pytest.raises(SpoolError, match="closed"):
+            pool.submit(spool.publish, late, _digest(late), reservation).result(timeout=STUCK)
+
+    _once(monkeypatch, spool, "publish", start_closing)
+    _save_named(spool, begun, "begun")
+    closing[0].result(timeout=STUCK)
+    pool.shutdown()
+
+    reopened = Spool(spool.root, max_body_bytes=64)
+    assert [name for name, _payload in reopened.iter_handoffs()] == ["begun"]
+    assert reopened.final_hashes() == {_digest(begun)}
+
+
 def test_closing_waits_for_a_save_to_write_its_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -527,7 +554,7 @@ def test_a_running_turn_ends_before_closing_and_nothing_new_begins(
                 lambda: _save(spool, first),
             ):
                 with pytest.raises(SpoolError, match="closed"):
-                    begin()
+                    pool.submit(begin).result(timeout=STUCK)
             assert not closing.done()
             assert pool.submit(delete, _digest(second)).result(timeout=STUCK)
             assert not closing.done()
@@ -550,7 +577,8 @@ def test_answers_waiting_for_the_database_add_no_sweep_turns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """1,200 waiting and one orphan: each sidecar is read twice, once to leave
-    its body out and once in the orphan's turn, and a half-written one stays."""
+    its body out and once in the orphan's turn. A half-written one, which a
+    save may still be writing, goes only in a turn, as saves wait then."""
     spool = Spool(tmp_path / "spool", max_body_bytes=64)
     *waiting, orphan = _bodies(1_201)
     for index, body in enumerate(waiting):
@@ -582,6 +610,7 @@ def test_answers_waiting_for_the_database_add_no_sweep_turns(
     reads.clear()
     assert spool.remove_unreferenced(referenced) == 1
     assert asked == [None, None, [_digest(orphan)]] and len(reads) == 2_400
+    assert not half_written.exists()
     assert spool.final_hashes() == set(map(_digest, waiting))
 
 

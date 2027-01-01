@@ -326,8 +326,9 @@ class Spool:
         running, with all their threads, then close. A reopened spool may hold
         the same bytes again, which a deletion still running would remove.
 
-        A thread inside one would wait for itself, so it is refused and the
-        spool stays open. One that raises has ended like any other.
+        The thread that began one would wait for itself, so it is refused and
+        the spool stays open; a helper thread it waits for must not close the
+        spool. One that raises has ended like any other.
         """
         with self._idle:
             if threading.get_ident() in self._busy:
@@ -344,10 +345,12 @@ class Spool:
 
     @contextmanager
     def _working(self, turn: Callable[[], bool] | None = None) -> Iterator[None]:
-        """Have ``close`` wait for this. ``turn`` says whether the running turn
-        this is part of goes on: if so, this may begin while closing waits."""
+        """Have ``close`` wait for this. While it waits, only parts of running
+        work may begin: in the same thread, or while ``turn``, for another
+        thread's part of a deletion batch, says that the batch goes on."""
         with self._idle:
-            if turn is None and self._closed:
+            nested = threading.get_ident() in self._busy
+            if turn is None and self._closed and not nested:
                 raise SpoolError("spool is closed")
             if turn is not None and not turn():
                 raise SpoolError("spool deletion batch is no longer active")
