@@ -156,16 +156,21 @@ def read_lookup(
     return {"tag": tag, "state": state}
 
 
-LATE_IDS = 100
+LATE_LIMIT = 6000
+LATE_PER_PROFILE = 15
+TIE_LIMIT = 50
 _NEWEST_PROFILE_SQL = f"""
     WITH saved AS MATERIALIZED (
         SELECT version.id, version.observed_at
         FROM player_profile_versions AS version
         WHERE version.normalized_tag = (
             SELECT normalized_tag FROM players WHERE id = %(player)s)
+        -- Oldest first, the order their sightings are stored in: after a
+        -- restart the disk reads ahead, which it cannot do backwards.
+        ORDER BY version.observed_at, version.id
     ), noted AS MATERIALIZED (
-        SELECT effect.profile_version_id, effect.observed_at, effect.observation_id,
-               effect.observation_id + {LATE_IDS} * (SELECT count(*) FROM saved) AS last_id
+        SELECT effect.id, effect.profile_version_id, effect.observed_at, effect.observation_id,
+               (SELECT least({LATE_PER_PROFILE} * count(*), {LATE_LIMIT}) FROM saved) AS room
         FROM players AS player
         JOIN collector_response_state AS checked
           ON checked.scope = 'player' AND checked.endpoint = 'profile'
@@ -177,21 +182,30 @@ _NEWEST_PROFILE_SQL = f"""
         LIMIT 1
     ), near AS MATERIALIZED (
         SELECT * FROM noted
-        WHERE last_id >= (SELECT max(observation_id) FROM player_profile_effects)
+        WHERE (SELECT max(id) FROM player_profile_effects) - id <= room
+          AND (SELECT count(*) FROM saved
+               WHERE saved.id > noted.profile_version_id) <= {TIE_LIMIT}
     ), late AS MATERIALIZED (
-        SELECT effect.profile_version_id FROM player_profile_effects AS effect
-        -- Both bounds, each its own subquery: otherwise PostgreSQL expects a
-        -- third of the table and reads all of it.
-        WHERE effect.observation_id > (SELECT observation_id FROM near)
-          AND effect.observation_id <= (SELECT last_id FROM near)
-          -- IS TRUE keeps this a hash lookup instead of a join.
-          AND (effect.profile_version_id IN (SELECT id FROM saved)) IS TRUE
+        SELECT count(*) AS read,
+               -- IS TRUE keeps this a hash lookup instead of a join.
+               array_agg(profile_version_id) FILTER (
+                   WHERE (profile_version_id IN (SELECT id FROM saved)) IS TRUE) AS ids
+        FROM (
+            SELECT profile_version_id FROM player_profile_effects
+            -- A subquery, not a join: PostgreSQL expects a join to match a
+            -- third of the table and reads all of it.
+            WHERE observation_id > (SELECT observation_id FROM near)
+            ORDER BY observation_id
+            LIMIT (SELECT room + 1 FROM near)
+        ) AS sighting
     ), newest AS MATERIALIZED (
-        SELECT saved.id FROM saved LEFT JOIN near ON true
-        WHERE near.last_id IS NULL
+        SELECT saved.id
+        FROM saved
+        LEFT JOIN (near JOIN late ON late.read <= near.room) ON true
+        WHERE near.id IS NULL
            OR saved.id = near.profile_version_id
            OR saved.observed_at >= near.observed_at
-           OR saved.id = ANY (ARRAY(SELECT profile_version_id FROM late))
+           OR saved.id = ANY (late.ids)
            OR (saved.id > near.profile_version_id AND EXISTS (
                    SELECT FROM player_profile_effects AS effect
                    WHERE effect.profile_version_id = saved.id
@@ -236,14 +250,20 @@ def _newest_profile(
     - ``late``, those sighted in a response with a higher id. The collector
       saves a player's responses one at a time and names the latest by time,
       so when it named this one, no saved response was newer: a newer one was
-      saved after it, even an old response that arrived late.
+      saved after it, even an old response that arrived late. This assumes the
+      collector that keeps ``collector_response_state`` (migration 0026) saved
+      every sighting. One from before that table could be newer than the named
+      response and go unseen; production's oldest response is from after it.
     - Those first saved at or after that time, with or without an effect, and
       those with a higher id sighted at exactly that time.
 
-    ``late`` reads every player's sightings since, so it is used only while
-    those span at most LATE_IDS response ids for each of the player's profiles.
-    Past that, or when the named response saved no profile (not found, not
-    processed yet, deleted), every profile is looked up, from indexes alone.
+    ``late`` reads every player's sightings since, at most LATE_PER_PROFILE
+    for each of the player's profiles and LATE_LIMIT in all, and each higher id
+    costs an index search, at most TIE_LIMIT. Within those limits this was
+    never over 2 ms slower than the full search with everything cached. Past
+    them, or when the named response saved no profile (not found, not processed
+    yet, deleted), every profile's last sighting is looked up. That reads
+    indexes, and the table too for rows written since its last vacuum.
     """
     return connection.execute(
         _NEWEST_PROFILE_SQL,
