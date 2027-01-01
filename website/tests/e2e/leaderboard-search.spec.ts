@@ -73,11 +73,15 @@ test("empty searches explain that there is no match", async ({ page }) => {
 });
 
 test.describe("on a touch phone with worst-case players", () => {
-  test.use({ hasTouch: true, isMobile: true });
+  test.use({ hasTouch: true, isMobile: true, timezoneId: "Asia/Tokyo" });
 
   async function openBoard(page: Page, view: "live" | "daily") {
     await page.goto(`/leaderboards/tracked?view=${view}&page=1`);
     await expect(page.locator(".leaderboard-row").first()).toBeVisible();
+    await expect(
+      page.locator(".rankings-stamp time"),
+      "the page's scripts run, so React keeps the names written below",
+    ).toContainText("GMT+9");
     // Safari before 2026 treats a table row's position as static; act the same here.
     await page.addStyleTag({
       content: ".leaderboard-row { position: static !important; }",
