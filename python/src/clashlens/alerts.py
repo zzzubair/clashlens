@@ -200,6 +200,11 @@ UPLOAD_WAIT = 900
 NO_PROGRESS = 120
 # PostgreSQL replays its change log after a crash; the health check waits.
 WARNING_DATABASE_STARTING = 300
+HEALTH_CONTAINERS = ("clashlens-collector", "clashlens-python-worker", "clashlens-postgres")
+HEALTH_FORMAT = (
+    '{{.Name}} {{if eq .Name "clashlens-postgres"}}{{.State.Health.Status}} {{.State.StartedAt.Unix}}'
+    "{{else}}{{.State.Health.FailingStreak}}{{end}}"
+)
 # Minutes after the Reset: collection done, projected inputs, inputs frozen,
 # board readable. Battle logs wait for 05:07:20 (collector_reset), and a
 # Season's opening Reset adds a league history each, at least 3 minutes of
@@ -980,10 +985,11 @@ def observe(
 
     findings["warning"] = early_warning(metrics if metrics_read else {}, state, clock)
 
+    together = [HEALTH_CONTAINERS]
     def check_health() -> None:
         # Sent before and between the slow checks below: Podman kills about
         # three minutes in, and each slow check may take 25 seconds.
-        findings["health"] = health_warning(podman, state)
+        findings["health"] = health_warning(podman, state, together)
         send({"health": findings["health"]})
 
     check_health()
@@ -1189,50 +1195,44 @@ def observe(
     return findings, errors
 
 
-def health_warning(podman: str, state: dict) -> bool | None:
+def health_warning(podman: str, state: dict, together: list) -> bool | None:
     """Warn before a health-check kill: 7 Oct 2026 had none.
 
-    A kill is its own condition, so an open backlog warning never hides one."""
-    reasons, unknown = [], False
-    for container in ("clashlens-collector", "clashlens-python-worker"):
+    A kill is its own condition, so an open backlog warning never hides one.
+    One call reads all of ``together``, or else each is read alone. A call that
+    times out empties it, so a run waits for the one call only once."""
+    reasons, health = [], {}
+    for names in (*together, *((name,) for name in HEALTH_CONTAINERS)):
+        if names[0] in health:
+            continue
         try:
-            result = command(
-                [podman, "inspect", "--format", "{{.State.Health.FailingStreak}}", container]
-            )
-            streak = None if result.returncode else int(result.stdout)
+            inspect = [podman, "inspect", "--format", HEALTH_FORMAT, *names]
+            result, read = command(inspect, 5 if len(names) > 1 else 15), {}
+            for name, *values in map(str.split, result.stdout.splitlines()):
+                if name == "clashlens-postgres":
+                    status, started = values
+                    read[name] = time.time() - int(started) if status == "starting" else 0
+                else:
+                    [read[name]] = map(int, values)
+            if result.returncode == 0 and set(read) == set(names):
+                health |= read
+        except subprocess.TimeoutExpired:
+            together.clear()
         except (OSError, ValueError, subprocess.SubprocessError):
-            streak = None
-        if streak is None:
-            unknown = True
-        elif streak >= WARNING_HEALTH_STREAK:
-            reasons.append(f"{container} failed its last {streak} health checks")
+            continue
+    for name in HEALTH_CONTAINERS[:2]:
+        if health.get(name, 0) >= WARNING_HEALTH_STREAK:
+            reasons.append(f"{name} failed its last {health[name]} health checks")
     # A database still starting is replaying its change log after a crash; its
     # startup check stops it only once the replay stops advancing.
-    try:
-        result = command(
-            [
-                podman,
-                "inspect",
-                "--format",
-                "{{.State.Health.Status}} {{.State.StartedAt.Unix}}",
-                "clashlens-postgres",
-            ]
+    if (starting := health.get("clashlens-postgres", 0)) >= WARNING_DATABASE_STARTING:
+        reasons.append(
+            f"clashlens-postgres has been starting for {int(starting // 60)} minutes,"
+            " probably replaying its change log; ./ops logs postgres shows its progress"
         )
-        if result.returncode:
-            raise ValueError
-        status, started = result.stdout.split()
-        starting = time.time() - int(started) if status == "starting" else 0
-    except (OSError, ValueError, subprocess.SubprocessError):
-        unknown = True
-    else:
-        if starting >= WARNING_DATABASE_STARTING:
-            reasons.append(
-                f"clashlens-postgres has been starting for {int(starting // 60)} minutes,"
-                " probably replaying its change log; ./ops logs postgres shows its progress"
-            )
     if reasons:
         state.setdefault("details", {})["health"] = "Now: " + "; ".join(reasons)
-    return True if reasons else (None if unknown else False)
+    return True if reasons else (None if len(health) < len(HEALTH_CONTAINERS) else False)
 
 
 def reset_stages(
