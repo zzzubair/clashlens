@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { battles, formatRate, starRate, type ArmyRow } from "../lib/army-stats";
 import type { ArmyVariantExamples } from "../lib/contracts";
+import { formatNumber } from "../lib/number-format";
 import type { VariantExamplesResponse } from "../lib/variant-examples-data";
 import { ArmyPortraits } from "./ArmyPortraits";
 
@@ -93,7 +94,7 @@ export function ArmyDetail({
           </div>
           <div>
             <dt>Battles</dt>
-            <dd>{row.usageCount.toLocaleString()}</dd>
+            <dd>{formatNumber(row.usageCount)}</dd>
           </div>
         </dl>
         <p className="analytics-sheet-note">
@@ -268,7 +269,7 @@ export function ExampleArmies({
                   <strong>
                     {((attacks ? group.attacks / attacks : 0) * 100).toFixed(1)}%
                   </strong>{" "}
-                  {group.attacks.toLocaleString()}{" "}
+                  {formatNumber(group.attacks)}{" "}
                   {group.attacks === 1 ? "attack" : "attacks"}
                 </p>
                 <a

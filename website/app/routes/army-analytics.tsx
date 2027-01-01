@@ -42,6 +42,7 @@ import { publicPageMeta } from "../lib/blog";
 import type { WebsiteErrorResponse } from "../lib/contracts";
 import { seasonDates, unavailableSeasonDates } from "../lib/season-end";
 import { utcDate } from "../lib/date-format";
+import { formatNumber } from "../lib/number-format";
 import type { Route } from "./+types/army-analytics";
 
 export function links() {
@@ -359,7 +360,7 @@ const usageLabels: Record<string, string> = {
 function populationDescription(population: string) {
   if (population === "all") return "all players";
   if (population.startsWith("top-"))
-    return `top-${Number(population.slice(4)).toLocaleString()} players`;
+    return `top-${formatNumber(Number(population.slice(4)))} players`;
   return "the selected players";
 }
 
@@ -596,10 +597,10 @@ function ResultCell({
                 null,
               ]
             : column === "quantity"
-              ? [row.quantity?.toLocaleString() ?? "–", null]
+              ? [row.quantity == null ? "–" : formatNumber(row.quantity), null]
               : [
-                  row.usageCount.toLocaleString(),
-                  `of ${row.usageDenominator.toLocaleString()}`,
+                  formatNumber(row.usageCount),
+                  `of ${formatNumber(row.usageDenominator)}`,
                 ];
   // Usage is a bar on the stated usage scale, so close shares look apart. The
   // 3-star rate and trophies per attack each show one signed difference from
@@ -720,7 +721,7 @@ function ArmyResultRow({
           )}
           {armies ? (
             <small className="analytics-name-battles" aria-hidden="true">
-              {row.usageCount.toLocaleString("en")} battles
+              {formatNumber(row.usageCount)} battles
             </small>
           ) : null}
         </div>
@@ -1069,7 +1070,7 @@ export default function ArmyAnalyticsRoute() {
                   .filter((count) => !snapshot || count <= snapshot.playerCount)
                   .map((count) => (
                     <option key={count} value={`top-${count}`}>
-                      Top {count.toLocaleString()}
+                      Top {formatNumber(count)}
                     </option>
                   ))
               )}
@@ -1370,7 +1371,7 @@ export default function ArmyAnalyticsRoute() {
                 className="show-all analytics-show-all"
                 onClick={() => setShownAll(listKey)}
               >
-                Show all {rows.length.toLocaleString()}
+                Show all {formatNumber(rows.length)}
               </button>
               <noscript>
                 <style>
@@ -1384,8 +1385,8 @@ export default function ArmyAnalyticsRoute() {
           {analytics.pagination ? (
             <div className="analytics-pages">
               <span>
-                Showing {analytics.rows.length.toLocaleString()} of{" "}
-                {analytics.pagination.totalRows.toLocaleString()}{" "}
+                Showing {formatNumber(analytics.rows.length)} of{" "}
+                {formatNumber(analytics.pagination.totalRows)}{" "}
                 {analytics.pagination.totalRows === 1 ? "result" : "results"}
                 {analytics.pagination.totalRows > analytics.rows.length
                   ? ". Sorting applies to this page."
@@ -1405,13 +1406,13 @@ export default function ArmyAnalyticsRoute() {
             <summary>How these are counted</summary>
             <div className="analytics-coverage" role="group" aria-label="Battle coverage">
               <span>
-                Battle records <strong>{recordedBattleRecords.toLocaleString()}</strong>
+                Battle records <strong>{formatNumber(recordedBattleRecords)}</strong>
               </span>
               <span>
-                Included <strong>{includedBattleRecords.toLocaleString()}</strong>
+                Included <strong>{formatNumber(includedBattleRecords)}</strong>
               </span>
               <span>
-                Excluded <strong>{excludedBattleRecords.toLocaleString()}</strong>
+                Excluded <strong>{formatNumber(excludedBattleRecords)}</strong>
               </span>
             </div>
             {armyTypes || excludedBattleRecords > 0 || partialArmies > 0 ? (
@@ -1422,7 +1423,7 @@ export default function ArmyAnalyticsRoute() {
                     ? "Excluded: opponent or army details missing. "
                     : null}
                 {partialArmies > 0
-                  ? `${partialArmies.toLocaleString()} of the included armies ${partialArmies === 1 ? "is" : "are"} partly readable. Known troops, spells and equipment count; unknown items do not.`
+                  ? `${formatNumber(partialArmies)} of the included armies ${partialArmies === 1 ? "is" : "are"} partly readable. Known troops, spells and equipment count; unknown items do not.`
                   : null}
               </p>
             ) : null}

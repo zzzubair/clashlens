@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { TrackedPlayerEntry } from "../lib/contracts";
+import { formatNumber } from "../lib/number-format";
 import { canonicalPlayerPath } from "../lib/player-tag";
 import type { BackTarget } from "./BackLink";
 import { TrophyMark } from "./LeaderboardShared";
@@ -40,7 +41,7 @@ export function StandingsCells({
     <>
       <td className="rank-cell" data-label="Rank">
         <span className="rank-mark">
-          {rankings ? entry.rank.toLocaleString() : entry.rank}
+          {rankings ? formatNumber(entry.rank) : entry.rank}
         </span>
       </td>
       {compared ? (
@@ -92,7 +93,7 @@ export function StandingsCells({
       {beforeTrophies}
       <td className="trophy-cell" data-label="Trophies">
         <TrophyMark />
-        <strong>{entry.trophies.toLocaleString()}</strong>
+        <strong>{formatNumber(entry.trophies)}</strong>
       </td>
     </>
   );

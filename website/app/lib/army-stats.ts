@@ -1,4 +1,5 @@
 import type { ArmyAnalytics } from "./contracts";
+import { formatNumber } from "./number-format";
 
 /** One Armies page row: an army, a variant of one, or a unit. */
 export type ArmyRow = ArmyAnalytics["rows"][number];
@@ -21,5 +22,5 @@ export function formatRate(value: number) {
 }
 
 export function battles(count: number) {
-  return `${count.toLocaleString()} ${count === 1 ? "battle" : "battles"}`;
+  return `${formatNumber(count)} ${count === 1 ? "battle" : "battles"}`;
 }
