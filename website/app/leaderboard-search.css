@@ -443,8 +443,8 @@
   }
 
   /* As wide as "Current season", not the longest dates behind it, so the
-     search gets the rest. */
-  .rankings-find > .season-menu:has(option[value=""]:checked) {
+     search, or an older Reset day's rank box, gets the rest. */
+  .rankings-find > .season-menu:has(option:is([value=""], [value="at-reset"]):checked) {
     flex-basis: 9.75rem;
   }
 
@@ -598,7 +598,7 @@
     background-position: right 0.35rem center;
   }
 
-  .rankings-find > .season-menu:has(option[value=""]:checked) {
+  .rankings-find > .season-menu:has(option:is([value=""], [value="at-reset"]):checked) {
     flex-basis: 9.4rem;
   }
 }
