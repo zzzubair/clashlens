@@ -7,6 +7,6 @@ BEGIN;
 -- Empty for any list saved before this column existed.
 ALTER TABLE season_list_finishes ADD COLUMN name text;
 
-INSERT INTO clash_lens_schema_migrations(version) VALUES (190)
+INSERT INTO clash_lens_schema_migrations(version) VALUES (191)
 ON CONFLICT (version) DO NOTHING;
 COMMIT;
