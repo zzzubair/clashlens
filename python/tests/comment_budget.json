@@ -196,7 +196,7 @@
   "python/tests/test_collector_proxy.py": 25,
   "python/tests/test_collector_readiness.py": 11,
   "python/tests/test_collector_unchanged_spool_postgres.py": 26,
-  "python/tests/test_collector_upload_slots.py": 14,
+  "python/tests/test_collector_upload_slots.py": 12,
   "python/tests/test_collector_uploads_postgres.py": 32,
   "python/tests/test_completeness_alert_postgres.py": 7,
   "python/tests/test_coverage_single_read_postgres.py": 10,

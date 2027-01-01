@@ -120,6 +120,8 @@ def deserialize_handoff(payload: bytes) -> tuple[ResponseHandoff, bool]:
 
 
 class SavedResponses:
+    """Each player and request type has its own lock, kept only while a save uses it."""
+
     def __init__(
         self,
         *,
@@ -134,7 +136,6 @@ class SavedResponses:
         self.spool_health = spool_health
         self.database_call = database_call
         self._count = count
-        # One per player and request type, kept only while a save uses it.
         self._handoff_locks: WeakValueDictionary[Identity, asyncio.Lock] = WeakValueDictionary()
         self._turns = CommitTurns()
         self._later: dict[asyncio.Task[None], int | None] = {}

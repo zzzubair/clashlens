@@ -112,7 +112,7 @@ def test_unchanged_profile_is_recorded_without_saving_its_bytes(
 def test_an_unchanged_answer_passes_another_players_save_that_waits_for_cleanup(
     database_url: str, tmp_path: Path
 ) -> None:
-    # Saves of these two once took turns on one of 4,096 shared locks.
+    """Saves of these two players once took turns on one of 4,096 shared locks."""
     held_tag, other_tag = "#2P0P", "#2P2G"
 
     class Profiles(_Profiles):

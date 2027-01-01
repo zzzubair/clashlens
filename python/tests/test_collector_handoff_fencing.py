@@ -392,6 +392,8 @@ def test_only_known_unchanged_responses_skip_the_spool() -> None:
 
 @pytest.mark.parametrize("confirmed", [True, False])
 def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held(confirmed: bool) -> None:
+    """#2P0P and #2P2G once shared one of 4,096 save locks."""
+
     class CompactingStore(_Store):
         checks = 0
 
@@ -403,7 +405,6 @@ def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held(confirmed: b
     store = CompactingStore(spool)
     collector = _collector(spool, store, _Client(spool))
     now = datetime.now(UTC)
-    # These two once shared one of 4,096 save locks.
     held, other = (CollectorWork(1, tag, now) for tag in ("#2P0P", "#2P2G"))
     publishing, release = threading.Event(), threading.Event()
     publish = spool.publish_handoff
@@ -451,6 +452,7 @@ def test_unrelated_players_skip_the_spool_while_a_save_lock_is_held(confirmed: b
 
 @pytest.mark.parametrize("cancelled", ["holder", "waiter"])
 def test_cancelling_a_save_keeps_the_players_others_in_order(cancelled: str) -> None:
+    """A cancelled holder's answer reached the disk, so nothing passes it before a restart."""
     spool = _Spool()
     store = _Store(spool)
     bodies = [b"first", b"second", b"third"]
@@ -486,7 +488,6 @@ def test_cancelling_a_save_keeps_the_players_others_in_order(cancelled: str) -> 
     hashes = [hashlib.sha256(body).hexdigest() for body in bodies]
     saved = [handoff.response_hash for handoff in store.handoffs]
     if cancelled == "holder":
-        # Its answer reached the disk, so nothing passes it before a restart.
         assert isinstance(results[0], asyncio.CancelledError)
         assert results[1:] == [["capacity_paused"]] * 2
         assert saved == []
