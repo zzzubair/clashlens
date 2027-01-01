@@ -198,7 +198,7 @@ class _Store:
     def applied_occurrence_keys(self, _keys: list[str]) -> set[str]:
         return set()
 
-    def referenced_spool_hashes(self) -> set[str]:
+    def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
         return self.referenced
 
 

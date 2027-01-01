@@ -7,10 +7,12 @@ import os
 import stat
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum
+from itertools import batched, groupby
 from pathlib import Path
-from time import time
+from time import sleep, time
 from typing import Any, Self
 
 from .filesystem import filesystem_capacity
@@ -26,6 +28,7 @@ class SpoolError(RuntimeError):
 # Repairs cannot see reservations held in the collector's process, and are
 # rare, so a bounded overrun stands in for sharing them.
 REPAIR_ALLOWANCE = 32
+_SWEEP_BATCH_SIZE, _SWEEP_THREADS = 500, 40
 
 
 def _fsync_dir(fd: int) -> None:
@@ -946,41 +949,19 @@ class Spool:
             self._count_final(removed=info.st_size)
         return True
 
-    def _delete_many(self, digests: set[str]) -> int:
-        prefix_fds: dict[str, int] = {}
-        deleted = 0
+    def _delete_in_folder(self, names: list[str]) -> int:
+        """Unlink files of one folder, then flush it once, even after an error."""
         try:
-            delete_error: BaseException | None = None
-            for digest in sorted(digests):
-                try:
-                    prefix = digest[:2]
-                    prefix_fd = prefix_fds.get(prefix)
-                    if prefix_fd is None:
-                        try:
-                            prefix_fd = self._sub_dir_fd("sha256", prefix)
-                        except FileNotFoundError:
-                            continue
-                        prefix_fds[prefix] = prefix_fd
-                    if self._unlink_final(digest, prefix_fd):
-                        deleted += 1
-                except BaseException as error:  # noqa: BLE001
-                    delete_error = error
-                    break
-            sync_error: BaseException | None = None
-            for prefix in sorted(prefix_fds):
-                try:
-                    _fsync_dir(prefix_fds[prefix])
-                except BaseException as error:  # noqa: BLE001
-                    if sync_error is None:
-                        sync_error = error
-            if delete_error is not None:
-                raise delete_error
-            if sync_error is not None:
-                raise sync_error
-            return deleted
+            prefix_fd = self._sub_dir_fd("sha256", names[0][:2])
+        except FileNotFoundError:
+            return 0
+        try:
+            try:
+                return sum(self._unlink_final(digest, prefix_fd) for digest in names)
+            finally:
+                _fsync_dir(prefix_fd)
         finally:
-            for prefix_fd in prefix_fds.values():
-                os.close(prefix_fd)
+            os.close(prefix_fd)
 
     def delete_if_unreferenced(self, digest: str) -> bool:
         self._final(digest)
@@ -1014,34 +995,41 @@ class Spool:
             finally:
                 active = False
 
-    def remove_unreferenced(self, referenced: Callable[[], set[str]]) -> int:
+    def remove_unreferenced(self, referenced: Callable[..., set[str]]) -> int:
         """Delete every body no sidecar or database row names.
 
-        The files are listed before saves are held off: with other threads
-        busy, listing 67,500 took up to 53 s. One saved since waits for the
-        next sweep, and the list only says what to ask about.
+        Listing every file and asking about them all only says which to ask
+        about again, so saves go on meanwhile. Those go in turns, and saves go
+        on between two turns: on 1 January 2027 one turn for them all held
+        saves off for up to 71 s on a busy machine.
 
-        Both answers are read inside the barrier, sidecars first: a hash whose
-        sidecar was removed before this scan has its upload row committed
-        already, so the later database read sees it. Answers read outside the
-        barrier can miss that commit and delete a body an upload still needs.
+        Both answers that count are read inside the barrier, sidecars first: a
+        hash whose sidecar was removed before this scan has its upload row
+        committed already, so the later database read sees it. Answers read
+        outside the barrier can miss that commit and delete a body an upload
+        still needs.
         """
         listed = self.final_hashes()
-        with self._barrier.cleanup():
-            handed_off = self._handoff_hashes_locked()
-            recorded = referenced()
-            return self._delete_many(
-                {
+        deleted = 0
+        for index, turn in enumerate(batched(sorted(listed - referenced()), _SWEEP_BATCH_SIZE)):
+            if index:
+                sleep(0.1)
+            with self._barrier.cleanup():
+                handed_off = self._handoff_hashes_locked()
+                recorded = referenced(list(turn))
+                orphans = [
                     digest
-                    for digest in listed
+                    for digest in turn
                     if may_delete(
                         raw_body_stage(
-                            handed_off=digest in handed_off,
-                            recorded=digest in recorded,
+                            handed_off=digest in handed_off, recorded=digest in recorded
                         )
                     )
-                }
-            )
+                ]
+                folders = [list(names) for _, names in groupby(orphans, lambda name: name[:2])]
+                with ThreadPoolExecutor(_SWEEP_THREADS) as pool:
+                    deleted += sum(pool.map(self._delete_in_folder, folders))
+        return deleted
 
     def delete(self, digest: str) -> bool:
         self._final(digest)

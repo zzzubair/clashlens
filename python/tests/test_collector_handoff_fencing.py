@@ -38,7 +38,7 @@ def test_recovery_replays_applied_then_received_order(
             assert serialized
             self.replayed.append(handoff.occurrence_key)
 
-        def referenced_spool_hashes(self) -> set[str]:
+        def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
             return set()
 
     spool = Spool(tmp_path / "spool", max_body_bytes=1024)
@@ -227,7 +227,7 @@ def test_normal_upload_shutdown_finishes_owned_upload_and_removes_its_raw_body(
             self.local_deleted |= deleted
             return len(deleted)
 
-        def referenced_spool_hashes(self) -> set[str]:
+        def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
             return digests - self.local_deleted
 
     store = UploadStore()

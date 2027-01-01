@@ -41,7 +41,7 @@ def test_slow_spool_cleanup_read_does_not_block_either_readiness(tmp_path) -> No
     release = threading.Event()
 
     class SlowReferenceStore(_Store):
-        def referenced_spool_hashes(self) -> set[str]:
+        def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
             reading.set()
             assert release.wait(timeout=10)
             return set()
@@ -65,7 +65,7 @@ def test_slow_spool_cleanup_read_does_not_block_either_readiness(tmp_path) -> No
 
 def test_spool_cleanup_read_over_its_time_limit_skips_one_sweep(tmp_path) -> None:
     class TimedOutStore(_Store):
-        def referenced_spool_hashes(self) -> set[str]:
+        def referenced_spool_hashes(self, _among: list[str] | None = None) -> set[str]:
             raise psycopg.errors.QueryCanceled("statement timeout")
 
     fake = _Spool()

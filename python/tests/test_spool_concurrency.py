@@ -10,7 +10,7 @@ import random
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
@@ -165,9 +165,49 @@ def test_the_sweep_lists_files_without_holding_off_a_save(
 
     _once(monkeypatch, os, "listdir", lambda *_a, **_k: _in_another_thread(save_both))
 
-    assert spool.remove_unreferenced(lambda: {_digest(committed)}) == 1
+    assert spool.remove_unreferenced(lambda *_: {_digest(committed)}) == 1
 
     assert spool.final_hashes() == {_digest(sighted), _digest(committed)}
+
+
+def test_saves_go_on_while_a_long_sweep_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each file is asked about once more, in its own turn: one a save named
+    since the sweep began stays. 1,200 files must take more than one turn."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    bodies = _bodies(1_201)
+    new, orphans = bodies[0], sorted(map(_digest, bodies[1:]))
+    for body in bodies[1:]:
+        path = spool.root / "sha256" / _digest(body)[:2] / _digest(body)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        path.write_bytes(body)
+    spool.reconcile()
+    last = next(body for body in bodies if _digest(body) == orphans[-1])
+    saved: list[Future[None]] = []
+    found_done: list[bool] = []
+    monkeypatch.setattr(
+        spool_module, "sleep", lambda _pause: saved[0].result(timeout=STUCK), raising=False)
+
+    def save_both() -> None:
+        for body, name in ((new, "new"), (last, "last")):
+            with spool.reserve() as reservation:
+                spool.publish_handoff(body, _digest(body), name, json.dumps(
+                    {"response_hash": _digest(body)}).encode(), reservation)
+
+    with ThreadPoolExecutor(1) as pool:
+        def referenced(_among: list[str] | None = None) -> set[str]:
+            found_done.append(bool(saved) and saved[0].done())
+            if spool._barrier._cleaning and not saved:
+                saved.append(pool.submit(save_both))
+            return set()
+
+        assert spool.remove_unreferenced(referenced) == 1_199
+
+    assert found_done[-1], "the save waited for the whole sweep"
+    assert spool.final_hashes() == {_digest(new), _digest(last)}
+    assert _counted(spool) == {
+        "final_bytes": 128, "final_objects": 2, "temporary_bytes": 0, "temporary_objects": 0}
 
 
 def _disk(spool: Spool, size: int, inodes: int, seen: list[tuple[int, int]]):
@@ -336,7 +376,7 @@ def test_the_sweep_refuses_a_name_that_is_no_regular_file(tmp_path: Path, kind: 
         os.mkfifo(path)
 
     with pytest.raises(SpoolError, match="unsafe final spool path"):
-        spool.remove_unreferenced(set)
+        spool.remove_unreferenced(lambda *_: set())
 
     assert os.path.lexists(path)
     assert outside.read_bytes() == body
@@ -628,7 +668,7 @@ def test_locks_are_taken_in_order_and_counts_without_file_calls(
     spool.publish(third, _digest(third))
     assert not spool.delete_if_unreferenced(_digest(first))
     assert spool.delete_if_unreferenced(_digest(second))
-    assert spool.remove_unreferenced(set) == 1
+    assert spool.remove_unreferenced(lambda *_: set()) == 1
     spool.probe_writable()
     spool.reconcile()
     assert spool.cleanup_stale(60) == 0
