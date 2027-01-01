@@ -415,6 +415,30 @@ def test_each_migration_records_exactly_its_filename_version(database_url: str) 
             versions = recorded_versions
 
 
+def test_collector_work_is_cleaned_within_a_reset_at_production_size(
+    database_url: str,
+) -> None:
+    """Each Reset leaves about 90,000 dead rows, and every poll for waiting work
+    reads them until PostgreSQL cleans the table. At the 3.33 million rows of
+    1 January 2027 the default setting waited for 665,000, nearly six days."""
+    with domain_database(database_url) as connection_info:
+        with psycopg.connect(connection_info) as connection:
+            dead_rows_allowed = connection.execute(
+                """
+                SELECT (used.setting ->> 'autovacuum_vacuum_threshold')::float
+                       + 3330000 * (used.setting ->> 'autovacuum_vacuum_scale_factor')::float
+                FROM pg_class AS work, LATERAL (
+                    SELECT jsonb_object_agg(name, setting)
+                           || coalesce((SELECT jsonb_object_agg(option_name, option_value)
+                                        FROM pg_options_to_table(work.reloptions)), '{}') AS setting
+                    FROM pg_settings WHERE name LIKE 'autovacuum_vacuum_%'
+                ) AS used
+                WHERE work.oid = 'collector_work'::regclass
+                """
+            ).fetchone()[0]
+    assert dead_rows_allowed < 90_000
+
+
 def test_privileged_functions_pin_search_path_with_pg_temp_last(database_url: str) -> None:
     with migrated_production_database(
         database_url, include_compact_collector=True
