@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import cache
+from functools import cache, lru_cache
 
 HISTORICAL_TROPHY_ALLOCATION_RULE_VERSION = "legend-trophy-allocation-v1"
 TROPHY_ALLOCATION_RULE_VERSION = "legend-trophy-allocation-v2"
@@ -321,8 +321,18 @@ def ranked_day_for(
         raise DomainRuleError(
             "invalid_event_timestamp", "battle timestamp must include a UTC offset"
         )
-    confirmed = anchor or _bootstrap_anchor()
     observed = timestamp.astimezone(UTC)
+    return _ranked_day_kept(observed) if anchor is None else _ranked_day(observed, anchor)
+
+
+@lru_cache(maxsize=1024)
+def _ranked_day_kept(observed: datetime) -> RankedDay:
+    """``ranked_day_for`` a UTC time, kept for the last times asked: a page
+    asks for its own ``now`` once per player or battle, thousands of times."""
+    return _ranked_day(observed, _bootstrap_anchor())
+
+
+def _ranked_day(observed: datetime, confirmed: SeasonAnchor) -> RankedDay:
     elapsed = observed - confirmed.current_start
     season_offset = elapsed // SEASON_DURATION
     season_start = confirmed.current_start + season_offset * SEASON_DURATION
