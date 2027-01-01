@@ -10,7 +10,7 @@ import random
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from functools import partial
 from pathlib import Path
 
@@ -392,6 +392,197 @@ def test_no_reservation_is_granted_once_the_spool_closes(
         spool.reserve()
 
     assert not spool._reservations
+
+
+def _save_named(spool: Spool, body: bytes, name: str) -> None:
+    with spool.reserve() as reservation:
+        spool.publish_handoff(body, _digest(body), name, json.dumps(
+            {"response_hash": _digest(body)}).encode(), reservation)
+
+
+def _delete_in_a_batch(spool: Spool, *digests: str) -> None:
+    with spool.delete_unreferenced_batch() as delete, ThreadPoolExecutor(1) as pool:
+        for digest in digests:
+            pool.submit(delete, digest).result()
+
+
+REMOVALS: dict[str, Callable[[Spool, bytes], object]] = {
+    "sweep": lambda spool, _body: spool.remove_unreferenced(lambda *_: set()),
+    "one unreferenced": lambda spool, body: spool.delete_if_unreferenced(_digest(body)),
+    "one": lambda spool, body: spool.delete(_digest(body)),
+    "batch": lambda spool, body: _delete_in_a_batch(spool, _digest(body)),
+    "stale files": lambda spool, _body: spool.cleanup_stale(60),
+    "a save's own file": lambda spool, _body: _save(spool, _bodies(2)[1]),
+    "a probe's own file": lambda spool, _body: spool.probe_writable(),
+}
+
+
+@pytest.mark.parametrize("path", REMOVALS)
+def test_closing_waits_for_every_running_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A removal stops just before its unlink. Meanwhile the spool is closed
+    and reopened, and the same answer is saved again with a new sidecar."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    (body,) = _bodies(1)
+    _save(spool, body)
+    if path == "stale files":
+        stale = spool.root / "tmp" / "left.tmp"
+        stale.write_bytes(body)
+        os.utime(stale, (0, 0))
+        spool.reconcile()
+    stopped, go_on = threading.Event(), threading.Event()
+
+    def stop(*_args, **_kwargs) -> None:
+        stopped.set()
+        assert go_on.wait(timeout=STUCK)
+
+    _once(monkeypatch, os, "unlink", stop)
+
+    def close_and_save_again() -> Spool:
+        spool.close()
+        reopened = Spool(spool.root, max_body_bytes=64)
+        _save_named(reopened, body, "again")
+        return reopened
+
+    with ThreadPoolExecutor(2) as pool:
+        removal = pool.submit(REMOVALS[path], spool, body)
+        assert stopped.wait(timeout=STUCK)
+        closing = pool.submit(close_and_save_again)
+        wait([closing], timeout=0.5)
+        go_on.set()
+        removal.result(timeout=STUCK)
+        reopened = closing.result(timeout=STUCK)
+
+    assert [name for name, _payload in reopened.iter_handoffs()] == ["again"]
+    assert reopened.verify(_digest(body)) == body
+    counted = _counted(reopened)
+    reopened.reconcile()
+    assert counted == _counted(reopened)
+    spool.close()
+
+
+def test_closing_waits_for_a_save_to_write_its_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise the reopened spool's sweep finds bytes nothing names yet, and
+    the sidecar that follows names bytes that are gone."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    (body,) = _bodies(1)
+    stopped, go_on = threading.Event(), threading.Event()
+    original = spool.write_handoff
+
+    def write_later(name: str, payload: bytes) -> None:
+        folder = os.open(spool.root / ".handoff", os.O_RDONLY)
+        stopped.set()
+        assert go_on.wait(timeout=STUCK)
+        monkeypatch.setattr(spool, "_sub_dir_fd", lambda *_parts: folder)
+        original(name, payload)
+        monkeypatch.undo()
+
+    monkeypatch.setattr(spool, "write_handoff", write_later)
+
+    def close_and_sweep() -> Spool:
+        spool.close()
+        reopened = Spool(spool.root, max_body_bytes=64)
+        reopened.remove_unreferenced(lambda *_: set())
+        return reopened
+
+    with ThreadPoolExecutor(2) as pool:
+        save = pool.submit(_save_named, spool, body, "one")
+        assert stopped.wait(timeout=STUCK)
+        closing = pool.submit(close_and_sweep)
+        wait([closing], timeout=0.5)
+        go_on.set()
+        save.result(timeout=STUCK)
+        reopened = closing.result(timeout=STUCK)
+
+    assert [name for name, _payload in reopened.iter_handoffs()] == ["one"]
+    assert reopened.verify(_digest(body)) == body
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_running_turn_ends_before_closing_and_nothing_new_begins(
+    tmp_path: Path, fails: bool
+) -> None:
+    """Its threads still delete what they were given. A close from inside it
+    is refused, not left waiting for itself, and one that raises has ended."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    first, second, kept = _bodies(3)
+    for body in (first, second, kept):
+        _save(spool, body)
+    pool = ThreadPoolExecutor(2)
+    try:
+        with spool.delete_unreferenced_batch() as delete:
+            with pytest.raises(SpoolError, match="inside its own work"):
+                spool.close()
+            assert delete(_digest(first))
+            closing = pool.submit(spool.close)
+            give_up = time.monotonic() + STUCK
+            while not spool._closed and time.monotonic() < give_up:
+                time.sleep(0.001)
+            for begin in (
+                lambda: spool.delete(_digest(kept)),
+                lambda: spool.cleanup_stale(60),
+                lambda: _save(spool, first),
+            ):
+                with pytest.raises(SpoolError, match="closed"):
+                    begin()
+            assert not closing.done()
+            assert pool.submit(delete, _digest(second)).result(timeout=STUCK)
+            assert not closing.done()
+            if fails:
+                raise LookupError
+    except LookupError:
+        assert fails
+    closing.result(timeout=STUCK)
+    pool.shutdown()
+
+    for path in ("sweep", "one unreferenced", "batch", "stale files", "a probe's own file"):
+        with pytest.raises((SpoolError, OSError)):
+            REMOVALS[path](spool, kept)
+    with pytest.raises(SpoolError, match="no longer active"):
+        delete(_digest(kept))
+    assert Spool(spool.root, max_body_bytes=64).final_hashes() == {_digest(kept)}
+
+
+def test_answers_waiting_for_the_database_add_no_sweep_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1,200 waiting and one orphan: each sidecar is read twice, once to leave
+    its body out and once in the orphan's turn, and a half-written one stays."""
+    spool = Spool(tmp_path / "spool", max_body_bytes=64)
+    *waiting, orphan = _bodies(1_201)
+    for index, body in enumerate(waiting):
+        digest = _digest(body)
+        folder = spool.root / "sha256" / digest[:2]
+        folder.mkdir(mode=0o700, exist_ok=True)
+        (folder / digest).write_bytes(body)
+        (spool.root / ".handoff" / f"{index:04}").write_text(json.dumps({"response_hash": digest}))
+    half_written = spool.root / ".handoff" / "handoff-save.tmp"
+    half_written.write_bytes(b"{")
+    original, reads = Spool._read_all, []
+
+    def read(fd, limit=None):
+        reads.append(fd)
+        return original(fd, limit)
+
+    monkeypatch.setattr(Spool, "_read_all", staticmethod(read))
+    asked = []
+
+    def referenced(among: list[str] | None = None) -> set[str]:
+        asked.append(among)
+        return set()
+
+    assert spool.remove_unreferenced(referenced) == 0
+    assert asked == [None] and len(reads) == 1_200
+    assert half_written.exists()
+
+    _save(spool, orphan)
+    reads.clear()
+    assert spool.remove_unreferenced(referenced) == 1
+    assert asked == [None, None, [_digest(orphan)]] and len(reads) == 2_400
+    assert spool.final_hashes() == set(map(_digest, waiting))
 
 
 @pytest.mark.parametrize("seed", range(4))

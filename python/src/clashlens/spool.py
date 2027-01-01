@@ -8,7 +8,7 @@ import stat
 import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager
 from enum import Enum
 from itertools import batched, groupby
 from pathlib import Path
@@ -226,7 +226,7 @@ class Spool:
        call runs under it. This spool's own temporary files go by name in
        ``_temporary_sizes``, each with its body's size, from before it exists;
        ``_actual_counts`` holds the final files and everyone else's temporary
-       ones.
+       ones. ``_busy`` names each thread ``close`` must wait for.
 
     Another process can save or delete the same bytes at any moment, so a
     name in ``sha256/`` only ever changes in one step (link, rename or
@@ -268,6 +268,8 @@ class Spool:
         self._barrier = PublicationBarrier()
         self._prefix_locks = tuple(threading.Lock() for _ in range(256))
         self._counts_lock = threading.Lock()
+        self._idle = threading.Condition(self._counts_lock)
+        self._busy: list[int] = []
         self._reservations: dict[int, SpoolReservation] = {}
         self._released_bytes = self._released_objects = 0
         self._temporary_prefix = f"evidence-{os.getpid()}-{os.urandom(6).hex()}-"
@@ -320,14 +322,42 @@ class Spool:
             os.close(control_fd)
 
     def close(self) -> None:
-        with self._counts_lock:
-            if self._closed:
-                return
+        """Let no new save, deletion or cleanup turn begin, wait for those
+        running, with all their threads, then close. A reopened spool may hold
+        the same bytes again, which a deletion still running would remove.
+
+        A thread inside one would wait for itself, so it is refused and the
+        spool stays open. One that raises has ended like any other.
+        """
+        with self._idle:
+            if threading.get_ident() in self._busy:
+                raise SpoolError("spool cannot close inside its own work")
             self._closed = True
+            while self._busy:
+                self._idle.wait()
             self._reservations.clear()
         with self._capacity_mutex:
-            os.close(self._capacity)
-            os.close(self._root_fd)
+            if self._root_fd >= 0:
+                os.close(self._capacity)
+                root_fd, self._root_fd = self._root_fd, -1
+                os.close(root_fd)
+
+    @contextmanager
+    def _working(self, turn: Callable[[], bool] | None = None) -> Iterator[None]:
+        """Have ``close`` wait for this. ``turn`` says whether the running turn
+        this is part of goes on: if so, this may begin while closing waits."""
+        with self._idle:
+            if turn is None and self._closed:
+                raise SpoolError("spool is closed")
+            if turn is not None and not turn():
+                raise SpoolError("spool deletion batch is no longer active")
+            self._busy.append(threading.get_ident())
+        try:
+            yield
+        finally:
+            with self._idle:
+                self._busy.remove(threading.get_ident())
+                self._idle.notify_all()
 
     def _sub_dir_fd(self, *parts: str) -> int:
         fd = os.dup(self._root_fd)
@@ -426,7 +456,9 @@ class Spool:
         finally:
             os.close(handoff_fd)
 
-    def iter_handoffs(self) -> list[tuple[str, bytes]]:
+    def iter_handoffs(self, *, tidy: bool = True) -> list[tuple[str, bytes]]:
+        """Each sidecar. ``tidy`` removes half-written ones, so a caller that
+        doesn't hold saves off turns it off."""
         handoff_fd = self._sub_dir_fd(".handoff")
         try:
             records: list[tuple[str, bytes]] = []
@@ -434,6 +466,8 @@ class Spool:
             for name in sorted(os.listdir(handoff_fd)):
                 self._handoff_name(name)
                 if name.startswith("handoff-") and name.endswith(".tmp"):
+                    if not tidy:
+                        continue
                     try:
                         os.unlink(name, dir_fd=handoff_fd)
                         removed_temporary = True
@@ -484,6 +518,8 @@ class Spool:
         with self._capacity_mutex:
             outermost = self._capacity_depth == 0
             if outermost:
+                if self._closed:
+                    raise SpoolError("spool is closed")
                 fcntl.flock(self._capacity, fcntl.LOCK_EX)
             self._capacity_depth += 1
             try:
@@ -721,7 +757,7 @@ class Spool:
     def probe_writable(self, limit: int | None = None) -> None:
         """Prove a full-size response can be durably written and removed."""
         size = self.max_body_bytes if limit is None else limit
-        with self.reservation(size) as reservation:
+        with self.reservation(size) as reservation, self._working():
             try:
                 # Avoid a sparse or compressed all-zero file. This probe must
                 # consume the same physical capacity as a worst-case response.
@@ -896,23 +932,26 @@ class Spool:
                 self._scan_locked()
                 owned = SpoolReservation(self, self.max_body_bytes)
                 self._activate_reservation(owned, repair=True)
-            with owned:
+            with owned, self._working():
                 self._publish_reserved(body, digest, owned)
             return
         if reservation.spool is not self or not reservation.active:
             raise SpoolError("invalid spool reservation")
         if len(body) > reservation.limit:
             raise SpoolError("body exceeds reservation limit")
-        self._publish_reserved(body, digest, reservation)
+        with self._working():
+            self._publish_reserved(body, digest, reservation)
         reservation.release()
 
-    def publication(self) -> AbstractContextManager[None]:
+    @contextmanager
+    def publication(self) -> Iterator[None]:
         """Hold off spool cleanup while bytes are saved here and the database
         rows naming them commit, for a writer that keeps no sidecar: cleanup
         would delete bytes nothing names yet. A cleanup waits for it, and
         saves that start meanwhile wait behind that cleanup, so it must stay
-        short."""
-        return self._barrier.publication()
+        short. ``close`` waits for it too."""
+        with self._barrier.publication(), self._working():
+            yield
 
     def publish_handoff(
         self,
@@ -922,13 +961,13 @@ class Spool:
         payload: bytes,
         reservation: SpoolReservation,
     ) -> None:
-        with self._barrier.publication():
+        with self.publication():
             self.publish(body, digest, reservation)
             self.write_handoff(name, payload)
 
-    def _handoff_hashes_locked(self) -> set[str]:
+    def _handoff_hashes(self, *, tidy: bool = True) -> set[str]:
         hashes: set[str] = set()
-        for _name, payload in self.iter_handoffs():
+        for _name, payload in self.iter_handoffs(tidy=tidy):
             try:
                 digest = json.loads(payload)["response_hash"]
                 self._final(digest)
@@ -973,21 +1012,20 @@ class Spool:
         """Hold one publication barrier across a batch of guarded deletions of
         bodies the database finds deletable."""
         active = True
-        with self._barrier.cleanup():
-            handed_off = self._handoff_hashes_locked()
+        with self._barrier.cleanup(), self._working():
+            handed_off = self._handoff_hashes()
 
             def delete(digest: str) -> bool:
-                if not active:
-                    raise SpoolError("spool deletion batch is no longer active")
                 self._final(digest)
-                stage = raw_body_stage(
-                    handed_off=digest in handed_off, recorded=True, finished=True
-                )
-                if not may_delete(stage):
-                    return False
-                # The barrier keeps this digest from being saved again while
-                # its removal is flushed.
-                self.delete(digest)
+                with self._working(lambda: active):
+                    stage = raw_body_stage(
+                        handed_off=digest in handed_off, recorded=True, finished=True
+                    )
+                    if not may_delete(stage):
+                        return False
+                    # The barrier keeps this digest from being saved again
+                    # while its removal is flushed.
+                    self._delete_in_folder([digest])
                 return True
 
             try:
@@ -1001,7 +1039,8 @@ class Spool:
         Listing every file and asking about them all only says which to ask
         about again, so saves go on meanwhile. Those go in turns, and saves go
         on between two turns: on 1 January 2027 one turn for them all held
-        saves off for up to 71 s on a busy machine.
+        saves off for up to 71 s on a busy machine. A body a sidecar names is
+        left out at once, so answers waiting for the database add no turns.
 
         Both answers that count are read inside the barrier, sidecars first: a
         hash whose sidecar was removed before this scan has its upload row
@@ -1009,13 +1048,14 @@ class Spool:
         outside the barrier can miss that commit and delete a body an upload
         still needs.
         """
-        listed = self.final_hashes()
+        unnamed = self.final_hashes() - self._handoff_hashes(tidy=False)
+        unnamed -= referenced()
         deleted = 0
-        for index, turn in enumerate(batched(sorted(listed - referenced()), _SWEEP_BATCH_SIZE)):
+        for index, turn in enumerate(batched(sorted(unnamed), _SWEEP_BATCH_SIZE)):
             if index:
                 sleep(0.1)
-            with self._barrier.cleanup():
-                handed_off = self._handoff_hashes_locked()
+            with self._barrier.cleanup(), self._working():
+                handed_off = self._handoff_hashes()
                 recorded = referenced(list(turn))
                 orphans = [
                     digest
@@ -1033,17 +1073,8 @@ class Spool:
 
     def delete(self, digest: str) -> bool:
         self._final(digest)
-        try:
-            prefix_fd = self._sub_dir_fd("sha256", digest[:2])
-        except FileNotFoundError:
-            return False
-        try:
-            if not self._unlink_final(digest, prefix_fd):
-                return False
-            _fsync_dir(prefix_fd)
-            return True
-        finally:
-            os.close(prefix_fd)
+        with self._working():
+            return bool(self._delete_in_folder([digest]))
 
     def stats(self) -> dict[str, Any]:
         with self._counts_lock:

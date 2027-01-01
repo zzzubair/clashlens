@@ -1352,8 +1352,8 @@ class CollectorDatabase:
                 connection.execute("SET LOCAL statement_timeout = '10s'")
                 rows = connection.execute(
                     f"SELECT response_hash FROM ({RECORDED_SQL}) AS recorded"
-                    " WHERE response_hash = ANY(%s)" if among else RECORDED_SQL,
-                    (among,) if among else None,
+                    " WHERE response_hash = ANY(%s)" if among is not None else RECORDED_SQL,
+                    (among,) if among is not None else None,
                 ).fetchall()
         return {str(row[0]) for row in rows}
 
