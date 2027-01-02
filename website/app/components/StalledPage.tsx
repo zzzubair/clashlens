@@ -32,13 +32,15 @@ function reload() {
 }
 
 async function holdLostCodeReload(event: NavigateEvent, router: DataRouter) {
+  const { location, formMethod = "GET" } = router.state.navigation;
   const missing = routesMissingCode(router);
   const isLostCodeReload = event.navigationType === "reload" && missing.length > 0;
   if (!isLostCodeReload || !event.cancelable || reloadAllowed) return;
+  if (formMethod !== "GET") return;
   event.preventDefault();
   const answers = await websiteAnswers();
   if (openingWholePage) return;
-  if (answers) reload();
+  if (answers && router.state.navigation.location === location) reload();
   else for (const route of missing) routesWithLostCode.add(route);
 }
 

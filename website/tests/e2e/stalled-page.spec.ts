@@ -182,6 +182,51 @@ test("another link or Back clears Try again", async ({ page }) => {
   }
 });
 
+for (const leave of ["another link", "Back"]) {
+  test(`a page opened by ${leave} is not reloaded when lost code is found`, async ({
+    page,
+  }) => {
+    await openOnPhone(page, "/blog");
+    const tabs = page.locator("nav.bottom-tabs");
+    await tabs.getByRole("link", { name: "Rankings" }).click();
+    await expect(playerLink(page)).toBeVisible();
+    const loads = countLoads(page);
+    const checks = await hold(page, (url) => url.pathname === "/healthz");
+    await page.route(/\/assets\/player-[^/]+\.js$/, (route) => route.abort());
+    await playerLink(page).click();
+    await expect.poll(() => checks.length).toBe(1);
+    if (leave === "Back") await page.goBack();
+    else await tabs.getByRole("link", { name: "Analytics" }).click();
+    await expect(page).toHaveURL(leave === "Back" ? /\/blog$/ : /\/analytics\//);
+    await expect(page.locator(".page-loading")).toHaveCount(0);
+    await checks[0].fulfill({ status: 200 });
+    await page.waitForTimeout(1_000);
+    expect(loads).toHaveLength(0);
+
+    await page.unrouteAll();
+    await tabs.getByRole("link", { name: "Rankings" }).click();
+    await playerLink(page).click();
+    await expect(page).toHaveURL(/\/players\//);
+    await expect(page.locator(".player-page")).toBeVisible();
+  });
+}
+
+test("signing out leaves the private page when Home's code is lost", async ({ page }) => {
+  await signIn(page, "7302");
+  await ensureAccount(page, "stalled_sign_out", "Stalled Sign Out");
+  await openOnPhone(page, "/account/settings");
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/logout")) sent += 1;
+  });
+  await page.route("**/healthz", (route) => route.abort());
+  await page.route(/\/assets\/dashboard-[^/]+\.js$/, (route) => route.abort());
+  await page.locator(".account-menu > summary").click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator(".needs-account")).toBeVisible();
+  expect(sent).toBe(1);
+});
+
 test("a sent form is never offered Try again or sent twice", async ({ page }) => {
   await signIn(page, "7301");
   await ensureAccount(page, "stalled_form", "Stalled Form");
