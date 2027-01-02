@@ -503,7 +503,7 @@ def test_redecode_after_its_evidence_check_keeps_a_later_correction(
             resume.set()
             redecoder.join(timeout=20)
             active_query = """
-                SELECT raw_code FROM battle_army_decodes
+                SELECT raw_code FROM battle_army_decodes_with_contents
                 WHERE is_active AND decoder_version = %s
             """
             with db.pool.connection() as connection:

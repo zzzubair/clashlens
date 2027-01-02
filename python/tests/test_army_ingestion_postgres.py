@@ -10,7 +10,13 @@ import psycopg
 import pytest
 from army_ingestion_postgres_support import _live_row, _unswept_battles
 from boundary_publication_postgres_support import _sweep_with_members
-from domain_test_support import _processor, domain_database, store_observation, text
+from domain_test_support import (
+    _processor,
+    domain_database,
+    keep_own_army_contents,
+    store_observation,
+    text,
+)
 
 from clashlens import (
     army_ingestion,
@@ -138,7 +144,7 @@ def test_fixture_decodes_and_permutations_share_exact_army(
                     "SELECT count(*) FROM exact_armies"
                 ).fetchone()[0]
                 decodes = conn.execute(
-                    "SELECT identity_hash, exact_army_id FROM battle_army_decodes WHERE status='decoded' ORDER BY id"
+                    "SELECT identity_hash, exact_army_id FROM battle_army_decodes_with_contents WHERE status='decoded' ORDER BY id"
                 ).fetchall()
                 assert exact_cnt == 1, "permutations must normalize to same army"
                 assert len(decodes) == 2
@@ -154,6 +160,70 @@ def test_fixture_decodes_and_permutations_share_exact_army(
                 )
         finally:
             db.close()
+
+
+def test_a_share_code_is_saved_once_and_every_battle_side_reads_it(
+    database_url: str, archive_server
+) -> None:
+    code, reordered = "h0p9e14_32d1x53u2x58-1x97s2x2", "s2x2u2x58-1x97h0p9e14_32d1x53"
+    ts = datetime(2026, 8, 4, 12, tzinfo=UTC)
+    later = ts + timedelta(hours=1)
+    reports = (
+        ("#2PP", [_live_row(True, "#8PP", code, ts), _live_row(True, "#9PP", reordered, later)]),
+        ("#8PP", [_live_row(False, "#2PP", code, ts)]),
+    )
+    read_all = """
+        SELECT to_jsonb(decode) FROM battle_army_decodes_with_contents AS decode ORDER BY id
+    """
+    with domain_database(database_url) as ci:
+        db, proc = _processor(ci, archive_server)
+        try:
+            for tag, items in reports:
+                _, job_id = store_observation(
+                    ci, archive_server, occurrence_key=f"code-{tag}", endpoint="battle_log",
+                    body=json.dumps({"items": items}).encode(),
+                    observed_at=later + timedelta(minutes=1), normalized_tag=tag,
+                )
+                assert proc.process_job(job_id, owner=tag).outcome == "processed"
+            with db.pool.connection() as connection:
+                assert connection.execute(
+                    "SELECT array_agg(raw_code ORDER BY raw_code) FROM army_code_contents"
+                ).fetchone()[0] == [code, reordered]
+                assert connection.execute(
+                    """
+                    SELECT count(*), count(contents_id), count(DISTINCT exact_army_id),
+                           count(COALESCE(raw_code, identity_hash, home_troops::text))
+                    FROM battle_army_decodes
+                    """
+                ).fetchone() == (3, 3, 1, 0)
+                shared = connection.execute(read_all).fetchall()
+                contents = boundary_publication._DECODE_CONTENTS
+                ids = [row[0]["id"] for row in shared]
+                shared_contents = connection.execute(contents, (ids,)).fetchone()
+                keep_own_army_contents(connection)
+                assert connection.execute(read_all).fetchall() == shared
+                assert connection.execute(contents, (ids,)).fetchone() == shared_contents
+                own = connection.execute(
+                    "SELECT to_jsonb(decode) - 'contents_id'"
+                    " FROM battle_army_decodes AS decode ORDER BY id"
+                ).fetchall()
+                last = connection.execute(
+                    "SELECT clashlens_share_army_contents(0, 100)"
+                ).fetchone()[0]
+                assert last == ids[-1]
+                assert connection.execute(
+                    "SELECT clashlens_share_army_contents(%s, 100)", (last,)
+                ).fetchone()[0] is None
+                assert connection.execute(
+                    "SELECT count(contents_id), count(raw_code) FROM battle_army_decodes"
+                ).fetchone() == (3, 0)
+                assert connection.execute(read_all).fetchall() == shared
+        finally:
+            db.close()
+    assert own == shared
+    assert [row[0]["raw_code"] for row in shared] == [code, reordered, code]
+    assert all(value is not None for row in shared for key, value in row[0].items()
+               if key not in ("failure_category", "failure_detail", "supersedes_id"))
 
 
 def test_changing_siege_or_cc_troops_does_not_change_identity(
@@ -208,13 +278,13 @@ def test_changing_siege_or_cc_troops_does_not_change_identity(
                 hashes = [
                     text(r[0])
                     for r in conn.execute(
-                        "SELECT identity_hash FROM battle_army_decodes WHERE status='decoded' ORDER BY id"
+                        "SELECT identity_hash FROM battle_army_decodes_with_contents WHERE status='decoded' ORDER BY id"
                     ).fetchall()
                 ]
                 assert hashes[0] == hashes[1] == hashes[2]
                 # siege preserved but not in identity
                 siege_rows = conn.execute(
-                    "SELECT siege FROM battle_army_decodes WHERE status='decoded' ORDER BY id"
+                    "SELECT siege FROM battle_army_decodes_with_contents WHERE status='decoded' ORDER BY id"
                 ).fetchall()
                 assert (
                     siege_rows[0][0] == []
@@ -295,7 +365,7 @@ def test_correction_replaces_stale_facts(database_url: str, archive_server) -> N
             with db.pool.connection() as conn:
                 first_hash = text(
                     conn.execute(
-                        "SELECT identity_hash FROM battle_army_decodes WHERE is_active=true"
+                        "SELECT identity_hash FROM battle_army_decodes_with_contents WHERE is_active=true"
                     ).fetchone()[0]
                 )
             # reprocess same battle with corrected attacker code (new observation, later timestamp, same battle identity)
@@ -320,7 +390,7 @@ def test_correction_replaces_stale_facts(database_url: str, archive_server) -> N
                 ).fetchone()[0]
                 second_hash = text(
                     conn.execute(
-                        "SELECT identity_hash FROM battle_army_decodes WHERE is_active=true"
+                        "SELECT identity_hash FROM battle_army_decodes_with_contents WHERE is_active=true"
                     ).fetchone()[0]
                 )
                 assert active == 1
@@ -361,7 +431,7 @@ def test_unnamed_id_is_saved_with_the_army_and_its_identity(
                     """
                     SELECT perspective, status, exact_army_id, home_troops,
                            unresolved_components
-                    FROM battle_army_decodes WHERE is_active
+                    FROM battle_army_decodes_with_contents WHERE is_active
                     """
                 ).fetchone()
             assert text(row[0]) == "attacker"
@@ -835,7 +905,7 @@ def test_redecode_preserves_report_corrected_before_battle_lock(
                 corrected = connection.execute(
                     """
                     SELECT id, battle_id, evidence_id, raw_code, status
-                    FROM battle_army_decodes
+                    FROM battle_army_decodes_with_contents
                     WHERE is_active AND decoder_version = %s
                     """,
                     (army_ingestion.DECODER_VERSION,),
@@ -852,7 +922,7 @@ def test_redecode_preserves_report_corrected_before_battle_lock(
                 active = connection.execute(
                     """
                     SELECT id, battle_id, evidence_id, raw_code, status
-                    FROM battle_army_decodes
+                    FROM battle_army_decodes_with_contents
                     WHERE is_active AND decoder_version = %s
                     ORDER BY battle_id
                     """,

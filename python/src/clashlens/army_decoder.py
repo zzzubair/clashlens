@@ -20,7 +20,7 @@ SIEGE_TROOP_IDS = frozenset(
 
 CURRENT_DECODES = """(
     SELECT DISTINCT ON (battle_id, perspective) *
-    FROM battle_army_decodes
+    FROM battle_army_decodes_with_contents
     WHERE is_active AND decoder_version = %s AND battle_id = ANY(%s::bigint[])
     ORDER BY battle_id, perspective, id DESC
 )"""

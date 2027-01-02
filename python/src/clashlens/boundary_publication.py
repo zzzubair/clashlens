@@ -922,7 +922,7 @@ _DECODE_CONTENTS = """
                - ARRAY['id', 'evidence_id', 'is_active', 'created_at', 'supersedes_id',
                        'catalog_version', 'catalog_hash']
                AS contents
-        FROM battle_army_decodes AS decode
+        FROM battle_army_decodes_with_contents AS decode
         WHERE decode.id = ANY(%s::bigint[])
     ) AS read
 """
