@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   checkPlayerTag: vi.fn(),
   addGroupPlayer: vi.fn(),
   removeGroupPlayer: vi.fn(),
-  getGroupComparison: vi.fn(),
+  getGroupComparisons: vi.fn(),
 }));
 
 vi.mock("../../app/server/config.server", async (importOriginal) => {
@@ -40,7 +40,7 @@ vi.mock("../../app/services/python.server", async (importOriginal) => {
 });
 
 vi.mock("../../app/services/group-comparison.server", () => ({
-  getGroupComparison: mocks.getGroupComparison,
+  getGroupComparisons: mocks.getGroupComparisons,
 }));
 
 vi.mock("../../app/services/group-players.server", () => ({
@@ -316,8 +316,8 @@ describe("adding and removing one group player", () => {
   it("shows each list's today and last 7 days, with the Clasher's own players marked", async () => {
     const groups = worstGroups();
     const [full, single] = groups;
-    // The full list's comparison reads; the one-player list's fails and loses
-    // only its bars; the empty list is not read at all.
+    // The full list has a comparison; the one-player list's is missing and
+    // loses only its bars.
     const comparison = worstComparison(7);
     comparison.players = [
       { ...comparison.players[0]!, tag: full!.players[0]!.tag, name: "Theo" },
@@ -346,15 +346,15 @@ describe("adding and removing one group player", () => {
       season: "1791176400",
       groups,
     });
-    mocks.getGroupComparison.mockImplementation(async (_, groupId: string) => {
-      if (groupId === full!.groupId) return comparison;
-      throw new PythonApiError(503, { error: "unavailable" });
-    });
+    mocks.getGroupComparisons.mockResolvedValue(new Map([[full!.groupId, comparison]]));
     const loaded = await loader({
       request: new Request(`${ORIGIN}/account/watchlists`),
     } as never);
-    expect(mocks.getGroupComparison).toHaveBeenCalledTimes(2);
-    expect(mocks.getGroupComparison).toHaveBeenCalledWith(IDENTITY, full!.groupId, 7);
+    expect(mocks.getGroupComparisons).toHaveBeenCalledExactlyOnceWith(
+      IDENTITY,
+      [full!.groupId, single!.groupId],
+      7,
+    );
     expect(Object.keys(loaded.previews ?? {})).toEqual([full!.groupId]);
     expect(loaded.previewDays).toBe("30 Jul – 5 Aug");
 

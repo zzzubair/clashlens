@@ -276,6 +276,11 @@ def test_group_comparison_reads_only_the_owning_accounts_group(accounts):
             response.json() == {"error": "group_not_found"} for response in responses
         )
         assert other["username"] not in own.text
+        every = call(client, owner, "GET", "/v1/account/comparisons?account_id=1")
+        assert every.status_code == 200
+        assert f"Watch {owner['username']}" in every.text
+        for private in (other["username"], other["watch_id"], other["group"]["group_id"], other["tag"]):
+            assert private not in every.text
         theirs = call(
             client, other, "GET", f"/v1/account/groups/{other['watch_id']}/comparison"
         )
@@ -311,6 +316,7 @@ def test_private_endpoints_require_signed_identity(accounts):
             ("POST", f"{group_path}/players", {"tag": other["tag"]}),
             ("DELETE", f"{group_path}/players/{quote(other['tag'])}", None),
             ("GET", f"{group_path}/comparison", None),
+            ("GET", "/v1/account/comparisons", None),
             ("POST", "/v1/account/default-player", {"tag": other["tag"]}),
             ("DELETE", f"/v1/account/players/{quote(other['tag'])}", None),
             ("GET", "/v1/account/discord-alerts", None),

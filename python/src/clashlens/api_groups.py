@@ -10,6 +10,7 @@ stays missing instead of counting as zero.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +19,8 @@ import psycopg
 from . import api_player_lookup, api_requests
 from .api_db import ApiDatabase
 from .api_player_presentation import (
+    BattleResult,
+    battle_results,
     battles_so_far_complete,
     calendar_payload,
     screen_daily_log,
@@ -45,6 +48,33 @@ class GroupTooLarge(Exception):
         self.member_count = member_count
 
 
+DayResults = tuple[tuple[BattleResult, ...], tuple[BattleResult, ...]]
+
+
+class KeptDays:
+    """The battle results of the ended Legend days one API process compared
+    last, at most 8,000 of them, about 20 MB. A kept day is used only while
+    its newest saved log is the same row, unwritten since (its ``xmin``), so a
+    day calculated again, or changed in any way, is read again at once."""
+
+    def __init__(self) -> None:
+        self._days: dict[tuple[int, datetime], tuple[tuple[int, str], DayResults]] = {}
+        self._lock = Lock()
+
+    def known(
+        self, ids: list[int], day_starts: list[datetime]
+    ) -> dict[tuple[int, str], DayResults]:
+        days = ((player_id, start) for player_id in ids for start in day_starts)
+        return dict(kept for day in days if (kept := self._days.get(day)))
+
+    def keep(self, day: tuple[int, datetime], row: tuple[int, str], results: DayResults) -> None:
+        with self._lock:
+            self._days.pop(day, None)
+            self._days[day] = (row, results)
+            if len(self._days) > 8_000:
+                del self._days[next(iter(self._days))]
+
+
 def get_group_comparison(
     database: ApiDatabase,
     account_id: int,
@@ -53,128 +83,241 @@ def get_group_comparison(
     days: int,
     now: datetime,
     freshness_seconds: int,
+    kept_days: KeptDays | None = None,
 ) -> dict[str, Any] | None:
+    compared = _compare(
+        database, account_id, days=days, now=now,
+        freshness_seconds=freshness_seconds, group_id=group_id, kept_days=kept_days,
+    )
+    if not compared["groups"]:
+        return None
+    group = compared["groups"][0]
+    if group["member_count"] > MAX_COMPARED_MEMBERS:
+        raise GroupTooLarge(group["member_count"])
+    players = compared["players"]
+    return {
+        "kind": "group-comparison",
+        "calendar": compared["calendar"],
+        "limits": compared["limits"],
+        "group_id": group_id,
+        "name": group["name"],
+        **{key: compared[key] for key in _WINDOW_KEYS},
+        "players": [
+            _in_group(players[tag], in_group, vs_group)
+            for tag, in_group, vs_group in group["players"]
+        ],
+    }
+
+
+def get_group_comparisons(
+    database: ApiDatabase,
+    account_id: int,
+    *,
+    days: int,
+    now: datetime,
+    freshness_seconds: int,
+    kept_days: KeptDays | None = None,
+) -> dict[str, Any]:
+    """``get_group_comparison`` of every group the account can compare, read
+    together. A player in several groups, as the account's own are in all of
+    them, is worked out and sent once: ``players`` holds what is true of them
+    everywhere, and each group lists its players' tag, whether they are in it
+    and their difference from it."""
+    compared = _compare(
+        database, account_id, days=days, now=now,
+        freshness_seconds=freshness_seconds, kept_days=kept_days,
+    )
+    return {
+        "kind": "group-comparisons",
+        **{key: compared[key] for key in ("calendar", "limits", *_WINDOW_KEYS)},
+        "players": list(compared["players"].values()),
+        "groups": [
+            {key: group[key] for key in ("group_id", "name", "players")}
+            for group in compared["groups"]
+            if group["players"]
+        ],
+    }
+
+
+_WINDOW_KEYS = ("days", "day_starts", "today_start", "generated_at", "season")
+
+
+def _in_group(player: dict[str, Any], in_group: bool, vs_group: float | None) -> dict[str, Any]:
+    head = {"tag": player["tag"], "you": player["you"], "in_group": in_group}
+    return {**head, **player, "vs_group": vs_group}
+
+
+def _compare(
+    database: ApiDatabase,
+    account_id: int,
+    *,
+    days: int,
+    now: datetime,
+    freshness_seconds: int,
+    group_id: str | None = None,
+    kept_days: KeptDays | None = None,
+) -> dict[str, Any]:
+    """One of the account's groups, or without ``group_id`` all of them, by
+    their players: each player's days once, whatever groups they are in. A
+    group too large to compare keeps its count and no players."""
     if days not in COMPARISON_DAYS:
         raise ValueError("comparison window is not supported")
     now = now.astimezone(UTC)
     today = ranked_day_for(now)
     today_start = today.start
     day_starts = [today_start - timedelta(days=offset) for offset in range(days, 0, -1)]
+    groups: dict[str, dict[str, Any]] = {}
+    own_ids: set[int] = set()
     with database.pool.connection() as connection:
         # Filtering by the account as well as the group means a guessed group
         # ID of another account reads exactly what a missing one reads.
-        rows = connection.execute(
+        for public_id, name, player_id in connection.execute(
             """
-            SELECT group_row.name, player.id, player.normalized_tag
-            FROM account_groups AS group_row
-            LEFT JOIN account_group_players AS member ON member.group_id = group_row.id
-            LEFT JOIN players AS player ON player.id = member.player_id
-            WHERE group_row.public_id = %s AND group_row.account_id = %s
-            ORDER BY player.normalized_tag
-            LIMIT 101
+            (SELECT group_row.public_id, group_row.name, member.player_id
+             FROM account_groups AS group_row
+             LEFT JOIN LATERAL (
+                 SELECT player_id FROM account_group_players
+                 WHERE group_id = group_row.id
+                 LIMIT 101
+             ) AS member ON true
+             WHERE group_row.account_id = %(account)s
+               AND (%(group)s::uuid IS NULL OR group_row.public_id = %(group)s)
+             ORDER BY group_row.normalized_name, group_row.public_id)
+            UNION ALL
+            SELECT NULL, NULL, player_id FROM verified_player_links
+            WHERE account_id = %(account)s
             """,
-            (group_id, account_id),
-        ).fetchall()
-        if not rows:
-            return None
-        group_name = text_value(rows[0][0])
-        members = [(int(row[1]), text_value(row[2])) for row in rows if row[1] is not None]
-        if len(members) > MAX_COMPARED_MEMBERS:
-            raise GroupTooLarge(len(members))
-        own = connection.execute(
-            """
-            SELECT player.id, player.normalized_tag
-            FROM verified_player_links AS link
-            JOIN players AS player ON player.id = link.player_id
-            WHERE link.account_id = %s
-            ORDER BY player.normalized_tag
-            """,
-            (account_id,),
-        ).fetchall()
-        own_ids = {int(row[0]) for row in own}
-        players: dict[int, dict[str, Any]] = {}
-        for player_id, tag in [*members, *((int(r[0]), text_value(r[1])) for r in own)]:
-            players.setdefault(player_id, {"tag": tag, "in_group": False})
-        for player_id, _tag in members:
-            players[player_id]["in_group"] = True
-        ids = list(players)
-        profiles = {
-            int(row[0]): row
-            for row in connection.execute(
-                f"""
-                SELECT player.id, player.active, profile.name, profile.trophies,
-                       player.current_observed_at, player.current_profile_confirmed_at,
-                       profile.current_league_season_id,
-                       {frozen_trophies_sql("player.id", "%s")},
-                       {opening_day_battles_sql("player.id", "%s")}
-                FROM players AS player
-                LEFT JOIN player_profile_versions AS profile
-                    ON profile.id = player.current_profile_version_id
-                   AND profile.source_contract_state = 'accepted'
-                WHERE player.id = ANY(%s)
-                """,
-                (season_opening_reset(now), season_opening_reset(now), ids),
-            ).fetchall()
-        }
-        logs: dict[tuple[int, datetime], Any] = {}
-        for row in connection.execute(
-            """
-            SELECT DISTINCT ON (player_id, ranked_day_start)
-                   player_id, ranked_day_start, state, coverage, confidence,
-                   partial_reasons, net_trophy_change, attack_count,
-                   defense_count, battles, attack_gain, defense_loss
-            FROM api_player_daily_logs
-            WHERE player_id = ANY(%s)
-              AND ranked_day_start >= %s AND ranked_day_start <= %s
-            ORDER BY player_id, ranked_day_start, version DESC
-            """,
-            (ids, day_starts[0], today_start),
+            {"account": account_id, "group": group_id},
         ).fetchall():
-            logs[(int(row[0]), row[1].astimezone(UTC))] = row
+            if public_id is None:
+                own_ids.add(int(player_id))
+                continue
+            group = groups.setdefault(
+                str(public_id),
+                {"group_id": str(public_id), "name": text_value(name), "ids": set()},
+            )
+            if player_id is not None:
+                group["ids"].add(int(player_id))
+        for group in groups.values():
+            group["member_count"] = len(group["ids"])
+            fewest = 0 if group_id is not None else 1
+            group["compared"] = fewest <= len(group["ids"]) <= MAX_COMPARED_MEMBERS
+        shown_ids = [group["ids"] for group in groups.values() if group["compared"]]
+        ids = sorted(own_ids.union(*shown_ids)) if shown_ids else []
+        profiles = connection.execute(
+            f"""
+            SELECT player.id, player.active, profile.name, profile.trophies,
+                   player.current_observed_at, player.current_profile_confirmed_at,
+                   profile.current_league_season_id,
+                   {frozen_trophies_sql("player.id", "%s")},
+                   {opening_day_battles_sql("player.id", "%s")},
+                   player.normalized_tag
+            FROM players AS player
+            LEFT JOIN player_profile_versions AS profile
+                ON profile.id = player.current_profile_version_id
+               AND profile.source_contract_state = 'accepted'
+            WHERE player.id = ANY(%s)
+            ORDER BY player.normalized_tag
+            """,
+            (season_opening_reset(now), season_opening_reset(now), ids),
+        ).fetchall() if ids else []
+        logs = _saved_days(
+            connection, ids, day_starts, today_start, kept_days or KeptDays()
+        )
         # Completed seasons lose their daily detail after cleanup, in batches,
         # so a player's day reads as history no longer kept only when its row
         # is already gone; a row still present is shown as recorded.
-        ranges = retired_day_ranges(connection)
-        retired = {
-            start
-            for start in day_starts
-            if any(low <= start < high for low, high in ranges)
+        retired = set()
+        if any((row[0], start) not in logs for row in profiles for start in day_starts):
+            ranges = retired_day_ranges(connection)
+            retired = {
+                start
+                for start in day_starts
+                if any(low <= start < high for low, high in ranges)
+            }
+        statuses = {
+            int(row[0]): "tracking"
+            if row[1]
+            else api_player_lookup.read_lookup(connection, text_value(row[9]))["state"]
+            for row in profiles
         }
-        left = left_legend_i(connection, ids, now)
-        results = []
-        for player_id, player in players.items():
-            profile = profiles.get(player_id)
-            active = profile is not None and bool(profile[1])
-            status = (
-                "tracking"
-                if active
-                else api_player_lookup.read_lookup(connection, player["tag"])["state"]
-            )
-            results.append(
-                {
-                    "tag": player["tag"],
-                    "you": player_id in own_ids,
-                    "in_group": player["in_group"],
-                    "status": status,
-                    "left_legend_i": left.get(player_id) if status == "not_in_legend" else None,
-                    **_current(profile, now, freshness_seconds),
-                    **_window(player_id, logs, day_starts, today_start, retired),
-                }
-            )
-    _add_group_difference(results)
+        left = left_legend_i(
+            connection,
+            [player_id for player_id, state in statuses.items() if state == "not_in_legend"],
+            now,
+        )
+    players = {
+        text_value(profile[9]): {
+            "tag": text_value(profile[9]),
+            "you": player_id in own_ids,
+            "status": statuses[player_id],
+            "left_legend_i": left.get(player_id),
+            **_current(profile, now, freshness_seconds),
+            **_window(player_id, logs, day_starts, today_start, retired),
+        }
+        for profile in profiles
+        for player_id in (int(profile[0]),)
+    }
+    tags = [(int(row[0]), text_value(row[9])) for row in profiles]
+    for group in groups.values():
+        member_ids = group.pop("ids")
+        shown = [
+            *((tag, True) for player_id, tag in tags if player_id in member_ids),
+            *((tag, False) for player_id, tag in tags
+              if player_id in own_ids and player_id not in member_ids),
+        ] if group["compared"] else []
+        group["players"] = _group_differences(players, shown)
     return {
-        "kind": "group-comparison",
         "calendar": calendar_payload(now),
         "limits": group_limits(),
-        "group_id": group_id,
-        "name": group_name,
         "days": days,
         "day_starts": [start.isoformat() for start in day_starts],
         "today_start": today_start.isoformat(),
         "generated_at": now.isoformat(),
         "season": today.official_season_id,
-        "players": results,
+        "players": players,
+        "groups": list(groups.values()),
     }
+
+
+def _saved_days(
+    connection: Any,
+    ids: list[int],
+    day_starts: list[datetime],
+    today_start: datetime,
+    kept_days: KeptDays,
+) -> dict[tuple[int, datetime], Any]:
+    """Each player's newest saved log of each day. Today's carries its battles
+    as saved; an ended day's carries their results alone, which are read once
+    and kept while the row is untouched."""
+    known = kept_days.known(ids, day_starts)
+    logs: dict[tuple[int, datetime], Any] = {}
+    for *row, row_id, written in connection.execute(
+        """
+        SELECT day.player_id, day.ranked_day_start, day.state, day.coverage,
+               day.confidence, day.partial_reasons, day.net_trophy_change,
+               day.attack_count, day.defense_count,
+               CASE WHEN kept.id IS NULL THEN day.battles END,
+               day.attack_gain, day.defense_loss, day.id, day.written
+        FROM (
+            SELECT DISTINCT ON (player_id, ranked_day_start) *, xmin::text AS written
+            FROM api_player_daily_logs
+            WHERE player_id = ANY(%s)
+              AND ranked_day_start >= %s AND ranked_day_start <= %s
+            ORDER BY player_id, ranked_day_start, version DESC
+        ) AS day
+        LEFT JOIN unnest(%s::bigint[], %s::text[]) AS kept (id, written)
+            ON kept.id = day.id AND kept.written = day.written
+        """,
+        (ids, day_starts[0], today_start,
+         [row_id for row_id, _ in known], [written for _, written in known]),
+    ).fetchall():
+        day = (int(row[0]), row[1].astimezone(UTC))
+        logs[day] = row
+        if day[1] != today_start:
+            row[9] = known.get((row_id, written)) or battle_results(row[9])
+            kept_days.keep(day, (row_id, written), row[9])
+    return logs
 
 
 def _current(profile: Any, now: datetime, freshness_seconds: int) -> dict[str, Any]:
@@ -262,7 +405,7 @@ def _window(
         )
         days.append({"start": start.isoformat(), "state": state, "net": day_net})
         offense_events, defense_events = (
-            _unseen(events, seen) for events in screen_events(row[9])
+            _unseen(battles, seen) for battles in row[9]
         )
         if state in {"complete", "correcting"} and day_net is not None:
             net += day_net
@@ -273,18 +416,18 @@ def _window(
                 played_days += 1
         attack["days"] += bool(offense_events)
         defense["days"] += bool(defense_events)
-        for event in offense_events:
+        for _battle_id, stars, destruction, trophy_change in offense_events:
             attack["count"] += 1
-            attack["stars"] += event["stars"]
-            attack["destruction"] += event["destruction_percentage"]
-            attack["three_stars"] += event["stars"] == 3
-            attack["trophies"] += event["trophy_change"]
-        for event in defense_events:
+            attack["stars"] += stars
+            attack["destruction"] += destruction
+            attack["three_stars"] += stars == 3
+            attack["trophies"] += trophy_change
+        for _battle_id, stars, destruction, trophy_change in defense_events:
             defense["count"] += 1
-            defense["stars"] += event["stars"]
-            defense["destruction"] += event["destruction_percentage"]
-            defense["trophies"] += -event["trophy_change"]
-            defense["star_counts"][str(event["stars"])] += 1
+            defense["stars"] += stars
+            defense["destruction"] += destruction
+            defense["trophies"] += -trophy_change
+            defense["star_counts"][str(stars)] += 1
     today = logs.get((player_id, today_start))
     return {
         "today": None if today is None else _today(today),
@@ -298,14 +441,11 @@ def _window(
     }
 
 
-def _unseen(events: list[dict[str, Any]], seen: set[str]) -> list[dict[str, Any]]:
-    """The events whose battle is not in ``seen``, each once, adding them to it:
+def _unseen(battles: tuple[BattleResult, ...], seen: set[str]) -> list[BattleResult]:
+    """The battles whose id is not in ``seen``, each once, adding them to it:
     a battle saved on more than one day counts on the first."""
-    fresh = []
-    for event in events:
-        if event["battle_id"] not in seen:
-            seen.add(event["battle_id"])
-            fresh.append(event)
+    fresh = [battle for battle in battles if battle[0] not in seen]
+    seen.update(battle[0] for battle in fresh)
     return fresh
 
 
@@ -337,28 +477,37 @@ def _today(row: Any) -> dict[str, Any]:
     }
 
 
-def _add_group_difference(players: list[dict[str, Any]]) -> None:
-    """Trophies each player gained on every other group member.
+def _group_differences(
+    players: dict[str, dict[str, Any]], shown: list[tuple[str, bool]]
+) -> list[tuple[str, bool, float | None]]:
+    """Each shown player's tag, whether they are in the group, and the
+    trophies they gained on every other group member.
 
     Each pair is compared only on the days both have counted results, then
     averaged across the group members that share at least one such day. The
     account's own players outside the group are never part of the reference.
     """
-    counted = [
-        {
+    counted = {
+        tag: {
             day["start"]: day["net"]
-            for day in player["day_results"]
+            for day in players[tag]["day_results"]
             if day["state"] in {"complete", "correcting"} and day["net"] is not None
         }
-        for player in players
-    ]
-    for player, mine in zip(players, counted, strict=True):
+        for tag, _in_group in shown
+    }
+    members = [tag for tag, in_group in shown if in_group]
+    differences = []
+    for tag, in_group in shown:
+        mine = counted[tag]
         gaps = [
-            sum(mine[start] - theirs[start] for start in mine.keys() & theirs.keys())
-            for other, theirs in zip(players, counted, strict=True)
-            if other is not player and other["in_group"] and mine.keys() & theirs.keys()
+            sum(mine[start] - counted[other][start] for start in shared)
+            for other in members
+            if other != tag and (shared := mine.keys() & counted[other].keys())
         ]
-        player["vs_group"] = round(sum(gaps) / len(gaps), 1) if gaps else None
+        differences.append(
+            (tag, in_group, round(sum(gaps) / len(gaps), 1) if gaps else None)
+        )
+    return differences
 
 
 GROUP_LOOKUP_LIMIT = MAX_COMPARED_MEMBERS

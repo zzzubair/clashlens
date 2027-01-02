@@ -28,6 +28,9 @@ from .reconciliation import (
 
 PLAYER_SCREEN_READY_VERSION = "api-player-daily-log-v4"
 
+BattleResult = tuple[str, int, int, int]
+"""A battle's id, stars, destruction and trophy change."""
+
 BATTLE_DOUBT_CODES = frozenset({
     "perspective_disagreement", "duplicate_contribution_disagreement",
     "trophy_equation_mismatch", "ranked_version_mismatch",
@@ -383,7 +386,46 @@ def screen_events(
 def screen_event(
     battle: Any,
 ) -> tuple[str, str, datetime, dict[str, Any]] | None:
-    if not isinstance(battle, Mapping):
+    parsed = _saved_battle(battle)
+    if parsed is None:
+        return None
+    lens, battle_id, timestamp, opponent, destruction, stars, trophy_change = parsed
+    event = {
+        "battle_id": battle_id,
+        "battle_timestamp": timestamp.isoformat().replace("+00:00", "Z"),
+        "opponent": {"tag": opponent[0], "name": opponent[1]},
+        "destruction_percentage": destruction,
+        "stars": stars,
+        "trophy_change": trophy_change,
+        "perspective_disagreement": battle.get("disagreement") is True,
+    }
+    if isinstance(battle.get("army_share_code"), str):
+        event["army_share_code"] = battle["army_share_code"]
+    return lens, battle_id, timestamp, event
+
+
+def battle_results(battles: Any) -> tuple[tuple[BattleResult, ...], tuple[BattleResult, ...]]:
+    """The attacks and defenses ``screen_events`` lists, as only their
+    results and in no order, for adding up many days."""
+    kept: dict[str, tuple[Any, ...]] = {}
+    for battle in battles if isinstance(battles, list) else ():
+        parsed = _saved_battle(battle)
+        if parsed and (parsed[1] not in kept or parsed[2] > kept[parsed[1]][2]):
+            kept[parsed[1]] = parsed
+    offense, defense = [], []
+    for lens, battle_id, _at, _opponent, destruction, stars, change in kept.values():
+        (offense if lens == "offense" else defense).append(
+            (battle_id, stars, destruction, change)
+        )
+    return tuple(offense), tuple(defense)
+
+
+def _saved_battle(
+    battle: Any,
+) -> tuple[str, str, datetime, tuple[str, str | None], int, int, int] | None:
+    """A saved battle's side, id, time, opponent tag and name, destruction,
+    stars and trophy change, or None unless every one of them is usable."""
+    if not isinstance(battle, (dict, Mapping)):
         return None
     if battle.get("included") is False or battle.get("valid") is False:
         return None
@@ -403,7 +445,7 @@ def screen_event(
         return None
 
     opponent_payload = battle.get("opponent")
-    if not isinstance(opponent_payload, Mapping):
+    if not isinstance(opponent_payload, (dict, Mapping)):
         return None
     opponent_tag_value = opponent_payload.get("tag")
     opponent_name = opponent_payload.get("name")
@@ -428,18 +470,10 @@ def screen_event(
     trophy_change = abs(trophy_value)
     if lens == "defense":
         trophy_change = -trophy_change
-    event = {
-        "battle_id": battle_id,
-        "battle_timestamp": timestamp.isoformat().replace("+00:00", "Z"),
-        "opponent": {"tag": opponent_tag, "name": opponent_name},
-        "destruction_percentage": destruction,
-        "stars": stars,
-        "trophy_change": trophy_change,
-        "perspective_disagreement": battle.get("disagreement") is True,
-    }
-    if isinstance(battle.get("army_share_code"), str):
-        event["army_share_code"] = battle["army_share_code"]
-    return lens, battle_id, timestamp, event
+    return (
+        lens, battle_id, timestamp, (opponent_tag, opponent_name),
+        destruction, stars, trophy_change,
+    )
 
 
 def screen_event_timestamp(value: Any) -> datetime | None:
