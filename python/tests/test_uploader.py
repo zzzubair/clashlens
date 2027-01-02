@@ -521,6 +521,58 @@ def test_uploads_use_at_most_four_database_connections(
     assert peak["archive"] > 4
 
 
+def test_sixteen_waiting_uploads_ask_the_database_as_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each asking on its own, once a second, was most of the uploads' work for
+    the database. Together they ask four times, and answer a burst at once."""
+    spool = _Spool()
+    spool.verify = lambda _digest, _size: b"body"  # type: ignore[attr-defined]
+    now = datetime.now(UTC)
+    asked = 0
+    due: list[UploadClaim] = []
+    writing = threading.Barrier(uploader_module.UPLOADS_AT_ONCE + 1, timeout=5)
+
+    def claim_upload(_database: object, **_kwargs: object) -> UploadClaim | None:
+        nonlocal asked
+        asked += 1
+        return due.pop() if due else None
+
+    def write_immutable(_body: bytes, digest: str, **_kwargs: object) -> str:
+        writing.wait()
+        return f"archive/{digest}"
+
+    uploads = uploader_module.collector_uploads
+    monkeypatch.setattr(uploads, "claim_upload", claim_upload)
+    monkeypatch.setattr(uploads, "complete_upload", lambda *_args, **_kwargs: None)
+    archive = SimpleNamespace(
+        instance_config=None, check_marker_health=lambda: "ready",
+        write_immutable=write_immutable,
+    )
+
+    async def scenario() -> tuple[int, float]:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=32))
+        stop = asyncio.Event()
+        running = asyncio.create_task(_uploader(spool, _Store(spool), archive).run(stop))
+        await asyncio.sleep(1.1)
+        while_idle = asked
+        started = time.monotonic()
+        due.extend(
+            UploadClaim(f"{index:064x}", str(index), 4, "uploader", str(index), now, 1)
+            for index in range(uploader_module.UPLOADS_AT_ONCE)
+        )
+        await asyncio.to_thread(writing.wait)
+        together_after = time.monotonic() - started
+        stop.set()
+        await asyncio.wait_for(running, timeout=5)
+        return while_idle, together_after
+
+    while_idle, together_after = asyncio.run(scenario())
+
+    assert while_idle <= 6
+    assert together_after < 1
+
+
 def test_spool_failure_keeps_database_slots_until_cancelled_renewals_finish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
