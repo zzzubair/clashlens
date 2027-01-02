@@ -190,22 +190,26 @@ def queue_for_reading(connection: Any, player_id: int, evidence: str, at: dateti
     one naming the Season of a day saved before any profile named it, as a
     first battle log processed before the first profile saves Day 1. Not a
     settled day (``settled``), for the profile, or for a battle log, saved
-    under ``log_parser``, for each profile it first covers."""
+    under ``log_parser``, for each profile it first covers. ``own`` takes the
+    player's days by their start: searched by their end, PostgreSQL could read
+    every player's row of the day for each reading."""
     read_at = "%(at)s" if log_parser is None else _FIRST_COVERED
     rows = connection.execute(
         f"""
-        SELECT day.ranked_day_start FROM (
-            (SELECT ranked_day_start FROM ranked_day_versions
-             WHERE player_id = %(player)s AND reconciliation_rule_version = %(rule)s
-               AND official_season_id IN (%(season)s, %(previous)s, 'unknown')
-               AND ranked_day_end <= %(at)s AND ranked_day_end > %(at)s - %(window)s
-             ORDER BY ranked_day_start DESC LIMIT 1)
-            UNION
-            SELECT ranked_day_start FROM ranked_day_versions
+        WITH own AS MATERIALIZED (
+            SELECT ranked_day_start, ranked_day_end FROM ranked_day_versions
             WHERE player_id = %(player)s AND reconciliation_rule_version = %(rule)s
               AND official_season_id IN (%(season)s, %(previous)s, 'unknown')
-              AND ranked_day_start <= %(at)s AND ranked_day_end > %(at)s
-              AND ranked_day_end <= clock_timestamp()
+              AND ranked_day_start > %(at)s - %(window)s - interval '24 hours'
+              AND ranked_day_start <= %(at)s
+        )
+        SELECT day.ranked_day_start FROM (
+            (SELECT ranked_day_start FROM own
+             WHERE ranked_day_end <= %(at)s AND ranked_day_end > %(at)s - %(window)s
+             ORDER BY ranked_day_start DESC LIMIT 1)
+            UNION
+            SELECT ranked_day_start FROM own
+            WHERE ranked_day_end > %(at)s AND ranked_day_end <= clock_timestamp()
         ) AS day
         WHERE NOT {settled("%(player)s", "day.ranked_day_start", read_at)}
         """,
