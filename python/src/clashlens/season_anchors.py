@@ -22,7 +22,10 @@ from .profile import PROFILE_PARSER_VERSIONS, ParsedProfile
 
 
 class AnchorOutcome(StrEnum):
-    """One saved profile's verdict, saved as ``season_anchor_evidence.outcome``.
+    """One saved profile's verdict, saved as ``season_anchor_evidence.outcome``
+    unless the profile version's own columns already say it: a version the
+    worker saved with an accepted contract and no row is ACCEPTED if eligible,
+    else NOT_APPLICABLE.
     NOT_APPLICABLE: a profile not showing Legend I says nothing. ACCEPTED:
     its Seasons are valid and agree with, or advance, the confirmed anchor.
     CONFLICT: its Seasons are invalid or contradict the anchor; the profile
@@ -212,6 +215,8 @@ def record(
             outcome = AnchorOutcome.CONFLICT
             failure_reason = "season_anchor_disagreement"
 
+    if outcome is not AnchorOutcome.CONFLICT and profile.source_contract_state == "accepted":
+        return outcome
     connection.execute(
         """
         INSERT INTO season_anchor_evidence (
