@@ -399,8 +399,7 @@ def complete_upload(
             connection.execute(
                 """
                 UPDATE collector_observations
-                SET archive_reference = %s,
-                    archive_catalogue_hash = response_hash
+                SET archive_reference = %s
                 WHERE response_hash = %s AND archive_reference IS NULL
                 """,
                 (archive_reference, claim.response_hash),

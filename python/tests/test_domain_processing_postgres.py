@@ -196,7 +196,7 @@ def test_profile_and_battle_observations_process_independently_into_canonical_ev
                 outcome = connection.execute(
                     """
                     SELECT outcome, source_http_status
-                    FROM observation_processing_outcomes
+                    FROM observation_processing_outcomes_in_full
                     WHERE observation_id = %s
                     """,
                     (profile_observation_id,),

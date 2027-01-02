@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import timedelta
 
@@ -8,6 +9,7 @@ import pytest
 from bookkeeping_storage_postgres_support import (
     _visible,
 )
+from collector_uploads_postgres_support import NOW, _archive_instance, _handoff
 from domain_test_support import as_api_role, domain_database, store_observation, text
 from reconciliation_postgres_support import (
     BATTLE_FIXTURE,
@@ -19,6 +21,8 @@ from reconciliation_postgres_support import (
 
 from clashlens import reconciliation_db, season_retirement
 from clashlens.api_db import ApiDatabase
+from clashlens.collector_db import CollectorDatabase
+from clashlens.collector_uploads import claim_upload, complete_upload
 
 
 def _log_rows(connection: psycopg.Connection) -> list[tuple]:
@@ -234,3 +238,126 @@ def test_retiring_a_battle_keeps_the_rest_of_each_listed_fetch(
                     )
         finally:
             database.close()
+
+
+RESPONSE_COPIES = (
+    "request_method", "request_path", "request_query", "paging_envelope_state",
+    "source_adapter_version", "archive_catalogue_hash", "collector_version",
+)
+
+
+def test_a_saved_response_reads_back_whole_without_its_repeated_text(database_url: str) -> None:
+    with domain_database(database_url) as connection_info:
+        _archive_instance(connection_info)
+        database = CollectorDatabase(connection_info)
+        with psycopg.connect(connection_info) as connection:
+            player_id = connection.execute(
+                "INSERT INTO players (normalized_tag) VALUES ('#2PP') RETURNING id"
+            ).fetchone()[0]
+        standard = "clashlens-python-collector-v1"
+        headers = {"content-type": "application/json; charset=utf-8",
+                   "cache-control": "public max-age=89", "date": "Wed, 02 Dec 2026 05:05:23 GMT"}
+        answers = (headers, headers | {"etag": "1"}, headers | {"date": "Tue, 02 Dec 2026 05:05:23 GMT"})
+        for number, (endpoint, version) in enumerate(
+            (("profile", standard), ("battle_log", standard), ("profile", "other-collector"))
+        ):
+            database.record_response(dataclasses.replace(
+                _handoff(occurrence_key=f"whole-{number}", response_hash=str(number) * 64,
+                         player_id=player_id, endpoint=endpoint,
+                         completed_at=NOW + timedelta(minutes=number)),
+                collector_version=version, evidence_headers=answers[number],
+            ))
+        with psycopg.connect(connection_info) as connection:
+            connection.execute("UPDATE collector_response_uploads SET next_attempt_at = %s"
+                               " WHERE response_hash = repeat('0', 64)", (NOW,))
+        claim = claim_upload(database, owner="uploader", now=NOW)
+        assert claim is not None
+        complete_upload(database, claim, archive_reference="s3://evidence/zero",
+                        archive_instance_id="fixture-instance", now=NOW)
+
+        def saved(connection: psycopg.Connection, table: str) -> list[tuple]:
+            return connection.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+
+        def copies(connection: psycopg.Connection) -> list[tuple]:
+            return connection.execute(
+                f"SELECT {', '.join(RESPONSE_COPIES)} FROM collector_observations ORDER BY id"
+            ).fetchall()
+
+        with psycopg.connect(connection_info) as connection:
+            assert copies(connection) == [
+                (None,) * 7, (None,) * 7, (None,) * 6 + ("other-collector",)]
+            for table, expected in (
+                ("collector_observations", ([1796187923, 89], *answers[1:])),
+                ("collector_observations_in_full", answers),
+            ):
+                assert tuple(row[0] for row in connection.execute(
+                    f"SELECT evidence_headers FROM {table} ORDER BY id").fetchall()) == expected
+            whole = connection.execute(
+                f"SELECT {', '.join(RESPONSE_COPIES)}, response_observed_at, endpoint_version,"
+                " schema_version FROM collector_observations_in_full ORDER BY id"
+            ).fetchall()
+            assert whole == [
+                ("GET", "/v1/players/%232PP", "", "not_applicable", "player-profile-v1",
+                 "0" * 64, standard, NOW, "profile-v1", "profile-schema-v1"),
+                ("GET", "/v1/players/%232PP/battlelog", "", "not_applicable", "battle-log-v1",
+                 None, standard, NOW + timedelta(minutes=1), "battle-log-v1",
+                 "battle-log-schema-v1"),
+                ("GET", "/v1/players/%232PP", "", "not_applicable", "player-profile-v1",
+                 None, "other-collector", NOW + timedelta(minutes=2), "profile-v1",
+                 "profile-schema-v1"),
+            ]
+            connection.execute(
+                """
+                INSERT INTO observation_processing_outcomes (
+                    observation_id, parser_version, processing_version, endpoint,
+                    response_hash, source_http_status, source_observed_at, outcome)
+                SELECT id, 'parser', 'processing', endpoint, response_hash,
+                       CASE WHEN collector_version IS NULL THEN 200 ELSE 503 END,
+                       response_completed_at, 'non_success'
+                FROM collector_observations ORDER BY id
+                """
+            )
+            short = connection.execute(
+                "SELECT endpoint, response_hash, source_http_status, source_observed_at"
+                " FROM observation_processing_outcomes ORDER BY id"
+            ).fetchall()
+            assert short == [(None,) * 4, (None,) * 4, (None, None, 503, None)]
+
+            before = [saved(connection, "collector_observations_in_full"),
+                      saved(connection, "observation_processing_outcomes_in_full")]
+            rows = [saved(connection, "collector_observations"),
+                    saved(connection, "observation_processing_outcomes")]
+            connection.execute("SET session_replication_role = replica")
+            connection.execute(
+                f"UPDATE collector_observations AS o SET (evidence_headers, {', '.join(RESPONSE_COPIES)})"
+                f" = (SELECT evidence_headers, {', '.join(RESPONSE_COPIES)}"
+                " FROM collector_observations_in_full AS f"
+                " WHERE f.id = o.id)"
+            )
+            connection.execute(
+                """
+                UPDATE observation_processing_outcomes AS o
+                SET (endpoint, response_hash, source_http_status, source_observed_at) = (
+                    SELECT endpoint, response_hash, source_http_status, source_observed_at
+                    FROM observation_processing_outcomes_in_full AS f WHERE f.id = o.id)
+                """
+            )
+            connection.execute("SET session_replication_role = origin")
+            assert all(None not in row[:5] for row in copies(connection))
+            last = connection.execute("SELECT clashlens_shorten_saved_responses(0, 2)").fetchone()
+            last = connection.execute("SELECT clashlens_shorten_saved_responses(%s, 2)", last).fetchone()
+            assert connection.execute(
+                "SELECT clashlens_shorten_saved_responses(%s, 2)", last
+            ).fetchone() == (None,)
+            assert before == [saved(connection, "collector_observations_in_full"),
+                              saved(connection, "observation_processing_outcomes_in_full")]
+            assert rows == [saved(connection, "collector_observations"),
+                            saved(connection, "observation_processing_outcomes")]
+            with pytest.raises(psycopg.errors.UniqueViolation):
+                connection.execute(
+                    """
+                    INSERT INTO observation_processing_outcomes (
+                        observation_id, parser_version, processing_version, outcome)
+                    SELECT min(id), 'parser', 'processing', 'non_success' FROM collector_observations
+                    """
+                )

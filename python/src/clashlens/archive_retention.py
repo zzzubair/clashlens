@@ -32,7 +32,8 @@ _UNFINISHED_JOB = """
     EXISTS (SELECT 1 FROM collector_observations AS o
         JOIN python_processing_jobs AS p
           ON o.id = COALESCE(p.observation_id, p.replay_observation_id)
-        WHERE o.archive_reference = c.archive_reference
+        WHERE o.response_hash = c.response_hash
+          AND o.archive_reference = c.archive_reference
           AND p.status NOT IN ('complete', 'cancelled'))
 """
 # Unfinished uploads of the same bytes and unfinished processing or replay

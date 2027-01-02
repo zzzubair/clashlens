@@ -180,10 +180,11 @@ def _seed_production_depth(connection: psycopg.Connection) -> None:
     connection.execute(
         """
         ALTER TABLE collector_observations
-            ALTER COLUMN schema_version DROP EXPRESSION;
+            DROP COLUMN schema_version CASCADE,
+            ADD COLUMN schema_version text;
         UPDATE collector_observations
-        SET schema_version = 'profile-schema-v99'
-        WHERE id BETWEEN 19221 AND 31720;
+        SET schema_version = CASE WHEN id BETWEEN 19221 AND 31720
+            THEN 'profile-schema-v99' ELSE 'profile-schema-v1' END;
         UPDATE python_processing_jobs
         SET parser_version = parser_version
         WHERE observation_id BETWEEN 19221 AND 31720
