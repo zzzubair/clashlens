@@ -29,7 +29,7 @@ export function useServerTime(loadedAt: string | undefined) {
   useEffect(() => {
     if (!loadedAt) return;
     const offset = Date.parse(loadedAt) - performance.now();
-    const tick = () => setNow(performance.now() + offset);
+    const tick = () => setNow(Math.round(performance.now() + offset));
     tick();
     const timer = setInterval(tick, 30_000);
     return () => clearInterval(timer);

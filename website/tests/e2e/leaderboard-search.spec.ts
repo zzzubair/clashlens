@@ -39,6 +39,15 @@ test("name search opens the player in the board with neighbors at 375px", async 
   await expect(selected).toBeInViewport();
 });
 
+test("ages on the board move on while the page stays open", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/leaderboards/tracked?view=live&page=1", { waitUntil: "networkidle" });
+  const ages = page.locator(".rankings-age, .leaderboard-row:first-child .update-words");
+  await expect(ages).toHaveCount(3);
+  await page.clock.fastForward(20 * 60_000);
+  await expect(ages).toHaveText(Array(3).fill(/^[2-9]\d min ago$/));
+});
+
 test("only hash tags jump directly; back restores search", async ({ page }) => {
   await page.goto("/leaderboards/tracked?view=live&page=1&q=2pp");
   await expect(page).not.toHaveURL(/player=/);
