@@ -77,7 +77,8 @@ def supersede_battle_log(
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM battle_source_rows AS source
-                    WHERE source.report_hash = wanted.report_hash
+                    WHERE left(source.report_hash, 32)::uuid = left(wanted.report_hash, 32)::uuid
+                      AND source.report_hash = wanted.report_hash
                       AND (
                           player.id IN (
                               SELECT list.reporting_player_id
@@ -725,6 +726,9 @@ def _record_battle_sources(
     log_id: int,
     reporter_id: int,
 ) -> dict[int, int]:
+    """Save the log's new reports and one list of all its reports. Most of them
+    were saved with the player's last log. A Legend report's loot and army share
+    code repeat from battle to battle and are saved once each."""
     rows = [
         {
             "source_row_index": row.source_row_index,
@@ -735,6 +739,33 @@ def _record_battle_sources(
         }
         for row in battle_log.rows
     ]
+    saved = {
+        text_value(report_hash)
+        for (report_hash,) in connection.execute(
+            """
+            SELECT source.report_hash FROM unnest(%s::text[]) AS input (report_hash)
+            JOIN battle_source_rows AS source
+              ON left(source.report_hash, 32)::uuid = left(input.report_hash, 32)::uuid
+             AND source.report_hash = input.report_hash
+            """,
+            ([row["report_hash"] for row in rows],),
+        ).fetchall()
+    }
+    new = Jsonb([row for row in rows if row["report_hash"] not in saved])
+    connection.execute(
+        """
+        INSERT INTO battle_report_parts (part)
+        SELECT DISTINCT ON (part::text) part
+        FROM jsonb_to_recordset(%s::jsonb) AS input (source_json jsonb)
+        CROSS JOIN LATERAL (VALUES (clashlens_report_loot(source_json)),
+                                   (clashlens_report_army(source_json))) AS found (part)
+        WHERE part IS NOT NULL AND NOT EXISTS (
+            SELECT FROM battle_report_parts AS saved WHERE saved.part::text = found.part::text)
+        ORDER BY part::text
+        ON CONFLICT DO NOTHING
+        """,
+        (new,),
+    )
     connection.execute(
         """
         WITH input AS (
@@ -744,13 +775,23 @@ def _record_battle_sources(
             )
         )
         INSERT INTO battle_source_rows (
-            report_hash, source_row_index, outcome, failure_category, source_json
+            report_hash, source_row_index, outcome, failure_category, source_json,
+            loot_id, army_id
         )
-        SELECT report_hash, 0, outcome, failure_category, source_json
-        FROM input ORDER BY report_hash
-        ON CONFLICT (report_hash) WHERE report_hash IS NOT NULL DO NOTHING
+        SELECT report_hash, 0, outcome, failure_category,
+               CASE WHEN num_nonnulls(loot.id, army.id) = 0 THEN source_json
+                    ELSE source_json - ARRAY(SELECT jsonb_object_keys(
+                        COALESCE(loot.part, '{}') || COALESCE(army.part, '{}'))) END,
+               loot.id, army.id
+        FROM input
+        LEFT JOIN battle_report_parts AS loot
+          ON loot.part::text = clashlens_report_loot(source_json)::text
+        LEFT JOIN battle_report_parts AS army
+          ON army.part::text = clashlens_report_army(source_json)::text
+        ORDER BY report_hash
+        ON CONFLICT ((left(report_hash, 32)::uuid)) WHERE report_hash IS NOT NULL DO NOTHING
         """,
-        (Jsonb(rows),),
+        (new,),
     )
     # One row lists the whole log; array position N is source row N - 1.
     # A payload first listed per row, before the list table, stays so.
@@ -766,7 +807,9 @@ def _record_battle_sources(
                 parsed_payload_id, reporting_player_id, source_row_ids
             )
             SELECT %s, %s, array_agg(source.id ORDER BY input.source_row_index)
-            FROM input LEFT JOIN battle_source_rows AS source USING (report_hash)
+            FROM input LEFT JOIN battle_source_rows AS source
+              ON left(source.report_hash, 32)::uuid = left(input.report_hash, 32)::uuid
+             AND source.report_hash = input.report_hash
             HAVING count(*) > 0 AND NOT EXISTS (
                 SELECT 1 FROM battle_payload_rows AS member
                 WHERE member.parsed_payload_id = %s

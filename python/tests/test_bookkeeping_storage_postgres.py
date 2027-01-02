@@ -174,6 +174,75 @@ def test_compact_bookkeeping_keeps_results_pages_and_leaderboard_unchanged(
             database.close()
 
 
+def test_a_battle_report_reads_back_whole_with_its_repeated_parts_saved_once(
+    database_url: str, archive_server
+) -> None:
+    legend, village = json.loads(BATTLE_FIXTURE.read_bytes())["items"]
+    richer = dict(legend, opponentPlayerTag="#9PP", battleTimestamp="20260804T130000.000Z",
+                  lootedResources=[{"resource": "gold", "amount": 600000}])
+    decimal = dict(richer, opponentPlayerTag="#8QP",
+                   lootedResources=[{"resource": "gold", "amount": 600000.0}])
+    bare = {key: value for key, value in dict(
+        legend, opponentPlayerTag="#LPP", battleTimestamp="20260804T140000.000Z",
+    ).items() if "oot" not in key and key != "armyShareCode"}
+    odd = [dict(bare, armyShareCode=code, opponentPlayerTag=tag)
+           for code, tag in (("", "#LLP"), (None, "#LQP"), (7, "#LGP"))]
+    village = dict(village, availableLoot=[{"resource": "gold", "amount": 7}])
+    sent = [bare, *odd, richer, decimal, dict(legend, opponentPlayerTag="#8PP"), village, "broken"]
+    later = [dict(legend, opponentPlayerTag="#8LL", battleTimestamp="20260804T150000.000Z"), *sent]
+    shared = {"lootedResources", "extraLootedResources", "availableLoot", "armyShareCode"}
+
+    def saved(connection: psycopg.Connection) -> list[tuple]:
+        return connection.execute(
+            """
+            SELECT clashlens_full_battle_report(source), source.source_json,
+                   source.loot_id IS NOT NULL, source.army_id IS NOT NULL
+            FROM battle_log_observations AS log
+            JOIN battle_payload_row_lists AS list USING (parsed_payload_id)
+            CROSS JOIN LATERAL unnest(list.source_row_ids) WITH ORDINALITY AS member (id, position)
+            JOIN battle_source_rows AS source ON source.id = member.id
+            ORDER BY log.observed_at, member.position
+            """
+        ).fetchall()
+
+    with domain_database(database_url) as connection_info:
+        database, processor = _processor(connection_info, archive_server)
+        try:
+            for index, items in enumerate((sent, later)):
+                _observation, job = store_observation(
+                    connection_info, archive_server, occurrence_key=f"parts-{index}",
+                    endpoint="battle_log", body=json.dumps({"items": items}).encode(),
+                    normalized_tag="#2PP", observed_at=DAY_START + timedelta(hours=12 + index),
+                )
+                assert processor.process_job(job, owner="parts").outcome == "processed_with_gaps"
+            expected = [
+                (item, {key: value for key, value in item.items() if key not in shared}, True, True)
+                if isinstance(item, dict) and item["battleType"] == "legend" and "availableLoot" in item
+                else (item, item, False, False)
+                for item in sent + later
+            ]
+            with psycopg.connect(connection_info) as connection:
+                assert json.dumps(saved(connection), sort_keys=True) == json.dumps(
+                    expected, sort_keys=True)
+                assert connection.execute(
+                    "SELECT count(*) FROM battle_report_parts").fetchone()[0] == 4
+                connection.execute(
+                    "UPDATE battle_source_rows AS source SET loot_id = NULL, army_id = NULL,"
+                    " source_json = clashlens_full_battle_report(source)"
+                )
+                connection.execute("DELETE FROM battle_report_parts")
+                assert [row[:2] for row in saved(connection)] == [
+                    (item, item) for item in sent + later]
+                last = 0
+                while last is not None:
+                    last = connection.execute(
+                        "SELECT clashlens_share_report_parts(%s, 2)", (last,)).fetchone()[0]
+                assert json.dumps(saved(connection), sort_keys=True) == json.dumps(
+                    expected, sort_keys=True)
+        finally:
+            database.close()
+
+
 def test_retiring_a_battle_keeps_the_rest_of_each_listed_fetch(
     database_url: str, archive_server
 ) -> None:
