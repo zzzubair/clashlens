@@ -553,14 +553,24 @@ def saves_unchanged_answer(connection: Any, answer: Any, last_saved_id: int) -> 
     does not battle would have no answer counting for their new week until
     Tuesday's Reset. One more saved answer a player a week, from a request
     already made."""
-    read_at = answer.response_completed_at
-    window_end = week_start(read_at) + LEAGUE_DISPLAY_WINDOW
-    if answer.endpoint != "profile" or not 200 <= answer.http_status < 300 or not (
-        window_end <= read_at < window_end - LEAGUE_DISPLAY_WINDOW + timedelta(days=1)
-    ):
+    window_end = new_week_answers_from(answer)
+    if window_end is None:
         return False
     saved = connection.execute(
         "SELECT response_completed_at FROM collector_observations WHERE id = %s",
         (last_saved_id,),
     ).fetchone()
     return saved is not None and saved[0] < window_end
+
+
+def new_week_answers_from(answer: Any) -> datetime | None:
+    """For a profile answer read on a Monday's Legend day after
+    ``LEAGUE_DISPLAY_WINDOW``, when that window ended: an unchanged one is
+    saved if the last saved one is from before it (``saves_unchanged_answer``)."""
+    read_at = answer.response_completed_at
+    window_end = week_start(read_at) + LEAGUE_DISPLAY_WINDOW
+    if answer.endpoint != "profile" or not 200 <= answer.http_status < 300 or not (
+        window_end <= read_at < window_end - LEAGUE_DISPLAY_WINDOW + timedelta(days=1)
+    ):
+        return None
+    return window_end
