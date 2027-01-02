@@ -34,6 +34,13 @@ export interface OverlayLink {
   tag: string | null;
 }
 
+export interface OverlayLinkUpdate {
+  settingsContract?: OverlaySettingsContract;
+  settings: OverlaySettings;
+  version: number;
+  tag: string | null;
+}
+
 export interface OverlayBattle {
   id: string;
   kind: "attack" | "defense";
@@ -142,23 +149,114 @@ function settingsOf(value: unknown): OverlaySettings | null {
   return out;
 }
 
-export function parseOverlayLink(payload: unknown): OverlayLink | null {
+export function parseOverlayLinkUpdate(payload: unknown): OverlayLinkUpdate | null {
   if (!isRecord(payload) || payload.kind !== "obs-overlay-link") return null;
-  const settingsContract = parseSettingsContract(payload.settings_contract);
   const settings = settingsOf(payload.settings);
   if (
-    settingsContract === null ||
     settings === null ||
     !Number.isInteger(payload.version) ||
     !(payload.tag === null || typeof payload.tag === "string")
   )
     return null;
+  if (payload.settings_contract !== undefined) {
+    const settingsContract = parseSettingsContract(payload.settings_contract);
+    if (settingsContract === null) return null;
+    return {
+      settingsContract,
+      settings,
+      version: payload.version as number,
+      tag: payload.tag,
+    };
+  }
   return {
-    settingsContract,
     settings,
     version: payload.version as number,
     tag: payload.tag,
   };
+}
+
+export function parseOverlayLink(payload: unknown): OverlayLink | null {
+  const parsed = parseOverlayLinkUpdate(payload);
+  if (parsed === null || parsed.settingsContract === undefined) return null;
+  return { ...parsed, settingsContract: parsed.settingsContract };
+}
+
+const OVERLAY_STATES = new Set(["legend", "not_in_legend", "uncertain", "missing"]);
+
+export function parseOverlayPlayer(payload: unknown): OverlayPlayer | null {
+  if (
+    !isRecord(payload) ||
+    payload.kind !== "obs-overlay-player" ||
+    typeof payload.tag !== "string" ||
+    typeof payload.state !== "string" ||
+    !OVERLAY_STATES.has(payload.state) ||
+    typeof payload.name !== "string" ||
+    typeof payload.trophies !== "number" ||
+    !Number.isInteger(payload.trophies) ||
+    typeof payload.profile_read_at !== "string" ||
+    !(
+      payload.rank === null ||
+      payload.rank === undefined ||
+      (typeof payload.rank === "number" &&
+        Number.isInteger(payload.rank) &&
+        payload.rank >= 1)
+    )
+  )
+    return null;
+
+  const out: OverlayPlayer = {
+    tag: payload.tag,
+    state: payload.state as OverlayPlayer["state"],
+    name: payload.name,
+    trophies: payload.trophies,
+    profileReadAt: payload.profile_read_at,
+  };
+  if (typeof payload.rank === "number") out.rank = payload.rank;
+
+  if (payload.day !== null && payload.day !== undefined) {
+    if (
+      !isRecord(payload.day) ||
+      !(payload.day.number === null || Number.isInteger(payload.day.number)) ||
+      !Number.isInteger(payload.day.of) ||
+      !(payload.day.gained === null || Number.isInteger(payload.day.gained)) ||
+      !(payload.day.lost === null || Number.isInteger(payload.day.lost)) ||
+      !(payload.day.net === null || Number.isInteger(payload.day.net)) ||
+      !Array.isArray(payload.day.battles)
+    )
+      return null;
+    const battles: OverlayBattle[] = [];
+    for (const item of payload.day.battles) {
+      if (
+        !isRecord(item) ||
+        typeof item.id !== "string" ||
+        (item.kind !== "attack" && item.kind !== "defense") ||
+        typeof item.at !== "string" ||
+        !Number.isInteger(item.stars) ||
+        !Number.isInteger(item.destruction) ||
+        !Number.isInteger(item.trophies) ||
+        !(item.opponent === null || typeof item.opponent === "string")
+      )
+        return null;
+      battles.push({
+        id: item.id,
+        kind: item.kind,
+        at: item.at,
+        stars: item.stars as number,
+        destruction: item.destruction as number,
+        trophies: item.trophies as number,
+        opponent: item.opponent,
+      });
+    }
+    out.day = {
+      number: payload.day.number as number | null,
+      of: payload.day.of as number,
+      gained: payload.day.gained as number | null,
+      lost: payload.day.lost as number | null,
+      net: payload.day.net as number | null,
+      battles,
+    };
+  }
+  return out;
 }
 
 export function parseOverlayAccount(payload: unknown): OverlayAccount | null {

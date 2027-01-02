@@ -195,3 +195,63 @@ it("schedules nothing when a demo's player read is aborted by teardown", async (
   expect(vi.getTimerCount()).toBe(0);
   expect(stage.innerHTML).toBe(before);
 });
+
+it("sends If-None-Match and include_contract=0 on overlay polls and handles 304 without resetting", async () => {
+  let settingsCalls = 0;
+  let playerCalls = 0;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    if (url.startsWith("/o/")) {
+      settingsCalls += 1;
+      if (settingsCalls === 1) {
+        expect(url).toBe("/o/saved-link/settings");
+        expect(headers.get("if-none-match")).toBeNull();
+        return Response.json(
+          {
+            version: 1,
+            tag: "#2PP",
+            settings: { w: "366", h: "222" },
+            settingsContract: DOMAIN.overlay,
+          },
+          { headers: { ETag: 'W/"v1-2PP"' } },
+        );
+      }
+      expect(url).toBe("/o/saved-link/settings?include_contract=0");
+      if (settingsCalls === 2) {
+        expect(headers.get("if-none-match")).toBe('W/"v1-2PP"');
+        return new Response(null, { status: 304, headers: { ETag: 'W/"v1-2PP"' } });
+      }
+      expect(headers.get("if-none-match")).toBe('W/"v1-2PP"');
+      return Response.json(
+        { version: 2, tag: "#2PP", settings: { w: "583", h: "146" } },
+        { headers: { ETag: 'W/"v2-2PP"' } },
+      );
+    }
+    playerCalls += 1;
+    if (playerCalls === 1) {
+      expect(headers.get("if-none-match")).toBeNull();
+      return Response.json(
+        { state: "legend", name: "Nova", trophies: 5300 },
+        { headers: { ETag: 'W/"p1"' } },
+      );
+    }
+    expect(headers.get("if-none-match")).toBe('W/"p1"');
+    return new Response(null, { status: 304, headers: { ETag: 'W/"p1"' } });
+  });
+
+  mount("saved-link");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stage.innerHTML).toContain("Nova");
+
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(settingsCalls).toBe(2);
+  expect(playerCalls).toBe(1);
+  expect(stage.innerHTML).toContain("Nova");
+
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(settingsCalls).toBe(3);
+
+  await vi.advanceTimersByTimeAsync(14_000);
+  expect(playerCalls).toBe(2);
+  expect(stage.innerHTML).toContain("Nova");
+});

@@ -4,6 +4,7 @@ import {
   OVERLAY_FONTS,
   parseSettingsContract,
   parseOverlayLink,
+  parseOverlayLinkUpdate,
   type OverlaySettingsContract,
   PLAYER_POLL_MS,
   SETTINGS_POLL_MS,
@@ -551,27 +552,56 @@ export function mountOverlay(
   }
 
   const inflight = new Set<AbortController>();
-  const timedRead = async (url: string) => {
+  const timedRead = async (url: string, etag?: string | null) => {
     const controller = new AbortController();
     inflight.add(controller);
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
-      const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+      const init: RequestInit = { cache: "no-store", signal: controller.signal };
+      if (etag) init.headers = { "If-None-Match": etag };
+      const res = await fetch(url, init);
+      if (res.status === 304) {
+        return {
+          ok: true,
+          status: 304,
+          notModified: true,
+          etag: res.headers.get("etag") ?? etag ?? null,
+          text: "",
+        };
+      }
       if (!res.ok) {
         controller.abort();
-        return { ok: false, status: res.status, text: "" };
+        return {
+          ok: false,
+          status: res.status,
+          notModified: false,
+          etag: null,
+          text: "",
+        };
       }
-      return { ok: true, status: res.status, text: await res.text() };
+      return {
+        ok: true,
+        status: res.status,
+        notModified: false,
+        etag: res.headers.get("etag"),
+        text: await res.text(),
+      };
     } finally {
       clearTimeout(timeout);
       inflight.delete(controller);
     }
   };
+  let playerEtag: string | null = null;
+  let playerEtagTag: string | null = null;
   const playerUrl = (tag: string) =>
     `/resources/players/${encodeURIComponent(`#${tag}`)}/overlay`;
-  async function readPlayer(tag: string): Promise<View> {
-    const res = await timedRead(playerUrl(tag));
+  async function readPlayer(tag: string, conditional = false): Promise<View | null> {
+    const etag = conditional && playerEtagTag === tag ? playerEtag : null;
+    const res = await timedRead(playerUrl(tag), etag);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (res.notModified) return null;
+    playerEtagTag = tag;
+    playerEtag = res.etag;
     return JSON.parse(res.text) as View;
   }
 
@@ -583,9 +613,10 @@ export function mountOverlay(
     if (overlaySource(cfg) !== "player") return;
     const tag = cfg.tag;
     try {
-      const next = await readPlayer(tag);
-      if (reading(tag)) accept(next);
+      const next = await readPlayer(tag, data !== null && !data.error);
+      if (next !== null && reading(tag)) accept(next);
     } catch {
+      playerEtag = null;
       if (reading(tag)) accept({ ...(data ?? {}), error: "offline" });
     }
     if (reading(tag)) pollTimer = later(poll, PLAYER_POLL_MS);
@@ -669,6 +700,8 @@ export function mountOverlay(
     stopDemo();
     if (first || prev.tag !== cfg.tag || wasDemo) {
       data = null;
+      playerEtag = null;
+      playerEtagTag = null;
       read = { kind: "first" };
       render();
       void poll();
@@ -696,28 +729,44 @@ export function mountOverlay(
 
   if (link !== null) {
     let followed: LinkFollow = UNREAD_LINK;
+    let settingsEtag: string | null = null;
     const follow = async () => {
       let wait = SETTINGS_POLL_MS;
       try {
-        const res = await timedRead(`/o/${encodeURIComponent(link)}/settings`);
+        const hasContract = contract != null;
+        const url = `/o/${encodeURIComponent(link)}/settings${
+          hasContract ? "?include_contract=0" : ""
+        }`;
+        const res = await timedRead(url, hasContract ? settingsEtag : null);
         if (!clock.running()) return;
         if (res.status === 404) {
           cancel(pollTimer);
           stopDemo();
+          settingsEtag = null;
+          playerEtag = null;
+          playerEtagTag = null;
           if (cfg) cfg = { ...cfg, tag: "", demo: false, w: 0, h: 0 };
           data = null;
           stage.innerHTML = "";
           followed = RETIRED_LINK;
           wait = 60_000;
+        } else if (res.notModified) {
+          if (res.etag) settingsEtag = res.etag;
         } else if (res.ok) {
           const reply = JSON.parse(res.text);
-          const saved = parseOverlayLink({
+          const candidate = {
             ...reply,
             kind: "obs-overlay-link",
-            settings_contract: reply?.settingsContract,
-          });
+            ...(reply?.settingsContract !== undefined
+              ? { settings_contract: reply.settingsContract }
+              : {}),
+          };
+          const saved = hasContract
+            ? parseOverlayLinkUpdate(candidate)
+            : parseOverlayLink(candidate);
           if (!saved) throw new Error("Malformed overlay settings");
-          contract = saved.settingsContract;
+          if (saved.settingsContract) contract = saved.settingsContract;
+          settingsEtag = res.etag;
           const key = `${saved.version} ${saved.tag}`;
           if (linkChanged(followed, key)) {
             const first = neverFollowed(followed);

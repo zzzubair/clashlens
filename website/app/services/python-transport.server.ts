@@ -30,6 +30,7 @@ export interface PythonRequestOptions {
   identity?: LoginIdentity;
   allowedStatuses?: readonly number[];
   timeoutMs?: number;
+  ifNoneMatch?: string;
 }
 
 export async function requestJson<T>(
@@ -61,8 +62,9 @@ export async function requestJsonRaw(
     requestId,
     identity,
     timeoutMs = REQUEST_TIMEOUT_MS,
+    ifNoneMatch,
   }: PythonRequestOptions,
-): Promise<{ status: number; payload: unknown }> {
+): Promise<{ status: number; payload: unknown; etag: string | null }> {
   const config = getConfig();
   const url = new URL(target, config.baseUrl);
   // The address fetched must be the one signed: no "." or ".." segments
@@ -90,6 +92,7 @@ export async function requestJsonRaw(
       headers: {
         ...proof.headers,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(ifNoneMatch ? { "if-none-match": ifNoneMatch } : {}),
       },
       body: body === undefined ? undefined : Uint8Array.from(body),
       cache: "no-store",
@@ -105,7 +108,7 @@ export async function requestJsonRaw(
       ? new PythonApiError(503, { error: "unavailable" })
       : new PythonApiError(502, { error: "malformed" });
   }
-  return { status: response.status, payload };
+  return { status: response.status, payload, etag: response.headers.get("etag") };
 }
 
 async function readPayload(response: Response): Promise<unknown> {

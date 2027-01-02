@@ -11,15 +11,22 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from api_db_public_ops_support import NOW as API_NOW
+from api_db_public_ops_support import seed_profile
 from discord_bot_postgres_support import DISCORD_ID, _account, _verify
 from domain_test_support import as_api_role, domain_database
+from fastapi.testclient import TestClient
+from private_api_support import NOW_SECONDS, TS_CURRENT, signed_headers
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.types.json import Jsonb
 
 from clashlens import api_overlays, collector_overlays
+from clashlens.api import create_app
 from clashlens.api_db import ApiDatabase
 from clashlens.api_http import ApiError
 from clashlens.api_requests import OperationResult, RequestBinding
 from clashlens.collector_db import REVISIT_INTERVAL, CollectorDatabase
+from clashlens.domain import ranked_day_for
 
 # Before 04:55 UTC, so regular checks are open.
 NOW = datetime(2020, 9, 11, 4, 0, tzinfo=UTC)
@@ -290,4 +297,369 @@ def test_a_link_is_absent_then_current_then_retired_for_good(database_url: str) 
         finally:
             owner.close()
             api.close()
+
+
+def _sample_battles(day_start: datetime) -> list[dict[str, Any]]:
+    army = "h0m1-1x3-2x4-3x2-4x5-5x2-6x1-7x1-8x2-9x3-10x4-11x2-12x1-13x2-14x1"
+    tag_chars = "0289PYLQ"
+    battles: list[dict[str, Any]] = []
+    for idx in range(8):
+        ch = tag_chars[idx]
+        battles.append(
+            {
+                "battle_id": f"atk-{day_start.date()}-{idx}",
+                "lens": "offense",
+                "battle_timestamp": (day_start + timedelta(minutes=15 + idx * 10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "opponent": {"tag": f"#92P{ch}P", "name": f"Target {idx}"},
+                "stars": 3 if idx < 6 else 2,
+                "destruction_percentage": 100 if idx < 6 else 84,
+                "trophy_change": 40 if idx < 6 else 26,
+                "army_share_code": army,
+                "included": True,
+                "valid": True,
+            }
+        )
+        battles.append(
+            {
+                "battle_id": f"def-{day_start.date()}-{idx}",
+                "lens": "defense",
+                "battle_timestamp": (day_start + timedelta(minutes=20 + idx * 10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "opponent": {"tag": f"#82Q{ch}P", "name": f"Attacker {idx}"},
+                "stars": 2 if idx < 5 else 3,
+                "destruction_percentage": 78 if idx < 5 else 100,
+                "trophy_change": -24 if idx < 5 else -40,
+                "army_share_code": army,
+                "included": True,
+                "valid": True,
+            }
+        )
+    return battles
+
+
+def test_private_api_gzip_and_uncompressed_response_cap(database_url: str) -> None:
+    """Large responses compress with gzip when accepted, small or identity
+    responses stay uncompressed, and proof_middleware still caps uncompressed
+    body size."""
+    with domain_database(database_url) as connection_info:
+        owner = ApiDatabase(connection_info)
+        api = ApiDatabase(as_api_role(connection_info))
+        try:
+            for index in range(25):
+                tag = f"#2P{index:02d}"
+                seed_profile(owner, tag, 5500 + index * 10)
+            app = create_app(
+                api,
+                keys={("typescript-website", "current"): TS_CURRENT},
+                clock=lambda: NOW_SECONDS,
+                now=lambda: API_NOW,
+            )
+            target = "/v1/leaderboards/live?limit=25"
+            with TestClient(app) as client:
+                gz = client.get(
+                    target,
+                    headers={**signed_headers(target), "Accept-Encoding": "gzip"},
+                )
+                assert gz.status_code == 200
+                assert gz.headers.get("content-encoding") == "gzip"
+                assert "accept-encoding" in gz.headers.get("vary", "").lower()
+                raw_len = len(gz.content)
+                wire_len = int(gz.headers["content-length"])
+                assert raw_len > 2048
+                assert wire_len < raw_len * 0.30
+
+                plain = client.get(
+                    target,
+                    headers={**signed_headers(target), "Accept-Encoding": "identity"},
+                )
+                assert plain.status_code == 200
+                assert plain.headers.get("content-encoding") is None
+                assert plain.json() == gz.json()
+
+                small = client.get("/livez", headers={"Accept-Encoding": "gzip"})
+                assert small.status_code == 200
+                assert small.headers.get("content-encoding") is None
+
+            # Uncompressed cap sits inside GZipMiddleware: even when gzip would
+            # shrink the payload below the cap, an oversized uncompressed body
+            # is still rejected with 503 response_too_large.
+            capped_api = ApiDatabase(as_api_role(connection_info))
+            capped_app = create_app(
+                capped_api,
+                keys={("typescript-website", "current"): TS_CURRENT},
+                clock=lambda: NOW_SECONDS,
+                now=lambda: API_NOW,
+                max_response_bytes=wire_len + 100,
+            )
+            with TestClient(capped_app) as client:
+                capped = client.get(
+                    target,
+                    headers={**signed_headers(target), "Accept-Encoding": "gzip"},
+                )
+                assert capped.status_code == 503
+                assert capped.json() == {"error": "response_too_large"}
+        finally:
+            owner.close()
+            api.close()
+
+
+def test_overlay_link_etag_304_contract_trim_and_unlink_invalidation(
+    database_url: str,
+) -> None:
+    """GET /v1/overlays/{link_id} emits ETag, answers 304 on unchanged polls
+    while still recording ViewerPresence, trims settings_contract when
+    include_contract=0, and invalidates ETag when settings change or the player
+    leaves the account."""
+    with domain_database(database_url) as connection_info:
+        owner = ApiDatabase(connection_info)
+        api = ApiDatabase(as_api_role(connection_info))
+        try:
+            _players(connection_info, "#2PP")
+            mine = _account(owner, "discord", DISCORD_ID, "drift")
+            theirs = _account(owner, "google", "other-subject", "other")
+            _verify(owner, mine, "#2PP")
+            link = api_overlays.get_overlay(api, mine)["link"]
+            _save(api, mine, tag="#2PP", settings={"w": "366", "h": "222"})
+
+            app = create_app(
+                api,
+                keys={("typescript-website", "current"): TS_CURRENT},
+                clock=lambda: NOW_SECONDS,
+                now=lambda: API_NOW,
+            )
+            full_target = f"/v1/overlays/{link}"
+            compact_target = f"/v1/overlays/{link}?include_contract=0"
+            with TestClient(app) as client:
+                first = client.get(full_target, headers=signed_headers(full_target))
+                assert first.status_code == 200
+                etag_v2 = first.headers["etag"]
+                assert etag_v2.startswith('W/"v2')
+                assert "settings_contract" in first.json()
+                full_bytes = len(first.content)
+
+                # Reset last_seen_at to prove a 304 poll still marks the overlay open.
+                with psycopg.connect(connection_info, autocommit=True) as connection:
+                    connection.execute(
+                        "UPDATE obs_overlays SET last_seen_at = NULL WHERE account_id = %s",
+                        (mine,),
+                    )
+                unchanged = client.get(
+                    compact_target,
+                    headers={**signed_headers(compact_target), "If-None-Match": etag_v2},
+                )
+                assert unchanged.status_code == 304
+                assert unchanged.content == b""
+                assert unchanged.headers["etag"] == etag_v2
+                with psycopg.connect(connection_info, autocommit=True) as connection:
+                    seen = connection.execute(
+                        "SELECT last_seen_at FROM obs_overlays WHERE account_id = %s",
+                        (mine,),
+                    ).fetchone()[0]
+                    assert seen is not None
+
+                # Saving bumps version -> 200 with compact body (no settings_contract).
+                _save(api, mine, tag="#2PP", settings={"w": "583", "h": "146"})
+                updated = client.get(
+                    compact_target,
+                    headers={**signed_headers(compact_target), "If-None-Match": etag_v2},
+                )
+                assert updated.status_code == 200
+                etag_v3 = updated.headers["etag"]
+                assert etag_v3 != etag_v2
+                body = updated.json()
+                assert "settings_contract" not in body
+                assert body["version"] == 3
+                assert body["settings"] == {"w": "583", "h": "146"}
+                assert len(updated.content) < full_bytes * 0.40
+
+                # Player moves to another account without bumping version -> ETag changes.
+                _verify(owner, theirs, "#2PP")
+                unlinked = client.get(
+                    compact_target,
+                    headers={**signed_headers(compact_target), "If-None-Match": etag_v3},
+                )
+                assert unlinked.status_code == 200
+                assert unlinked.headers["etag"] != etag_v3
+                assert unlinked.json()["tag"] is None
+
+                # Retired link still returns 404 even with matching If-None-Match.
+                api_overlays.new_link(api, mine, replaces=link)
+                retired = client.get(
+                    compact_target,
+                    headers={
+                        **signed_headers(compact_target),
+                        "If-None-Match": unlinked.headers["etag"],
+                    },
+                )
+                assert retired.status_code == 404
+        finally:
+            owner.close()
+            api.close()
+
+
+def test_player_overlay_endpoint_matches_full_player_page_and_rank(
+    database_url: str,
+) -> None:
+    """GET /v1/players/{tag}/overlay returns the exact current-day overlay view
+    and live rank while cutting wire bytes by >90% compared to /v1/players/{tag}."""
+    with domain_database(database_url) as connection_info:
+        owner = ApiDatabase(connection_info)
+        api = ApiDatabase(as_api_role(connection_info))
+        try:
+            seed_profile(owner, "#2GG", 6100)
+            seed_profile(owner, "#2PP", 5900)
+            seed_profile(owner, "#2QQ", 5700)
+            # Mark #2QQ as not in Legend League.
+            with psycopg.connect(connection_info, autocommit=True) as connection:
+                connection.execute(
+                    "UPDATE players SET active = false, eligibility_state = 'ineligible'"
+                    " WHERE normalized_tag = '#2QQ'"
+                )
+                player_id = connection.execute(
+                    "SELECT id FROM players WHERE normalized_tag = '#2PP'"
+                ).fetchone()[0]
+                today = ranked_day_for(API_NOW)
+                connection.execute(
+                    "DELETE FROM api_player_daily_logs WHERE player_id = %s",
+                    (player_id,),
+                )
+                # Populate 20 days of full 16-battle history + today's complete battles.
+                for offset in range(20):
+                    day_start = today.start - timedelta(days=offset)
+                    day_end = day_start + timedelta(days=1)
+                    battles = _sample_battles(day_start)
+                    gain = sum(b["trophy_change"] for b in battles if b["lens"] == "offense")
+                    loss = -sum(b["trophy_change"] for b in battles if b["lens"] == "defense")
+                    connection.execute(
+                        """
+                        INSERT INTO api_player_daily_logs (
+                            player_id, ranked_day_start, ranked_day_end,
+                            official_season_id, season_day_number, version,
+                            state, coverage, confidence,
+                            attack_count, attack_three_star_count, attack_gain,
+                            defense_count, defense_three_star_count, defense_loss,
+                            net_trophy_change, adjustments, battles, partial_reasons
+                        ) VALUES (
+                            %s, %s, %s, %s, %s, 1,
+                            %s, %s, 'exact',
+                            8, 6, %s,
+                            8, 3, %s,
+                            %s, '[]'::jsonb, %s, %s
+                        )
+                        """,
+                        (
+                            player_id,
+                            day_start,
+                            day_end,
+                            today.official_season_id,
+                            max(1, today.day_number - offset),
+                            "Live" if offset == 0 else "Complete",
+                            "partial" if offset == 0 else "complete",
+                            gain,
+                            loss,
+                            None if offset == 0 else gain - loss,
+                            Jsonb(battles),
+                            Jsonb(["missing_end_baseline"] if offset == 0 else []),
+                        ),
+                    )
+
+            app = create_app(
+                api,
+                keys={("typescript-website", "current"): TS_CURRENT},
+                clock=lambda: NOW_SECONDS,
+                now=lambda: API_NOW,
+            )
+            full_target = "/v1/players/%232PP"
+            overlay_target = "/v1/players/%232PP/overlay"
+            rank_target = "/v1/leaderboards/live/search?q=%232PP"
+            out_target = "/v1/players/%232QQ/overlay"
+            missing_target = "/v1/players/%23999/overlay"
+            with TestClient(app) as client:
+                full = client.get(
+                    full_target,
+                    headers={**signed_headers(full_target), "Accept-Encoding": "identity"},
+                )
+                search = client.get(
+                    rank_target,
+                    headers={**signed_headers(rank_target), "Accept-Encoding": "identity"},
+                )
+                overlay = client.get(
+                    overlay_target,
+                    headers={**signed_headers(overlay_target), "Accept-Encoding": "identity"},
+                )
+                assert full.status_code == 200
+                assert search.status_code == 200
+                assert overlay.status_code == 200
+
+                full_body = full.json()
+                overlay_body = overlay.json()
+                assert overlay_body["kind"] == "obs-overlay-player"
+                assert overlay_body["tag"] == "#2PP"
+                assert overlay_body["state"] == "legend"
+                assert overlay_body["name"] == full_body["name"]
+                assert overlay_body["trophies"] == full_body["trophies"]
+                assert overlay_body["profile_read_at"] == full_body["observed_at"]
+                assert overlay_body["rank"] == search.json()["results"][0]["rank"] == 2
+                assert overlay_body["day"]["number"] == today.day_number
+                assert overlay_body["day"]["of"] == 28
+                assert overlay_body["day"]["gained"] == 292
+                assert overlay_body["day"]["lost"] == 240
+                assert overlay_body["day"]["net"] == 52
+                assert len(overlay_body["day"]["battles"]) == 16
+                # Overlay payload omits army codes and historical days -> >90% smaller.
+                assert len(overlay.content) < len(full.content) * 0.10
+
+                # Incomplete battles (<8 of each with a row gap) leave totals
+                # unknown while keeping the recorded battles.
+                partial_battles = _sample_battles(today.start)[:5]
+                partial_gain = sum(
+                    b["trophy_change"] for b in partial_battles if b["lens"] == "offense"
+                )
+                partial_loss = -sum(
+                    b["trophy_change"] for b in partial_battles if b["lens"] == "defense"
+                )
+                with psycopg.connect(connection_info, autocommit=True) as connection:
+                    connection.execute(
+                        """
+                        UPDATE api_player_daily_logs
+                        SET attack_count = 3, attack_three_star_count = 3,
+                            defense_count = 2, defense_three_star_count = 0,
+                            attack_gain = %s, defense_loss = %s,
+                            battles = %s,
+                            partial_reasons = '["battle_log_row_gap"]'::jsonb
+                        WHERE player_id = %s AND ranked_day_start = %s
+                        """,
+                        (
+                            partial_gain,
+                            partial_loss,
+                            Jsonb(partial_battles),
+                            player_id,
+                            today.start,
+                        ),
+                    )
+                incomplete = client.get(
+                    overlay_target, headers=signed_headers(overlay_target)
+                )
+                assert incomplete.status_code == 200
+                assert incomplete.json()["day"]["gained"] is None
+                assert incomplete.json()["day"]["lost"] is None
+                assert incomplete.json()["day"]["net"] is None
+                assert len(incomplete.json()["day"]["battles"]) == 5
+
+                # Player outside Legend League has no live rank.
+                out = client.get(out_target, headers=signed_headers(out_target))
+                assert out.status_code == 200
+                assert out.json()["state"] == "not_in_legend"
+                assert out.json()["rank"] is None
+
+                # Unknown player returns 404.
+                missing = client.get(missing_target, headers=signed_headers(missing_target))
+                assert missing.status_code == 404
+        finally:
+            owner.close()
+            api.close()
+
 
