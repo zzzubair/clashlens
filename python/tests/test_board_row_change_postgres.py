@@ -94,6 +94,7 @@ def test_a_day_saved_again_rebuilds_only_what_its_row_changes(
         "first": (first_board, (1, 1)), "proven": (board, (2, 1)),
         "saved again": (board, (2, 1)),
         "late battle": ({**board, SAVED_AGAIN: (5030, "confirmed")}, (3, 2))}
+    assert len(story.daily_pages._pages) == 3, "each published board's page is kept once"
 
 
 def _entries(board: dict[str, object] | None) -> dict[str, tuple[int, str]]:
