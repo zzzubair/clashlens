@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .answer_body import read_json
 from .domain import (
     DomainRuleError,
     validate_profile_season_anchor,
@@ -132,7 +133,7 @@ def parse_profile(
             "unsupported_parser_version", "profile parser version is not installed"
         )
     try:
-        payload = json.loads(body)
+        payload = read_json(body)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ProfileParseError(
             "malformed_json", "profile body is not valid JSON"

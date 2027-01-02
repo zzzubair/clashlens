@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import json
+import random
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +15,7 @@ from typing import Any
 import pytest
 from collector_support import _Client, _collector, _Spool, _Store
 
+from clashlens import answer_body, battle_log_schedule, response_fields
 from clashlens.battle_log_schedule import BattleLogSchedule, in_control_group
 from clashlens.collector_db import CollectorWork
 from clashlens.collector_http import FetchedResponse, KeyPool, ProviderFailure
@@ -1041,3 +1045,83 @@ def test_finished_day_goes_from_playing_to_settling_to_finished_until_reset() ->
     # The next Reset starts a new Legend day: playing again.
     assert _recheck_at(state, NEXT_RESET) is None
     assert state.due(TAG, NEXT_RESET)
+
+
+def test_a_repeated_battle_log_is_not_read_again(
+    game: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A control player's check always fetches both answers. Each is decoded
+    before it is saved and again after, not held while it waits."""
+    game.client.logs[CONTROL_TAG] = [_battle(OPPONENT, START - timedelta(minutes=30))]
+    decoded: list[bytes] = []
+    monkeypatch.setattr(answer_body, "json", SimpleNamespace(
+        loads=lambda body: decoded.append(bytes(body)) or json.loads(body)))
+    read: list[str] = []
+
+    def count(module: Any, reader: str) -> None:
+        real = getattr(module, reader)
+        monkeypatch.setattr(module, reader, lambda *args: read.append(reader) or real(*args))
+
+    count(battle_log_schedule, "_battles")
+    count(response_fields, "_battle_log_projection")
+
+    assert game.check(CONTROL_TAG) == BOTH
+    assert (len(decoded), sorted(read)) == (4, ["_battle_log_projection", "_battles"])
+    decoded.clear()
+    read.clear()
+    assert game.check(CONTROL_TAG) == BOTH
+    only_the_profile = 2
+    assert (len(decoded), read) == (only_the_profile, [])
+    handoffs = game.collector.database.handoffs
+    first, second = handoffs[1], handoffs[3]
+    assert first.content_fingerprint == second.content_fingerprint
+
+    game.client.logs[CONTROL_TAG].insert(0, _battle(OPPONENT, START))
+    assert game.check(CONTROL_TAG) == BOTH
+    assert sorted(read) == ["_battle_log_projection", "_battles"]
+    assert handoffs[5].content_fingerprint != second.content_fingerprint
+
+
+@pytest.mark.parametrize("statuses", [(503, 200), (200, 503)])
+def test_an_error_with_a_logs_own_bytes_is_not_taken_for_that_log(
+    game: SimpleNamespace, statuses: tuple[int, int]
+) -> None:
+    for status in statuses:
+        game.client.battle_log_status = status
+        game.check(CONTROL_TAG)
+    logs = [each for each in game.collector.database.handoffs if each.endpoint == "battle_log"]
+    assert {each.http_status for each in logs} == set(statuses)
+    assert len({each.response_hash for each in logs}) == 1
+    for each in logs:
+        an_error = each.http_status == 503
+        assert (each.content_fingerprint == each.response_hash) is an_error
+
+
+def test_skipping_repeated_battle_logs_leaves_every_schedule_the_same() -> None:
+    rng = random.Random(50)
+    skipping, reading = BattleLogSchedule(), BattleLogSchedule()
+    logs: dict[str, list[Any]] = {tag: [] for tag in (TAG, OPPONENT, UNTRACKED)}
+    at, repeats, last = START, 0, {}
+    for _ in range(3_000):
+        at += timedelta(seconds=rng.randrange(1, 240))
+        tag, other = rng.sample(sorted(logs), 2)
+        event = rng.random()
+        if event < 0.15:
+            attack = rng.random() < 0.5
+            logs[tag] = [_battle(other, at, attack=attack), *logs[tag]][:20]
+            if rng.random() < 0.7:
+                logs[other] = [_battle(tag, at, attack=not attack), *logs[other]][:20]
+        elif event < 0.2:
+            logs[tag] = [{"battleType": "legend", "stars": rng.randrange(9)}, *logs[tag]][:20]
+        body = json.dumps({"items": logs[tag]}).encode()
+        asked_out_of_order = timedelta(seconds=rng.randrange(300))
+        started = at - asked_out_of_order
+        digest = hashlib.sha256(body).hexdigest()
+        repeats += last.get(tag) == digest
+        last[tag] = digest
+        times = {"started_at": started, "completed_at": started + timedelta(seconds=1)}
+        assert skipping.note_response(tag, "battle_log", body, **times, digest=digest) == (
+            reading.note_response(tag, "battle_log", body, **times))
+        assert {key: replace(player, log_digest=None)
+                for key, player in skipping._players.items()} == reading._players
+    assert repeats > 500
