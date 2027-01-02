@@ -78,12 +78,23 @@ def retired_day_ranges(connection: Any) -> list[tuple[Any, Any]]:
     ]
 
 
-def is_detail_retired_for_day(connection: Any, day: datetime) -> bool:
-    """True when a ranked-day start falls inside a fenced season."""
-    for start, end in retired_day_ranges(connection):
-        if start <= day.astimezone(UTC) < end.astimezone(UTC):
-            return True
-    return False
+def is_detail_retired_for_day(
+    connection: Any, day: datetime, season_id: str | None = None
+) -> bool:
+    """True when a ranked-day start falls inside a fenced season, or
+    ``season_id`` is one itself, as ``is_season_detail_retired`` says under
+    the same lock."""
+    return connection.execute(
+        """
+        SELECT EXISTS (
+            SELECT FROM season_detail_retirements
+            WHERE official_season_id = %s
+               OR (status IN ('finalized', 'retired')
+                   AND season_start <= %s AND season_end > %s)
+        )
+        """,
+        (season_id, day, day),
+    ).fetchone()[0]
 
 
 def filter_live_rows(rows: list[Any], day_of: Any, ranges: list[tuple[Any, Any]]) -> list[Any]:
