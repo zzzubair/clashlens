@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import sys
+
+from .worker_liveness import answer_health_check
+
+if __name__ == "__main__":
+    answer_health_check(sys.argv[1:])
+
 import argparse
 import asyncio
 import getpass
@@ -8,7 +15,6 @@ import json
 import os
 import re
 import signal
-import sys
 import urllib.request
 from collections import deque
 from collections.abc import Sequence

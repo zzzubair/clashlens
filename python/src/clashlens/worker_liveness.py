@@ -27,7 +27,7 @@ import stat
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -155,12 +155,9 @@ def stuck_thread() -> tuple[bool, str | None]:
     return stale, min(overdue, default=None)
 
 
-def worker_readiness(
-    arguments: argparse.Namespace,
-    open_database: Callable[[], Any],
-    open_archive: Callable[..., Any],
-) -> dict[str, Any]:
-    spool_root = getattr(arguments, "spool_root", "")
+def running_readiness(spool_root: str) -> dict[str, Any] | None:
+    """The check of a worker that runs, from its progress files and spool
+    alone; None before the first progress file."""
     spool_ready, reason = (
         read_readiness(spool_root) if spool_root else (False, "unconfigured")
     )
@@ -168,16 +165,49 @@ def worker_readiness(
     if not spool_ready:
         return {"status": "not_ready", "spool": spool}
     since = seconds_since_progress()
-    if since is not None:
-        stale, thread = stuck_thread()
-        stuck = stale or thread is not None
-        return {
-            "status": "not_ready" if stuck else "ready",
-            "reason": "worker_stuck" if stuck else "worker_progressing",
-            "seconds_since_progress": round(since),
-            **({"stuck_thread": thread} if thread is not None else {}),
-            "spool": spool,
-        }
+    if since is None:
+        return None
+    stale, thread = stuck_thread()
+    stuck = stale or thread is not None
+    return {
+        "status": "not_ready" if stuck else "ready",
+        "reason": "worker_stuck" if stuck else "worker_progressing",
+        "seconds_since_progress": round(since),
+        **({"stuck_thread": thread} if thread is not None else {}),
+        "spool": spool,
+    }
+
+
+def answer_health_check(argv: Sequence[str]) -> None:
+    """Answer Podman's own ``ready`` command for a running worker and exit,
+    before ``cli`` imports the rest of the program: loading it took 2.7 s of
+    processor time every 30 s only to read a progress file (24 Dec 2026).
+    Returns when ``cli`` must answer: a worker not running yet, other
+    arguments, or files that cannot be read. The settings need no second
+    check: the worker, started with the same ones, checked them."""
+    match argv:
+        case ["ready", "--expected-contract-version", version] if version.isdecimal():
+            pass
+        case _:
+            return
+    try:
+        payload = running_readiness(os.environ.get("CLASHLENS_SPOOL_ROOT", ""))
+    except (OSError, ArithmeticError):
+        return
+    if payload is not None:
+        print(json.dumps(payload))
+        raise SystemExit(0 if payload["status"] == "ready" else 1)
+
+
+def worker_readiness(
+    arguments: argparse.Namespace,
+    open_database: Callable[[], Any],
+    open_archive: Callable[..., Any],
+) -> dict[str, Any]:
+    running = running_readiness(getattr(arguments, "spool_root", ""))
+    if running is not None:
+        return running
+    spool = {"ready": True, "component": "spool", "reason": "ready"}
     database = open_database()
     try:
         if not database.is_ready(

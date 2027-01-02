@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+
+import pytest
 
 from clashlens import cli, worker_liveness
 from clashlens.spool import Spool
@@ -106,6 +109,61 @@ def test_worker_without_progress_for_20_minutes_fails_its_health_check(
     exit_code, payload = _ready(arguments, capsys)
     assert exit_code == 1
     assert payload["reason"] == "worker_stuck"
+
+
+def _command(tmp_path, progress: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run the real command; the last error line tells whether it stayed light."""
+    Spool(tmp_path / "spool", max_body_bytes=1024)
+    return subprocess.run(
+        [sys.executable, "-c", f"""
+import runpy, sys
+from clashlens import worker_liveness
+worker_liveness.PROGRESS_FILE = {str(progress)!r}
+sys.argv = ["clashlens.cli", *{arguments!r}]
+try:
+    runpy.run_module("clashlens.cli", run_name="__main__")
+finally:
+    loaded = {{"psycopg", "uvicorn", "clashlens.worker"}} & sys.modules.keys()
+    print("loaded" if loaded else "light", file=sys.stderr)
+"""],
+        env={**os.environ, "CLASHLENS_SPOOL_ROOT": str(tmp_path / "spool"),
+             "PYTHONPATH": str(Path(cli.__file__).parents[1])},
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+
+
+PODMANS_CHECK = ("ready", "--expected-contract-version", "5")
+
+
+@pytest.mark.parametrize(("minutes_ago", "exit_code"), [(1, 0), (21, 1)])
+def test_a_running_workers_check_answers_without_loading_the_program(
+    tmp_path, minutes_ago: int, exit_code: int
+) -> None:
+    """Podman runs it every 30 s: loading the whole program each time cost
+    2.7 s of processor time and 70 MB of the worker's memory."""
+    progress = tmp_path / "progress"
+    marked_at = time.time() - 60 * minutes_ago
+    progress.write_text(json.dumps({"lane-1": [marked_at, worker_liveness.STUCK_SECONDS]}))
+    check = _command(tmp_path, progress, *PODMANS_CHECK)
+    assert (check.returncode, check.stderr) == (exit_code, "light\n")
+    assert json.loads(check.stdout)["status"] == ("not_ready" if exit_code else "ready")
+
+
+def test_the_whole_program_answers_any_other_check(tmp_path) -> None:
+    progress = tmp_path / "progress"
+    progress.write_text(json.dumps({"lane-1": [time.time(), worker_liveness.STUCK_SECONDS]}))
+    for arguments, exit_code in (
+        (("ready", "--expected-contract-version", "five"), 2),
+        (("ready", "--spool", "/missing"), 2),
+        (("ready", "--spool-root", "/missing"), 1),
+    ):
+        check = _command(tmp_path, progress, *arguments)
+        assert (check.returncode, check.stderr.splitlines()[-1]) == (exit_code, "loaded")
+    unreadable = tmp_path / "unreadable"
+    unreadable.symlink_to(unreadable)
+    check = _command(tmp_path, unreadable, *PODMANS_CHECK)
+    without_its_path = "service command failed: OSError\nloaded\n"
+    assert (check.returncode, check.stderr) == (1, without_its_path)
 
 
 def test_starting_worker_proves_its_dependencies_without_the_spool_lock(
