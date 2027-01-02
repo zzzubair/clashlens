@@ -843,6 +843,68 @@ def test_duplicate_profiles_reuse_canonical_and_semantic_rows(
             database.close()
 
 
+def test_profile_versions_match_with_or_without_a_saved_copy_of_themselves(
+    database_url: str, archive_server
+) -> None:
+    body = PROFILE_FIXTURE.read_bytes()
+    conflicting = json.loads(body)
+    conflicting["tag"] = "#8PP"
+    conflicting["currentLeagueSeasonId"] = "1781499600"
+    conflicting["previousLeagueSeasonId"] = "1779080400"
+    no_clan = json.loads(body)
+    no_clan["tag"] = "#9PP"
+    del no_clan["clan"]
+    bodies = {"#2PP": body, "#8PP": json.dumps(conflicting).encode(),
+              "#9PP": json.dumps(no_clan).encode()}
+    with domain_database(database_url) as connection_info:
+        database, processor = _processor(connection_info, archive_server)
+
+        def read_everyone_again(turn: int) -> list[tuple[str, int, bool]]:
+            for second, (tag, content) in enumerate(bodies.items()):
+                _observation, job = store_observation(
+                    connection_info, archive_server, occurrence_key=f"copy-{turn}-{tag}",
+                    endpoint="profile", body=content,
+                    normalized_tag=tag,
+                    observed_at=NOW + timedelta(minutes=turn, seconds=second),
+                )
+                result = processor.process_job(job, owner="copies")
+                assert result is not None and result.outcome == "processed"
+            with psycopg.connect(connection_info) as connection:
+                return [(text(tag), count, copied) for tag, count, copied in connection.execute(
+                    """
+                    SELECT normalized_tag, count(*), bool_or(semantic_projection IS NOT NULL)
+                    FROM player_profile_versions GROUP BY 1 ORDER BY 1
+                    """
+                ).fetchall()]
+
+        try:
+            once = [("#2PP", 1, False), ("#8PP", 1, True), ("#9PP", 1, False)]
+            assert read_everyone_again(0) == once
+            assert read_everyone_again(1) == once
+            with psycopg.connect(connection_info) as connection:
+                connection.execute(
+                    "UPDATE player_profile_versions AS version"
+                    " SET semantic_projection = COALESCE(semantic_projection,"
+                    " clashlens_profile_projection(version))"
+                )
+                kept = connection.execute(
+                    "SELECT semantic_projection FROM player_profile_versions"
+                    " WHERE normalized_tag = '#8PP'"
+                ).fetchone()
+            assert kept[0]["source_contract_state"] == "accepted"
+            assert read_everyone_again(2) == [(tag, 1, True) for tag, _, _ in once]
+            with psycopg.connect(connection_info) as connection:
+                last = connection.execute(
+                    "SELECT clashlens_empty_profile_copies(0, 100)"
+                ).fetchone()[0]
+                assert connection.execute(
+                    "SELECT clashlens_empty_profile_copies(%s, 100)", (last,)
+                ).fetchone()[0] is None
+            assert read_everyone_again(3) == once
+        finally:
+            database.close()
+
+
 def test_history_cleanup_keeps_reports_latest_profiles_and_unfinished_work(
     database_url: str, archive_server
 ) -> None:
