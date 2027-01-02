@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import { dayPresentation } from "../../app/lib/player-lookup-text";
 import { mapPresentation } from "../../app/services/player-facts.server";
 

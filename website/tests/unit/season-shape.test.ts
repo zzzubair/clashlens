@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import { mapShape } from "../../app/services/player-facts.server";
 import { gapLabel, logGaps, runLines } from "../../app/lib/season-shape";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import { mapBattleStatistics } from "../../app/services/player-facts.server";
 
 // Python executes the original numerical examples, including grace-window,

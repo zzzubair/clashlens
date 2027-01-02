@@ -1,4 +1,4 @@
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import { mapDisplayEnd } from "../../app/services/player-facts.server";
 const clock = vi.hoisted(() => ({ now: 0 }));
 vi.mock("../../app/components/Provenance", async (importOriginal) => ({

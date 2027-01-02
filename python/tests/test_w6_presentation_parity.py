@@ -9,11 +9,11 @@ from user-profile-route.test.ts:335,384,401 and dashboard-cards.test.ts:984.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from domain_test_support import shared_json
 
 from clashlens import (
     api_dashboard_facts,
@@ -21,7 +21,7 @@ from clashlens import (
     api_player_season_facts,
 )
 
-CASES = json.loads((Path(__file__).parents[2] / "testdata/w6-presentation-parity.json").read_text())
+CASES = shared_json(Path(__file__).parents[2] / "testdata/w6-presentation-parity.json")["cases"]
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["rule"])

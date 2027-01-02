@@ -1,6 +1,6 @@
 import { renderStaticRoute } from "../fixtures/static-route";
 import { loginConfig } from "../fixtures/login-config";
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "../fixtures/parity-cases";
 import DOMAIN from "../../../testdata/w6-domain-contract.json";
 import {
   HOUR,

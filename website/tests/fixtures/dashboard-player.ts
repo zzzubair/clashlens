@@ -1,4 +1,4 @@
-import cases from "../../../testdata/w6-presentation-parity.json";
+import cases from "./parity-cases";
 import { CALENDAR, RAW_DAY_FACTS, RAW_PLAYER_FACTS } from "./player-route-data";
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
