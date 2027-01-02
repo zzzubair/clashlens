@@ -12,7 +12,7 @@ import { DISCORD_INVITE_URL } from "../../app/lib/discord";
 import type { RootLoaderData } from "../../app/lib/root-data";
 import App, { dismissPopovers, preloadTabCode } from "../../app/root";
 
-const preloads = vi.hoisted(() => ({ preload: vi.fn(), preloadModule: vi.fn() }));
+const preloads = vi.hoisted(() => ({ preloadModule: vi.fn() }));
 vi.mock("react-dom", async (original) => ({
   ...(await original<typeof import("react-dom")>()),
   ...preloads,
@@ -261,9 +261,19 @@ it("closes Watchlist menus and base-strength notes on an outside tap or Escape",
 });
 
 it("reads the connection when background page code would download", () => {
+  const head = {
+    querySelectorAll: () => [{ getAttribute: () => "/assets/shared.js" }],
+    append: vi.fn(),
+  };
+  vi.stubGlobal("document", { head, createElement: (tag: string) => ({ tag }) });
   const manifest = {
     routes: {
-      "routes/dashboard": { module: "/assets/dashboard.js", css: ["/assets/d.css"] },
+      "routes/dashboard": {
+        module: "/assets/dashboard.js",
+        imports: ["/assets/shared.js", "/assets/chart.js"],
+        css: ["/assets/d.css"],
+      },
+      "routes/player": { module: "/assets/player.js", imports: ["/assets/chart.js"] },
     },
   };
   for (const connection of [
@@ -274,12 +284,18 @@ it("reads the connection when background page code would download", () => {
   ]) {
     preloadTabCode(manifest, false, connection);
   }
-  expect(preloads.preloadModule).not.toHaveBeenCalled();
-  expect(preloads.preload).not.toHaveBeenCalled();
+  expect(head.append).not.toHaveBeenCalled();
 
   preloadTabCode(manifest, false, { effectiveType: "4g" });
-  expect(preloads.preloadModule).toHaveBeenCalledWith("/assets/dashboard.js");
-  expect(preloads.preload).toHaveBeenCalledWith("/assets/d.css", { as: "style" });
+  vi.unstubAllGlobals();
+  expect(head.append.mock.calls).toEqual([
+    [
+      { tag: "link", rel: "modulepreload", href: "/assets/dashboard.js" },
+      { tag: "link", rel: "modulepreload", href: "/assets/chart.js" },
+      { tag: "link", rel: "preload", as: "style", href: "/assets/d.css" },
+      { tag: "link", rel: "modulepreload", href: "/assets/player.js" },
+    ],
+  ]);
 });
 
 it("renders bare overlay routes without the site header or the Refresh code download", async () => {
