@@ -3,7 +3,7 @@ import { UNSAFE_DataRouterContext, useNavigation, type DataRouter } from "react-
 
 import { RETRY_DEADLINE_MS } from "../lib/keep-page";
 
-const routesWithLostCode = new Set<unknown>();
+const visitThatLostCode = new Map<unknown, unknown>();
 let reloadAllowed = false;
 let openingWholePage = false;
 
@@ -12,8 +12,12 @@ const routesMissingCode = (router: DataRouter) =>
     .map(({ route }) => route)
     .filter(({ lazy }) => lazy);
 
-const hasLostCode = (router: DataRouter) =>
-  routesMissingCode(router).some((route) => routesWithLostCode.has(route));
+const codeLostOnEarlierVisit = (router: DataRouter) =>
+  routesMissingCode(router).some(
+    (route) =>
+      visitThatLostCode.has(route) &&
+      visitThatLostCode.get(route) !== router.state.navigation.location,
+  );
 
 async function websiteAnswers(): Promise<boolean> {
   const limit = new AbortController();
@@ -41,7 +45,7 @@ async function holdLostCodeReload(event: NavigateEvent, router: DataRouter) {
   if (!isLostCodeReload || !event.cancelable || reloadAllowed) return;
   if (formMethod !== "GET") return;
   event.preventDefault();
-  for (const route of missing) routesWithLostCode.add(route);
+  for (const route of missing) visitThatLostCode.set(route, location);
   const answers = await websiteAnswers();
   if (openingWholePage) return;
   if (answers && router.state.navigation.location === location) reload();
@@ -76,7 +80,7 @@ export function StalledPage() {
   }, [router]);
   const formSent = state === "loading" && formMethod !== "GET";
   useEffect(() => {
-    if (router && formSent && hasLostCode(router)) reload();
+    if (router && formSent && codeLostOnEarlierVisit(router)) reload();
   }, [router, formSent, location]);
   return router && state === "loading" && formMethod === "GET" ? (
     <TryAgain key={location.pathname + location.search} router={router} />
@@ -86,7 +90,7 @@ export function StalledPage() {
 function TryAgain({ router }: { router: DataRouter }) {
   const [step, setStep] = useState<"waiting" | "offered" | "trying">("waiting");
   useEffect(() => {
-    if (hasLostCode(router)) void openAgain(router);
+    if (codeLostOnEarlierVisit(router)) void openAgain(router);
   }, [router]);
   useEffect(() => {
     if (step === "offered") return;
