@@ -22,8 +22,6 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import uvicorn
-
 from . import (
     api_verification,
     collector_http,
@@ -36,7 +34,6 @@ from . import (
     republish,
 )
 from . import db as _db
-from .api import create_app
 from .api_db import ApiDatabase
 from .archive import MAX_ARCHIVE_POOL_SIZE, SpoolFirstReader
 from .collector import Collector
@@ -688,6 +685,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if arguments.command == "serve":
+            import uvicorn
+
             app, _database = _serve_app(arguments)
             uvicorn.run(
                 app,
@@ -707,6 +706,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Do not print exception details. Database URLs, request targets, and
         # mounted secret paths can appear in third-party exception messages.
         print(f"service command failed: {type(error).__name__}", file=sys.stderr)
+        return 1
+    except ImportError as error:
+        print(f"service command failed: cannot load {error.name}", file=sys.stderr)
         return 1
     except Exception:  # noqa: BLE001 - sanitize the CLI boundary
         print("service command failed: internal_error", file=sys.stderr)
@@ -1242,8 +1244,11 @@ def _serve_app(arguments: argparse.Namespace) -> tuple[Any, ApiDatabase]:
     closed here before the error propagates. The official key is required and
     must be file-backed so the shared traffic gate fingerprint is derived from
     the exact ASCII token bytes, never from a command line or environment
-    value.
+    value. Only this command loads the web framework, about 11 MB that every
+    collector and worker process took too.
     """
+    from .api import create_app
+
     if not arguments.official_key_file:
         raise ValueError("official API key file is required")
     official_key = load_official_api_key_file(arguments.official_key_file)
