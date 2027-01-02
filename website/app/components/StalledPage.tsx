@@ -12,6 +12,9 @@ const routesMissingCode = (router: DataRouter) =>
     .map(({ route }) => route)
     .filter(({ lazy }) => lazy);
 
+const hasLostCode = (router: DataRouter) =>
+  routesMissingCode(router).some((route) => routesWithLostCode.has(route));
+
 async function websiteAnswers(): Promise<boolean> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), RETRY_DEADLINE_MS);
@@ -38,10 +41,10 @@ async function holdLostCodeReload(event: NavigateEvent, router: DataRouter) {
   if (!isLostCodeReload || !event.cancelable || reloadAllowed) return;
   if (formMethod !== "GET") return;
   event.preventDefault();
+  for (const route of missing) routesWithLostCode.add(route);
   const answers = await websiteAnswers();
   if (openingWholePage) return;
   if (answers && router.state.navigation.location === location) reload();
-  else for (const route of missing) routesWithLostCode.add(route);
 }
 
 async function openAgain(router: DataRouter): Promise<boolean> {
@@ -71,6 +74,10 @@ export function StalledPage() {
     window.navigation?.addEventListener("navigate", hold);
     return () => window.navigation?.removeEventListener("navigate", hold);
   }, [router]);
+  const formSent = state === "loading" && formMethod !== "GET";
+  useEffect(() => {
+    if (router && formSent && hasLostCode(router)) reload();
+  }, [router, formSent, location]);
   return router && state === "loading" && formMethod === "GET" ? (
     <TryAgain key={location.pathname + location.search} router={router} />
   ) : null;
@@ -79,8 +86,7 @@ export function StalledPage() {
 function TryAgain({ router }: { router: DataRouter }) {
   const [step, setStep] = useState<"waiting" | "offered" | "trying">("waiting");
   useEffect(() => {
-    if (routesMissingCode(router).some((route) => routesWithLostCode.has(route)))
-      void openAgain(router);
+    if (hasLostCode(router)) void openAgain(router);
   }, [router]);
   useEffect(() => {
     if (step === "offered") return;

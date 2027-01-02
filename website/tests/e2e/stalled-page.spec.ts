@@ -211,21 +211,42 @@ for (const leave of ["another link", "Back"]) {
   });
 }
 
-test("signing out leaves the private page when Home's code is lost", async ({ page }) => {
-  await signIn(page, "7302");
-  await ensureAccount(page, "stalled_sign_out", "Stalled Sign Out");
-  await openOnPhone(page, "/account/settings");
-  let sent = 0;
-  page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().includes("/logout")) sent += 1;
+for (const [lost, identity] of [
+  ["after the form is sent", "7302"],
+  ["by an earlier tap", "7303"],
+]) {
+  test(`signing out leaves the private page when Home's code is lost ${lost}`, async ({
+    page,
+  }) => {
+    await signIn(page, identity);
+    await ensureAccount(page, `stalled_sign_out_${identity}`, "Stalled Sign Out");
+    await openOnPhone(page, "/account/settings");
+    let sent = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/logout")) sent += 1;
+    });
+    const checks = await hold(page, (url) => url.pathname === "/healthz");
+    await page.route(/\/assets\/dashboard-[^/]+\.js$/, (route) => route.abort());
+    const tappedFirst = lost === "by an earlier tap";
+    if (tappedFirst) {
+      await page.locator("nav.bottom-tabs").getByRole("link", { name: "Home" }).click();
+      await expect.poll(() => checks.length).toBe(1);
+    }
+    await page.locator(".account-menu > summary").click();
+    const answered = page.waitForResponse((response) =>
+      response.url().includes("/logout"),
+    );
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await answered;
+    await page.waitForTimeout(300);
+    for (const check of checks)
+      await (tappedFirst ? check.fulfill({ status: 200 }) : check.abort()).catch(
+        () => undefined,
+      );
+    await expect(page.locator(".needs-account")).toBeVisible();
+    expect(sent).toBe(1);
   });
-  await page.route("**/healthz", (route) => route.abort());
-  await page.route(/\/assets\/dashboard-[^/]+\.js$/, (route) => route.abort());
-  await page.locator(".account-menu > summary").click();
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator(".needs-account")).toBeVisible();
-  expect(sent).toBe(1);
-});
+}
 
 test("a sent form is never offered Try again or sent twice", async ({ page }) => {
   await signIn(page, "7301");
