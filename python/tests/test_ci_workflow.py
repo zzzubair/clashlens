@@ -617,47 +617,20 @@ def test_any_packaging_failure_fails_the_container_job(command_workspace, failur
     pytest.fail(f"Packaging passed despite a failed command: {failure}")
 
 
-@pytest.mark.parametrize(
-    ("today", "skipped"),
-    [("2026-12-22", True), ("2027-01-15", True), ("2027-01-16", False), ("2027-03-01", False)],
-)
-def test_runtime_audit_skips_only_the_pillow_imagemath_advisory_until_16_january_2027(
-    command_workspace, today, skipped
-) -> None:
-    """The blocking audit skips only Pillow advisory GHSA-rr9w-vmjp-9cg9, the
-    exception agreed while no Pillow release fixes it, and only before
-    16 January 2027 by the UTC calendar; from that day it audits everything
-    again until Pillow is upgraded."""
-    result = _run_runtime_audit(command_workspace, f'[ "$*" = "-u +%F" ] && echo {today}')
-    assert result.returncode == 0, result.stderr
-    audit = [call["args"] for call in _calls(command_workspace) if call["command"] == "uv"]
-    assert audit[1] == [
-        "tool", "run", "--from", "pip-audit==2.10.1", "pip-audit", "--strict",
-        "--disable-pip", "--progress-spinner", "off",
-        *(["--ignore-vuln", "GHSA-rr9w-vmjp-9cg9"] if skipped else []),
-        "--requirement", RUNTIME_REQUIREMENTS,
-    ]
-
-
-def test_runtime_audit_fails_when_the_date_cannot_be_read(command_workspace) -> None:
-    """A clock that cannot be read must not leave the Pillow advisory skipped:
-    the step stops before auditing."""
-    result = _run_runtime_audit(command_workspace, "exit 1")
-    assert result.returncode != 0
-    assert [call["args"][0] for call in _calls(command_workspace)] == ["export"]
-
-
-def _run_runtime_audit(command_workspace, clock: str) -> subprocess.CompletedProcess:
-    """Run the runtime audit step with `date` replaced by the shell lines `clock`."""
-    date = command_workspace[0] / "bin" / "date"
-    date.write_text(f"#!/bin/sh\n{clock}\n")
-    date.chmod(0o700)
+def test_runtime_audit_skips_no_advisory(command_workspace) -> None:
     step = next(
         step
         for step in _workflow()["jobs"]["containers"]["steps"]
         if step.get("name") == "Python runtime dependency audit (blocking)"
     )
-    return _run_step(step, command_workspace)
+    result = _run_step(step, command_workspace)
+    assert result.returncode == 0, result.stderr
+    audit = [call["args"] for call in _calls(command_workspace) if call["command"] == "uv"]
+    assert audit[1] == [
+        "tool", "run", "--from", "pip-audit==2.10.1", "pip-audit", "--strict",
+        "--disable-pip", "--progress-spinner", "off",
+        "--requirement", RUNTIME_REQUIREMENTS,
+    ]
 
 
 PACKAGED_DATABASE_URL = (
