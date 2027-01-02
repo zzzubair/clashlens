@@ -20,6 +20,7 @@ dates, when each day saves at its end Reset.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime, timedelta
 
 import psycopg
@@ -58,10 +59,14 @@ def _number(start: str) -> int:
     return ranked_day_for(datetime.fromisoformat(start)).day_number
 
 
+KEPT_DAYS = defaultdict(api_leaderboard.KeptResetDays)
+
+
 def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
     """Each served Live board row's (place, trophies, place at the last
     Reset, today so far, and its recent days as (Season day, result)). Every
-    row agrees with the player's page at ``now``."""
+    row agrees with the player's page at ``now``, and with what an API that
+    kept the rows of every earlier look answers, which reads them once."""
     with psycopg.connect(story.connection_info) as connection:
         live_board.save_live_unplayed(connection, now)
     api = ApiDatabase(as_api_role(story.connection_info))
@@ -74,6 +79,10 @@ def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
                     page_connection, entry["tag"], now=now, freshness_seconds=600)
                 for entry in board["entries"]
             } if board is not None else {}
+            fresh, first, again = (
+                api_leaderboard._reset_entries(page_connection, list(pages), now, kept)
+                for kept in (None, *2 * [KEPT_DAYS[story.connection_info]])
+            )
     finally:
         api.close()
     assert board is not None
@@ -84,6 +93,8 @@ def _live(story: Story, now, focus_tag: str | None = None) -> dict[str, tuple]:
                         for saved in entry["recent_days"]])
         for entry in board["entries"]
     }
+    assert fresh == first == again
+    assert all(again[tag][2] is first[tag][2] for tag in pages)
     for tag, row in served.items():
         assert row[3:] == _page_day(pages[tag], [number for number, _ in row[4]]), tag
     return served
