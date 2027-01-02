@@ -13,11 +13,11 @@ from .db_rows import text_value
 from .domain import (
     SEASON_ANCHOR_RULE_VERSION,
     DomainRuleError,
-    RankedDay,
     SeasonAnchor,
     anchored_ranked_day,
     validate_season_anchor,
 )
+from .in_step import Ask, Save, Steps, stepped
 from .profile import PROFILE_PARSER_VERSIONS, ParsedProfile
 
 
@@ -129,13 +129,14 @@ def _profile_anchor(profile: ParsedProfile) -> SeasonAnchor:
     )
 
 
+@stepped
 def record(
     connection: Any,
     profile_version_id: int,
     profile: ParsedProfile,
-) -> AnchorOutcome:
-    """Save a new profile's verdict on the anchor, moving the anchor when
-    it establishes or advances it."""
+) -> Steps:
+    """Save a new profile's verdict on the anchor, an ``AnchorOutcome``,
+    moving the anchor when it establishes or advances it."""
     outcome = AnchorOutcome.NOT_APPLICABLE
     failure_reason: str | None = None
     anchor = None
@@ -212,7 +213,7 @@ def record(
             outcome = AnchorOutcome.CONFLICT
             failure_reason = "season_anchor_disagreement"
 
-    connection.execute(
+    yield [Save(
         """
         INSERT INTO season_anchor_evidence (
             profile_version_id, current_league_season_id,
@@ -233,7 +234,7 @@ def record(
             outcome.value,
             failure_reason,
         ),
-    )
+    )]
     if outcome is AnchorOutcome.CONFLICT:
         connection.execute(
             """
@@ -246,10 +247,11 @@ def record(
     return outcome
 
 
-def anchored_day(connection: Any, day_start: datetime) -> tuple[Any, RankedDay | None]:
+@stepped
+def anchored_day(connection: Any, day_start: datetime) -> Steps:
     """The confirmed anchor row and the day's Season identity counted from it
     in 28-day steps; no identity without an anchor or with an off-phase one."""
-    anchor = connection.execute(
+    [rows] = yield [Ask(
         """
         SELECT current_league_season_id, previous_league_season_id,
                current_start, previous_start
@@ -257,8 +259,9 @@ def anchored_day(connection: Any, day_start: datetime) -> tuple[Any, RankedDay |
         WHERE state = 'confirmed' AND anchor_rule_version = %s
         ORDER BY current_start DESC LIMIT 1
         """,
-        (SEASON_ANCHOR_RULE_VERSION,),
-    ).fetchone()
+        "text", (SEASON_ANCHOR_RULE_VERSION,),
+    )]
+    anchor = rows[0] if rows else None
     try:
         ids = (text_value(anchor[0]), text_value(anchor[1])) if anchor else None
         return anchor, anchored_ranked_day(day_start, *ids) if ids else None

@@ -7,7 +7,7 @@ import sys
 import threading
 from collections import deque
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import Event, Lock, Semaphore
@@ -547,7 +547,9 @@ def process_until_stopped(
     derived_turns = Semaphore(max(1, concurrency - responses))
     batch_lanes = getattr(processor, "batch_lanes", None)
     if isinstance(batch_lanes, dict) and responses:
-        # Less the derived lane's turn the maintenance timer may hold.
+        # Reserve one turn from batches, not from individual claims: when
+        # maintenance is idle that lane can still start a job immediately.
+        processor.claims.extra_single_lane = DERIVED_WITHOUT_BUILDS
         batch_lanes.update({RESPONSE_WORK_TYPES: responses,
                             DERIVED_WITHOUT_BUILDS: concurrency - responses - 1})
 
@@ -577,7 +579,11 @@ def process_until_stopped(
         work_type_order = lane_work_types(lane_index, concurrency, response_lanes)
         limits = [{"work_types": kinds} for kinds in work_type_order or ()] or [{}]
         takes_turns = work_type_order not in (None, (RESPONSE_WORK_TYPES,))
+        others: list[ProcessResult] = []
+        if isinstance(batch_lanes, dict):
+            limits = [{**limit, "others": others} for limit in limits]
         while not stopped():
+            others.clear()
             progress()
             if takes_turns and not derived_turns.acquire(timeout=idle_seconds):
                 continue
@@ -615,7 +621,8 @@ def process_until_stopped(
                 stop_requested.wait(idle_seconds)
                 continue
             with report_lock:
-                on_result(result)
+                for one in (result, *others):
+                    on_result(one)
 
     timer = threading.Thread(
         target=maintenance_timer, name="clashlens-worker-maintenance", daemon=True
@@ -657,11 +664,10 @@ class ObservationProcessor:
         self._plan_refreshing = False
         self._claim_count = 0
         self._lane_claims: dict[str, int] = {}
-        # Response lanes, and derived lanes outside builds, share one batch of
-        # claims per kind: one transaction leases up to ``claim_batch`` jobs,
-        # no more than that kind's ``batch_lanes`` not running a job, and
-        # whichever lane frees up first takes the next. A build is never
-        # batched. ``claims`` owns whether each claim is buffered or running.
+        # The next free lane takes a job or a compatible group from its
+        # kind's shared batch. Each grouped job counts against the next
+        # batch's limit so none waits for a busy lane with its lease running.
+        # A board build always runs alone.
         self.claim_batch = claim_batch
         self.claims = ClaimLedger((RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS))
         self._batch_turns = dict.fromkeys((RESPONSE_WORK_TYPES, DERIVED_WITHOUT_BUILDS), 0)
@@ -683,7 +689,10 @@ class ObservationProcessor:
         owner: str,
         lease_seconds: int = 30,
         work_types: tuple[str, ...] | None = None,
+        others: list[ProcessResult] | None = None,
     ) -> ProcessResult | None:
+        """Claim and run one job. With ``others``, it may run several in step
+        and adds the rest's results there."""
         started_at = monotonic()
         # A claim counts against its kind's lanes from the moment a lane holds
         # it: a batched claim as it leaves its batch, any other before it is
@@ -695,17 +704,22 @@ class ObservationProcessor:
         if counted and not batched and not self.claims.start_alone(kind):
             return None
         claim = None
+        group: list[Claim] | None = [] if others is not None and batched else None
         try:
             claim = self._claim_next(
-                owner=owner, lease_seconds=lease_seconds, work_types=work_types
+                owner=owner, lease_seconds=lease_seconds, work_types=work_types, group=group
             )
             self._record_stage("python_claim", started_at)
             if claim is None:
                 return None
+            if group and others is not None:
+                first, *rest = self._process_in_step([claim, *group], lease_seconds)
+                others.extend(rest)
+                return first
             return self._process_claim(claim, lease_seconds=lease_seconds)
         finally:
             if counted and (claim is not None or not batched):
-                self.claims.finish(kind)
+                self.claims.finish(kind, 1 + len(group or ()))
 
     def _claim_next(
         self,
@@ -713,11 +727,12 @@ class ObservationProcessor:
         owner: str,
         lease_seconds: int,
         work_types: tuple[str, ...] | None = None,
+        group: list[Claim] | None = None,
     ) -> Claim | None:
         if self.claim_batch > 1 and work_types in self.claims:
             assert work_types is not None
             return self.claims.take(
-                work_types, lease_seconds=lease_seconds,
+                work_types, lease_seconds=lease_seconds, group=group, alike=self._can_go_in_step,
                 fill=lambda: self._claim_batch(owner, lease_seconds, work_types),
                 renew=lambda claim: self.database.renew_claim(claim, lease_seconds=lease_seconds))
         # The newest-first plan holds only responses, so derived lanes skip it.
@@ -846,6 +861,47 @@ class ObservationProcessor:
             return None
         return self._process_claim(claim, lease_seconds=lease_seconds)
 
+    def _can_go_in_step(self, claims: list[Claim]) -> bool:
+        """Whether each claim is one day of a different player. Only a worker
+        that reads responses from this machine's disk runs any together."""
+        return (getattr(self.archive, "spool", None) is not None
+                and reconciliation_db.are_single_days(claims))
+
+    def _process_in_step(self, claims: list[Claim], lease_seconds: int) -> list[ProcessResult]:
+        """Run claims ``_can_go_in_step`` allows together. An error undoes
+        them all: each then runs on its own, which handles its own fault. A
+        time limit may have outlasted their leases, so it hands them back
+        instead, using none of their tries."""
+        results: dict[int, ProcessResult] = {}
+        if len(claims) > 1:
+            try:
+                with (self.stage_metrics.measure(WORKER_JOB_STAGES[claims[0].work_type], len(claims))
+                      if self.stage_metrics is not None else nullcontext()):
+                    live = {claim.job_id for claim in reconciliation_db.complete_days(self.database, claims)}
+                results = {claim.job_id: ProcessResult(
+                    claim.job_id, "processed" if claim.job_id in live else "lease_lost") for claim in claims}
+            except Exception as error:  # noqa: BLE001 - each job meets it again on its own
+                timed_out = isinstance(error, (QueryCanceled, *SESSION_ENDED, *POOL_BUSY))
+                print(json.dumps({"event": "jobs_in_step", "status": "handed_back" if timed_out else "run_one_by_one",
+                                  "jobs": len(claims), "error": type(error).__name__}), flush=True)
+                if isinstance(error, SESSION_ENDED):
+                    reason = "database_session_timeout"
+                    return [self._saved_result(claim, reason) or self._hand_back(claim, reason)
+                            for claim in claims]
+                if timed_out:
+                    reason = "database_pool_timeout" if isinstance(error, POOL_BUSY) else "database_timeout"
+                    return [self._hand_back(claim, reason) for claim in claims]
+        return [results.get(claim.job_id) or self._process_waiting(claims[place:], lease_seconds)
+                for place, claim in enumerate(claims)]
+
+    def _process_waiting(self, claims: list[Claim], lease_seconds: int) -> ProcessResult:
+        """Run the first of ``claims`` on its own, having renewed the leases
+        of those that wait for it: it can wait 10 seconds for a busy Reset."""
+        for waiting in claims[1:]:
+            with suppress(LeaseLost, Error):
+                self.database.renew_claim(waiting, lease_seconds=lease_seconds)
+        return self._process_claim(claims[0], lease_seconds=lease_seconds)
+
     def _process_claim(self, claim: Claim, *, lease_seconds: int) -> ProcessResult:
         stage = WORKER_JOB_STAGES.get(claim.work_type)
         timing = (
@@ -907,6 +963,9 @@ class ObservationProcessor:
                     ctypes.CDLL("libc.so.6").malloc_trim(ctypes.c_size_t(0))
                 except (OSError, AttributeError):
                     pass  # glibc or malloc_trim is unavailable on this platform.
+        return self._hand_back(claim, reason)
+
+    def _hand_back(self, claim: Claim, reason: str) -> ProcessResult:
         # The failed or cancelled transaction recorded no outcome: hand the
         # job back without using an attempt. It is lost only if another
         # worker or maintenance took it.

@@ -424,6 +424,58 @@ def lock_live_claim(
     return {"id": row[0], "attempt_count": row[1], "max_attempts": row[2]}
 
 
+def lock_live_claims(connection: Any, claims: list[Claim]) -> list[Claim]:
+    """Lock these claims' job rows and return the claims still live."""
+    live = {int(row[0]) for row in connection.execute(
+        """
+        SELECT job.id FROM python_processing_jobs_worker AS job
+        JOIN unnest(%s::bigint[], %s::text[], %s::text[]) AS claim (id, owner, token)
+          ON claim.id = job.id
+        WHERE job.state = 'leased' AND job.lease_owner = claim.owner
+          AND job.lease_token = claim.token AND job.lease_expires_at > clock_timestamp()
+        ORDER BY job.id FOR UPDATE OF job
+        """,
+        ([claim.job_id for claim in claims], [claim.lease_owner for claim in claims],
+         [claim.lease_token for claim in claims]),
+    ).fetchall()}
+    return [claim for claim in claims if claim.job_id in live]
+
+
+def finish_claims(connection: Any, claims: list[Claim], outcomes: list[str]) -> None:
+    """``finish_claim`` for the claims ``lock_live_claims`` returned, all complete."""
+    if not claims:
+        return
+    fences = ([claim.job_id for claim in claims], [claim.lease_owner for claim in claims],
+              [claim.lease_token for claim in claims])
+    attempts = connection.execute(
+        """
+        UPDATE python_processing_attempts AS attempt
+        SET state = 'complete', completed_at = clock_timestamp(), outcome = claim.outcome
+        FROM unnest(%s::text[], %s::bigint[], %s::bigint[], %s::text[], %s::text[])
+            AS claim (outcome, attempt_id, id, owner, token)
+        WHERE attempt.id = claim.attempt_id AND attempt.job_id = claim.id
+          AND attempt.lease_owner = claim.owner AND attempt.lease_token = claim.token
+        """,
+        (outcomes, [claim.attempt_id for claim in claims], *fences),
+    )
+    jobs = connection.execute(
+        """
+        UPDATE python_processing_jobs_worker AS job
+        SET state = 'complete', outcome = claim.outcome, failure_category = NULL,
+            failure_detail = NULL, lease_owner = NULL, lease_token = NULL,
+            lease_expires_at = NULL, completed_at = clock_timestamp(),
+            updated_at = clock_timestamp()
+        FROM unnest(%s::text[], %s::bigint[], %s::text[], %s::text[])
+            AS claim (outcome, id, owner, token)
+        WHERE job.id = claim.id AND job.state = 'leased'
+          AND job.lease_owner = claim.owner AND job.lease_token = claim.token
+        """,
+        (outcomes, *fences),
+    )
+    if attempts.rowcount != len(claims) or jobs.rowcount != len(claims):
+        raise LeaseLost("a job's completion fence was lost")
+
+
 def finish_claim(
     connection: Any,
     claim: Claim,
