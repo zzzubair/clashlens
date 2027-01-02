@@ -22,14 +22,31 @@ RUN npx playwright install --with-deps chromium webkit
 ENV CLASHLENS_E2E_EXTERNAL_STACK=1
 CMD ["sh", "-c", "npm test && npm run build:verify && npx playwright test"]
 
+# Only what the website needs: Node.js without npm and Yarn, the website's own
+# packages, a shell, and the system libraries those load. The packages the
+# others only suggest (TypeScript), those the build puts in the browser's files
+# (PostHog) and source maps are left out too.
 # node:24.22.1-bookworm-slim
 FROM docker.io/library/node@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c AS runtime
+WORKDIR /app
+COPY --from=build /app/package.json /app/package-lock.json ./
+RUN npm ci --omit=dev --omit=optional --omit=peer --ignore-scripts \
+    && npm uninstall --no-save --omit=dev --omit=optional --omit=peer --ignore-scripts posthog-js \
+    && find node_modules -type f \( -name '*.map' -o -name '*.d.ts' \) -delete \
+    && cd / && mkdir -p -m 1777 /needed/tmp && cp -a --parents /bin /lib* /sbin /needed \
+    && ldd /usr/local/bin/node /usr/bin/dash > /tmp/libraries && ! grep 'not found' /tmp/libraries \
+    && awk '$1 ~ "^/lib" {print "/usr" $1} $3 ~ "^/lib" {print "/usr" $3}' /tmp/libraries | sort -u \
+        | xargs cp -L --parents -t /needed \
+    && cp -a --parents -t /needed /usr/bin/sh /usr/bin/dash /usr/local/bin/node /app /home/node /var/tmp \
+        /etc/group /etc/ld.so.conf* /etc/nsswitch.conf /etc/os-release /etc/passwd /usr/lib/os-release \
+        /usr/share/zoneinfo \
+    && ldconfig -r /needed
 
+FROM scratch
+COPY --from=runtime /needed /
 ENV NODE_ENV=production \
     CLASHLENS_PYTHON_HMAC_SECRET_FILE=/run/secrets/clashlens-python-hmac
 WORKDIR /app
-COPY --from=build /app/package.json /app/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/build ./build
 COPY --from=build /app/server.ts ./server.ts
 COPY --from=build /app/app/server/public-origin.server.ts ./app/server/public-origin.server.ts
