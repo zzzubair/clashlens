@@ -25,7 +25,7 @@ from . import (
     response_novelty,
 )
 from .collector_http import endpoint_target
-from .db import PYTHON_LIVE_PRIORITY, PYTHON_RESET_PRIORITY
+from .db import IDLE_CONNECTION_SECONDS, PYTHON_LIVE_PRIORITY, PYTHON_RESET_PRIORITY
 from .domain import RESET_COLLECTION_WINDOW
 from .job_contracts import (
     ANALYTICS_RULE_VERSION,
@@ -151,6 +151,7 @@ class CollectorDatabase:
             conninfo=database_url,
             min_size=1,
             max_size=max_size,
+            max_idle=IDLE_CONNECTION_SECONDS,
             open=True,
             configure=collector_liveness.bound_statements,
         )

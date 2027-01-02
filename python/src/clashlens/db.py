@@ -38,6 +38,7 @@ def ended_day_priority(ranked_day_start: datetime) -> int:
     return PYTHON_LIVE_PRIORITY
 DEFAULT_POOL_SIZE = 4
 MAX_POOL_SIZE = 64
+IDLE_CONNECTION_SECONDS = 60
 # The running worker cancels any one database statement, including time spent
 # waiting for a lock, after 15 minutes. Its slowest statements since
 # 2026-10-01 took under a minute, so only stuck work reaches this.
@@ -381,6 +382,7 @@ class Database:
             conninfo=database_url,
             min_size=1,
             max_size=max_size,
+            max_idle=IDLE_CONNECTION_SECONDS,
             open=True,
             configure=None if statement_timeout_seconds is None else configure,
         )
