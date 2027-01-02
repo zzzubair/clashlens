@@ -21,6 +21,7 @@ PARITY = json.loads(
 NOW = datetime.fromisoformat(PARITY["now"])
 TODAY = NOW.replace(hour=5)
 DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
 
 
 def battle(lens: str, battle_id: str, at: datetime, stars: int, trophies: int) -> dict:
@@ -142,12 +143,14 @@ def crew_of_four(site: Site) -> str:
     return crew_id
 
 
-def boards(site: Site, crew_id: str, period: str, now: datetime = NOW, who="akira"):
+def boards(
+    site: Site, crew_id: str, period: str, now: datetime = NOW, who="akira", kept=None
+):
     # The worker's save of who the Live board ranks at 5,000 unplayed.
     with site.seed.pool.connection() as connection:
         live_board.save_live_unplayed(connection, now)
     return api_crew_boards.get_crew_boards(
-        site.api, site.ids[who], crew_id, period=period, now=now
+        site.api, site.ids[who], crew_id, period=period, now=now, kept=kept
     )
 
 
@@ -226,6 +229,127 @@ def test_today_and_streaks(site: Site) -> None:
         "week": [("#2PP", 2, True, 4), ("#8PY", 2, False, 3)],
         "today": [("#2PP", 1, True, 1)],
     }
+
+
+def test_a_member_is_worked_out_again_only_after_a_save(site: Site, monkeypatch) -> None:
+    """In turn: nothing new, a new version, a row written over as a repair
+    would, a battle later than the visit, a version withdrawn, two versions
+    saved together and withdrawn in turn, the next Reset with nothing saved
+    since (today joins the Season's average), and the next Season."""
+    crew_id = crew_of_four(site)
+    seed_parity(site)
+    kept = api_crew_boards.KeptMembers()
+    decoded = []
+    screen_events = api_crew_boards.screen_events
+    monkeypatch.setattr(
+        api_crew_boards, "screen_events",
+        lambda battles: decoded.append(battles) or screen_events(battles),
+    )
+
+    def visit(now: datetime = NOW) -> tuple[dict[str, Any], dict[str, Any], int]:
+        """Total and days per attacker this Season and today, the same as
+        worked out afresh, and how many saved days that had to read."""
+        decoded.clear()
+        season, today = (
+            boards(site, crew_id, period, now, kept=kept) for period in ("season", "today"))
+        read = len(decoded)
+        assert (season, today) == tuple(
+            boards(site, crew_id, period, now) for period in ("season", "today"))
+        attackers = (
+            {tag: value for tag, *value in rows(board["boards"]["attackers"], "total", "days")}
+            for board in (season, today)
+        )
+        return *attackers, read
+
+    def write(statement: str, tag: str, start: datetime, *values: Any) -> None:
+        site.sql(
+            f"""
+            {statement} AND ranked_day_start = %s
+              AND player_id = (SELECT id FROM players WHERE normalized_tag = %s)
+            """,
+            (*values, start, tag),
+        )
+
+    season, today, read = visit()
+    assert read > 0
+    assert today == {"#2PP": [40, 1]}
+    assert visit() == (season, today, 0)
+
+    seed_day(site, "#8PY", TODAY, [battle("offense", "new", TODAY + HOUR, 3, 31)])
+    season_after, today_after, reread = visit()
+    assert season_after == season
+    assert today_after == {"#2PP": [40, 1], "#8PY": [31, 1]}
+    assert 0 < reread < read
+    write("UPDATE api_player_daily_logs SET battles = %s WHERE true", "#8PY", TODAY,
+          Jsonb([battle("offense", "new", TODAY + HOUR, 3, 35)]))
+    assert visit()[1] == {"#2PP": [40, 1], "#8PY": [35, 1]}
+    later = battle("offense", "later", NOW + HOUR, 2, 5)
+    seed_day(site, "#8PY", TODAY, [battle("offense", "new", TODAY + HOUR, 3, 35), later])
+    assert visit()[1]["#8PY"] == [35, 1]
+    assert visit(NOW + 2 * HOUR)[1]["#8PY"] == [40, 1]
+    assert visit()[1]["#8PY"] == [35, 1]
+    write("DELETE FROM api_player_daily_logs WHERE version = 3", "#8PY", TODAY)
+    assert visit(NOW + 2 * HOUR)[1]["#8PY"] == [35, 1]
+
+    site.sql(
+        """
+        INSERT INTO api_player_daily_logs (
+            player_id, ranked_day_start, ranked_day_end, official_season_id, season_day_number,
+            version, state, coverage, confidence, attack_count, defense_count, battles
+        )
+        SELECT player_id, ranked_day_start, ranked_day_end, official_season_id, season_day_number,
+               version + copy, state, coverage, confidence, attack_count, defense_count,
+               jsonb_set(battles, '{0,trophy_change}', to_jsonb(20 + copy))
+        FROM api_player_daily_logs, generate_series(1, 2) AS copy
+        WHERE version = 2 AND ranked_day_start = %s
+          AND player_id = (SELECT id FROM players WHERE normalized_tag = '#8PY')
+        """,
+        (TODAY,),
+    )
+    assert visit()[1]["#8PY"] == [22, 1]
+    write("DELETE FROM api_player_daily_logs WHERE version = 4", "#8PY", TODAY)
+    assert visit()[1]["#8PY"] == [21, 1]
+    write("DELETE FROM api_player_daily_logs WHERE version = 3", "#8PY", TODAY)
+    assert visit()[1]["#8PY"] == [35, 1]
+
+    after, new_day, _ = visit(NOW + DAY)
+    assert after["#8PY"] == [season["#8PY"][0] + 35, season["#8PY"][1] + 1]
+    assert after["#2PP"] == [season["#2PP"][0] + 40, season["#2PP"][1] + 1]
+    assert new_day == {}
+    assert visit(NOW + 28 * DAY)[:2] == ({}, {})
+
+
+def test_only_the_last_members_worked_out_are_kept(monkeypatch) -> None:
+    monkeypatch.setattr(api_crew_boards.KeptMembers, "MEMBERS", 2)
+    kept = api_crew_boards.KeptMembers()
+    members = [(tag, "week") for tag in ("#2PP", "#8PY", "#9QQ")]
+    for member in members:
+        kept.keep(member, "days", NOW, {})
+    assert [kept.known(member, "days", NOW) for member in members] == [None, {}, {}]
+
+
+def test_a_live_row_says_what_today_has_won_or_lost(site: Site) -> None:
+    crew_id = crew_of_four(site)
+
+    def shown(*reasons: str) -> dict[str, int | None]:
+        site.sql(
+            """
+            INSERT INTO api_player_daily_logs (
+                player_id, ranked_day_start, version, state, coverage, battles,
+                attack_count, attack_gain, defense_count, defense_loss, partial_reasons
+            )
+            SELECT player.id, %s, (SELECT max(version) + 1 FROM api_player_daily_logs),
+                   'Live', 'partial', '[]', 1, 40, 2, 16, %s
+            FROM players AS player WHERE normalized_tag = '#2PP'
+            """,
+            (TODAY, Jsonb(list(reasons))),
+        )
+        live = boards(site, crew_id, "today")["boards"]["live"]
+        return dict(rows(live, "today_change"))
+
+    assert shown()["#2PP"] == 24
+    assert shown("missing_start_battle_log_baseline")["#2PP"] is None
+    assert shown() == {"#2PP": 24, "#8PY": None, "#9QQ": None}
 
 
 def test_live_and_top_players(site: Site) -> None:
