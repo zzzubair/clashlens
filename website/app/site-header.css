@@ -221,6 +221,39 @@
   }
 }
 
+/* A page that has not opened after 12 seconds: a small card hanging from the
+   top bar, clear of the phone's bottom bar. Nothing on the page moves. */
+.page-stalled {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  left: 0;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  width: max-content;
+  max-width: calc(100% - 1.5rem);
+  margin-inline: auto;
+  padding: 0.4rem 0.4rem 0.4rem 1rem;
+  color: var(--cl-ink);
+  background: var(--cl-solid);
+  border: 1px solid var(--cl-outline);
+  border-radius: var(--cl-card-radius);
+  box-shadow: var(--cl-overlay-shadow);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.page-stalled p {
+  margin: 0;
+}
+
+/* Wide enough for "Trying again…", so a press moves nothing. */
+.page-stalled .button {
+  min-width: 8.25rem;
+}
+
 /* More rises from the bottom bar as a sheet, in the bar's own dark colours,
    resting just on the bar, over a dimmed page that closes it when tapped.
    The dimming covers the whole screen, round the bar too, but sits under
