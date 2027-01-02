@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from clashlens import catalog
+from clashlens import army_decoder, catalog
+from clashlens.api_players import army_units
 from clashlens.army_decoder import DECODER_VERSION, decode_army_share_code
 from clashlens.battle import SOURCE_PARSER_VERSION, parse_battle_log
 
@@ -98,11 +99,18 @@ def test_unnamed_id_is_saved_and_identified_like_any_other() -> None:
     assert decode_army_share_code("u1x58z9").category == "unknown_token"
 
 
+def _decode_after_catalog_change(code: str):
+    """A fresh worker must derive the same ids without reusing the old ones."""
+    army_decoder._parse_entry.cache_clear()
+    army_decoder._parse_hero.cache_clear()
+    return decode_army_share_code(code)
+
+
 def test_adding_a_name_to_the_unit_list_changes_no_saved_army(monkeypatch) -> None:
     code = "h6p17e61_49u5x177s1x2"
     named = decode_army_share_code(code)
     monkeypatch.delitem(catalog._CATALOG_ENTRIES, "equipment:61")
-    unnamed = decode_army_share_code(code)
+    unnamed = _decode_after_catalog_change(code)
     assert unnamed == named
     assert unnamed.heroes[0].equipment_typed_ids == ("equipment:49", "equipment:61")
 
@@ -132,7 +140,7 @@ def test_each_section_names_its_ids_kind() -> None:
 def test_catalog_display_name_does_not_change_identity(monkeypatch) -> None:
     before = decode_army_share_code("u2x58")
     monkeypatch.setitem(catalog._CATALOG_ENTRIES["troop:58"], "name", "Renamed")
-    after = decode_army_share_code("u2x58")
+    after = _decode_after_catalog_change("u2x58")
     assert before.identity_hash == after.identity_hash
 
 
@@ -253,3 +261,24 @@ def test_minion_prince_portal_pendant_army_decodes_completely() -> None:
         "Portal Pendant",
         "Meteor Staff",
     }
+
+
+def test_a_page_names_exactly_the_units_of_the_armies_the_decoder_accepts() -> None:
+    """The player page must not name even the valid parts of a rejected army."""
+    code = "h0p9e14_32d1x53u2x58-1x97s2x2"
+    refused = ["u1x4h0-0", "u1x5s", "u0x6", "h1e9_9", "u1x7z", "u1x8!", None, ""]
+    assert army_units(refused) == {}
+    assert army_units([code, *refused, code]) == {
+        unit: {"name": catalog.unit_label(unit), "siege": False}
+        for unit in (
+            "hero:0", "pet:9", "equipment:14", "equipment:32", "spell:53",
+            "troop:58", "troop:97", "spell:2",
+        )
+    }
+
+
+def test_a_repeated_hero_is_the_reason_saved_whatever_else_is_wrong_with_it() -> None:
+    """Saved rejection reasons must not depend on which hero parts were reused."""
+    for code in ("h1-1", "h1-01e2_2", "h1-1p10000001", "h1-1e_"):
+        assert decode_army_share_code(code).detail == "duplicate hero hero:1", code
+    assert decode_army_share_code("h1-2e3_3").detail == "duplicate equipment equipment:3"
