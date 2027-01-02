@@ -731,6 +731,8 @@ def _run_collector(arguments: argparse.Namespace) -> int:
     if not 1 <= port <= 65535:
         raise ValueError("collector health port must be between 1 and 65535")
 
+    uploads = UploaderProcess(arguments)
+    uploads.prepare_first()
     database = CollectorDatabase(database_url(arguments))
     try:
         interactive_secret = interactive_keys[0].value.encode("ascii")
@@ -794,7 +796,7 @@ def _run_collector(arguments: argparse.Namespace) -> int:
         interactive_fingerprint=interactive_fingerprint,
         weekly_eligibility_enabled=arguments.enable_weekly_eligibility,
         regular_parallelism=parallelism,
-        uploads=UploaderProcess(arguments),
+        uploads=uploads,
     )
 
     async def serve() -> None:

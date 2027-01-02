@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import errno
+import gc
 import hashlib
 import json
 import os
@@ -936,6 +937,80 @@ def test_an_uploads_process_that_exits_is_started_again(
         process.metric_lines()
     )
     assert collector.archive_health == "ready"
+
+
+def test_the_first_uploads_process_shares_the_collectors_program(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only a copy of this process can run a function defined here. It waits for
+    the collector, and one that ends is followed by a fresh process."""
+    first = tmp_path / "first"
+
+    def run(arguments: object, sender: object) -> None:
+        first.write_text(str(os.getpid()))
+        _report_then_exit(arguments, sender)
+
+    monkeypatch.setattr(uploader_module, "run_process", run)
+    monkeypatch.setattr(uploader_module, "RESTART_SECONDS", 0.01)
+    monkeypatch.setattr(threading, "active_count", lambda: 1)
+    spool = _Spool()
+    collector = _collector(spool, _Store(spool), _Client(spool))
+    process = UploaderProcess(SimpleNamespace())
+    try:
+        process.prepare_first()
+        time.sleep(0.2)
+        assert not first.exists()
+        copy = process._first[2].pid
+        monkeypatch.setattr(uploader_module, "run_process", _report_then_exit)
+        asyncio.run(_run_until(process, collector, lambda: process.restarts >= 2))
+    finally:
+        gc.unfreeze()
+
+    assert first.read_text() == str(copy)
+    assert collector.archive_health == "ready"
+
+
+def test_the_collector_starts_when_it_cannot_copy_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_fork() -> int:
+        raise BlockingIOError("no process to spare")
+
+    monkeypatch.setattr(uploader_module, "run_process", _report_then_exit)
+    monkeypatch.setattr(uploader_module, "RESTART_SECONDS", 0.01)
+    monkeypatch.setattr(threading, "active_count", lambda: 1)
+    spool = _Spool()
+    collector = _collector(spool, _Store(spool), _Client(spool))
+    process = UploaderProcess(SimpleNamespace())
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fork", no_fork)
+        try:
+            process.prepare_first()
+        finally:
+            gc.unfreeze()
+
+    asyncio.run(_run_until(process, collector, lambda: process.restarts >= 1))
+
+    assert collector.archive_health == "ready"
+
+
+def test_a_copy_never_told_to_upload_ends_with_its_collector(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ran = tmp_path / "ran"
+    monkeypatch.setattr(uploader_module, "run_process", lambda *_: ran.touch())
+    monkeypatch.setattr(threading, "active_count", lambda: 1)
+    process = UploaderProcess(SimpleNamespace())
+    try:
+        process.prepare_first()
+        copy = process._first[2]
+        process._tell.close()
+        copy.join(10)
+    finally:
+        gc.unfreeze()
+
+    assert copy.exitcode == 0
+    assert not ran.exists()
 
 
 def test_a_silent_uploads_process_is_stopped_and_started_again(
